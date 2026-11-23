@@ -1,6 +1,6 @@
 # 统一歌词 API：客户端接入合同
 
-本文是宿主统一歌词读取、翻译与来源排序的详细合同。客户端直接接入本页四个接口，无需自行调用歌词工作台或 YouTube 插件的私有业务接口。认证登录过程见 [API 总览](../API.md)；实例共享音乐数据见 [音乐接口](music.md)。
+本文是宿主统一歌词读取、翻译、时间校准与来源排序的详细合同。客户端可直接接入这些接口。认证登录过程见 [API 总览](../API.md)，实例共享音乐数据见 [音乐接口](music.md)。
 
 核验基线为 `3d0076d` 及本轮本地改动。本文描述当前源码行为，不代表已部署到某个实例。JSON 示例使用合成歌词和文档测试身份，通过当前标准文档/统一来源链代码生成，未访问在线歌词服务；示例引用不可用于真实实例。
 
@@ -10,12 +10,14 @@
 | --- | --- | --- |
 | GET | `/api/lyrics?songId={id}&resultRef={optional}` | 普通成员/管理员；首次读取或轮询同一结果 |
 | POST | `/api/lyrics/translation` | 普通成员/管理员；对自己已取得的结果请求翻译 |
+| GET | `/api/lyrics/{songId}/timeline` | 普通成员/管理员，读取已有可校准的共享文件及其版本 |
+| PATCH | `/api/lyrics/{songId}/timeline` | 普通成员/管理员，校准已有共享歌词的时间轴 |
 | GET | `/api/lyrics/sources/order` | 普通成员/管理员；枚举当前有效来源与顺序 |
 | PUT | `/api/lyrics/sources/order` | 管理员；修改实例级来源顺序 |
 
-每次请求要求实例 `ready`、有效 Cookie 会话、正常模式和有效账号；强制改密模式拒绝。POST/PUT 按总览带同实例 `Origin`、`X-Requested-With: FlareTune`、`X-CSRF-Token`、`Content-Type: application/json`。建议 GET 和写入均带 `X-FlareTune-Expected-Account`，防止旧页面在切换账号后接收错误上下文。
+每次请求要求实例 `ready`、有效 Cookie 会话、正常模式和有效账号。强制改密模式拒绝。POST/PUT/PATCH 按总览带同实例 `Origin`、`X-Requested-With: FlareTune`、`X-CSRF-Token`、`Content-Type: application/json`。建议 GET 和写入均带 `X-FlareTune-Expected-Account`，防止旧页面在切换账号后接收错误上下文。
 
-`Accept-Language` 可影响安全错误文案和来源显示信息；它不是翻译目标选择参数。四个接口均 `Cache-Control: private, no-store`。
+`Accept-Language` 可影响安全错误文案和来源显示信息。所有端点均 `Cache-Control: private, no-store`。
 
 实际调用链：
 
@@ -24,6 +26,7 @@ flaretune.js fetch
   → instance/httpRouter.js handleApi / handleApiInternal
     → 实例、Cookie 会话、访问策略、来源/CSRF、Expected-Account
     → lyricSourceRoutes.js: translation / sources/order
+    → lyricTimelineRoutes.js: timeline GET / PATCH
     → localMetadataRead.js: GET lyrics
       → resolveLyricSong → readLyricsFromChain
 ```
@@ -376,3 +379,27 @@ node --experimental-sqlite --test server/src/routes/localMetadataRead.test.js se
 本轮本地验证（2026-11-12）：上述 8 个目标文件 **125/125 通过**，0 失败/跳过，日志为仓库忽略目录 `output/api-contracts-20261112/lyrics-target-tests.log`。另用既有真实 SQLite/登录 fixture 经过公开 Worker 入口完成来源排序 8 项临时烟测：管理员 GET、成员 GET、成员 PUT 403、管理员 PUT/修订推进、陈旧修订 409、不完整集合 400、无会话 401、无效 CSRF 403，均通过；它们未计入 125 个持久化测试。本文逐词、纯音乐和来源排序的 3 个完整响应示例还通过源码重新生成后的逐字段相等校验。
 
 这些验证没有调用真实第三方歌词或 AI 服务，不是在线部署回读，也不保证线上来源已经正确安装或配置。
+
+## 10. GET / PATCH /api/lyrics/{songId}/timeline
+
+这是宿主自带的共享歌词校准入口。GET 读取已有的结构化歌词文件。PATCH 按提交的版本校验，同一文件的行、行结束及逐词时间整体移动，并把原有的 `offsetMs` 合并到保存后的时间轴。正文、译文及其绑定关系、语言判断和进行中的翻译状态均保留。宿主按人工处理文件优先读取保存结果。校准过程只读写宿主存储，需要正常登录，可以在未安装歌词工作台的实例使用。外部歌曲要求当前账号已有服务端确认的歌曲引用，并具有有效来源访问权限。
+
+`songId` 是单个编码后的路径段，使用第 2 节的歌曲 ID 约束。GET 和 PATCH 均无需查询参数。先 GET 获得保存版本和预览基线，PATCH 使用以下 JSON 结构。
+
+```json
+{"deltaMs":-300,"etag":"opaque-file-version"}
+```
+
+`deltaMs` 是 `-5000` 至 `5000` 的整数毫秒。负数提前，正数延后。客户端在预览时将 GET 返回的每个时间点加上 `deltaMs / 1000`，单位为秒。GET 的编辑基线包含旧的偏移，保留已有时间精度。所有时间点必须位于 0 至 86400 秒，超出时拒绝写入，避免截断后无法反向调整。`deltaMs:0` 只确认当前版本，不产生写入。
+
+两个方法成功均返回 `{code:200,data:{etag,lines,syncMode,translationLanguage?}}`。`etag` 是不透明的文件版本。`lines` 使用第 2 节的 `LyricLine` 结构，已有可显示译文按行提供 `tlyric`，有可用语言标签时返回 `translationLanguage`。`syncMode` 为 `word` 或 `line`。PATCH 成功后用新时间轴刷新播放，普通歌词重新读取时应去掉旧 `resultRef`。
+
+| HTTP | `error` | 处理 |
+| --- | --- | --- |
+| 404 | `song_not_found` / `lyric_timeline_not_found` | 歌曲不可用或缺少可编辑的已保存歌词 |
+| 409 | `lyric_timeline_conflict` | 共享文件已变化，保留用户的调整，重新读取后由用户决定是否再次保存 |
+| 422 | `lyric_timeline_out_of_range` | 当前时间轴或调整结果越界，保留文件原样 |
+| 422 | `lyric_timeline_unsupported` | 纯文本、旧格式或该调整无效，保留文件原样 |
+| 503 | `lyric_timeline_unavailable` | 存储或服务暂不可用 |
+
+本地运行 `node --test server/src/routes/lyricTimelineRoutes.test.js` 验证真实 Worker 入口的身份、权限、版本冲突、删除保护和播放器读回。测试使用本地文件与数据库模拟。

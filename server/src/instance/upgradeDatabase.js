@@ -5,6 +5,7 @@ import { resolveInstanceState } from './state.js';
 import { hasHotpathObjects } from './hotpathSchema.js';
 import { hasExternalMusicObjects } from './externalMusicSchema.js';
 import { hasListeningConcurrencyObjects, hasListeningObjects } from './listeningSchema.js';
+import { readAccountLibraryColumns } from './accountLibrarySchema.js';
 import { invalidateSchemaInventory } from './schemaInventory.js';
 
 export class DatabaseUpgradeError extends Error {
@@ -90,6 +91,19 @@ async function ensureListeningMetadata(db) {
     }
   }
   invalidateSchemaInventory(db);
+}
+
+async function ensureAccountLibrary(db) {
+  const columns = await readAccountLibraryColumns(db);
+  if (columns.items && columns.revision) return;
+  const statements = bundled(17).filter(sql =>
+    (sql.includes('ADD COLUMN library_items_json') && !columns.items)
+    || (sql.includes('ADD COLUMN library_revision') && !columns.revision));
+  try { await db.batch(statements.map(sql => db.prepare(sql))); }
+  catch {
+    const current = await readAccountLibraryColumns(db);
+    if (!current.items || !current.revision) throw new DatabaseUpgradeError('migration_supplemental_failed');
+  }
 }
 
 async function ensureExpanded(db) {
@@ -179,6 +193,7 @@ export async function runKnownDatabaseUpgrade(db, { allowDestructive = false } =
     await ensureExternalMusic(db);
     await ensureNativeGoogleHandoff(db);
     await ensureListeningMetadata(db);
+    await ensureAccountLibrary(db);
     return { status: 'current', schemaVersion: 2 };
   }
   const eligible = (before.state === 'ready' && before.reason === 'migration_available')
@@ -196,6 +211,7 @@ export async function runKnownDatabaseUpgrade(db, { allowDestructive = false } =
     await ensureExternalMusic(db);
     await ensureNativeGoogleHandoff(db);
     await ensureListeningMetadata(db);
+    await ensureAccountLibrary(db);
     const ownerToken = crypto.randomUUID().replaceAll('-', '');
     const step = await runPlaylistCountMigration(db, { ownerToken });
     return { ...step, schemaVersion: (await resolveInstanceState(db)).schemaVersion };

@@ -17,6 +17,7 @@ import { handleLocalMusicDiscoveryRoute } from '../routes/localMusicDiscovery.js
 import { handleLocalAlbumReadRoute } from '../routes/localAlbumRead.js';
 import { handleLocalMetadataReadRoute } from '../routes/localMetadataRead.js';
 import { handleLyricSourceRoute } from '../routes/lyricSourceRoutes.js';
+import { handleLyricTimelineRoute } from '../routes/lyricTimelineRoutes.js';
 import { handleLocalCatalogAdminRoute } from '../routes/localCatalogAdmin.js';
 import { handleLocalAudioAnalysisRoute } from '../routes/localAudioAnalysis.js';
 import { handleLocalCatalogMediaRoute } from '../routes/localCatalogMedia.js';
@@ -355,11 +356,22 @@ async function handleApiInternal(request, env, path, instance, crossOrigin, ctx)
       {}, actorAccountId, { executionContext: ctx });
     if (musicDiscovery) return await withAudioProperties(musicDiscovery, env);
     const accountMusic = await handleLocalAccountMusicRoute(request, new URL(request.url), env.DB,
-      {}, session, { externalReferences: true, ...source?.youtubeAccountMusicDependencies?.(env, session, ctx) });
+      {}, session, { externalReferences: true, ...source?.youtubeAccountMusicDependencies?.(env, session, ctx),
+        async resolveExternalLibraryItem({ kind, id }) {
+          const resource = kind === 'album' ? 'albums' : 'artists';
+          const url = new URL(`/api/${resource}/${encodeURIComponent(id)}`, request.url);
+          if (kind === 'artist') url.searchParams.set('limit', '1');
+          const read = new Request(url, { signal: request.signal });
+          return source?.handleYouTubeMusicRoute?.(read, url, env, session, ctx);
+        },
+      });
     if (accountMusic) return request.method === 'GET' ? await withAudioProperties(accountMusic, env) : accountMusic;
     const lyricSourceRoute = await handleLyricSourceRoute(request, new URL(request.url), env, session, ctx,
       { ...source?.createLyricDependencies?.(env, session, ctx) });
     if (lyricSourceRoute) return lyricSourceRoute;
+    const lyricTimeline = await handleLyricTimelineRoute(request, new URL(request.url), env, session,
+      { ...source?.createLyricDependencies?.(env, session, ctx) });
+    if (lyricTimeline) return lyricTimeline;
     const metadata = await handleLocalMetadataReadRoute(request, new URL(request.url), env.DB,
       {}, actorAccountId, env, { ctx, session, ...source?.createLyricDependencies?.(env, session, ctx),
         requestIdentity: session.account });

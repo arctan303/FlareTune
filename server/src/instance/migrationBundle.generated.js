@@ -262,5 +262,13 @@ export const MIGRATION_BUNDLE = Object.freeze([
       "UPDATE Song_Audio_Properties SET analysis_state = 'failed', failure_reason = 'unsupported_format'\n    WHERE analysis_state = 'pending'\n      AND lower(substr(object_key, -4)) NOT IN ('.mp3', '.wav', '.ogg', '.m4a', '.aac', '.wma')\n      AND lower(substr(object_key, -5)) <> '.flac';",
       "CREATE INDEX IF NOT EXISTS idx_songs_audio_claim ON Song_Audio_Properties(updated_at, object_key, lease_until)\n    WHERE analysis_state = 'pending' AND object_missing = 0;"
     ]
+  },
+  {
+    "name": "0018_mixed_account_library.sql",
+    "sha256": "036e816d7e1c8cd8c5d14364cc78e754849e49c19fc4a706c7e985b7d9bfe825",
+    "statements": [
+      "-- Keep the legacy playlist projection readable and writable by old clients.\nALTER TABLE Member_Playlist_Shelf ADD COLUMN library_items_json TEXT NOT NULL DEFAULT '[]'\n  CHECK (json_valid(library_items_json) AND json_type(library_items_json) = 'array');",
+      "ALTER TABLE Member_Playlist_Shelf ADD COLUMN library_revision INTEGER NOT NULL DEFAULT 0\n  CHECK (library_revision >= 0);"
+    ]
   }
 ]);

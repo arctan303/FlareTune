@@ -237,11 +237,12 @@ test('partially expanded v1 is rejected before supplemental migrations write dat
   sqlite.close();
 });
 
-function completeV2(sqlite, { external = false, nativeHandoff = true, concurrency = external } = {}) {
+function completeV2(sqlite, { external = false, nativeHandoff = true, concurrency = external, library = true } = {}) {
   for (const migration of MIGRATION_BUNDLE.slice(1)) {
     if (!external && ['0014_external_music_references.sql', '0016_listening_metadata.sql'].includes(migration.name)) continue;
     if (!concurrency && migration.name === '0017_listening_concurrency.sql') continue;
     if (!nativeHandoff && migration.name === '0015_google_native_handoff.sql') continue;
+    if (!library && migration.name === '0018_mixed_account_library.sql') continue;
     for (const statement of migration.statements) sqlite.prepare(statement).run();
   }
   const migration = KNOWN_MIGRATIONS[1];
@@ -264,19 +265,25 @@ function seedLocalAndExternal(sqlite, external = false) {
     INSERT INTO Member_External_Play_Events VALUES ('a','youtube-event','yt:abcdefghijk',2,2);`);
 }
 
-test('old v2 installs the external music and listening supplements without replaying old migrations or changing local data', async () => {
+test('old v2 installs music supplements without replaying old migrations or changing local data and shelf order', async () => {
   const { sqlite, db } = fixture();
   try {
-    completeV2(sqlite); seedLocalAndExternal(sqlite);
+    completeV2(sqlite, { library: false }); seedLocalAndExternal(sqlite);
+    sqlite.exec(`INSERT INTO Member_Playlist_Shelf(account_id,items_json,revision,updated_at)
+      VALUES ('a','[{"kind":"member","id":"p"}]',7,1)`);
     const before = Object.fromEntries(['Songs','Member_Playlists','Member_Playlist_Songs','Member_Play_Events','Member_Song_Plays','ft_migrations'].map(name => [name, sqlite.prepare(`SELECT * FROM ${name}`).all()]));
     assert.deepEqual((await getSupplementalMigrationStatus(db)).supplementalMigrations.filter(item => !item.ready),
-      [{ id: 'external_music', ready: false }, { id: 'listening_metadata', ready: false }, { id: 'listening_concurrency', ready: false }]);
+      [{ id: 'external_music', ready: false }, { id: 'listening_metadata', ready: false }, { id: 'listening_concurrency', ready: false },
+        { id: 'mixed_account_library', ready: false }]);
     const queries = [];
     const original = db.prepare;
     db.prepare = sql => { queries.push(sql); return original(sql); };
     assert.deepEqual(await runKnownDatabaseUpgrade(db), { status: 'current', schemaVersion: 2 });
+    const shelf = sqlite.prepare('SELECT * FROM Member_Playlist_Shelf WHERE account_id = ?').get('a');
+    assert.deepEqual({ ...shelf }, { account_id: 'a', items_json: '[{"kind":"member","id":"p"}]', revision: 7,
+      updated_at: 1, library_items_json: '[]', library_revision: 0 });
     for (const [name, rows] of Object.entries(before)) assert.deepEqual(sqlite.prepare(`SELECT * FROM ${name}`).all(), rows, name);
-    assert.equal(queries.some(sql => /DROP TABLE|ALTER TABLE (?!Song_Audio_Properties)|INSERT.*ai_model_profiles|INSERT.*google_login_config/i.test(sql)), false);
+    assert.equal(queries.some(sql => /DROP TABLE|ALTER TABLE (?!Song_Audio_Properties|Member_Playlist_Shelf)|INSERT.*ai_model_profiles|INSERT.*google_login_config/i.test(sql)), false);
     assert.equal((await getSupplementalMigrationStatus(db)).supplementalPending, false);
     assert.equal(sqlite.prepare('PRAGMA foreign_key_check').all().length, 0);
     assert.equal((await runKnownDatabaseUpgrade(db)).status, 'current');

@@ -45,6 +45,8 @@ test('fresh D1 enters setup and the built-in bundle installs a complete schema a
   assert.equal((await resolveInstanceState(db)).schemaVersion, 2);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM ft_migrations').get().n, 2);
   assert.ok(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'assistant_memories'").get());
+  assert.deepEqual(sqlite.prepare("SELECT name FROM pragma_table_info('Member_Playlist_Shelf') WHERE name LIKE 'library_%'")
+    .all().map(column => column.name), ['library_items_json', 'library_revision']);
   assert.equal(await externalMusicSchemaReady(db), true);
   assert.equal(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'Playlists'").get(), undefined);
   assert.deepEqual(sqlite.prepare('PRAGMA foreign_key_check').all(), []);

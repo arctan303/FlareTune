@@ -3,7 +3,7 @@
   "hostApiVersion": 6,
   "host": {
     "version": "1.3.0",
-    "sourceDigest": "e09cc6c9d67281fb8bc8a643c5f4320e3d21d3e78bf764bf86bbe8612d8da8bc"
+    "sourceDigest": "7c8603a9de465165afbbc136405d349cac94c2546f51e2a7fa6a8e7ae115da8f"
   },
   "plugins": [
     {
@@ -13,7 +13,7 @@
       "apiVersion": 1,
       "source": "artifact:official:7ede0113112259022539d240dc010c97b178b256c351a1781529723bb3256ce5",
       "manifestDigest": "b73a2cf62aca517ad50ffc40d1e4f94dbcf8255147035105883f4567feca3d8b",
-      "sourceDigest": "af3dc99b50c0e77787231692b1fff3accac59abe72b2ce8b6bc8ef4e3e954b6d",
+      "sourceDigest": "f61c575df477415cc692d1ab5f0e2c1561c75f53c4ded4dbcaa00ef263fc9be2",
       "sources": [
         {
           "path": "client/index.html",
@@ -1936,6 +1936,10 @@
           "sha256": "aeb2a477cdc855f5397917360dfb45dbb81770834d4216ebe2ba4b68f8f22f72"
         },
         {
+          "path": "server/db/migrations-flaretune/0018_mixed_account_library.sql",
+          "sha256": "036e816d7e1c8cd8c5d14364cc78e754849e49c19fc4a706c7e985b7d9bfe825"
+        },
+        {
           "path": "server/src/auth/google.js",
           "sha256": "9039b287a8f1f0b63bf8aafa856b8c68133599fe3d18b91c23863919ba55494b"
         },
@@ -1972,8 +1976,12 @@
           "sha256": "7d50bb4baf34f32d4c38b565e9d816085527e0c7608d87ed907554f3ea4bfff6"
         },
         {
+          "path": "server/src/instance/accountLibrarySchema.js",
+          "sha256": "1913c9661e07329edcb4a95029b1d1a64eae515bc0be268accc5a4caa4388283"
+        },
+        {
           "path": "server/src/instance/bootstrap.js",
-          "sha256": "e6d4e977d05aa054f4c929ccd9ff1837a911200f7db933e15e8b3c145d254b1e"
+          "sha256": "5e2e0a15df0c354fe0643017b94828b4f3d6f79381c7dc258559566e6d923a1c"
         },
         {
           "path": "server/src/instance/credentialFormat.js",
@@ -1989,7 +1997,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "a25280dc205808b2e28f24f9b07d4d5c11131f0510647f2ee0998129a9f8d9cc"
+          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -2005,7 +2013,7 @@
         },
         {
           "path": "server/src/instance/migrationStatus.js",
-          "sha256": "dbdf5cf1fefa499948c7cf91dc29b7f167ae30f5c85dc58baee9e982d4a8b754"
+          "sha256": "d104db102005c1c018c11ce547c6af25e5bb95368b8f2160c924443aa9c8f9ba"
         },
         {
           "path": "server/src/instance/playlistCountMigration.js",
@@ -2029,7 +2037,7 @@
         },
         {
           "path": "server/src/instance/upgradeDatabase.js",
-          "sha256": "3576b18aef019161bfc2541a19fc2f1bb8962612c7f92053d9f0a53656ac3651"
+          "sha256": "d926fb7e0b3c9d2a319fcc4b68f050cef0d394e348274afb28fb7f483580fc2a"
         },
         {
           "path": "server/src/instanceAdmin/accounts.js",
@@ -2448,12 +2456,16 @@
           "sha256": "eae23ad9abfe62ec5f365f4d6ae979af94865555ecfd84c646dcb9c2a8410c1c"
         },
         {
+          "path": "server/src/routes/accountLibrary.js",
+          "sha256": "cd77893604378abb5a69d7535f521e3f1354069faaf5ee60005143379a46a253"
+        },
+        {
           "path": "server/src/routes/localAccountMusic.js",
-          "sha256": "899b3647c3e155f41d01123f9162bf92f17a4175dc237152fbd621093098b8f3"
+          "sha256": "0f211bc10e236338864ceec62d9f760fb7eea151c4ff861d54cfc45f46063826"
         },
         {
           "path": "server/src/routes/localAlbumRead.js",
-          "sha256": "0f484cac82deb2aef00a179a547ce77a3069bed7d984a9e2125501f70e3851da"
+          "sha256": "2f90e015696f52a74909bc2f474ba2443b0d1b805af84c15b8cb7340fb2fddfa"
         },
         {
           "path": "server/src/routes/localAssistant.fixture.js",
@@ -2502,6 +2514,10 @@
         {
           "path": "server/src/routes/lyricSourceRoutes.js",
           "sha256": "796f0d77c07485ddd5ccf887e58b94a0fd7e640b07ee6b5430276bebe0a654e2"
+        },
+        {
+          "path": "server/src/routes/lyricTimelineRoutes.js",
+          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
         },
         {
           "path": "server/src/routes/media.js",
@@ -2625,7 +2641,7 @@
         },
         {
           "path": "server/src/services/externalMusicReferences.js",
-          "sha256": "ed1b2927be67cfd279c4c01ecbfdf56c888809148f59ba2f5c881ebb2d445423"
+          "sha256": "4057e7b8e3b51330870639aca3bab798bc34d0232759a06090a062fcbf2b39f7"
         },
         {
           "path": "server/src/services/invocationDatabase.js",
@@ -3777,7 +3793,7 @@
         },
         {
           "path": "tooling/build/generate-migration-bundle.mjs",
-          "sha256": "2c276b3b71d651c8ad1054424ac3927bdd6c4faeb27cef9e06f4063327c4edd3"
+          "sha256": "a1b8c376e331736b29bc00e0d4f7d303bb9c88e7582105fafb10f412a34a5a2f"
         },
         {
           "path": "tooling/build/system-update-runtime.mjs",
@@ -3928,7 +3944,7 @@
       "apiVersion": 1,
       "source": "artifact:official:589f07a9045a65a592efeef20e914bb009b409535d39d1ceb2c85924ffcf806d",
       "manifestDigest": "a3a001e5da41b7e67a0887772041ac75b6234cabe22314688d35474e36c6313f",
-      "sourceDigest": "0228f7823017cbc557b2824cb993504198d7517ccfb5cd6ce32d83f375fd87bf",
+      "sourceDigest": "e2d46f991a3dc58b5109f04b8e5e39b29fe36c0d729aba9ce3c28224e07635c4",
       "sources": [
         {
           "path": "client/index.html",
@@ -5851,6 +5867,10 @@
           "sha256": "aeb2a477cdc855f5397917360dfb45dbb81770834d4216ebe2ba4b68f8f22f72"
         },
         {
+          "path": "server/db/migrations-flaretune/0018_mixed_account_library.sql",
+          "sha256": "036e816d7e1c8cd8c5d14364cc78e754849e49c19fc4a706c7e985b7d9bfe825"
+        },
+        {
           "path": "server/src/auth/google.js",
           "sha256": "9039b287a8f1f0b63bf8aafa856b8c68133599fe3d18b91c23863919ba55494b"
         },
@@ -5887,8 +5907,12 @@
           "sha256": "7d50bb4baf34f32d4c38b565e9d816085527e0c7608d87ed907554f3ea4bfff6"
         },
         {
+          "path": "server/src/instance/accountLibrarySchema.js",
+          "sha256": "1913c9661e07329edcb4a95029b1d1a64eae515bc0be268accc5a4caa4388283"
+        },
+        {
           "path": "server/src/instance/bootstrap.js",
-          "sha256": "e6d4e977d05aa054f4c929ccd9ff1837a911200f7db933e15e8b3c145d254b1e"
+          "sha256": "5e2e0a15df0c354fe0643017b94828b4f3d6f79381c7dc258559566e6d923a1c"
         },
         {
           "path": "server/src/instance/credentialFormat.js",
@@ -5904,7 +5928,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "a25280dc205808b2e28f24f9b07d4d5c11131f0510647f2ee0998129a9f8d9cc"
+          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -5920,7 +5944,7 @@
         },
         {
           "path": "server/src/instance/migrationStatus.js",
-          "sha256": "dbdf5cf1fefa499948c7cf91dc29b7f167ae30f5c85dc58baee9e982d4a8b754"
+          "sha256": "d104db102005c1c018c11ce547c6af25e5bb95368b8f2160c924443aa9c8f9ba"
         },
         {
           "path": "server/src/instance/playlistCountMigration.js",
@@ -5944,7 +5968,7 @@
         },
         {
           "path": "server/src/instance/upgradeDatabase.js",
-          "sha256": "3576b18aef019161bfc2541a19fc2f1bb8962612c7f92053d9f0a53656ac3651"
+          "sha256": "d926fb7e0b3c9d2a319fcc4b68f050cef0d394e348274afb28fb7f483580fc2a"
         },
         {
           "path": "server/src/instanceAdmin/accounts.js",
@@ -6363,12 +6387,16 @@
           "sha256": "eae23ad9abfe62ec5f365f4d6ae979af94865555ecfd84c646dcb9c2a8410c1c"
         },
         {
+          "path": "server/src/routes/accountLibrary.js",
+          "sha256": "cd77893604378abb5a69d7535f521e3f1354069faaf5ee60005143379a46a253"
+        },
+        {
           "path": "server/src/routes/localAccountMusic.js",
-          "sha256": "899b3647c3e155f41d01123f9162bf92f17a4175dc237152fbd621093098b8f3"
+          "sha256": "0f211bc10e236338864ceec62d9f760fb7eea151c4ff861d54cfc45f46063826"
         },
         {
           "path": "server/src/routes/localAlbumRead.js",
-          "sha256": "0f484cac82deb2aef00a179a547ce77a3069bed7d984a9e2125501f70e3851da"
+          "sha256": "2f90e015696f52a74909bc2f474ba2443b0d1b805af84c15b8cb7340fb2fddfa"
         },
         {
           "path": "server/src/routes/localAssistant.fixture.js",
@@ -6417,6 +6445,10 @@
         {
           "path": "server/src/routes/lyricSourceRoutes.js",
           "sha256": "796f0d77c07485ddd5ccf887e58b94a0fd7e640b07ee6b5430276bebe0a654e2"
+        },
+        {
+          "path": "server/src/routes/lyricTimelineRoutes.js",
+          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
         },
         {
           "path": "server/src/routes/media.js",
@@ -6540,7 +6572,7 @@
         },
         {
           "path": "server/src/services/externalMusicReferences.js",
-          "sha256": "ed1b2927be67cfd279c4c01ecbfdf56c888809148f59ba2f5c881ebb2d445423"
+          "sha256": "4057e7b8e3b51330870639aca3bab798bc34d0232759a06090a062fcbf2b39f7"
         },
         {
           "path": "server/src/services/invocationDatabase.js",
@@ -7964,7 +7996,7 @@
         },
         {
           "path": "tooling/build/generate-migration-bundle.mjs",
-          "sha256": "2c276b3b71d651c8ad1054424ac3927bdd6c4faeb27cef9e06f4063327c4edd3"
+          "sha256": "a1b8c376e331736b29bc00e0d4f7d303bb9c88e7582105fafb10f412a34a5a2f"
         },
         {
           "path": "tooling/build/system-update-runtime.mjs",
@@ -8115,7 +8147,7 @@
       "apiVersion": 1,
       "source": "artifact:official:8d73b02cec743646381885b777cd1f266f0a39c515e90ab6f8e3531ddb09658f",
       "manifestDigest": "6b8d6e7de7d4f99889266d52c0239ab4ed0376e4305dc1ba20390e17bb62f23d",
-      "sourceDigest": "b8d75ac984cd5aac993733f5954c3df79261537949f952077b2f818936eeec03",
+      "sourceDigest": "5ebd690acf43e59dc6288e8b21a0af2f2abf9f6f5a607a5a05f4390e7912f348",
       "sources": [
         {
           "path": "client/index.html",
@@ -10038,6 +10070,10 @@
           "sha256": "aeb2a477cdc855f5397917360dfb45dbb81770834d4216ebe2ba4b68f8f22f72"
         },
         {
+          "path": "server/db/migrations-flaretune/0018_mixed_account_library.sql",
+          "sha256": "036e816d7e1c8cd8c5d14364cc78e754849e49c19fc4a706c7e985b7d9bfe825"
+        },
+        {
           "path": "server/src/auth/google.js",
           "sha256": "9039b287a8f1f0b63bf8aafa856b8c68133599fe3d18b91c23863919ba55494b"
         },
@@ -10074,8 +10110,12 @@
           "sha256": "7d50bb4baf34f32d4c38b565e9d816085527e0c7608d87ed907554f3ea4bfff6"
         },
         {
+          "path": "server/src/instance/accountLibrarySchema.js",
+          "sha256": "1913c9661e07329edcb4a95029b1d1a64eae515bc0be268accc5a4caa4388283"
+        },
+        {
           "path": "server/src/instance/bootstrap.js",
-          "sha256": "e6d4e977d05aa054f4c929ccd9ff1837a911200f7db933e15e8b3c145d254b1e"
+          "sha256": "5e2e0a15df0c354fe0643017b94828b4f3d6f79381c7dc258559566e6d923a1c"
         },
         {
           "path": "server/src/instance/credentialFormat.js",
@@ -10091,7 +10131,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "a25280dc205808b2e28f24f9b07d4d5c11131f0510647f2ee0998129a9f8d9cc"
+          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -10107,7 +10147,7 @@
         },
         {
           "path": "server/src/instance/migrationStatus.js",
-          "sha256": "dbdf5cf1fefa499948c7cf91dc29b7f167ae30f5c85dc58baee9e982d4a8b754"
+          "sha256": "d104db102005c1c018c11ce547c6af25e5bb95368b8f2160c924443aa9c8f9ba"
         },
         {
           "path": "server/src/instance/playlistCountMigration.js",
@@ -10131,7 +10171,7 @@
         },
         {
           "path": "server/src/instance/upgradeDatabase.js",
-          "sha256": "3576b18aef019161bfc2541a19fc2f1bb8962612c7f92053d9f0a53656ac3651"
+          "sha256": "d926fb7e0b3c9d2a319fcc4b68f050cef0d394e348274afb28fb7f483580fc2a"
         },
         {
           "path": "server/src/instanceAdmin/accounts.js",
@@ -10550,12 +10590,16 @@
           "sha256": "eae23ad9abfe62ec5f365f4d6ae979af94865555ecfd84c646dcb9c2a8410c1c"
         },
         {
+          "path": "server/src/routes/accountLibrary.js",
+          "sha256": "cd77893604378abb5a69d7535f521e3f1354069faaf5ee60005143379a46a253"
+        },
+        {
           "path": "server/src/routes/localAccountMusic.js",
-          "sha256": "899b3647c3e155f41d01123f9162bf92f17a4175dc237152fbd621093098b8f3"
+          "sha256": "0f211bc10e236338864ceec62d9f760fb7eea151c4ff861d54cfc45f46063826"
         },
         {
           "path": "server/src/routes/localAlbumRead.js",
-          "sha256": "0f484cac82deb2aef00a179a547ce77a3069bed7d984a9e2125501f70e3851da"
+          "sha256": "2f90e015696f52a74909bc2f474ba2443b0d1b805af84c15b8cb7340fb2fddfa"
         },
         {
           "path": "server/src/routes/localAssistant.fixture.js",
@@ -10604,6 +10648,10 @@
         {
           "path": "server/src/routes/lyricSourceRoutes.js",
           "sha256": "796f0d77c07485ddd5ccf887e58b94a0fd7e640b07ee6b5430276bebe0a654e2"
+        },
+        {
+          "path": "server/src/routes/lyricTimelineRoutes.js",
+          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
         },
         {
           "path": "server/src/routes/media.js",
@@ -10727,7 +10775,7 @@
         },
         {
           "path": "server/src/services/externalMusicReferences.js",
-          "sha256": "ed1b2927be67cfd279c4c01ecbfdf56c888809148f59ba2f5c881ebb2d445423"
+          "sha256": "4057e7b8e3b51330870639aca3bab798bc34d0232759a06090a062fcbf2b39f7"
         },
         {
           "path": "server/src/services/invocationDatabase.js",
@@ -12003,7 +12051,7 @@
         },
         {
           "path": "tooling/build/generate-migration-bundle.mjs",
-          "sha256": "2c276b3b71d651c8ad1054424ac3927bdd6c4faeb27cef9e06f4063327c4edd3"
+          "sha256": "a1b8c376e331736b29bc00e0d4f7d303bb9c88e7582105fafb10f412a34a5a2f"
         },
         {
           "path": "tooling/build/system-update-runtime.mjs",
@@ -12154,7 +12202,7 @@
       "apiVersion": 1,
       "source": "artifact:official:ba90fa83c0ecac29b07966e4ce217e982af86be841864c2b4c4f80d2845140fd",
       "manifestDigest": "8b0029128df37c4c886fc9f46254584e3400594cbc2fd6eb897a41694eb89f38",
-      "sourceDigest": "f5245af3398493d4d0167481bda7080a072d78210ac91857209b99dd7dfc89e0",
+      "sourceDigest": "453cba986b8391183c5204c99cfb353cc0461b4ba18a140769fc5c009b8ea941",
       "sources": [
         {
           "path": "client/index.html",
@@ -14077,6 +14125,10 @@
           "sha256": "aeb2a477cdc855f5397917360dfb45dbb81770834d4216ebe2ba4b68f8f22f72"
         },
         {
+          "path": "server/db/migrations-flaretune/0018_mixed_account_library.sql",
+          "sha256": "036e816d7e1c8cd8c5d14364cc78e754849e49c19fc4a706c7e985b7d9bfe825"
+        },
+        {
           "path": "server/src/auth/google.js",
           "sha256": "9039b287a8f1f0b63bf8aafa856b8c68133599fe3d18b91c23863919ba55494b"
         },
@@ -14113,8 +14165,12 @@
           "sha256": "7d50bb4baf34f32d4c38b565e9d816085527e0c7608d87ed907554f3ea4bfff6"
         },
         {
+          "path": "server/src/instance/accountLibrarySchema.js",
+          "sha256": "1913c9661e07329edcb4a95029b1d1a64eae515bc0be268accc5a4caa4388283"
+        },
+        {
           "path": "server/src/instance/bootstrap.js",
-          "sha256": "e6d4e977d05aa054f4c929ccd9ff1837a911200f7db933e15e8b3c145d254b1e"
+          "sha256": "5e2e0a15df0c354fe0643017b94828b4f3d6f79381c7dc258559566e6d923a1c"
         },
         {
           "path": "server/src/instance/credentialFormat.js",
@@ -14130,7 +14186,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "a25280dc205808b2e28f24f9b07d4d5c11131f0510647f2ee0998129a9f8d9cc"
+          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -14146,7 +14202,7 @@
         },
         {
           "path": "server/src/instance/migrationStatus.js",
-          "sha256": "dbdf5cf1fefa499948c7cf91dc29b7f167ae30f5c85dc58baee9e982d4a8b754"
+          "sha256": "d104db102005c1c018c11ce547c6af25e5bb95368b8f2160c924443aa9c8f9ba"
         },
         {
           "path": "server/src/instance/playlistCountMigration.js",
@@ -14170,7 +14226,7 @@
         },
         {
           "path": "server/src/instance/upgradeDatabase.js",
-          "sha256": "3576b18aef019161bfc2541a19fc2f1bb8962612c7f92053d9f0a53656ac3651"
+          "sha256": "d926fb7e0b3c9d2a319fcc4b68f050cef0d394e348274afb28fb7f483580fc2a"
         },
         {
           "path": "server/src/instanceAdmin/accounts.js",
@@ -14589,12 +14645,16 @@
           "sha256": "eae23ad9abfe62ec5f365f4d6ae979af94865555ecfd84c646dcb9c2a8410c1c"
         },
         {
+          "path": "server/src/routes/accountLibrary.js",
+          "sha256": "cd77893604378abb5a69d7535f521e3f1354069faaf5ee60005143379a46a253"
+        },
+        {
           "path": "server/src/routes/localAccountMusic.js",
-          "sha256": "899b3647c3e155f41d01123f9162bf92f17a4175dc237152fbd621093098b8f3"
+          "sha256": "0f211bc10e236338864ceec62d9f760fb7eea151c4ff861d54cfc45f46063826"
         },
         {
           "path": "server/src/routes/localAlbumRead.js",
-          "sha256": "0f484cac82deb2aef00a179a547ce77a3069bed7d984a9e2125501f70e3851da"
+          "sha256": "2f90e015696f52a74909bc2f474ba2443b0d1b805af84c15b8cb7340fb2fddfa"
         },
         {
           "path": "server/src/routes/localAssistant.fixture.js",
@@ -14643,6 +14703,10 @@
         {
           "path": "server/src/routes/lyricSourceRoutes.js",
           "sha256": "796f0d77c07485ddd5ccf887e58b94a0fd7e640b07ee6b5430276bebe0a654e2"
+        },
+        {
+          "path": "server/src/routes/lyricTimelineRoutes.js",
+          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
         },
         {
           "path": "server/src/routes/media.js",
@@ -14766,7 +14830,7 @@
         },
         {
           "path": "server/src/services/externalMusicReferences.js",
-          "sha256": "ed1b2927be67cfd279c4c01ecbfdf56c888809148f59ba2f5c881ebb2d445423"
+          "sha256": "4057e7b8e3b51330870639aca3bab798bc34d0232759a06090a062fcbf2b39f7"
         },
         {
           "path": "server/src/services/invocationDatabase.js",
@@ -15866,7 +15930,7 @@
         },
         {
           "path": "tooling/build/generate-migration-bundle.mjs",
-          "sha256": "2c276b3b71d651c8ad1054424ac3927bdd6c4faeb27cef9e06f4063327c4edd3"
+          "sha256": "a1b8c376e331736b29bc00e0d4f7d303bb9c88e7582105fafb10f412a34a5a2f"
         },
         {
           "path": "tooling/build/system-update-runtime.mjs",
@@ -16017,7 +16081,7 @@
       "apiVersion": 1,
       "source": "artifact:official:d266ec9c3eb2dab7ea44b3239c9b9f81be2cc9b00327ad353e28a1fbe92a95c8",
       "manifestDigest": "2f441fa624490b208a3cd8cb3d4a3b6e3e72f3372d69cedaeadad9334e2d61ea",
-      "sourceDigest": "8a2de87fd69bf001bb5d7715d81418ab002401fb38c4992326c5b9c04ba994a8",
+      "sourceDigest": "9e3726c170cab3372ee8201b13b95b2ffcd7679666210e4ecded51849a0b159c",
       "sources": [
         {
           "path": "client/index.html",
@@ -17940,6 +18004,10 @@
           "sha256": "aeb2a477cdc855f5397917360dfb45dbb81770834d4216ebe2ba4b68f8f22f72"
         },
         {
+          "path": "server/db/migrations-flaretune/0018_mixed_account_library.sql",
+          "sha256": "036e816d7e1c8cd8c5d14364cc78e754849e49c19fc4a706c7e985b7d9bfe825"
+        },
+        {
           "path": "server/src/auth/google.js",
           "sha256": "9039b287a8f1f0b63bf8aafa856b8c68133599fe3d18b91c23863919ba55494b"
         },
@@ -17976,8 +18044,12 @@
           "sha256": "7d50bb4baf34f32d4c38b565e9d816085527e0c7608d87ed907554f3ea4bfff6"
         },
         {
+          "path": "server/src/instance/accountLibrarySchema.js",
+          "sha256": "1913c9661e07329edcb4a95029b1d1a64eae515bc0be268accc5a4caa4388283"
+        },
+        {
           "path": "server/src/instance/bootstrap.js",
-          "sha256": "e6d4e977d05aa054f4c929ccd9ff1837a911200f7db933e15e8b3c145d254b1e"
+          "sha256": "5e2e0a15df0c354fe0643017b94828b4f3d6f79381c7dc258559566e6d923a1c"
         },
         {
           "path": "server/src/instance/credentialFormat.js",
@@ -17993,7 +18065,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "a25280dc205808b2e28f24f9b07d4d5c11131f0510647f2ee0998129a9f8d9cc"
+          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -18009,7 +18081,7 @@
         },
         {
           "path": "server/src/instance/migrationStatus.js",
-          "sha256": "dbdf5cf1fefa499948c7cf91dc29b7f167ae30f5c85dc58baee9e982d4a8b754"
+          "sha256": "d104db102005c1c018c11ce547c6af25e5bb95368b8f2160c924443aa9c8f9ba"
         },
         {
           "path": "server/src/instance/playlistCountMigration.js",
@@ -18033,7 +18105,7 @@
         },
         {
           "path": "server/src/instance/upgradeDatabase.js",
-          "sha256": "3576b18aef019161bfc2541a19fc2f1bb8962612c7f92053d9f0a53656ac3651"
+          "sha256": "d926fb7e0b3c9d2a319fcc4b68f050cef0d394e348274afb28fb7f483580fc2a"
         },
         {
           "path": "server/src/instanceAdmin/accounts.js",
@@ -18452,12 +18524,16 @@
           "sha256": "eae23ad9abfe62ec5f365f4d6ae979af94865555ecfd84c646dcb9c2a8410c1c"
         },
         {
+          "path": "server/src/routes/accountLibrary.js",
+          "sha256": "cd77893604378abb5a69d7535f521e3f1354069faaf5ee60005143379a46a253"
+        },
+        {
           "path": "server/src/routes/localAccountMusic.js",
-          "sha256": "899b3647c3e155f41d01123f9162bf92f17a4175dc237152fbd621093098b8f3"
+          "sha256": "0f211bc10e236338864ceec62d9f760fb7eea151c4ff861d54cfc45f46063826"
         },
         {
           "path": "server/src/routes/localAlbumRead.js",
-          "sha256": "0f484cac82deb2aef00a179a547ce77a3069bed7d984a9e2125501f70e3851da"
+          "sha256": "2f90e015696f52a74909bc2f474ba2443b0d1b805af84c15b8cb7340fb2fddfa"
         },
         {
           "path": "server/src/routes/localAssistant.fixture.js",
@@ -18506,6 +18582,10 @@
         {
           "path": "server/src/routes/lyricSourceRoutes.js",
           "sha256": "796f0d77c07485ddd5ccf887e58b94a0fd7e640b07ee6b5430276bebe0a654e2"
+        },
+        {
+          "path": "server/src/routes/lyricTimelineRoutes.js",
+          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
         },
         {
           "path": "server/src/routes/media.js",
@@ -18629,7 +18709,7 @@
         },
         {
           "path": "server/src/services/externalMusicReferences.js",
-          "sha256": "ed1b2927be67cfd279c4c01ecbfdf56c888809148f59ba2f5c881ebb2d445423"
+          "sha256": "4057e7b8e3b51330870639aca3bab798bc34d0232759a06090a062fcbf2b39f7"
         },
         {
           "path": "server/src/services/invocationDatabase.js",
@@ -19737,7 +19817,7 @@
         },
         {
           "path": "tooling/build/generate-migration-bundle.mjs",
-          "sha256": "2c276b3b71d651c8ad1054424ac3927bdd6c4faeb27cef9e06f4063327c4edd3"
+          "sha256": "a1b8c376e331736b29bc00e0d4f7d303bb9c88e7582105fafb10f412a34a5a2f"
         },
         {
           "path": "tooling/build/system-update-runtime.mjs",
@@ -19888,7 +19968,7 @@
       "apiVersion": 1,
       "source": "artifact:official:441a41ff8539e44077d280bf25441f261829df5acea28e901f9eb3bfc415ffe6",
       "manifestDigest": "524ddb4b18133d342c164f073c36130ed6a1c92441557ab54eed1e426c9bc302",
-      "sourceDigest": "92c06a4455ed9ace1688fbe8c2ac7b85082ea1113fd0fe7b762d643879050f36",
+      "sourceDigest": "ade713910a66351775e17953434610e5bbebff981ad1c3fa15bb13aa08f98cd7",
       "sources": [
         {
           "path": "client/index.html",
@@ -21811,6 +21891,10 @@
           "sha256": "aeb2a477cdc855f5397917360dfb45dbb81770834d4216ebe2ba4b68f8f22f72"
         },
         {
+          "path": "server/db/migrations-flaretune/0018_mixed_account_library.sql",
+          "sha256": "036e816d7e1c8cd8c5d14364cc78e754849e49c19fc4a706c7e985b7d9bfe825"
+        },
+        {
           "path": "server/src/auth/google.js",
           "sha256": "9039b287a8f1f0b63bf8aafa856b8c68133599fe3d18b91c23863919ba55494b"
         },
@@ -21847,8 +21931,12 @@
           "sha256": "7d50bb4baf34f32d4c38b565e9d816085527e0c7608d87ed907554f3ea4bfff6"
         },
         {
+          "path": "server/src/instance/accountLibrarySchema.js",
+          "sha256": "1913c9661e07329edcb4a95029b1d1a64eae515bc0be268accc5a4caa4388283"
+        },
+        {
           "path": "server/src/instance/bootstrap.js",
-          "sha256": "e6d4e977d05aa054f4c929ccd9ff1837a911200f7db933e15e8b3c145d254b1e"
+          "sha256": "5e2e0a15df0c354fe0643017b94828b4f3d6f79381c7dc258559566e6d923a1c"
         },
         {
           "path": "server/src/instance/credentialFormat.js",
@@ -21864,7 +21952,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "a25280dc205808b2e28f24f9b07d4d5c11131f0510647f2ee0998129a9f8d9cc"
+          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -21880,7 +21968,7 @@
         },
         {
           "path": "server/src/instance/migrationStatus.js",
-          "sha256": "dbdf5cf1fefa499948c7cf91dc29b7f167ae30f5c85dc58baee9e982d4a8b754"
+          "sha256": "d104db102005c1c018c11ce547c6af25e5bb95368b8f2160c924443aa9c8f9ba"
         },
         {
           "path": "server/src/instance/playlistCountMigration.js",
@@ -21904,7 +21992,7 @@
         },
         {
           "path": "server/src/instance/upgradeDatabase.js",
-          "sha256": "3576b18aef019161bfc2541a19fc2f1bb8962612c7f92053d9f0a53656ac3651"
+          "sha256": "d926fb7e0b3c9d2a319fcc4b68f050cef0d394e348274afb28fb7f483580fc2a"
         },
         {
           "path": "server/src/instanceAdmin/accounts.js",
@@ -22323,12 +22411,16 @@
           "sha256": "eae23ad9abfe62ec5f365f4d6ae979af94865555ecfd84c646dcb9c2a8410c1c"
         },
         {
+          "path": "server/src/routes/accountLibrary.js",
+          "sha256": "cd77893604378abb5a69d7535f521e3f1354069faaf5ee60005143379a46a253"
+        },
+        {
           "path": "server/src/routes/localAccountMusic.js",
-          "sha256": "899b3647c3e155f41d01123f9162bf92f17a4175dc237152fbd621093098b8f3"
+          "sha256": "0f211bc10e236338864ceec62d9f760fb7eea151c4ff861d54cfc45f46063826"
         },
         {
           "path": "server/src/routes/localAlbumRead.js",
-          "sha256": "0f484cac82deb2aef00a179a547ce77a3069bed7d984a9e2125501f70e3851da"
+          "sha256": "2f90e015696f52a74909bc2f474ba2443b0d1b805af84c15b8cb7340fb2fddfa"
         },
         {
           "path": "server/src/routes/localAssistant.fixture.js",
@@ -22377,6 +22469,10 @@
         {
           "path": "server/src/routes/lyricSourceRoutes.js",
           "sha256": "796f0d77c07485ddd5ccf887e58b94a0fd7e640b07ee6b5430276bebe0a654e2"
+        },
+        {
+          "path": "server/src/routes/lyricTimelineRoutes.js",
+          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
         },
         {
           "path": "server/src/routes/media.js",
@@ -22500,7 +22596,7 @@
         },
         {
           "path": "server/src/services/externalMusicReferences.js",
-          "sha256": "ed1b2927be67cfd279c4c01ecbfdf56c888809148f59ba2f5c881ebb2d445423"
+          "sha256": "4057e7b8e3b51330870639aca3bab798bc34d0232759a06090a062fcbf2b39f7"
         },
         {
           "path": "server/src/services/invocationDatabase.js",
@@ -23716,7 +23812,7 @@
         },
         {
           "path": "tooling/build/generate-migration-bundle.mjs",
-          "sha256": "2c276b3b71d651c8ad1054424ac3927bdd6c4faeb27cef9e06f4063327c4edd3"
+          "sha256": "a1b8c376e331736b29bc00e0d4f7d303bb9c88e7582105fafb10f412a34a5a2f"
         },
         {
           "path": "tooling/build/system-update-runtime.mjs",

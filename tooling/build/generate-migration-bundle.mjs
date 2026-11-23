@@ -21,6 +21,7 @@ const names = [
   '0015_google_native_handoff.sql',
   '0016_listening_metadata.sql',
   '0017_listening_concurrency.sql',
+  '0018_mixed_account_library.sql',
 ];
 
 // Split checked-in SQL once at build time. A trigger body contains semicolons;

@@ -1,6 +1,7 @@
 import { hasHotpathObjects } from './hotpathSchema.js';
 import { hasExternalMusicObjects } from './externalMusicSchema.js';
 import { hasListeningConcurrencyObjects, hasListeningObjects } from './listeningSchema.js';
+import { readAccountLibraryColumns } from './accountLibrarySchema.js';
 
 const supplements = [
   ['ai_protocols', ['ai_profile_protocols']],
@@ -18,5 +19,7 @@ export async function getSupplementalMigrationStatus(db) {
   supplementalMigrations.push({ id: 'external_music', ready: hasExternalMusicObjects(result.results) });
   supplementalMigrations.push({ id: 'listening_metadata', ready: hasListeningObjects(result.results) });
   supplementalMigrations.push({ id: 'listening_concurrency', ready: hasListeningConcurrencyObjects(result.results) });
+  const library = await readAccountLibraryColumns(db);
+  supplementalMigrations.push({ id: 'mixed_account_library', ready: library.items && library.revision });
   return { supplementalPending: supplementalMigrations.some(item => !item.ready), supplementalMigrations };
 }

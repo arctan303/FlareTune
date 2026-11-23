@@ -44,6 +44,9 @@
 | POST | `/api/account/playlist-songs` | 向一个或多个歌单追加歌曲 |
 | GET | `/api/account/playlist-shelf` | 当前账号的个人歌单排列 |
 | PUT | `/api/account/playlist-shelf` | 提交完整的新排列 |
+| GET | `/api/account/library` | 当前账号的歌单、已保存专辑和歌手 |
+| POST / DELETE | `/api/account/library/items` | 保存或取消保存专辑、歌手 |
+| PUT | `/api/account/library/order` | 提交混合资料库的完整顺序 |
 | GET | `/api/account/play-stats` | 个人常听单曲和可选完整计数 |
 | POST | `/api/account/play-stats` | 批量确认播放事件 |
 | GET | `/api/lyrics` | 宿主统一歌词与已有译文 |
@@ -379,6 +382,16 @@ PUT 请求：
 ```
 
 提交的是当前全部项目的完整排列，收藏可移动到任意位置。不能省略、重复或加入他人/系统项目，不支持 `hidden`；结构错误 400。返回 `data:{outcome:"applied"|"noop",shelf:Shelf}`；陈旧版本 409 `REVISION_CONFLICT`，可带当前 `data.shelf`。唱片架版本与各歌单版本是不同并发域。
+
+### 混合资料库 `/api/account/library`
+
+三个路径共用响应 `{ok:true,data:{revision,items}}`。`revision` 是当前账号资料库的整数修订号，客户端原样使用。条目包含 `kind`（`playlist`、`album`、`artist`）、`source`（`local`、`youtube`）和 `id`，可另有 `title`、`subtitle`、`coverUrl` 和 `addedAt`（Unix 毫秒）。歌单使用其真实 ID，`source` 固定为 `local`。本站专辑使用专辑详情返回的 ID，本站歌手使用名称。YouTube Music 使用已有的详情 ID（`yt:album:…`、`yt:artist:…`）。
+
+- `GET /api/account/library` 返回混合顺序及展示摘要。列表保留暂时不可用的来源条目，打开时通过现有详情接口获取实时内容。首次读取继承原歌单顺序。新增歌单或收藏的专辑／歌手追加到末尾。
+- `POST /api/account/library/items`、`DELETE /api/account/library/items` 均提交 `{kind,source,id}` JSON，只接受专辑和歌手。首次保存由服务端从曲库或已连接来源验证引用并取摘要。重复保存或重复取消成功返回当前结果，已有引用可在来源不可用时移除。本站歌手名称按大小写折叠去重，返回第一次保存时的引用。每个账号最多保存 100 个专辑和歌手。保存不添加歌曲到“我的收藏”。
+- `PUT /api/account/library/order` 提交 `{expectedRevision,items:[{kind,source,id},…]}`。客户端提交全部条目；修订冲突返回 409 `REVISION_CONFLICT`，可带当前资料库 `data`。排序 JSON 上限 512 KiB，单项变动上限 8 KiB。
+- 旧 `playlist-shelf` 继续返回和写入仅包含歌单的顺序。混合重排在同一次数据库写入同步歌单顺序，旧端只在混合列表中原有的歌单位置重排歌单。歌单创建、删除和旧接口回包继续可用。专辑／歌手的保存和移除不推进旧歌单排序的修订号。
+- 新入口依赖补充迁移 `0018_mixed_account_library.sql`。数据库未升级时，新入口返回 503 `LIBRARY_MIGRATION_REQUIRED`。已有歌单路径可以继续使用。外部来源不可用返回 409 `EXTERNAL_SOURCE_UNAVAILABLE`，对象不存在返回 404 `LIBRARY_ITEM_NOT_FOUND`，容量已满返回 409 `LIBRARY_LIMIT_REACHED`。
 
 ### 个人音乐错误索引
 

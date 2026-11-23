@@ -80,6 +80,33 @@ function creditsInclude(credit, requested) {
   return parseArtistNames(credit).some((name) => name.toLocaleLowerCase() === requested.toLocaleLowerCase());
 }
 
+// Resolve just the fields a saved library card needs. Saving a reference does
+// not have to fetch every track in a release or materialize a full artist page.
+export async function readLocalLibraryEntity(db, kind, id) {
+  if (kind === 'album') {
+    const identity = decodeAlbumId(id);
+    if (!identity) return null;
+    const row = await db.prepare(`SELECT s.cover_url FROM Songs s
+      WHERE ${PLAYABLE} AND TRIM(s.artist) = ? AND TRIM(s.album) = ?
+      ORDER BY CASE WHEN s.cover_url IS NOT NULL AND TRIM(s.cover_url) <> '' THEN 0 ELSE 1 END,
+        CASE WHEN s.created_at IS NULL THEN 1 ELSE 0 END, s.created_at, s.id LIMIT 1`)
+      .bind(identity.artist, identity.album).first();
+    return row ? { title: identity.album, subtitle: identity.artist, coverUrl: row.cover_url } : null;
+  }
+  const name = cleanName(id);
+  if (kind !== 'artist' || !name) return null;
+  const credits = await artistCredits(db, name);
+  if (!credits) throw new RangeError('Artist credits exceed the catalog browse limit');
+  if (!credits.length) return null;
+  const cover = await db.prepare(`SELECT s.cover_url,
+      (SELECT photo_url FROM Artist_Photos WHERE artist_name = ?) AS photo_url FROM Songs s
+      WHERE ${PLAYABLE} AND TRIM(s.artist) IN (SELECT value FROM json_each(?))
+      ORDER BY CASE WHEN s.cover_url IS NOT NULL AND TRIM(s.cover_url) <> '' THEN 0 ELSE 1 END,
+        CASE WHEN s.created_at IS NULL THEN 1 ELSE 0 END, s.created_at, s.id LIMIT 1`)
+    .bind(name, JSON.stringify(credits)).first();
+  return cover ? { title: name, coverUrl: cover.photo_url || cover.cover_url } : null;
+}
+
 function isAscii(value) {
   return /^[\x00-\x7f]*$/u.test(value);
 }

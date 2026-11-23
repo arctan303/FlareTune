@@ -6,6 +6,7 @@ import { imageUrl, userImagesReady } from '../services/userImages.js';
 import { hotpathSchemaReady } from '../instance/hotpathSchema.js';
 import { listeningConcurrencyReady, listeningSchemaReady } from '../instance/listeningSchema.js';
 import { readAccountPlayWindow } from '../services/accountPlayWindow.js';
+import { handleAccountLibrary, LibraryError, saveLegacyLibraryOrder, shelfMembershipMatches } from './accountLibrary.js';
 import { ExternalMusicError, isExternalSongId, externalMusicSchemaReady, loadExternalSongs,
   prepareExternalSongs, externalSongDto } from '../services/externalMusicReferences.js';
 
@@ -251,21 +252,25 @@ const canonicalShelf = (items, sources) => {
 const mapShelf = (row, items) => ({ revision: Number(row?.revision || 0), updatedAt: Number(row?.updated_at || 0), items });
 const getShelf = async (db, accountId, now) => {
   await ensureFavorite(db, accountId, now);
-  const sources = await shelfSources(db, accountId);
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    let row = await db.prepare('SELECT * FROM Member_Playlist_Shelf WHERE account_id = ?').bind(accountId).first();
+    const row = await db.prepare('SELECT items_json, revision, updated_at FROM Member_Playlist_Shelf WHERE account_id = ?').bind(accountId).first();
+    const sources = await shelfSources(db, accountId);
     if (!row) {
-      await db.prepare(`INSERT OR IGNORE INTO Member_Playlist_Shelf
-        (account_id, items_json, revision, updated_at) VALUES (?, ?, 0, ?)`)
-        .bind(accountId, JSON.stringify(canonicalShelf([], sources)), now).run();
-      row = await db.prepare('SELECT * FROM Member_Playlist_Shelf WHERE account_id = ?').bind(accountId).first();
+      const items = canonicalShelf([], sources);
+      const packed = JSON.stringify(items);
+      const result = await db.prepare(`INSERT OR IGNORE INTO Member_Playlist_Shelf
+        (account_id, items_json, revision, updated_at) SELECT ?, ?, 0, ? WHERE ${shelfMembershipMatches}`)
+        .bind(accountId, packed, now, accountId, items.length, accountId, packed).run();
+      if (changed(result) === 1) return mapShelf({ revision: 0, updated_at: now }, items);
+      continue;
     }
     const parsed = parsedArray(row.items_json);
     const items = canonicalShelf(parsed, sources);
     if (JSON.stringify(parsed) === JSON.stringify(items)) return mapShelf(row, items);
+    const packed = JSON.stringify(items);
     const result = await db.prepare(`UPDATE Member_Playlist_Shelf SET items_json = ?, revision = revision + 1,
-      updated_at = ? WHERE account_id = ? AND revision = ?`)
-      .bind(JSON.stringify(items), now, accountId, Number(row.revision)).run();
+      updated_at = ? WHERE account_id = ? AND revision = ? AND ${shelfMembershipMatches}`)
+      .bind(packed, now, accountId, Number(row.revision), accountId, items.length, accountId, packed).run();
     if (changed(result) === 1) return mapShelf({ revision: Number(row.revision) + 1, updated_at: now }, items);
   }
   fail('REVISION_CONFLICT', '唱片架已在其他页面更新。', 409);
@@ -289,9 +294,13 @@ const updateShelf = async (db, accountId, input, now) => {
     fail('INVALID_BODY', 'items 必须与当前唱片架项目一致。');
   }
   if (JSON.stringify(items) === JSON.stringify(current.items)) return { outcome: 'noop', shelf: current };
+  const mixedWrite = await saveLegacyLibraryOrder(db, accountId, current, items, now);
+  if (mixedWrite === true) return { outcome: 'applied', shelf: mapShelf({ revision: revision + 1, updated_at: now }, items) };
+  if (mixedWrite === false) fail('REVISION_CONFLICT', '唱片架已在其他页面更新。', 409, { shelf: await getShelf(db, accountId, now) });
+  const packed = JSON.stringify(items);
   const result = await db.prepare(`UPDATE Member_Playlist_Shelf SET items_json = ?, revision = revision + 1,
-    updated_at = ? WHERE account_id = ? AND revision = ?`)
-    .bind(JSON.stringify(items), now, accountId, revision).run();
+    updated_at = ? WHERE account_id = ? AND revision = ? AND ${shelfMembershipMatches}`)
+    .bind(packed, now, accountId, revision, accountId, items.length, accountId, packed).run();
   if (changed(result) !== 1) fail('REVISION_CONFLICT', '唱片架已在其他页面更新。', 409, { shelf: await getShelf(db, accountId, now) });
   return { outcome: 'applied', shelf: mapShelf({ revision: revision + 1, updated_at: now }, items) };
 };
@@ -777,7 +786,7 @@ const topPlays = async (db, accountId, input, summaryOnly = false, deps = {}, wi
     topAlbums: [] };
 };
 
-const ACCOUNT_PATHS = /^\/api\/account\/(?:playlists(?:\/|$)|playlist-songs$|playlist-shelf(?:\/|$)|play-stats$)/;
+const ACCOUNT_PATHS = /^\/api\/account\/(?:playlists(?:\/|$)|playlist-songs$|playlist-shelf(?:\/|$)|play-stats$|library(?:\/|$))/;
 
 // Internal adapters must provide a verified account id; never export an HTTP
 // bypass. All writes retain the same quotas, ownership and revision guards.
@@ -807,6 +816,9 @@ export async function handleLocalAccountMusicRoute(request, url, db, headers = {
   }
   const now = Date.now();
   try {
+    if (path === '/api/account/library' || path.startsWith('/api/account/library/')) {
+      return success(await handleAccountLibrary(request, url, db, accountId, now, { getShelf, listPlaylists }, deps), 200, headers);
+    }
     if (deps.externalReferences || typeof deps.resolveExternalSongs === 'function') await externalMusicSchemaReady(db);
     if (path === '/api/account/playlists') {
       if (request.method === 'GET') return success(await listPlaylists(db, accountId, now, deps), 200, headers);
@@ -849,7 +861,7 @@ export async function handleLocalAccountMusicRoute(request, url, db, headers = {
     }
     return failure('PLAYLIST_NOT_FOUND', 404, '接口不存在。', headers);
   } catch (error) {
-    if (error instanceof MusicError) return failure(error.code, error.status, error.message, headers, error.data);
+    if (error instanceof MusicError || error instanceof LibraryError) return failure(error.code, error.status, error.message, headers, error.data);
     if (error instanceof ExternalMusicError) return failure(error.code, error.status, '外部歌曲引用暂时不可用，请检查音源连接或完成数据库升级。', headers);
     return failure('MUSIC_STORAGE_UNAVAILABLE', 503, '个人音乐数据暂时不可用。', headers);
   }
