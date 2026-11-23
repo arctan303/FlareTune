@@ -4,6 +4,7 @@ import { requireExpandedSchema, requirePlaylistMigrationPreflight,
 import { resolveInstanceState } from './state.js';
 import { hasHotpathObjects } from './hotpathSchema.js';
 import { hasExternalMusicObjects } from './externalMusicSchema.js';
+import { hasListeningObjects } from './listeningSchema.js';
 import { invalidateSchemaInventory } from './schemaInventory.js';
 
 export class DatabaseUpgradeError extends Error {
@@ -65,6 +66,14 @@ async function ensureExternalMusic(db) {
 async function ensureNativeGoogleHandoff(db) {
   if (await objectExists(db, 'google_native_handoffs')) return;
   try { await db.batch(bundled(14).map(sql => db.prepare(sql))); }
+  catch { throw new DatabaseUpgradeError('migration_supplemental_failed'); }
+  invalidateSchemaInventory(db);
+}
+
+async function ensureListeningMetadata(db) {
+  const objects = await db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger')").all();
+  if (hasListeningObjects(objects.results)) return;
+  try { await db.batch(bundled(15).map(sql => db.prepare(sql))); }
   catch { throw new DatabaseUpgradeError('migration_supplemental_failed'); }
   invalidateSchemaInventory(db);
 }
@@ -155,6 +164,7 @@ export async function runKnownDatabaseUpgrade(db, { allowDestructive = false } =
     await ensureHotpaths(db);
     await ensureExternalMusic(db);
     await ensureNativeGoogleHandoff(db);
+    await ensureListeningMetadata(db);
     return { status: 'current', schemaVersion: 2 };
   }
   const eligible = (before.state === 'ready' && before.reason === 'migration_available')
@@ -171,6 +181,7 @@ export async function runKnownDatabaseUpgrade(db, { allowDestructive = false } =
     await ensureHotpaths(db);
     await ensureExternalMusic(db);
     await ensureNativeGoogleHandoff(db);
+    await ensureListeningMetadata(db);
     const ownerToken = crypto.randomUUID().replaceAll('-', '');
     const step = await runPlaylistCountMigration(db, { ownerToken });
     return { ...step, schemaVersion: (await resolveInstanceState(db)).schemaVersion };

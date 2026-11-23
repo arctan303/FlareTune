@@ -127,8 +127,19 @@ test('real local D1 Worker serves setup, login, settings and CSRF', async () => 
     const uploaded = await upload({ Cookie: cookie, 'X-CSRF-Token': csrfToken });
     assert.equal(uploaded.status, 201, JSON.stringify(await uploaded.clone().json()));
     assert.equal((await uploaded.json()).data.url, '/media/audio/0123456789abcdef.mp3');
-    assert.equal((await upload({ Cookie: cookie, 'X-CSRF-Token': csrfToken })).status, 409);
+    const uploadConflict = await upload({ Cookie: cookie, 'X-CSRF-Token': csrfToken });
+    assert.equal(uploadConflict.status, 409);
+    assert.equal(uploadConflict.headers.get('X-FlareTune-Session-State'), null);
     assert.equal((await api('/media/audio/0123456789abcdef.mp3')).status, 401);
+    for (const method of ['GET', 'HEAD']) {
+      const wrongAccount = await api('/media/audio/0123456789abcdef.mp3', {
+        method, headers: { Cookie: cookie, 'X-FlareTune-Expected-Account': 'other-account' },
+      });
+      assert.equal(wrongAccount.status, 409);
+      assert.equal(wrongAccount.headers.get('X-FlareTune-Session-State'), 'account_changed');
+      assert.equal(wrongAccount.headers.get('Cache-Control'), 'private, no-store');
+      assert.equal(await wrongAccount.text(), '');
+    }
     const mediaRead = await api('/media/audio/0123456789abcdef.mp3', { headers: { Cookie: cookie } });
     assert.equal(mediaRead.status, 200);
     assert.equal(mediaRead.headers.get('Cache-Control'), 'private, no-store');

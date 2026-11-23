@@ -4,6 +4,7 @@
 import { readBoundedJson, RequestBodyError } from '../instance/httpSecurity.js';
 import { imageUrl, userImagesReady } from '../services/userImages.js';
 import { hotpathSchemaReady } from '../instance/hotpathSchema.js';
+import { listeningSchemaReady } from '../instance/listeningSchema.js';
 import { readAccountPlayWindow } from '../services/accountPlayWindow.js';
 import { ExternalMusicError, isExternalSongId, externalMusicSchemaReady, loadExternalSongs,
   prepareExternalSongs, externalSongDto } from '../services/externalMusicReferences.js';
@@ -557,16 +558,21 @@ const cleanEvents = (events) => {
 };
 const recordMixedPlays = async (db, accountId, events, now, deps) => {
   const cachedReceipts = await hotpathSchemaReady(db);
+  const useOfflineKeys = events.some(event => event.eventId.startsWith('offline_')) && await listeningSchemaReady(db);
+  const offlineKey = useOfflineKeys ? `OR (substr(i.event_id, 1, 8) = 'offline_' AND EXISTS (
+    SELECT 1 FROM Member_Offline_Play_Keys k WHERE k.account_id = r.account_id AND k.event_id = i.event_id))` : '';
   await db.prepare(`INSERT INTO Member_Play_Receipt_Counts(account_id,receipt_count)
     SELECT ?,(SELECT COUNT(*) FROM Member_All_Play_Events WHERE account_id=?)
     WHERE NOT EXISTS(SELECT 1 FROM Member_Play_Receipt_Counts WHERE account_id=?)`).bind(accountId, accountId, accountId).run();
   await db.batch(['Member_Play_Events', 'Member_External_Play_Events'].map(table => db.prepare(`DELETE FROM ${table} WHERE account_id=? AND received_at<?`)
     .bind(accountId, now - RECEIPT_RETENTION_MS)));
   const inventory = rows(await db.prepare(`WITH incoming(event_id,song_id) AS (VALUES ${events.map(() => '(?,?)').join(',')})
-    SELECT i.event_id,EXISTS(SELECT 1 FROM Member_All_Play_Events WHERE account_id=? AND event_id=i.event_id) AS received,
+    SELECT i.event_id,EXISTS(SELECT 1 FROM Member_All_Play_Events WHERE account_id=r.account_id AND event_id=i.event_id)
+      ${offlineKey} AS received,
       EXISTS(SELECT 1 FROM Songs WHERE id=i.song_id) AS local_exists,
-      EXISTS(SELECT 1 FROM Member_External_Songs WHERE account_id=? AND song_id=i.song_id) AS external_exists FROM incoming i`)
-    .bind(...events.flatMap(event => [event.eventId, event.songId]), accountId, accountId).all());
+      EXISTS(SELECT 1 FROM Member_External_Songs WHERE account_id=r.account_id AND song_id=i.song_id) AS external_exists
+      FROM incoming i CROSS JOIN (SELECT ? AS account_id) r`)
+    .bind(...events.flatMap(event => [event.eventId, event.songId]), accountId).all());
   const byEvent = new Map(inventory.map(row => [row.event_id, row]));
   const missing = [...new Set(events.filter(event => isExternalSongId(event.songId) && !byEvent.get(event.eventId)?.received && !byEvent.get(event.eventId)?.external_exists).map(event => event.songId))];
   let prepared;
@@ -613,8 +619,9 @@ const recordMixedPlays = async (db, accountId, events, now, deps) => {
     }
   }
   const confirmed = new Map(rows(await db.prepare(`WITH incoming(event_id,song_id) AS (VALUES ${events.map(() => '(?,?)').join(',')})
-    SELECT i.event_id,EXISTS(SELECT 1 FROM Member_All_Play_Events r WHERE r.account_id=? AND r.event_id=i.event_id) AS received,
-      EXISTS(SELECT 1 FROM Songs s WHERE s.id=i.song_id) AS local_exists FROM incoming i`)
+    SELECT i.event_id,EXISTS(SELECT 1 FROM Member_All_Play_Events e WHERE e.account_id=r.account_id AND e.event_id=i.event_id)
+      ${offlineKey} AS received, EXISTS(SELECT 1 FROM Songs s WHERE s.id=i.song_id) AS local_exists
+      FROM incoming i CROSS JOIN (SELECT ? AS account_id) r`)
     .bind(...events.flatMap(event => [event.eventId, event.songId]), accountId).all()).map(row => [row.event_id, row]));
   const acceptedEventIds = events.filter(event => confirmed.get(event.eventId)?.received ||
     (!isExternalSongId(event.songId) && !confirmed.get(event.eventId)?.local_exists)).map(event => event.eventId);

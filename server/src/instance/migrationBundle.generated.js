@@ -220,5 +220,22 @@ export const MIGRATION_BUNDLE = Object.freeze([
       "-- Native client one-time handoff for Google sign-in; base v2 schema remains unchanged.\nCREATE TABLE IF NOT EXISTS google_native_handoffs (\n    handoff_id TEXT PRIMARY KEY,\n    state_hash TEXT NOT NULL UNIQUE,\n    code_hash TEXT UNIQUE,\n    code_challenge TEXT NOT NULL,\n    config_revision INTEGER NOT NULL,\n    auth_epoch INTEGER NOT NULL,\n    account_id TEXT REFERENCES accounts(account_id) ON DELETE CASCADE,\n    expires_at INTEGER NOT NULL,\n    used_at INTEGER\n);",
       "CREATE INDEX IF NOT EXISTS idx_google_native_handoffs_expiry ON google_native_handoffs(expires_at);"
     ]
+  },
+  {
+    "name": "0016_listening_metadata.sql",
+    "sha256": "314eb137f79a8f92d951c8034cbd48411175a01f08c8bbc201b9889bff71e63b",
+    "statements": [
+      "CREATE TABLE IF NOT EXISTS offline_device_proofs (\n    proof_hash TEXT PRIMARY KEY,\n    account_id TEXT NOT NULL,\n    deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1))\n) WITHOUT ROWID;",
+      "CREATE INDEX IF NOT EXISTS idx_offline_device_account ON offline_device_proofs(account_id) WHERE deleted = 0;",
+      "CREATE TRIGGER IF NOT EXISTS ft_music_offline_account_deleted AFTER DELETE ON accounts BEGIN\n    UPDATE offline_device_proofs SET deleted = 1 WHERE account_id = OLD.account_id AND deleted = 0;\nEND;",
+      "-- Only the reserved Android event IDs need durable retry receipts. Keep the\n-- recent events, counters and retention policy separate from these keys.\nCREATE TABLE IF NOT EXISTS Member_Offline_Play_Keys (\n    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,\n    event_id TEXT NOT NULL,\n    PRIMARY KEY (account_id, event_id)\n) WITHOUT ROWID;",
+      "INSERT OR IGNORE INTO Member_Offline_Play_Keys(account_id, event_id)\n    SELECT account_id, event_id FROM Member_All_Play_Events\n    WHERE substr(event_id, 1, 8) = 'offline_';",
+      "CREATE TRIGGER IF NOT EXISTS ft_music_offline_local_dedupe BEFORE INSERT ON Member_Play_Events\nWHEN substr(NEW.event_id, 1, 8) = 'offline_' AND EXISTS (\n    SELECT 1 FROM Member_Offline_Play_Keys WHERE account_id = NEW.account_id AND event_id = NEW.event_id\n) BEGIN\n    SELECT RAISE(IGNORE);\nEND;",
+      "CREATE TRIGGER IF NOT EXISTS ft_music_offline_external_dedupe BEFORE INSERT ON Member_External_Play_Events\nWHEN substr(NEW.event_id, 1, 8) = 'offline_' AND EXISTS (\n    SELECT 1 FROM Member_Offline_Play_Keys WHERE account_id = NEW.account_id AND event_id = NEW.event_id\n) BEGIN\n    SELECT RAISE(IGNORE);\nEND;",
+      "CREATE TRIGGER IF NOT EXISTS ft_music_offline_local_key AFTER INSERT ON Member_Play_Events\nWHEN substr(NEW.event_id, 1, 8) = 'offline_' BEGIN\n    INSERT INTO Member_Offline_Play_Keys(account_id, event_id) VALUES (NEW.account_id, NEW.event_id);\nEND;",
+      "CREATE TRIGGER IF NOT EXISTS ft_music_offline_external_key AFTER INSERT ON Member_External_Play_Events\nWHEN substr(NEW.event_id, 1, 8) = 'offline_' BEGIN\n    INSERT INTO Member_Offline_Play_Keys(account_id, event_id) VALUES (NEW.account_id, NEW.event_id);\nEND;",
+      "CREATE TABLE IF NOT EXISTS Song_Audio_Properties (\n    object_key TEXT PRIMARY KEY,\n    audio_version TEXT NOT NULL,\n    size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),\n    analysis_state TEXT NOT NULL DEFAULT 'pending' CHECK (analysis_state IN ('pending', 'complete', 'failed')),\n    track_gain_db REAL,\n    track_peak REAL,\n    failure_reason TEXT,\n    updated_at INTEGER NOT NULL,\n    CHECK (\n      (analysis_state = 'complete' AND track_gain_db IS NOT NULL AND track_peak > 0 AND failure_reason IS NULL)\n      OR (analysis_state = 'failed' AND track_gain_db IS NULL AND track_peak IS NULL AND failure_reason IS NOT NULL)\n      OR (analysis_state = 'pending' AND track_gain_db IS NULL AND track_peak IS NULL AND failure_reason IS NULL)\n    )\n) WITHOUT ROWID;",
+      "CREATE INDEX IF NOT EXISTS idx_songs_audio_pending ON Song_Audio_Properties(updated_at, object_key)\n    WHERE analysis_state = 'pending';"
+    ]
   }
 ]);

@@ -8,6 +8,7 @@ import { RemoteCatalog } from '../batch-ingest/remote.mjs';
 import { LocalFolder } from '../batch-ingest/localFolder.mjs';
 import { mediaType, targetUrl } from '../batch-ingest/core.mjs';
 import { openIngestHistory } from './history.mjs';
+import { analyzePendingAudio, backfillAudio, requireFfmpeg } from './audio-analysis.mjs';
 
 const API = '/api/admin/ingest/devices';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -69,7 +70,7 @@ export async function configureAgent({ path = defaultAgentPath(), ask, print = c
 }
 
 export class IngestAgent {
-  constructor({ config, remote, history = null, log = console.log, delay = wait, heartbeatIntervalMs = 20_000 } = {}) {
+  constructor({ config, remote, history = null, log = console.log, delay = wait, heartbeatIntervalMs = 20_000, audioAnalysis = false } = {}) {
     this.config = config;
     this.remote = remote;
     this.history = history;
@@ -80,6 +81,8 @@ export class IngestAgent {
     this.folders = config.roots.map(() => new LocalFolder());
     this.fileFolders = new Map();
     this.stopped = false;
+    this.audioAnalysis = audioAnalysis ? new AbortController() : null;
+    this.nextAudioAnalysis = 0;
   }
   path(suffix = '') { return `${API}/${this.config.deviceId}${suffix}`; }
   async heartbeat() {
@@ -197,6 +200,20 @@ export class IngestAgent {
     }
     if (status === 'error') this.log(`Job ${job.id} failed: ${message}`);
   }
+  async processPendingAudio() {
+    if (!this.audioAnalysis || this.stopped || this.audioAnalysisBusy || Date.now() < this.nextAudioAnalysis) return;
+    this.audioAnalysisBusy = true;
+    this.nextAudioAnalysis = Date.now() + 20_000;
+    try {
+      const result = await analyzePendingAudio(this.remote, { signal: this.audioAnalysis.signal });
+      if (result?.item?.failureReason) this.log(`Audio analysis: ${result.item.path} · ${result.item.failureReason}`);
+    } catch (error) {
+      this.nextAudioAnalysis = Date.now() + 60_000;
+      if (!this.stopped && ![404, 503].includes(error.upstreamStatus)) this.log(`Audio analysis deferred: ${connectionError(error)}`);
+    } finally {
+      this.audioAnalysisBusy = false;
+    }
+  }
   async start() {
     await this.heartbeat();
     await this.scan();
@@ -239,19 +256,27 @@ export class IngestAgent {
           if (this.stopped) break;
           await this.process(job);
         }
+        void this.processPendingAudio();
         await this.delay(5_000);
       }
     } finally {
       clearInterval(heartbeatTimer);
     }
   }
-  stop() { this.stopped = true; }
+  stop() {
+    this.stopped = true;
+    this.audioAnalysis?.abort();
+  }
 }
 
 export async function startConfiguredAgent({ path = defaultAgentPath() } = {}) {
   const config = await readAgentConfig(path);
   const remote = new RemoteCatalog(config.baseUrl);
-  const agent = new IngestAgent({ config, remote });
+  const audioAnalysis = await requireFfmpeg().then(() => true, error => {
+    console.error(error.message + ' File transfers can continue.');
+    return false;
+  });
+  const agent = new IngestAgent({ config, remote, audioAnalysis });
   process.once('SIGINT', () => agent.stop());
   process.once('SIGTERM', () => agent.stop());
   for (;;) {
@@ -281,4 +306,22 @@ export async function startConfiguredAgent({ path = defaultAgentPath() } = {}) {
   }
   await remote.logout().catch(() => {});
   agent.history?.close();
+}
+
+export async function backfillConfiguredAudio({ path = defaultAgentPath(), retryFailed = false } = {}) {
+  await requireFfmpeg();
+  const config = await readAgentConfig(path);
+  const remote = new RemoteCatalog(config.baseUrl);
+  const controller = new AbortController();
+  const interrupt = () => controller.abort(new Error('Audio analysis interrupted. Restart backfill to resume.'));
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  try {
+    await remote.login(config.username, config.password);
+    return await backfillAudio(remote, { retryFailed, signal: controller.signal });
+  } finally {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
+    await remote.logout().catch(() => {});
+  }
 }

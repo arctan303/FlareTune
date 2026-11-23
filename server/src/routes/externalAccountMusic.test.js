@@ -14,10 +14,11 @@ const dto = id => ({ id, source: 'youtube', sourceId: id.slice(3), title: 'Trust
   audio_url: 'https://private.googlevideo.com/signed?token=must-not-store', token: 'must-not-store',
   cover_url: '/media/youtube/image?url=' + encodeURIComponent('https://lh3.googleusercontent.com/art=w120-h120') + '&size=1200&key=must-not-store' });
 
-function fixture({ external = true } = {}) {
+function fixture({ external = true, listening = false } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
-  for (const name of ['0001_baseline', '0002_expand_playlist_count', '0013_hotpath_indexes_and_counts', ...(external ? ['0014_external_music_references'] : [])]) {
+  for (const name of ['0001_baseline', '0002_expand_playlist_count', '0013_hotpath_indexes_and_counts',
+    ...(external ? ['0014_external_music_references'] : []), ...(listening ? ['0016_listening_metadata'] : [])]) {
     sqlite.exec(readFileSync(new URL(`../../db/migrations-flaretune/${name}.sql`, import.meta.url), 'utf8'));
   }
   sqlite.exec(`INSERT INTO accounts(account_id,username,role,created_at,updated_at) VALUES ('a','alice','admin',1,1),('b','bob','member',1,1);
@@ -243,6 +244,34 @@ test('old schema keeps local reads/writes working and explicitly rejects externa
     assert.equal(stats.status, 503); assert.equal(stats.error, 'EXTERNAL_MUSIC_MIGRATION_REQUIRED');
     assert.equal(f.calls(), 0);
     assert.equal((await f.call('/api/account/play-stats', { method: 'POST', body: { events: [{ event_id: 'local', song_id: 'local1', played_at: 100 }] } })).data.recorded, 1);
+  } finally { f.sqlite.close(); }
+});
+
+test('durable Android keys confirm a lost response across receipt expiry without adding plays or using a quota slot', async () => {
+  const f = fixture({ listening: true });
+  try {
+    await f.create([yt(1)]);
+    const now = Date.now();
+    const event = (event_id, song_id) => ({ event_id, song_id, played_at: now - 60 * 86400000 });
+    const post = (events, account) => f.call('/api/account/play-stats', { method: 'POST', body: { events }, account });
+    const local = event('offline_lost-local', 'local1');
+    const external = event('offline_lost-external', yt(1));
+    assert.equal((await post([local, external])).data.recorded, 2);
+    for (const table of ['Member_Play_Events', 'Member_External_Play_Events']) {
+      f.sqlite.prepare(`UPDATE ${table} SET received_at=?`).run(now - 31 * 86400000);
+    }
+    f.sqlite.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+      INSERT INTO Member_Play_Events SELECT 'a','legacy-'||n,'local2',?,? FROM seq`).run(now, now);
+    const crossed = await post([event(local.event_id, yt(9)), event(external.event_id, 'local1')]);
+    assert.equal(crossed.data.recorded, 0);
+    assert.deepEqual(crossed.data.acceptedEventIds, [local.event_id, external.event_id]);
+    assert.equal(f.sqlite.prepare("SELECT receipt_count FROM Member_Play_Receipt_Counts WHERE account_id='a'").get().receipt_count, 10000);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM Member_All_Play_Events WHERE event_id LIKE 'offline_%'").get().n, 0);
+    assert.equal(f.sqlite.prepare("SELECT play_count FROM Member_Song_Plays WHERE account_id='a' AND song_id='local1'").get().play_count, 1);
+    assert.equal(f.sqlite.prepare("SELECT play_count FROM Member_External_Song_Plays WHERE account_id='a'").get().play_count, 1);
+    assert.equal((await post([event('offline_new', 'local1')])).status, 429);
+    assert.equal((await post([local], 'b')).data.recorded, 1);
+    assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM Member_Offline_Play_Keys').get().n, 3);
   } finally { f.sqlite.close(); }
 });
 

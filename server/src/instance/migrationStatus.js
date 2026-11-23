@@ -1,5 +1,6 @@
 import { hasHotpathObjects } from './hotpathSchema.js';
 import { hasExternalMusicObjects } from './externalMusicSchema.js';
+import { hasListeningObjects } from './listeningSchema.js';
 
 const supplements = [
   ['ai_protocols', ['ai_profile_protocols']],
@@ -15,5 +16,6 @@ export async function getSupplementalMigrationStatus(db) {
   const supplementalMigrations = supplements.map(([id, tables]) => ({ id, ready: tables.every(name => names.has(name)) }));
   supplementalMigrations.push({ id: 'hotpath_counts', ready: hasHotpathObjects(result.results) });
   supplementalMigrations.push({ id: 'external_music', ready: hasExternalMusicObjects(result.results) });
+  supplementalMigrations.push({ id: 'listening_metadata', ready: hasListeningObjects(result.results) });
   return { supplementalPending: supplementalMigrations.some(item => !item.ready), supplementalMigrations };
 }

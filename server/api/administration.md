@@ -452,9 +452,24 @@ X-FlareTune-Media-Size: 123456
 
 上传不会创建歌曲。保存歌曲时使用返回的url/path；替换先上传新媒体，再携当前version更新歌曲引用，旧媒体不自动删除。
 
+在 `listening_metadata` 补充迁移可用时，Worker 为自建音频登记 R2 版本与大小并排入响度分析。配置了 FFmpeg 的入库设备处理同一队列，适用于网页上传和入库设备上传。保存歌曲与读取原始音频无需等待分析。
+
 错误：405 `METHOD_NOT_ALLOWED`带Allow:PUT；400 `INVALID_MEDIA_PATH/MEDIA_SIZE_MISMATCH/INVALID_CONTENT_LENGTH/EMPTY_MEDIA_BODY/INVALID_MEDIA_BODY`；411 `MEDIA_SIZE_REQUIRED`；413 `MEDIA_TOO_LARGE`；415 `UNSUPPORTED_MEDIA_TYPE/MEDIA_CONTENT_TYPE_MISMATCH/INVALID_MEDIA_SIGNATURE`；409 `MEDIA_EXISTS`；502 `MEDIA_UPLOAD_FAILED/MEDIA_SIZE_UNVERIFIED`；503 `MEDIA_STORAGE_UNAVAILABLE`。错误外壳同单曲族。
 
 测试：[localCatalogMedia.test.js](../src/routes/localCatalogMedia.test.js)。
+
+### 响度分析
+
+仅正常管理员会话可使用 `/api/admin/catalog/audio-analysis`。响应 `{ok:true,data:...}`，写入沿用通用 Origin、CSRF 与账号门禁。平台以当前存储 ETag 和长度核对每项提交。
+
+| 方法及路径 | 操作 |
+| --- | --- |
+| GET `/api/admin/catalog/audio-analysis/pending` | 返回当前一项待分析媒体或 `item:null` |
+| GET `/api/admin/catalog/audio-analysis/catalog?after=<cursor>` | 返回 `{items:[{id,path}],next}`，按歌曲 ID 分页，`next:null` 表示结束 |
+| POST `/api/admin/catalog/audio-analysis` | 提交 `{path}`，核对当前自建媒体并返回 `{item}` |
+| PUT `/api/admin/catalog/audio-analysis` | 提交 `{path,audioVersion,audioSizeBytes,trackGainDb,trackPeak}`，失败结果使用 `failureReason` 替换增益和峰值；成功返回 `{item}` |
+
+`item` 包含 `path`、`audioVersion`、`audioSizeBytes`、`state`（`pending`、`complete` 或 `failed`）及适用的增益、峰值或失败原因。媒体换版返回 409 `AUDIO_VERSION_CHANGED`，缺迁移或存储返回 503 `AUDIO_ANALYSIS_UNAVAILABLE`。原生分析器在本地完整解码首条音轨，输出 EBU R128 −18 LUFS 所需的曲目增益与线性 true peak。它按 ETag 固定读取原文件，逐曲检查字节数，失败单曲保持可播放并省略增益。历史曲库补算入口为 `npm run ingest:backfill`，已测版本和失败记录持久保存；`-- --retry-failed` 重试失败版本。
 
 ## 7. 入库设备和R2任务邮箱
 

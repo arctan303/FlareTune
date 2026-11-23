@@ -166,6 +166,10 @@ proof 错误 403 `invalid_setup`；账号/密码格式 400 `invalid_input`；认
 
 `role` 为 `admin | member`。强制改密会话的 `mustChangePassword:true`，包含 user/uiLanguage/csrfToken，但不包含 avatar。有效 Cookie 的存储读取失败可返回 503 `service_unavailable`。此接口不隐式续期，也不保证在未认证响应中发送清 Cookie 头。
 
+安装 `listening_metadata` 补充迁移后，同一接口可核验此前登录过的离线设备。请求同时发送 `X-FlareTune-Expected-Account: <已验证账号ID>` 和 `X-FlareTune-Offline-Device: 1`（首次领取）或此前收到的令牌。匹配的正常 Cookie 会话返回可选 `offlineDeviceToken`。客户端按原实例 origin 与账号保管令牌，只向原实例的会话接口发送，避免写入 URL、日志和诊断导出。
+
+设备令牌与原账号匹配时，可返回 `offlineAccountState: {accountId, state}`。明确停用或删除时，状态为 `disabled` 或 `deleted`；账号仍有效但当前缺少匹配的正常会话时，状态为 `reauthenticate`。状态只适用于响应中匹配的原身份。令牌只提供这项状态核验，Cookie 仍用于在线登录、媒体和私人读写。缺少能力、证明无效、账号不匹配、匿名响应、非 ready 或请求失败均可能没有此字段，不能据此锁定下载。主动退出由客户端收起本地内容。
+
 ### POST /api/auth/logout
 
 无需正文。撤销当前 Cookie 对应会话，200 `{"ok":true}`，并发送 Max-Age=0 清 Cookie。无会话也可清 Cookie；有会话时必须发送其 CSRF。此操作不等同于撤销本人所有设备会话。

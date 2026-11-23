@@ -239,7 +239,7 @@ test('partially expanded v1 is rejected before supplemental migrations write dat
 
 function completeV2(sqlite, { external = false, nativeHandoff = true } = {}) {
   for (const migration of MIGRATION_BUNDLE.slice(1)) {
-    if (!external && migration.name === '0014_external_music_references.sql') continue;
+    if (!external && ['0014_external_music_references.sql', '0016_listening_metadata.sql'].includes(migration.name)) continue;
     if (!nativeHandoff && migration.name === '0015_google_native_handoff.sql') continue;
     for (const statement of migration.statements) sqlite.prepare(statement).run();
   }
@@ -263,12 +263,13 @@ function seedLocalAndExternal(sqlite, external = false) {
     INSERT INTO Member_External_Play_Events VALUES ('a','youtube-event','yt:abcdefghijk',2,2);`);
 }
 
-test('complete old v2 missing only 0014 upgrades through the compatible supplement without replaying old migrations or changing local data', async () => {
+test('old v2 installs the external music and listening supplements without replaying old migrations or changing local data', async () => {
   const { sqlite, db } = fixture();
   try {
     completeV2(sqlite); seedLocalAndExternal(sqlite);
     const before = Object.fromEntries(['Songs','Member_Playlists','Member_Playlist_Songs','Member_Play_Events','Member_Song_Plays','ft_migrations'].map(name => [name, sqlite.prepare(`SELECT * FROM ${name}`).all()]));
-    assert.deepEqual((await getSupplementalMigrationStatus(db)).supplementalMigrations.filter(item => !item.ready), [{ id: 'external_music', ready: false }]);
+    assert.deepEqual((await getSupplementalMigrationStatus(db)).supplementalMigrations.filter(item => !item.ready),
+      [{ id: 'external_music', ready: false }, { id: 'listening_metadata', ready: false }]);
     const queries = [];
     const original = db.prepare;
     db.prepare = sql => { queries.push(sql); return original(sql); };

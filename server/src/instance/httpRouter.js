@@ -18,9 +18,11 @@ import { handleLocalAlbumReadRoute } from '../routes/localAlbumRead.js';
 import { handleLocalMetadataReadRoute } from '../routes/localMetadataRead.js';
 import { handleLyricSourceRoute } from '../routes/lyricSourceRoutes.js';
 import { handleLocalCatalogAdminRoute } from '../routes/localCatalogAdmin.js';
+import { handleLocalAudioAnalysisRoute } from '../routes/localAudioAnalysis.js';
 import { handleLocalCatalogMediaRoute } from '../routes/localCatalogMedia.js';
 import { handleLocalIngestDevicesRoute } from '../routes/localIngestDevices.js';
 import { consumeAuthAttempt, RateLimitError } from '../auth/local/rateLimit.js';
+import { offlineDeviceSession } from '../auth/local/offlineDevice.js';
 import { getOwnUiLanguage, updateOwnDisplayName, updateOwnUiLanguage } from '../auth/local/profile.js';
 import { handleUserImages } from '../routes/userImages.js';
 import { deliveryPluginModules } from '../plugins/delivery.generated.js';
@@ -33,6 +35,7 @@ import { getOwnImageSlot, userImagesReady } from '../services/userImages.js';
 import { ownStatus as subsonicStatus, setEnabled as setSubsonicEnabled } from '../subsonic/credentials.js';
 import { createRequestEnvironment, authorizeRequestEnvironment, bindRequestResponse } from '../services/requestAuthorization.js';
 import { createInvocationDatabase as createLegacyLyricsInvocationDatabase } from '../services/invocationDatabase.js';
+import { withAudioProperties } from '../services/songAudioProperties.js';
 import {
   AuthError,
   claimInstance,
@@ -123,7 +126,7 @@ async function handleApiInternal(request, env, path, instance, crossOrigin, ctx)
     'Cache-Control': 'no-store',
     ...(crossOrigin ? {
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With, X-CSRF-Token, X-FlareTune-Expected-Account, X-FlareTune-Plugin-Build, X-FlareTune-Media-Size',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With, X-CSRF-Token, X-FlareTune-Expected-Account, X-FlareTune-Offline-Device, X-FlareTune-Plugin-Build, X-FlareTune-Media-Size',
       'Access-Control-Max-Age': '600',
     } : {}),
   } });
@@ -155,13 +158,19 @@ async function handleApiInternal(request, env, path, instance, crossOrigin, ctx)
     }
   }
   if (path === '/api/auth/session' && request.method === 'GET') {
-    return json(session ? {
+    try {
+      const offline = instance.state === 'ready'
+        ? await offlineDeviceSession(env.DB, request, session, token) : {};
+      return json({ ...(session ? {
       authenticated: true,
       mustChangePassword: session.mode === 'must_change_password',
       user: { ...session.account, uiLanguage: await getOwnUiLanguage(env.DB, session.account.accountId),
         ...(session.mode === 'normal' ? { avatar: await getOwnImageSlot(env.DB, session.account.accountId, 'avatar', 'avatar') } : {}) },
       csrfToken: session.csrfToken,
-    } : { authenticated: false, mustChangePassword: false });
+      } : { authenticated: false, mustChangePassword: false }), ...offline });
+    } catch (error) {
+      return authFailure(error);
+    }
   }
 
   const access = decideApiAccess({ path, method: request.method, instanceState: instance.state, session });
@@ -193,7 +202,10 @@ async function handleApiInternal(request, env, path, instance, crossOrigin, ctx)
     const deliveryResponse = await handlePluginDelivery(request, path, env, session, json);
     if (deliveryResponse) return deliveryResponse;
     const pluginResponse = await handlePluginApi(request, path, env, session, json, { executionContext: ctx });
-    if (pluginResponse) return pluginResponse;
+    if (pluginResponse) {
+      return ['/api/songs/roam', '/api/account/plugins/roam/sample'].includes(path)
+        ? await withAudioProperties(pluginResponse, env) : pluginResponse;
+    }
     const speakerResponse = await deliveryPluginModules['xiaomi-speaker']?.handleLegacyApi?.(request, path, env, session, json);
     if (speakerResponse) return speakerResponse;
     const googleResponse = await handleGoogleRequest(request, env, path, session, json);
@@ -335,16 +347,16 @@ async function handleApiInternal(request, env, path, instance, crossOrigin, ctx)
     if (youtubeRead) return youtubeRead;
     const musicRead = await handleLocalMusicReadRoute(request, new URL(request.url), env.DB,
       {}, actorAccountId, { schemaVersion: instance.schemaVersion });
-    if (musicRead) return musicRead;
+    if (musicRead) return await withAudioProperties(musicRead, env);
     const albumRead = await handleLocalAlbumReadRoute(request, new URL(request.url), env.DB,
       {}, actorAccountId);
-    if (albumRead) return albumRead;
+    if (albumRead) return await withAudioProperties(albumRead, env);
     const musicDiscovery = await handleLocalMusicDiscoveryRoute(request, new URL(request.url), env.DB,
       {}, actorAccountId, { executionContext: ctx });
-    if (musicDiscovery) return musicDiscovery;
+    if (musicDiscovery) return await withAudioProperties(musicDiscovery, env);
     const accountMusic = await handleLocalAccountMusicRoute(request, new URL(request.url), env.DB,
       {}, session, { externalReferences: true, ...source?.youtubeAccountMusicDependencies?.(env, session, ctx) });
-    if (accountMusic) return accountMusic;
+    if (accountMusic) return request.method === 'GET' ? await withAudioProperties(accountMusic, env) : accountMusic;
     const lyricSourceRoute = await handleLyricSourceRoute(request, new URL(request.url), env, session, ctx,
       { ...source?.createLyricDependencies?.(env, session, ctx) });
     if (lyricSourceRoute) return lyricSourceRoute;
@@ -358,6 +370,8 @@ async function handleApiInternal(request, env, path, instance, crossOrigin, ctx)
     const ingestDevices = await handleLocalIngestDevicesRoute(request, new URL(request.url), env.DB,
       {}, session, env);
     if (ingestDevices) return ingestDevices;
+    const audioAnalysis = await handleLocalAudioAnalysisRoute(request, new URL(request.url), env.DB, session, env);
+    if (audioAnalysis) return audioAnalysis;
     const catalogAdmin = await handleLocalCatalogAdminRoute(request, new URL(request.url), env.DB,
       {}, session, env);
     if (catalogAdmin) return catalogAdmin;

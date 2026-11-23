@@ -59,6 +59,31 @@ test('media route reports missing storage and objects without falling back exter
   assert.equal((await serveMediaObject(new Request('https://flaretune.example.test/media/missing.mp3'), '/media/missing.mp3', env)).status, 404);
 });
 
+test('matching a strong ETag pins a byte-range response to the requested recording', async () => {
+  const path = '/media/audio/song.mp3';
+  const version = '"new-version"';
+  const object = { size: 100, httpEtag: version, range: { offset: 2, length: 3 } };
+  const env = { MEDIA_BUCKET: {
+    async get(_key, { onlyIf }) {
+      return onlyIf?.get('If-Match') === version ? { ...object, body: 'new' } : object;
+    },
+    async head() { return object; },
+  } };
+  const read = (method, match) => serveMediaObject(new Request(`https://example.test${path}`, {
+    method, headers: { 'If-Match': match, Range: 'bytes=2-4' },
+  }), path, env);
+  const range = await read('GET', version);
+  assert.equal(range.status, 206);
+  assert.equal(range.headers.get('ETag'), version);
+  assert.equal(range.headers.get('Content-Range'), 'bytes 2-4/100');
+  assert.equal(await range.text(), 'new');
+  const stale = await read('GET', '"old-version"');
+  assert.equal(stale.status, 412);
+  assert.equal(await stale.text(), '');
+  assert.equal((await read('HEAD', 'W/' + version)).status, 412);
+  assert.equal((await read('HEAD', version)).headers.get('Content-Length'), '100');
+});
+
 test('reserved device mailboxes are never exposed by generic media readers', async () => {
   for (const prefix of ['media', 'tenant/music']) {
     const env = { MEDIA_PREFIX: prefix, MEDIA_BUCKET: {

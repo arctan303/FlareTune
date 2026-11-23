@@ -70,6 +70,10 @@ type Song = {
   audio_url: string | null;
   cover_url: string | null;
   language: string | null;
+  audioVersion?: string;      // HTTP 强 ETag，包含双引号
+  audioSizeBytes?: number;    // 原始音源的完整字节数
+  trackGainDb?: number;       // EBU R128 综合响度至 −18 LUFS 的增益
+  trackPeak?: number;        // 线性 true peak 振幅，可能大于 1
 };
 ```
 
@@ -78,6 +82,8 @@ type Song = {
 `duration` 和歌词行、词时间是**秒**。个人数据 `createdAt`、`updatedAt`、`addedAt`、`played_at`、`last_played_at` 使用 Unix **毫秒**；歌词 `offsetMs` 为毫秒；歌词 `updatedAt`、`translationStartedAt` 使用时间字符串。不要对所有时间字段套同一种换算。
 
 `audio_url`、`cover_url`、`coverUrl`、`photoUrl` 等可能是实例相对路径、绝对 URL、空字符串或 null。相对路径按实例基址解析。实例 Cookie 等身份信息只发送给对应实例，不随第三方封面或音频 URL 外泄。
+
+已登记的实例私有 R2 音源提供 `audioVersion` 和 `audioSizeBytes`，响度计算成功后同时提供 `trackGainDb` 和 `trackPeak`。这些字段对应当前媒体对象，换源使用新对象路径。分析排队、失败及尚未登记的历史媒体可能缺少字段。外部源歌曲省略这些字段。客户端下载前可对同源 `/media/` 地址发认证 HEAD 补查长度和 ETag。ETag 用于对应媒体 URL 的版本核对。
 
 语言代码为：`zh, ja, en, ko, instrumental, ru, es, fr, de, sv, vi, yue, it, th, pt, other`。支持逗号分隔的多个代码；`other` 是扩展语言集合筛选，包含 `ru, es, fr, de, sv, vi, yue, it, th, pt, other`。`instrumental` 表示纯音乐。非法代码返回 400。语言计数可能保留历史原始值，客户端应容忍未知显示项。
 
@@ -407,7 +413,7 @@ PUT 请求：
 
 `recorded` 是本次新记录数；`acceptedEventIds` 是客户端可从待传队列删除的 ID，也会包括已接收的重试和确认歌曲已删除的本地事件，不能用 `recorded` 推导哪些事件需要重试。当前无法确认的外部引用事件可能不在已确认集合，客户端保留未确认 ID。空数组返回 0 和空确认集合。
 
-事件收据保留 30 天，每账号最多 10000 条近期收据；超限 429。此上限约束去重收据，不表示清空已汇总的播放次数。不要假定无限期重放旧事件仍能去重。
+事件收据保留 30 天，每账号最多 10000 条近期收据；超限 429。近期窗口和最大配额继续按普通收据计算。安装 `listening_metadata` 补充迁移后，Android 新事件使用 `offline_` 加随机 UUID，首次计数时同事务保存账号和事件 ID，收到回执前保留原 ID 重试。去重键在近期收据过期后仍能确认且不占用近期收据名额。升级时仍保留的该前缀收据也会纳入；此前已过期的旧收据及其他 ID 使用既有窗口语义。
 
 ### GET /api/account/play-stats
 
@@ -463,7 +469,7 @@ type RankedSong = Song & {play_count:number;last_played_at:number};
 
 正常响应含 `Accept-Ranges: bytes`、`Cache-Control: private, no-store`、`X-Content-Type-Options: nosniff`，并按对象元信息设置 Content-Type、ETag、Content-Length。即使 R2 对象缓存元数据不同，也强制保留私有 no-store 策略。
 
-GET 将 `Range` 请求头交给存储读取；当存储返回有效 `range.offset`、`range.length` 和对象总大小时响应 206，带 `Content-Range: bytes start-end/total` 与分段长度；否则可能返回 200 完整对象。HEAD 使用对象 head，200 无响应体。目前宿主没有自行定义完整的 416、If-Range 或条件 GET 状态机，客户端必须接受服务端实际状态和 Range 结果，不能仅凭 `Accept-Ranges` 假设任意 Range 都必然成功。
+GET 将 `Range` 请求头交给存储读取；当存储返回有效 `range.offset`、`range.length` 和对象总大小时响应 206，带 `Content-Range: bytes start-end/total` 与分段长度；否则可能返回 200 完整对象。HEAD 使用对象 head，200 无响应体。对实例自建媒体，可在 GET、Range GET 和 HEAD 发送 `If-Match: <带双引号的强ETag>`。版本不符返回 412；网络中断后恢复部分下载前仍应核对 ETag、长度和范围。
 
 | HTTP | 情况 |
 | --- | --- |
@@ -473,9 +479,11 @@ GET 将 `Range` 请求头交给存储读取；当存储返回有效 `range.offse
 | 403 | 非正常模式或无允许角色 |
 | 404 | 非法/受保护路径，或对象不存在 |
 | 405 | 非 GET/HEAD，`Allow: GET, HEAD` |
+| 409 | 提供的 X-FlareTune-Expected-Account 与有效会话账号不符。GET 与 HEAD 均返回空正文及 `X-FlareTune-Session-State: account_changed` |
+| 412 | 私有 R2 媒体与请求的 If-Match 版本不符 |
 | 503 | 实例非 ready、会话校验/存储绑定不可用等 |
 
-媒体错误一般无 JSON 响应体。运行平台或存储异常不保证能归入上述每一个业务错误形状。可选 YouTube 媒体处理器在宿主对象读取前分派；插件专属流地址和有效期遵循该插件合同，不意味着任意外部 URL 都由宿主媒体路由承接。
+客户端只在同源请求返回 409 且带有 `X-FlareTune-Session-State: account_changed` 时确认媒体会话账号失配。媒体错误一般无 JSON 响应体。运行平台或存储异常不保证能归入上述每一个业务错误形状。可选 YouTube 媒体处理器在宿主对象读取前分派；插件专属流地址和有效期遵循该插件合同，不意味着任意外部 URL 都由宿主媒体路由承接。
 
 ## 11. 验证来源与接入核对
 
