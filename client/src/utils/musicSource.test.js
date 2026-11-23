@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isYouTubeEntity, canUseLocalSongLibrary, canReferenceAccountSong, songSourceMetadata, artistIdentity, artistFromSong, youtubeSearchWarning } from './musicSource.js';
+import { isYouTubeEntity, canUseLocalSongLibrary, canReferenceAccountSong, songSourceMetadata, artistIdentity, artistFromSong, canRestartYouTubeSongSearch, youtubeSearchWarning } from './musicSource.js';
 import { parsePathname, formatPath } from './navigation.js';
 import { saveRecentSearchEntity, loadRecentSearchEntities, removeRecentSearchEntity } from './searchHistory.js';
 
@@ -43,9 +43,19 @@ test('song artist links preserve the upstream browse id, including raw upstream 
 
 test('YouTube source failures are visible while an unconfigured optional source remains quiet', () => {
   assert.equal(youtubeSearchWarning([{ source:'youtube', code:'not_configured' }]), '');
-  assert.match(youtubeSearchWarning([{ source:'youtube', code:'unavailable' }]), /本地搜索结果/);
+  assert.match(youtubeSearchWarning([{ source:'youtube', code:'unavailable' }]), /暂时不可用/);
   assert.match(youtubeSearchWarning([{ source:'youtube', code:'rate_limited' }]), /频繁/);
   assert.equal(youtubeSearchWarning([{ source:'other', code:'unavailable' }]), '');
+});
+
+test('partial YouTube song search can continue, while source fallback can restart the search', () => {
+  const partial = { source: 'youtube', code: 'rate_limited', reason: 'YOUTUBE_SEARCH_CONTINUATION_PARTIAL' };
+  const fallback = { source: 'youtube', code: 'unavailable', reason: 'YOUTUBE_SEARCH_CONTINUATION_UNAVAILABLE' };
+  assert.match(youtubeSearchWarning([partial]), /继续加载/);
+  assert.equal(canRestartYouTubeSongSearch([partial]), false);
+  assert.equal(canRestartYouTubeSongSearch([fallback]), true);
+  assert.equal(canRestartYouTubeSongSearch([{ source: 'youtube', code: 'not_configured' }]), false);
+  assert.equal(canRestartYouTubeSongSearch([{ source: 'youtube', code: 'language_filter' }]), false);
 });
 
 

@@ -3,7 +3,7 @@
   "hostApiVersion": 6,
   "host": {
     "version": "1.3.0",
-    "sourceDigest": "7c8603a9de465165afbbc136405d349cac94c2546f51e2a7fa6a8e7ae115da8f"
+    "sourceDigest": "531807f7149b96dfe22f877e5bfc3adcce0cf8881b6c543853dbe0eb4f1f6d89"
   },
   "plugins": [
     {
@@ -13,7 +13,7 @@
       "apiVersion": 1,
       "source": "artifact:official:7ede0113112259022539d240dc010c97b178b256c351a1781529723bb3256ce5",
       "manifestDigest": "b73a2cf62aca517ad50ffc40d1e4f94dbcf8255147035105883f4567feca3d8b",
-      "sourceDigest": "f61c575df477415cc692d1ab5f0e2c1561c75f53c4ded4dbcaa00ef263fc9be2",
+      "sourceDigest": "efcbcd4749ab7a5710bb3d55b069d8fa1310cb5653253c383ce2ecf3eb3f5310",
       "sources": [
         {
           "path": "client/index.html",
@@ -429,7 +429,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "f9db0f0208391be63d4d7ebe0b7d669110cee9105b98d38d81c46867a76f1852"
+          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -1049,7 +1049,7 @@
         },
         {
           "path": "client/src/i18n/locales/ja.json",
-          "sha256": "17e63b3fac344fcc32024db17744ed3d491557080bc1fe0e34cfe1db4dfc2d07"
+          "sha256": "e103e9d66c4e14c4ff44038cbedb8c93af4798b557ae747e96df3c5675ba3013"
         },
         {
           "path": "client/src/i18n/locales/ko.js",
@@ -1057,7 +1057,7 @@
         },
         {
           "path": "client/src/i18n/locales/ko.json",
-          "sha256": "7943a98318e5b65ebe95aecc84b8310e82f04801413a190e2f3f0804db5a36a3"
+          "sha256": "9adfd47849be8b2eaee9b82fe27c0522864e0a9a0b5902099a88d03286359b24"
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.js",
@@ -1065,7 +1065,7 @@
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.json",
-          "sha256": "9675ef763550965218f14e53c68f4c193510dfd97f724c9bb4e94b72ca6f1c9f"
+          "sha256": "868de2d21c3f714fb4ce94c96c61bd03ee76960d1614d6a6b08aa0b14524caf6"
         },
         {
           "path": "client/src/i18n/pluginCatalog.js",
@@ -1101,7 +1101,7 @@
         },
         {
           "path": "client/src/i18n/youtube.js",
-          "sha256": "b73e987897897170549ce7360c83463613ebbb2cf61ff5c42ead2e6cc288d404"
+          "sha256": "877e5e12885f6aa4c84b0364a5d9b2da13df3a8e8d25dc54686e85ed7096bdef"
         },
         {
           "path": "client/src/index.css",
@@ -1761,7 +1761,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "0e9ef5315b350d3d8bf9f7a4a2baee1cb3cc139866d117ac94d4ed3cbacb7312"
+          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -3944,7 +3944,7 @@
       "apiVersion": 1,
       "source": "artifact:official:589f07a9045a65a592efeef20e914bb009b409535d39d1ceb2c85924ffcf806d",
       "manifestDigest": "a3a001e5da41b7e67a0887772041ac75b6234cabe22314688d35474e36c6313f",
-      "sourceDigest": "e2d46f991a3dc58b5109f04b8e5e39b29fe36c0d729aba9ce3c28224e07635c4",
+      "sourceDigest": "5d2579d320bf07e9ed4cfb554f8c0ba5e633e0c918a307a69283e274210e2820",
       "sources": [
         {
           "path": "client/index.html",
@@ -4360,7 +4360,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "f9db0f0208391be63d4d7ebe0b7d669110cee9105b98d38d81c46867a76f1852"
+          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -4980,7 +4980,7 @@
         },
         {
           "path": "client/src/i18n/locales/ja.json",
-          "sha256": "17e63b3fac344fcc32024db17744ed3d491557080bc1fe0e34cfe1db4dfc2d07"
+          "sha256": "e103e9d66c4e14c4ff44038cbedb8c93af4798b557ae747e96df3c5675ba3013"
         },
         {
           "path": "client/src/i18n/locales/ko.js",
@@ -4988,7 +4988,7 @@
         },
         {
           "path": "client/src/i18n/locales/ko.json",
-          "sha256": "7943a98318e5b65ebe95aecc84b8310e82f04801413a190e2f3f0804db5a36a3"
+          "sha256": "9adfd47849be8b2eaee9b82fe27c0522864e0a9a0b5902099a88d03286359b24"
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.js",
@@ -4996,7 +4996,7 @@
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.json",
-          "sha256": "9675ef763550965218f14e53c68f4c193510dfd97f724c9bb4e94b72ca6f1c9f"
+          "sha256": "868de2d21c3f714fb4ce94c96c61bd03ee76960d1614d6a6b08aa0b14524caf6"
         },
         {
           "path": "client/src/i18n/pluginCatalog.js",
@@ -5032,7 +5032,7 @@
         },
         {
           "path": "client/src/i18n/youtube.js",
-          "sha256": "b73e987897897170549ce7360c83463613ebbb2cf61ff5c42ead2e6cc288d404"
+          "sha256": "877e5e12885f6aa4c84b0364a5d9b2da13df3a8e8d25dc54686e85ed7096bdef"
         },
         {
           "path": "client/src/index.css",
@@ -5692,7 +5692,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "0e9ef5315b350d3d8bf9f7a4a2baee1cb3cc139866d117ac94d4ed3cbacb7312"
+          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -8147,7 +8147,7 @@
       "apiVersion": 1,
       "source": "artifact:official:8d73b02cec743646381885b777cd1f266f0a39c515e90ab6f8e3531ddb09658f",
       "manifestDigest": "6b8d6e7de7d4f99889266d52c0239ab4ed0376e4305dc1ba20390e17bb62f23d",
-      "sourceDigest": "5ebd690acf43e59dc6288e8b21a0af2f2abf9f6f5a607a5a05f4390e7912f348",
+      "sourceDigest": "f41a4de55cfe2d65fc5cdb1598f857349848ff0e189860fcf7a6a626ab85a845",
       "sources": [
         {
           "path": "client/index.html",
@@ -8563,7 +8563,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "f9db0f0208391be63d4d7ebe0b7d669110cee9105b98d38d81c46867a76f1852"
+          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -9183,7 +9183,7 @@
         },
         {
           "path": "client/src/i18n/locales/ja.json",
-          "sha256": "17e63b3fac344fcc32024db17744ed3d491557080bc1fe0e34cfe1db4dfc2d07"
+          "sha256": "e103e9d66c4e14c4ff44038cbedb8c93af4798b557ae747e96df3c5675ba3013"
         },
         {
           "path": "client/src/i18n/locales/ko.js",
@@ -9191,7 +9191,7 @@
         },
         {
           "path": "client/src/i18n/locales/ko.json",
-          "sha256": "7943a98318e5b65ebe95aecc84b8310e82f04801413a190e2f3f0804db5a36a3"
+          "sha256": "9adfd47849be8b2eaee9b82fe27c0522864e0a9a0b5902099a88d03286359b24"
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.js",
@@ -9199,7 +9199,7 @@
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.json",
-          "sha256": "9675ef763550965218f14e53c68f4c193510dfd97f724c9bb4e94b72ca6f1c9f"
+          "sha256": "868de2d21c3f714fb4ce94c96c61bd03ee76960d1614d6a6b08aa0b14524caf6"
         },
         {
           "path": "client/src/i18n/pluginCatalog.js",
@@ -9235,7 +9235,7 @@
         },
         {
           "path": "client/src/i18n/youtube.js",
-          "sha256": "b73e987897897170549ce7360c83463613ebbb2cf61ff5c42ead2e6cc288d404"
+          "sha256": "877e5e12885f6aa4c84b0364a5d9b2da13df3a8e8d25dc54686e85ed7096bdef"
         },
         {
           "path": "client/src/index.css",
@@ -9895,7 +9895,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "0e9ef5315b350d3d8bf9f7a4a2baee1cb3cc139866d117ac94d4ed3cbacb7312"
+          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -12202,7 +12202,7 @@
       "apiVersion": 1,
       "source": "artifact:official:ba90fa83c0ecac29b07966e4ce217e982af86be841864c2b4c4f80d2845140fd",
       "manifestDigest": "8b0029128df37c4c886fc9f46254584e3400594cbc2fd6eb897a41694eb89f38",
-      "sourceDigest": "453cba986b8391183c5204c99cfb353cc0461b4ba18a140769fc5c009b8ea941",
+      "sourceDigest": "feb4401d806e962c83c6c9bb4cc79b8e6cf9efe51580847e5992ccbedd0216bb",
       "sources": [
         {
           "path": "client/index.html",
@@ -12618,7 +12618,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "f9db0f0208391be63d4d7ebe0b7d669110cee9105b98d38d81c46867a76f1852"
+          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -13238,7 +13238,7 @@
         },
         {
           "path": "client/src/i18n/locales/ja.json",
-          "sha256": "17e63b3fac344fcc32024db17744ed3d491557080bc1fe0e34cfe1db4dfc2d07"
+          "sha256": "e103e9d66c4e14c4ff44038cbedb8c93af4798b557ae747e96df3c5675ba3013"
         },
         {
           "path": "client/src/i18n/locales/ko.js",
@@ -13246,7 +13246,7 @@
         },
         {
           "path": "client/src/i18n/locales/ko.json",
-          "sha256": "7943a98318e5b65ebe95aecc84b8310e82f04801413a190e2f3f0804db5a36a3"
+          "sha256": "9adfd47849be8b2eaee9b82fe27c0522864e0a9a0b5902099a88d03286359b24"
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.js",
@@ -13254,7 +13254,7 @@
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.json",
-          "sha256": "9675ef763550965218f14e53c68f4c193510dfd97f724c9bb4e94b72ca6f1c9f"
+          "sha256": "868de2d21c3f714fb4ce94c96c61bd03ee76960d1614d6a6b08aa0b14524caf6"
         },
         {
           "path": "client/src/i18n/pluginCatalog.js",
@@ -13290,7 +13290,7 @@
         },
         {
           "path": "client/src/i18n/youtube.js",
-          "sha256": "b73e987897897170549ce7360c83463613ebbb2cf61ff5c42ead2e6cc288d404"
+          "sha256": "877e5e12885f6aa4c84b0364a5d9b2da13df3a8e8d25dc54686e85ed7096bdef"
         },
         {
           "path": "client/src/index.css",
@@ -13950,7 +13950,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "0e9ef5315b350d3d8bf9f7a4a2baee1cb3cc139866d117ac94d4ed3cbacb7312"
+          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -16081,7 +16081,7 @@
       "apiVersion": 1,
       "source": "artifact:official:d266ec9c3eb2dab7ea44b3239c9b9f81be2cc9b00327ad353e28a1fbe92a95c8",
       "manifestDigest": "2f441fa624490b208a3cd8cb3d4a3b6e3e72f3372d69cedaeadad9334e2d61ea",
-      "sourceDigest": "9e3726c170cab3372ee8201b13b95b2ffcd7679666210e4ecded51849a0b159c",
+      "sourceDigest": "3d46ae11b7200cf39f8989674dc4eb14d2a7e6b688dbb8e58d579203d2591d3c",
       "sources": [
         {
           "path": "client/index.html",
@@ -16497,7 +16497,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "f9db0f0208391be63d4d7ebe0b7d669110cee9105b98d38d81c46867a76f1852"
+          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -17117,7 +17117,7 @@
         },
         {
           "path": "client/src/i18n/locales/ja.json",
-          "sha256": "17e63b3fac344fcc32024db17744ed3d491557080bc1fe0e34cfe1db4dfc2d07"
+          "sha256": "e103e9d66c4e14c4ff44038cbedb8c93af4798b557ae747e96df3c5675ba3013"
         },
         {
           "path": "client/src/i18n/locales/ko.js",
@@ -17125,7 +17125,7 @@
         },
         {
           "path": "client/src/i18n/locales/ko.json",
-          "sha256": "7943a98318e5b65ebe95aecc84b8310e82f04801413a190e2f3f0804db5a36a3"
+          "sha256": "9adfd47849be8b2eaee9b82fe27c0522864e0a9a0b5902099a88d03286359b24"
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.js",
@@ -17133,7 +17133,7 @@
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.json",
-          "sha256": "9675ef763550965218f14e53c68f4c193510dfd97f724c9bb4e94b72ca6f1c9f"
+          "sha256": "868de2d21c3f714fb4ce94c96c61bd03ee76960d1614d6a6b08aa0b14524caf6"
         },
         {
           "path": "client/src/i18n/pluginCatalog.js",
@@ -17169,7 +17169,7 @@
         },
         {
           "path": "client/src/i18n/youtube.js",
-          "sha256": "b73e987897897170549ce7360c83463613ebbb2cf61ff5c42ead2e6cc288d404"
+          "sha256": "877e5e12885f6aa4c84b0364a5d9b2da13df3a8e8d25dc54686e85ed7096bdef"
         },
         {
           "path": "client/src/index.css",
@@ -17829,7 +17829,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "0e9ef5315b350d3d8bf9f7a4a2baee1cb3cc139866d117ac94d4ed3cbacb7312"
+          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -19968,7 +19968,7 @@
       "apiVersion": 1,
       "source": "artifact:official:441a41ff8539e44077d280bf25441f261829df5acea28e901f9eb3bfc415ffe6",
       "manifestDigest": "524ddb4b18133d342c164f073c36130ed6a1c92441557ab54eed1e426c9bc302",
-      "sourceDigest": "ade713910a66351775e17953434610e5bbebff981ad1c3fa15bb13aa08f98cd7",
+      "sourceDigest": "0705d2e80826ec2bb26fcfb3a02eb779dd87ae1ed44ad6eb52786d83d3495228",
       "sources": [
         {
           "path": "client/index.html",
@@ -20384,7 +20384,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "f9db0f0208391be63d4d7ebe0b7d669110cee9105b98d38d81c46867a76f1852"
+          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -21004,7 +21004,7 @@
         },
         {
           "path": "client/src/i18n/locales/ja.json",
-          "sha256": "17e63b3fac344fcc32024db17744ed3d491557080bc1fe0e34cfe1db4dfc2d07"
+          "sha256": "e103e9d66c4e14c4ff44038cbedb8c93af4798b557ae747e96df3c5675ba3013"
         },
         {
           "path": "client/src/i18n/locales/ko.js",
@@ -21012,7 +21012,7 @@
         },
         {
           "path": "client/src/i18n/locales/ko.json",
-          "sha256": "7943a98318e5b65ebe95aecc84b8310e82f04801413a190e2f3f0804db5a36a3"
+          "sha256": "9adfd47849be8b2eaee9b82fe27c0522864e0a9a0b5902099a88d03286359b24"
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.js",
@@ -21020,7 +21020,7 @@
         },
         {
           "path": "client/src/i18n/locales/zh-Hant.json",
-          "sha256": "9675ef763550965218f14e53c68f4c193510dfd97f724c9bb4e94b72ca6f1c9f"
+          "sha256": "868de2d21c3f714fb4ce94c96c61bd03ee76960d1614d6a6b08aa0b14524caf6"
         },
         {
           "path": "client/src/i18n/pluginCatalog.js",
@@ -21056,7 +21056,7 @@
         },
         {
           "path": "client/src/i18n/youtube.js",
-          "sha256": "b73e987897897170549ce7360c83463613ebbb2cf61ff5c42ead2e6cc288d404"
+          "sha256": "877e5e12885f6aa4c84b0364a5d9b2da13df3a8e8d25dc54686e85ed7096bdef"
         },
         {
           "path": "client/src/index.css",
@@ -21716,7 +21716,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "0e9ef5315b350d3d8bf9f7a4a2baee1cb3cc139866d117ac94d4ed3cbacb7312"
+          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
         },
         {
           "path": "client/src/utils/navigation.js",

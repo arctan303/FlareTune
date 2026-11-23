@@ -1,5 +1,5 @@
 import { subscribeMusicSources } from '../services/musicSources.js';
-import { artistFromSong, artistIdentity, isYouTubeEntity, canUseLocalSongLibrary, canReferenceAccountSong, youtubeSearchWarning } from '../utils/musicSource.js';
+import { artistFromSong, artistIdentity, isYouTubeEntity, canUseLocalSongLibrary, canReferenceAccountSong, canRestartYouTubeSongSearch, youtubeSearchWarning } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { Search, Play, ListPlus, Loader2, X, FolderPlus, MoreHorizontal, History, Disc, User, Music, Trash2, ChevronRight, Sparkles } from 'lucide-react';
@@ -267,14 +267,19 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
     syncBrowserHistory(formatPath({ type: 'page', page: 'search', query, view: subView, language: songSubCategory }), { replace: true });
   }, [query, songSubCategory, subView]);
 
+  const refreshSearch = () => {
+    const q = query.trim();
+    searchCacheRef.current.delete(searchPageKey(q, songSubCategory));
+    invalidateCatalogSearch(q, songSubCategory);
+    setRefreshVersion(value => value + 1);
+  };
+
   const submitSearch = () => {
     if (composingRef.current) return;
     const nextQuery = draftQuery.trim();
     if (nextQuery === query.trim()) {
       if (status === 'loading' || isFiltering) return;
-      searchCacheRef.current.delete(searchPageKey(nextQuery, songSubCategory));
-      invalidateCatalogSearch(nextQuery, songSubCategory);
-      setRefreshVersion((value) => value + 1);
+      refreshSearch();
     }
     setQuery(nextQuery);
     setDraftQuery(nextQuery);
@@ -602,7 +607,9 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
     closeBulkSelection();
   };
 
-  const sourceWarning = youtubeSearchWarning(subView === 'artists' ? fullArtistResults.sourceWarnings
+  const canRetrySongSource = status === 'ready' && (subView === 'overview' || subView === 'songs')
+    && canRestartYouTubeSongSearch(songSourceWarnings);
+  const sourceWarning = (canRetrySongSource && youtubeSearchWarning(songSourceWarnings)) || youtubeSearchWarning(subView === 'artists' ? fullArtistResults.sourceWarnings
     : subView === 'albums' ? fullAlbumResults.sourceWarnings
       : [...songSourceWarnings, ...(artistResults.sourceWarnings || []), ...(albumResults.sourceWarnings || [])]);
 
@@ -657,16 +664,17 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
             disabled={!draftQuery.trim()}>{t('搜索')}</button>
         </form>
 
-        {sourceWarning && <p role="status" className="mx-auto mb-6 max-w-2xl text-center text-sm text-[var(--muted)]">{t(sourceWarning)}</p>}
+        {sourceWarning && (canRetrySongSource ? (
+          <div className="app-inline-notice mb-5 text-sm">
+            <span role="status">{t(sourceWarning)}</span>
+            <button type="button" className="app-section-link" onClick={refreshSearch} disabled={loadingMore}>{t('重试')}</button>
+          </div>
+        ) : <p role="status" className="mx-auto mb-6 max-w-2xl text-center text-sm text-[var(--muted)]">{t(sourceWarning)}</p>)}
 
         {status === 'error' && (
           <div role="alert" className="app-inline-notice mb-5 text-sm">
             <span>{t("搜索失败，请稍后重试。")}</span>
-            <button type="button" className="app-section-link" onClick={() => {
-              searchCacheRef.current.delete(searchPageKey(query.trim(), songSubCategory));
-              invalidateCatalogSearch(query.trim(), songSubCategory);
-              setRefreshVersion(value => value + 1);
-            }}>{t('重试')}</button>
+            <button type="button" className="app-section-link" onClick={refreshSearch}>{t('重试')}</button>
           </div>
         )}
 
@@ -709,13 +717,13 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
           </div>
         )}
 
-        {subView === 'overview' && status === 'ready' && songs.length === 0 && matchedArtists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && songSubCategory === 'all' && (
+        {subView === 'overview' && status === 'ready' && !canRetrySongSource && songs.length === 0 && matchedArtists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && songSubCategory === 'all' && (
           <div className="theme-empty mx-auto max-w-2xl rounded-2xl p-8 text-center text-sm">{t("没有找到与“")}{query.trim()}{t("”匹配的内容。")}</div>
         )}
 
         {['ready', 'loading', 'error'].includes(status) && (status !== 'ready' || subView !== 'overview' || songs.length > 0 || matchedArtists.length > 0 || albumResults.items.length > 0 || songSubCategory !== 'all' || artistResults.status !== 'ready' || albumResults.status !== 'ready' || artistResults.requestError || albumResults.requestError) && (
           <div className="w-full">
-            {subView === 'overview' && status === 'ready' && filteredSongs.length === 0 && matchedArtists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && (
+            {subView === 'overview' && status === 'ready' && !canRetrySongSource && filteredSongs.length === 0 && matchedArtists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && (
               <div className="theme-empty mx-auto my-6 rounded-2xl p-8 text-center text-sm">
                 <p className="mb-3 text-[var(--muted)]">{t("当前筛选下没有与“")}{query.trim()}{t("”匹配的内容。")}</p>
                 {songSubCategory !== 'all' && (

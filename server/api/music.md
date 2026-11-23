@@ -151,6 +151,10 @@ type Song = {
 
 此处的新增字段不改变旧的 `songs`、`query` 字段。搜索不返回总匹配数。
 
+启用 YouTube Music 时，本地和远端歌曲共享同一 `offset`。远端续页中断且已有本页歌曲时，HTTP 200 保留该片段，`hasMore=true`，`nextOffset` 按实际返回的远端条数推进，本地歌曲同步返回该范围。`sourceWarnings` 包含 `source=youtube`、`code=unavailable` 或 `rate_limited`，以及 `reason=YOUTUBE_SEARCH_CONTINUATION_PARTIAL`。客户端按返回的 `nextOffset` 继续加载。
+
+若远端续页或冷缓存重建失败，且当前偏移只有本地歌曲可用，则按本地游标返回，并以 `reason=YOUTUBE_SEARCH_CONTINUATION_UNAVAILABLE` 提示。要补齐可能缺失的远端歌曲，从 `offset=0` 重新搜索。后续页（`offset>0`）同时没有本地歌曲时，远端失败返回 HTTP 502 和 `YOUTUBE_SEARCH_CONTINUATION_UNAVAILABLE`。若本地也无结果且单次续页预算用完仍未到达请求偏移，则返回 HTTP 409 和 `YOUTUBE_PAGINATION_RESTART`。客户端可保留已加载结果并重试同一偏移。
+
 ### GET /api/songs/{id}
 
 返回 `{code:200,data:Song}`，不存在为 404。解码后 ID 长度 1–256，无控制字符；错误编码/空 ID 为 400。此接口读取共享本地曲库，不保证解析任意插件音源 ID。`random`、`resolve`、`roam`、`spotlight-artist` 是保留路径名。

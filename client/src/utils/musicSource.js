@@ -40,7 +40,17 @@ export function artistFromSong(song, name = song?.artist || '') {
     ...(id ? { id, source: 'youtube' } : {}) };
 }
 
+const isPartialYouTubeSongSearch = item => item?.source === 'youtube' && item.reason === 'YOUTUBE_SEARCH_CONTINUATION_PARTIAL';
+
+export function canRestartYouTubeSongSearch(warnings) {
+  return !warnings.some(isPartialYouTubeSongSearch) && warnings.some(item =>
+    item?.source === 'youtube' && (item.code === 'unavailable' || item.code === 'rate_limited'));
+}
+
 export function youtubeSearchWarning(warnings = []) {
+  if (warnings.some(isPartialYouTubeSongSearch)) {
+    return 'YouTube Music 搜索结果不完整，可以稍后继续加载。';
+  }
   if (warnings.some(item => item?.source === 'youtube' && item.code === 'language_filter')) {
     return 'YouTube 暂不提供可靠的歌曲语种筛选，请选择全部语种查看结果。';
   }
@@ -48,5 +58,5 @@ export function youtubeSearchWarning(warnings = []) {
     return 'YouTube Music 请求过于频繁，请稍后重试。';
   }
   return warnings.some(item => item?.source === 'youtube' && item.code === 'unavailable')
-    ? 'YouTube Music 暂时不可用，已保留本地搜索结果。' : '';
+    ? 'YouTube Music 暂时不可用。' : '';
 }
