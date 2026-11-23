@@ -8,6 +8,8 @@ import {
     json,
     placeholders,
 } from '../utils/adminMusicContracts.js';
+import { listeningConcurrencyReady } from '../instance/listeningSchema.js';
+import { inspectAudioObject } from './songAudioProperties.js';
 
 export function mediaRoute(path) {
     const match = path.match(/^\/api\/admin\/media\/(audio|cover)\/([0-9a-f]{16})\.([a-z0-9]+)$/);
@@ -262,6 +264,13 @@ export async function deleteManagedMedia(paths, db, env, { prefix, sharedReason 
         try {
             await env.MEDIA_BUCKET.delete(objectKey);
             result.deleted.push({ path, object_key: objectKey });
+            if (managedMediaKind(path) === 'audio' && env.MEDIA_BUCKET.head) {
+                try {
+                    if (await listeningConcurrencyReady(db)) {
+                        await inspectAudioObject(db, env.MEDIA_BUCKET, objectKey, { recordMissing: true });
+                    }
+                } catch { /* A later analysis inspection can reconcile the R2 result. */ }
+            }
         } catch (error) {
             result.failures.push({ path, object_key: objectKey, message: String(error?.message || 'R2 delete failed') });
         }

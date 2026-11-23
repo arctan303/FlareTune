@@ -178,10 +178,12 @@ test('configuration audit and config write commit together; partial Google schem
   } finally {f.close();}
 });
 
-async function beginNative(f, verifier = 'native_pkce_verifier_example_0123456789_abcdefg', ip = '192.0.2.10') {
+async function beginNative(f, verifier = 'native_pkce_verifier_example_0123456789_abcdefg', ip = '192.0.2.10', client) {
   const challenge = b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const params = new URLSearchParams({ challenge });
+  if (client) params.set('client', client);
   const response = await handleGoogleRequest(
-    new Request(`https://test.example/auth/google/native/start?challenge=${challenge}`, { method: 'GET', headers: { 'CF-Connecting-IP': ip } }),
+    new Request(`https://test.example/auth/google/native/start?${params}`, { method: 'GET', headers: { 'CF-Connecting-IP': ip } }),
     f.env, '/auth/google/native/start', null, json);
   assert.equal(response.status, 303);
   const url = new URL(response.headers.get('Location'));
@@ -264,5 +266,44 @@ test('native Google login handles cancellation, unbound accounts, expiry, creden
     assert.equal(unavailable.headers.get('Location'), 'flaretune://auth/google/callback?error=google_unavailable');
     await runKnownDatabaseUpgrade(f.db);
     assert.deepEqual(await (await f.api('auth/google/status?client=android')).json(), { enabled: true, nativeEnabled: true });
+  } finally { f.close(); }
+});
+
+test('release and debug Google transactions return to their own app from one cookie jar', async () => {
+  const f = await fixture(); try {
+    await configure(f);
+    await finish(f, await begin(f));
+    assert.deepEqual(await (await f.api('auth/google/status?client=android-debug')).json(), { enabled: true, nativeEnabled: true });
+
+    const release = await beginNative(f);
+    const debug = await beginNative(f, 'debug_pkce_verifier_example_0123456789_abcdefgh', '192.0.2.11', 'android-debug');
+    assert.equal(debug.url.searchParams.get('redirect_uri'), release.url.searchParams.get('redirect_uri'));
+    assert.notEqual(debug.cookie.split('=')[0], release.cookie.split('=')[0]);
+
+    const wrongCookie = await finish(f, debug, { cookie: release.cookie });
+    assert.equal(wrongCookie.headers.get('Location'), 'flaretune-debug://auth/google/callback?error=failed');
+    assert.ok(wrongCookie.headers.get('Set-Cookie').startsWith(debug.cookie.split('=')[0] + '=;'));
+
+    const sharedCookies = `${release.cookie}; ${debug.cookie}`;
+    const debugResult = await finish(f, debug, { cookie: sharedCookies });
+    assert.ok(debugResult.headers.get('Set-Cookie').startsWith(debug.cookie.split('=')[0] + '=;'));
+    const debugCallback = new URL(debugResult.headers.get('Location'));
+    assert.equal(`${debugCallback.protocol}//${debugCallback.host}${debugCallback.pathname}`, 'flaretune-debug://auth/google/callback');
+    const code = debugCallback.searchParams.get('code');
+    assert.ok(code);
+    assert.equal((await f.api('auth/google/exchange', 'POST', { code, codeVerifier: release.verifier })).status, 401);
+    assert.equal((await f.api('auth/google/exchange', 'POST', { code, codeVerifier: debug.verifier })).status, 200);
+
+    const releaseResult = await finish(f, release, { cookie: release.cookie });
+    assert.match(releaseResult.headers.get('Location'), /^flaretune:\/\/auth\/google\/callback\?code=/);
+    const cancelledDebug = await beginNative(f, undefined, '192.0.2.12', 'android-debug');
+    assert.equal((await finish(f, cancelledDebug, { error: 'access_denied' })).headers.get('Location'),
+      'flaretune-debug://auth/google/callback?error=cancelled');
+
+    const unknownClient = await handleGoogleRequest(
+      new Request('https://test.example/auth/google/native/start?client=https%3A%2F%2Fexample.invalid%2Fcallback'),
+      f.env, '/auth/google/native/start', null, json);
+    assert.equal(unknownClient.status, 400);
+    assert.equal(unknownClient.headers.get('Location'), null);
   } finally { f.close(); }
 });

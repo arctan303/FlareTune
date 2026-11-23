@@ -4,7 +4,7 @@ import { requireExpandedSchema, requirePlaylistMigrationPreflight,
 import { resolveInstanceState } from './state.js';
 import { hasHotpathObjects } from './hotpathSchema.js';
 import { hasExternalMusicObjects } from './externalMusicSchema.js';
-import { hasListeningObjects } from './listeningSchema.js';
+import { hasListeningConcurrencyObjects, hasListeningObjects } from './listeningSchema.js';
 import { invalidateSchemaInventory } from './schemaInventory.js';
 
 export class DatabaseUpgradeError extends Error {
@@ -71,10 +71,24 @@ async function ensureNativeGoogleHandoff(db) {
 }
 
 async function ensureListeningMetadata(db) {
-  const objects = await db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger')").all();
-  if (hasListeningObjects(objects.results)) return;
-  try { await db.batch(bundled(15).map(sql => db.prepare(sql))); }
-  catch { throw new DatabaseUpgradeError('migration_supplemental_failed'); }
+  const readObjects = () => db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger')").all();
+  const objects = await readObjects();
+  if (hasListeningConcurrencyObjects(objects.results)) return;
+  try {
+    if (!hasListeningObjects(objects.results)) await db.batch(bundled(15).map(sql => db.prepare(sql)));
+    const columns = resultRows(await db.prepare('PRAGMA table_info(Song_Audio_Properties)').all());
+    const present = new Set(columns.map(column => column.name));
+    const statements = bundled(16).filter(sql => {
+      const column = /(?:^|\n)ALTER TABLE Song_Audio_Properties ADD COLUMN (\w+)/.exec(sql)?.[1];
+      return !column || !present.has(column);
+    });
+    await db.batch(statements.map(sql => db.prepare(sql)));
+  } catch {
+    // Another upgrade can win the schema changes while this one is waiting.
+    if (!hasListeningConcurrencyObjects((await readObjects()).results)) {
+      throw new DatabaseUpgradeError('migration_supplemental_failed');
+    }
+  }
   invalidateSchemaInventory(db);
 }
 

@@ -11,6 +11,9 @@ const JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 const CALLBACK = '/auth/google/callback';
 const NATIVE_START = '/auth/google/native/start';
 const NATIVE_CALLBACK = 'flaretune://auth/google/callback';
+const NATIVE_DEBUG_CLIENT = 'android-debug';
+const NATIVE_DEBUG_CALLBACK = 'flaretune-debug://auth/google/callback';
+const NATIVE_DEBUG_STATE_PREFIX = 'debug.';
 const TTL = 10 * 60 * 1000;
 const NATIVE_HANDOFF_TTL = 2 * 60 * 1000;
 const encoder = new TextEncoder();
@@ -85,25 +88,35 @@ async function verifyOwnerPassword(env, session, password) {
   return row;
 }
 
-function cookieName(request) { return new URL(request.url).protocol === 'https:' ? '__Host-ft_google_transaction' : 'ft_google_transaction_dev'; }
-function transactionCookie(request, value) {
-  return `${cookieName(request)}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${value ? TTL / 1000 : 0}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
+function cookieName(request, debug = false) {
+  const name = new URL(request.url).protocol === 'https:' ? '__Host-ft_google_transaction' : 'ft_google_transaction_dev';
+  return debug ? `${name}_android_debug` : name;
 }
-function browserCookie(request) {
-  const parts = (request.headers.get('Cookie') || '').split(';').map(p => p.trim()).filter(p => p.startsWith(cookieName(request) + '='));
-  const value = parts.length === 1 ? parts[0].slice(cookieName(request).length + 1) : '';
+function transactionCookie(request, value, debug = false) {
+  return `${cookieName(request, debug)}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${value ? TTL / 1000 : 0}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
+}
+function browserCookie(request, debug) {
+  const prefix = `${cookieName(request, debug)}=`;
+  const parts = (request.headers.get('Cookie') || '').split(';').map(p => p.trim()).filter(p => p.startsWith(prefix));
+  const value = parts.length === 1 ? parts[0].slice(prefix.length) : '';
   return /^[A-Za-z0-9_-]{43}$/.test(value) ? value : '';
 }
 
-function nativeRedirect(params, cookie = '') {
+function nativeRedirect(debug, params, cookie = '') {
   const query = new URLSearchParams(params).toString();
   const headers = new Headers({
-    Location: `${NATIVE_CALLBACK}?${query}`,
+    Location: `${debug ? NATIVE_DEBUG_CALLBACK : NATIVE_CALLBACK}?${query}`,
     'Cache-Control': 'no-store',
     'Referrer-Policy': 'no-referrer',
   });
   if (cookie) headers.append('Set-Cookie', cookie);
   return new Response(null, { status: 303, headers });
+}
+
+async function googleStateDigest(state) {
+  if (!state.startsWith(NATIVE_DEBUG_STATE_PREFIX)) return tokenDigest(state);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(state.slice(NATIVE_DEBUG_STATE_PREFIX.length))) return null;
+  return encode(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(`FlareTune Google state v1:${state}`))));
 }
 
 async function oauthAuthUrl(config, state, nonce, verifier) {
@@ -132,26 +145,36 @@ async function start(request, env, config, session, purpose, body, json) {
 }
 
 async function nativeStart(request, env, config) {
-  const challenge = new URL(request.url).searchParams.get('challenge') || '';
-  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return nativeRedirect({ error: 'failed' });
-  if (!config || config.enabled !== 1 || !config.client_id || !config.encrypted_secret || !await nativeHandoffSchemaReady(env.DB)) {
-    return nativeRedirect({ error: 'google_unavailable' });
+  const url = new URL(request.url);
+  const clients = url.searchParams.getAll('client');
+  const client = clients[0];
+  if (clients.length > 1 || (client !== undefined && client !== 'android' && client !== NATIVE_DEBUG_CLIENT)) {
+    return new Response(null, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
-  if (new URL(request.url).origin !== config.callback_origin) return nativeRedirect({ error: 'google_unavailable' });
-  try { await secretFor(config, env); } catch { return nativeRedirect({ error: 'google_unavailable' }); }
+  const debug = client === NATIVE_DEBUG_CLIENT;
+  const challenge = url.searchParams.get('challenge') || '';
+  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return nativeRedirect(debug, { error: 'failed' });
+  if (!config || config.enabled !== 1 || !config.client_id || !config.encrypted_secret || !await nativeHandoffSchemaReady(env.DB)) {
+    return nativeRedirect(debug, { error: 'google_unavailable' });
+  }
+  if (url.origin !== config.callback_origin) return nativeRedirect(debug, { error: 'google_unavailable' });
+  try { await secretFor(config, env); } catch { return nativeRedirect(debug, { error: 'google_unavailable' }); }
   const limit = await consumeAuthAttempt({ db: env.DB, request, kind: 'login' });
-  if (!limit.allowed) return nativeRedirect({ error: 'rate_limited' });
-  const now = Date.now(), state = randomSessionToken(), browser = randomSessionToken(), nonce = randomSessionToken(), verifier = randomSessionToken();
+  if (!limit.allowed) return nativeRedirect(debug, { error: 'rate_limited' });
+  // The stored digest binds the fixed callback channel to the full high-entropy state.
+  const state = (debug ? NATIVE_DEBUG_STATE_PREFIX : '') + randomSessionToken();
+  const stateHash = await googleStateDigest(state);
+  const now = Date.now(), browser = randomSessionToken(), nonce = randomSessionToken(), verifier = randomSessionToken();
   await env.DB.batch([
     stmt(env.DB, 'DELETE FROM google_login_transactions WHERE expires_at<=?', now),
     stmt(env.DB, 'DELETE FROM google_native_handoffs WHERE expires_at<=?', now),
     stmt(env.DB, `INSERT INTO google_login_transactions
       (state_hash,browser_hash,nonce,verifier,purpose,config_revision,auth_epoch,account_id,session_hash,password_hash,salt,expires_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, await tokenDigest(state), await tokenDigest(browser), nonce, verifier, 'login',
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, stateHash, await tokenDigest(browser), nonce, verifier, 'login',
     config.revision, config.auth_epoch, null, null, null, null, now + TTL),
     stmt(env.DB, `INSERT INTO google_native_handoffs
       (handoff_id,state_hash,code_hash,code_challenge,config_revision,auth_epoch,account_id,expires_at,used_at)
-      VALUES (?,?,NULL,?,?,?,NULL,?,NULL)`, crypto.randomUUID(), await tokenDigest(state), challenge,
+      VALUES (?,?,NULL,?,?,?,NULL,?,NULL)`, crypto.randomUUID(), stateHash, challenge,
     config.revision, config.auth_epoch, now + TTL),
   ]);
   return new Response(null, {
@@ -160,7 +183,7 @@ async function nativeStart(request, env, config) {
       Location: await oauthAuthUrl(config, state, nonce, verifier),
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
-      'Set-Cookie': transactionCookie(request, browser),
+      'Set-Cookie': transactionCookie(request, browser, debug),
     },
   });
 }
@@ -217,9 +240,10 @@ const OWNER_GUARD = `EXISTS (SELECT 1 FROM accounts a JOIN account_credentials c
 async function callback(request, env, config, fetchImpl) {
   let purpose = 'login';
   let isNative = false;
+  let debug = false;
   const redirect = (tag, cookie = '') => {
     if (isNative) {
-      return nativeRedirect({ error: tag || 'failed' }, transactionCookie(request, ''));
+      return nativeRedirect(debug, { error: tag || 'failed' }, transactionCookie(request, '', debug));
     }
     const headers = new Headers({ Location: (purpose === 'bind' ? '/settings/personal' : '/') + (tag ? '?google=' + tag : ''),
       'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Set-Cookie': transactionCookie(request, '') });
@@ -229,18 +253,21 @@ async function callback(request, env, config, fetchImpl) {
   try {
     const url = new URL(request.url);
     const state = url.searchParams.getAll('state').length === 1 ? url.searchParams.get('state') : '';
-    const stateHash = /^[A-Za-z0-9_-]{43}$/.test(state || '') ? await tokenDigest(state) : '';
+    const debugState = state.startsWith(NATIVE_DEBUG_STATE_PREFIX);
+    const stateHash = await googleStateDigest(state);
     const hasNativeTable = stateHash && await nativeHandoffSchemaReady(env.DB);
     const nativeRow = hasNativeTable ? await stmt(env.DB,
       'SELECT handoff_id, code_challenge, config_revision, auth_epoch, expires_at, used_at FROM google_native_handoffs WHERE state_hash=?',
       stateHash).first() : null;
     isNative = Boolean(nativeRow);
+    debug = isNative && debugState;
     if (!config || url.origin !== config.callback_origin) fail();
     if (url.searchParams.getAll('state').length !== 1 || url.searchParams.getAll('code').length > 1) fail();
-    if (!stateHash || !browserCookie(request)) fail();
+    const browser = browserCookie(request, debug);
+    if (!stateHash || !browser || (debugState && !debug)) fail();
     const now = Date.now();
     const record = await stmt(env.DB, `SELECT * FROM google_login_transactions WHERE state_hash=? AND browser_hash=?
-      AND used_at IS NULL AND expires_at>?`, stateHash, await tokenDigest(browserCookie(request)), now).first();
+      AND used_at IS NULL AND expires_at>?`, stateHash, await tokenDigest(browser), now).first();
     if (!record) fail();
     purpose = record.purpose;
     const consumed = await stmt(env.DB, 'UPDATE google_login_transactions SET used_at=? WHERE state_hash=? AND used_at IS NULL AND expires_at>?', now, stateHash, now).run();
@@ -286,7 +313,7 @@ async function callback(request, env, config, fetchImpl) {
       nativeRow.handoff_id, stateHash, config.revision, record.auth_epoch,
       config.revision, record.auth_epoch).run();
       if (updated.meta?.changes !== 1) fail();
-      return nativeRedirect({ code: handoffCode }, transactionCookie(request, ''));
+      return nativeRedirect(debug, { code: handoffCode }, transactionCookie(request, '', debug));
     }
     const sessionToken = randomSessionToken(), expiresAt = Date.now() + 7 * 24 * 3600000;
     const inserted = await stmt(env.DB, `INSERT INTO account_sessions (token_hash,account_id,mode,created_at,expires_at)
@@ -364,7 +391,8 @@ export async function handleGoogleRequest(request, env, path, session, json, fet
   if (path === '/api/auth/google/status' && request.method === 'GET') {
     const status = await publicConfig(config, env);
     const enabled = Boolean(status.enabled && status.secretReady && config.callback_origin === new URL(request.url).origin);
-    if (new URL(request.url).searchParams.get('client') === 'android') {
+    const client = new URL(request.url).searchParams.get('client');
+    if (client === 'android' || client === NATIVE_DEBUG_CLIENT) {
       return json({ enabled, nativeEnabled: enabled && await nativeHandoffSchemaReady(env.DB) });
     }
     return json({ enabled });

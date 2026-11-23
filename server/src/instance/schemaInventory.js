@@ -28,7 +28,7 @@ export async function readSchemaInventory(db, now, reuse = false, executionConte
       WHERE (type = 'table' AND name NOT LIKE 'sqlite_%')
         OR (type = 'view' AND name LIKE 'Member_All_%')
         OR (type = 'trigger' AND (name LIKE 'ft_member_playlist_%' OR name LIKE 'ft_play_receipts_%' OR name LIKE 'ft_external_%' OR name LIKE 'ft_music_%'))
-        OR (type = 'index' AND (name = 'idx_member_playlist_preview' OR name LIKE 'idx_songs_%'))`).all();
+        OR (type = 'index' AND (name IN ('idx_member_playlist_preview', 'idx_android_play_range_end') OR name LIKE 'idx_songs_%'))`).all();
     return { schema };
   })();
   keepTaskAlive(entry.promise, executionContext);

@@ -144,5 +144,28 @@ test('hotpaths bound real D1 read costs and preserve transaction results', { tim
     assert.equal((await db.prepare("SELECT receipt_count FROM Member_Play_Receipt_Counts WHERE account_id='fixture'").first()).receipt_count,10000);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM Member_Play_Events WHERE account_id='fixture'").first()).n,10000);
     console.log('HOTPATH_D1_COSTS '+JSON.stringify(costs));
+
+    for (const migration of MIGRATION_BUNDLE.slice(13)) {
+      await db.batch(migration.statements.map(query => db.prepare(query)));
+    }
+    await call({op:'reset'});
+    await db.prepare("UPDATE Member_Play_Events SET received_at=1 WHERE account_id='fixture'").run();
+    const stream = 'a'.repeat(32);
+    const android = n => event(`offline_v2_${stream}_${n}`);
+    const concurrent = await Promise.all([
+      call({op:'plays',events:[android(4), android(2)]}),
+      call({op:'plays',events:[android(3), android(2)]}),
+    ]);
+    assert.ok(concurrent.every(result => result.data.status === 200 && result.data.body.data.acceptedEventIds.length === 2));
+    assert.equal(concurrent.reduce((count, result) => count + result.data.body.data.recorded, 0),3);
+    const confirmed = await call({op:'plays',events:[android(1)]});
+    assert.equal(confirmed.data.body.data.recorded,1);
+    assert.deepEqual((await db.prepare("SELECT first_sequence,last_sequence FROM Member_Android_Play_Ranges").all()).results,
+      [{first_sequence:1,last_sequence:4}]);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM Member_Offline_Play_Keys").first()).n,0);
+    await db.prepare("UPDATE Member_Play_Events SET received_at=1 WHERE account_id='fixture'").run();
+    const expired = await call({op:'plays',events:[android(2),android(3)]});
+    assert.deepEqual(expired.data.body.data, {recorded:0,acceptedEventIds:[android(2).event_id,android(3).event_id]});
+    assert.equal((await db.prepare("SELECT receipt_count FROM Member_Play_Receipt_Counts WHERE account_id='fixture'").first()).receipt_count,0);
   } finally { await mf.dispose(); }
 });

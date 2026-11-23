@@ -93,14 +93,32 @@ async function measureOwnedVersion(remote, item, { signal, ffmpeg } = {}) {
 }
 
 export async function analyzeAudioItem(remote, item, options = {}) {
-  const { path, audioVersion, audioSizeBytes } = item;
+  const { path, audioVersion, audioSizeBytes, leaseToken } = item;
   const analysis = await measureOwnedVersion(remote, item, options);
-  return remote.json(PREFIX, bodyRequest('PUT', { path, audioVersion, audioSizeBytes, ...analysis }, options.signal));
+  return remote.json(PREFIX, bodyRequest('PUT', { path, audioVersion, audioSizeBytes, leaseToken, ...analysis }, options.signal));
 }
 
 export async function analyzePendingAudio(remote, options = {}) {
-  const { item } = await remote.json(PREFIX + '/pending', { signal: options.signal });
-  return item ? analyzeAudioItem(remote, item, options) : null;
+  const endpoint = PREFIX + '/pending';
+  const { signal } = options;
+  let claim;
+  try { claim = await remote.json(endpoint, { method: 'POST', signal }); }
+  catch (error) {
+    if (error.upstreamStatus !== 404) throw error;
+    claim = await remote.json(endpoint, { signal });
+  }
+  if (!claim.item) return null;
+  try {
+    return await analyzeAudioItem(remote, claim.item, options);
+  } catch (error) {
+    const { path, audioVersion, audioSizeBytes, leaseToken } = claim.item;
+    if (leaseToken && !signal?.aborted && ![401, 403, 409].includes(error.upstreamStatus)) {
+      const deadline = AbortSignal.timeout(5_000);
+      await remote.json(PREFIX, bodyRequest('PUT', { path, audioVersion, audioSizeBytes, leaseToken, retryLater: true },
+        signal ? AbortSignal.any([signal, deadline]) : deadline)).catch(() => {});
+    }
+    throw error;
+  }
 }
 
 export async function backfillAudio(remote, { retryFailed = false, signal, log = console.log, ffmpeg } = {}) {

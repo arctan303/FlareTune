@@ -153,6 +153,22 @@ test('real local D1 Worker serves setup, login, settings and CSRF', async () => 
     });
     assert.equal(mediaRange.status, 206);
     assert.deepEqual(new Uint8Array(await mediaRange.arrayBuffer()), mediaBytes.subarray(0, 3));
+    const analysisPath = '/api/admin/catalog/audio-analysis';
+    const analysisAuth = { Cookie: cookie, 'X-CSRF-Token': csrfToken };
+    assert.equal((await post(analysisPath + '/pending', {}, { Cookie: cookie })).status, 403);
+    const leases = await Promise.all([post(analysisPath + '/pending', {}, analysisAuth), post(analysisPath + '/pending', {}, analysisAuth)]);
+    assert.ok(leases.every(result => result.status === 200));
+    const pending = (await Promise.all(leases.map(result => result.json()))).map(result => result.data.item).filter(Boolean);
+    assert.equal(pending.length, 1);
+    const { path: analysisMedia, audioVersion, audioSizeBytes, leaseToken } = pending[0];
+    assert.equal(analysisMedia, '/media/audio/0123456789abcdef.mp3');
+    assert.equal(audioVersion, mediaHead.headers.get('etag'));
+    assert.equal(audioSizeBytes, mediaBytes.length);
+    assert.ok(leaseToken);
+    const analyzed = await post(analysisPath, { path: analysisMedia, audioVersion, audioSizeBytes, leaseToken,
+      trackGainDb: 4, trackPeak: 1 }, analysisAuth, 'PUT');
+    assert.equal(analyzed.status, 200, await analyzed.clone().text());
+    assert.equal((await analyzed.json()).data.item.trackGainDb, 4);
     assert.equal((await post('/api/admin/catalog/songs', {
       id: 'local-instrumental', title: 'Local instrumental', language: 'instrumental',
       audio_url: 'https://media.example/local-instrumental.mp3',

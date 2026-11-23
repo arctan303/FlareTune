@@ -1,8 +1,9 @@
-import { listeningSchemaReady } from '../instance/listeningSchema.js';
+import { listeningConcurrencyReady, listeningSchemaReady } from '../instance/listeningSchema.js';
 import { mediaPrefix } from './adminMusicMedia.js';
 import { resolveMediaObjectKey } from '../utils/mediaObjectKey.js';
 
 export const strongAudioVersion = value => typeof value === 'string' && /^"[!#-~]{1,128}"$/.test(value);
+export const supportedAudioPath = path => /\.(mp3|flac|wav|ogg|m4a|aac|wma)$/i.test(path);
 
 // Catalog audio can use legacy relative paths or /media URLs. Only the
 // instance's private media namespace is supported. Reject external URLs,
@@ -14,7 +15,7 @@ export function ownedAudioPath(value) {
 }
 
 export function audioPropertiesDto(row) {
-  if (!row) return {};
+  if (!row || row.object_missing) return {};
   return {
     audioVersion: row.audio_version,
     audioSizeBytes: row.size_bytes,
@@ -22,30 +23,66 @@ export function audioPropertiesDto(row) {
   };
 }
 
-export async function registerAudioObject(db, objectKey, object, now = Date.now()) {
-  if (!strongAudioVersion(object?.httpEtag) || !Number.isSafeInteger(object.size) || object.size < 1) return false;
-  await db.prepare(`INSERT INTO Song_Audio_Properties(object_key, audio_version, size_bytes, updated_at)
-    VALUES (?, ?, ?, ?) ON CONFLICT(object_key) DO UPDATE SET
-      audio_version = excluded.audio_version, size_bytes = excluded.size_bytes, updated_at = excluded.updated_at,
-      analysis_state = 'pending', track_gain_db = NULL, track_peak = NULL, failure_reason = NULL
-    WHERE audio_version <> excluded.audio_version OR size_bytes <> excluded.size_bytes`)
-    .bind(objectKey, object.httpEtag, object.size, now).run();
-  return true;
+export const readAudioRow = (db, key) => db.prepare('SELECT * FROM Song_Audio_Properties WHERE object_key = ?').bind(key).first();
+
+// R2 HEAD is authoritative when processed. Guard against an older observation
+// returning after another request has already registered a replacement/deletion.
+export async function inspectAudioObject(db, bucket, key, { recordMissing = false } = {}) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const previous = await readAudioRow(db, key);
+    const object = await bucket.head(key);
+    if (object && (!strongAudioVersion(object.httpEtag) || !Number.isSafeInteger(object.size) || object.size < 1)) return null;
+    if (!object && !previous && !recordMissing) return null;
+    const missing = object ? 0 : 1;
+    const storageVersion = object?.version || '';
+    const version = object?.httpEtag || '';
+    const size = object?.size || 1;
+    const generation = crypto.randomUUID();
+    if (!previous) {
+      const enrolled = await db.prepare(`INSERT INTO Song_Audio_Properties
+        (object_key, audio_version, size_bytes, updated_at, object_generation, storage_version, object_missing)
+        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(object_key) DO NOTHING RETURNING *`)
+        .bind(key, version, size, Date.now(), generation, storageVersion, missing).first();
+      if (enrolled) return missing ? null : enrolled;
+      continue;
+    }
+    const unchanged = previous.object_missing === missing && previous.audio_version === version && previous.size_bytes === size
+      && (!previous.storage_version || previous.storage_version === storageVersion);
+    if (unchanged) {
+      if (previous.storage_version === storageVersion) {
+        const current = await readAudioRow(db, key);
+        if (current?.object_generation === previous.object_generation && current.storage_version === storageVersion) {
+          return missing ? null : current;
+        }
+        continue;
+      }
+      const current = await db.prepare(`UPDATE Song_Audio_Properties SET storage_version = ?
+        WHERE object_key = ? AND object_generation = ? AND storage_version = ? RETURNING *`)
+        .bind(storageVersion, key, previous.object_generation, previous.storage_version).first();
+      if (current) return missing ? null : current;
+      continue;
+    }
+    const updated = await db.prepare(`UPDATE Song_Audio_Properties SET
+      audio_version = ?, size_bytes = ?, updated_at = ?, object_generation = ?, storage_version = ?, object_missing = ?,
+      analysis_state = 'pending', track_gain_db = NULL, track_peak = NULL, failure_reason = NULL, lease_token = NULL, lease_until = 0
+      WHERE object_key = ? AND object_generation = ? AND storage_version = ? RETURNING *`)
+      .bind(version, size, Date.now(), generation, storageVersion, missing, key,
+        previous.object_generation, previous.storage_version).first();
+    if (updated) return missing ? null : updated;
+  }
+  throw new Error('Concurrent audio object changes');
 }
 
 export async function queueOwnedSongAudio(db, env, value) {
   if (!env.MEDIA_BUCKET?.head) return;
   const path = ownedAudioPath(value);
   const key = path && resolveMediaObjectKey(path, env);
-  if (!key) return;
+  if (!key || !supportedAudioPath(path)) return;
   try {
-    if (!await listeningSchemaReady(db)) return;
+    if (!await listeningConcurrencyReady(db)) return;
     // Uploads have already enrolled their accepted version at this point.
-    const previous = await db.prepare('SELECT 1 AS enrolled FROM Song_Audio_Properties WHERE object_key = ?').bind(key).first();
-    if (!previous) {
-      const object = await env.MEDIA_BUCKET.head(key);
-      if (object?.httpMetadata?.contentType?.startsWith('audio/')) await registerAudioObject(db, key, object);
-    }
+    const previous = await readAudioRow(db, key);
+    if (!previous || previous.object_missing) await inspectAudioObject(db, env.MEDIA_BUCKET, key);
   } catch { /* A missed queue write is repairable by the catalog backfill. */ }
 }
 
@@ -73,7 +110,7 @@ async function readResponseAudioProperties(response, env) {
   const keys = [...records.keys()];
   for (let start = 0; start < keys.length; start += 90) {
     const group = keys.slice(start, start + 90);
-    const result = await env.DB.prepare(`SELECT object_key, audio_version, size_bytes, analysis_state, track_gain_db, track_peak
+    const result = await env.DB.prepare(`SELECT *
       FROM Song_Audio_Properties WHERE object_key IN (${group.map(() => '?').join(',')})`).bind(...group).all();
     for (const row of result.results || []) {
       for (const track of records.get(row.object_key)) Object.assign(track, audioPropertiesDto(row));

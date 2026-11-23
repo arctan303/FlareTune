@@ -318,15 +318,17 @@ Web 端使用同一浏览器 Cookie jar；原生客户端通过系统浏览器�
 3. Custom Tabs 内完成 Google 授权并回到实例 `GET /auth/google/callback`；服务端不签发浏览器会话 Cookie，而是 303 重定向至 `flaretune://auth/google/callback?code=<43位一次性交还码>`（取消/未绑定/失败时返回 `?error=cancelled|unbound|failed|google_unavailable|rate_limited`）。
 4. 客户端通过 `POST /api/auth/google/exchange` 提交 `{"code":"...","codeVerifier":"..."}`（带标准 `Origin` 与 `X-Requested-With: FlareTune` 头）换取与 `/api/auth/login` 相同格式的会话摘要与 `__Host-ft_session` Cookie；交还码有效期 2 分钟且仅可消费一次，账号状态、密码或 Google 配置变化均使交还失效。
 
+Android Debug 在探测和发起时使用 `client=android-debug`。该渠道使用独立的交易 Cookie，成功及错误均回到 `flaretune-debug://auth/google/callback`。正式版继续使用上述默认流程，旧客户端和已开始的默认渠道交易可继续完成。旧宿主不会为 `android-debug` 返回 `nativeEnabled`，Debug 客户端可继续使用密码登录。
+
 仍不提供 Google ID token 直登或自动按邮箱创建账号。
 
 ### GET /api/auth/google/status
 
-200 `{"enabled":true}`。只有管理员已启用、Secret 可解密且当前 origin 匹配配置 callbackOrigin 才 true；未迁移或未配置通常为 false，不返回客户端密钥。带 `?client=android` 查询参数时额外返回 `nativeEnabled`（要求已启用且完成 `google_native_handoff` 补充表迁移）。
+200 `{"enabled":true}`。只有管理员已启用、Secret 可解密且当前 origin 匹配配置 callbackOrigin 才 true；未迁移或未配置通常为 false，不返回客户端密钥。带 `?client=android` 或 `?client=android-debug` 时额外返回 `nativeEnabled`（要求已启用且完成 `google_native_handoff` 补充表迁移）。
 
 ### GET /auth/google/native/start
 
-由原生客户端在 Chrome Custom Tabs 中打开，查询参数 `challenge` 为 43 位 base64url（S256 PKCE 摘要）。服务端签发同一浏览器交易 Cookie 并 303 重定向至 Google OAuth（继续使用管理员已配置的 `/auth/google/callback` 回调地址，无需在 Google Cloud Console 增配原生重定向 URI）。不可用、来源不匹配或限流时 303 重定向至 `flaretune://auth/google/callback?error=...`。
+由原生客户端在 Chrome Custom Tabs 中打开，查询参数 `challenge` 为 43 位 base64url（S256 PKCE 摘要）。服务端签发同一浏览器交易 Cookie 并 303 重定向至 Google OAuth（继续使用管理员已配置的 `/auth/google/callback` 回调地址，无需在 Google Cloud Console 增配原生重定向 URI）。省略 `client` 或传入 `android` 选择正式版，`android-debug` 选择 Debug，其他值或重复 `client` 返回 400。不可用、来源不匹配或限流时，以对应渠道的固定地址返回 303 及 `?error=...`。
 
 ### POST /api/auth/google/exchange
 

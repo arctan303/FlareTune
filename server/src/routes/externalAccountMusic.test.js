@@ -14,11 +14,12 @@ const dto = id => ({ id, source: 'youtube', sourceId: id.slice(3), title: 'Trust
   audio_url: 'https://private.googlevideo.com/signed?token=must-not-store', token: 'must-not-store',
   cover_url: '/media/youtube/image?url=' + encodeURIComponent('https://lh3.googleusercontent.com/art=w120-h120') + '&size=1200&key=must-not-store' });
 
-function fixture({ external = true, listening = false } = {}) {
+function fixture({ external = true, listening = false, concurrency = false } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
   for (const name of ['0001_baseline', '0002_expand_playlist_count', '0013_hotpath_indexes_and_counts',
-    ...(external ? ['0014_external_music_references'] : []), ...(listening ? ['0016_listening_metadata'] : [])]) {
+    ...(external ? ['0014_external_music_references'] : []), ...(listening ? ['0016_listening_metadata'] : []),
+    ...(concurrency ? ['0017_listening_concurrency'] : [])]) {
     sqlite.exec(readFileSync(new URL(`../../db/migrations-flaretune/${name}.sql`, import.meta.url), 'utf8'));
   }
   sqlite.exec(`INSERT INTO accounts(account_id,username,role,created_at,updated_at) VALUES ('a','alice','admin',1,1),('b','bob','member',1,1);
@@ -30,7 +31,8 @@ function fixture({ external = true, listening = false } = {}) {
       return { bind(...values) { args = values; return this; },
         async first() { db.queries.push(sql); db.beforeRead?.(sql); return sqlite.prepare(sql).get(...args) ?? null; },
         async all() { db.queries.push(sql); return { results: sqlite.prepare(sql).all(...args) }; },
-        async run() {
+        async run() { return this.runSync(); },
+        runSync() {
           db.queries.push(sql);
           if (db.fail?.test(sql)) throw new Error('injected storage failure');
           return { meta: { changes: Number(sqlite.prepare(sql).run(...args).changes) } };
@@ -39,7 +41,7 @@ function fixture({ external = true, listening = false } = {}) {
     async batch(statements) {
       db.beforeBatch?.();
       sqlite.exec('BEGIN IMMEDIATE');
-      try { const results = []; for (const statement of statements) results.push(await statement.run()); sqlite.exec('COMMIT'); return results; }
+      try { const results = statements.map(statement => statement.runSync()); sqlite.exec('COMMIT'); return results; }
       catch (error) { sqlite.exec('ROLLBACK'); throw error; }
     },
   };
@@ -272,6 +274,54 @@ test('durable Android keys confirm a lost response across receipt expiry without
     assert.equal((await post([event('offline_new', 'local1')])).status, 429);
     assert.equal((await post([local], 'b')).data.recorded, 1);
     assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM Member_Offline_Play_Keys').get().n, 3);
+  } finally { f.sqlite.close(); }
+});
+
+test('sequenced Android receipts merge out-of-order accepted local and external plays without crossing gaps', async () => {
+  const f = fixture({ listening: true });
+  try {
+    const stream = '9'.repeat(32);
+    const id = sequence => `offline_v2_${stream}_${sequence}`;
+    const event = (sequence, song_id) => ({ event_id: id(sequence), song_id, played_at: 100 });
+    const post = (events, options = {}) => f.call('/api/account/play-stats', { method: 'POST', body: { events }, ...options });
+    const rangeRows = account => f.sqlite.prepare(`SELECT first_sequence,last_sequence FROM Member_Android_Play_Ranges
+      WHERE account_id=? ORDER BY first_sequence`).all(account).map(row => [row.first_sequence, row.last_sequence]);
+    const legacy = { event_id: 'offline_random_old_android', song_id: 'local1', played_at: 100 };
+    assert.equal((await post([legacy, event(1, 'local1')])).data.recorded, 2);
+    f.sqlite.exec(readFileSync(new URL('../../db/migrations-flaretune/0017_listening_concurrency.sql', import.meta.url), 'utf8'));
+    invalidateSchemaInventory(f.db);
+    const trim = () => f.sqlite.exec('UPDATE Member_Play_Events SET received_at=1; UPDATE Member_External_Play_Events SET received_at=1');
+    trim();
+    const retryLegacy = await post([legacy, event(1, 'local1')]);
+    assert.deepEqual(retryLegacy.data, { recorded: 0, acceptedEventIds: [legacy.event_id, id(1)] });
+    const noResolver = { ...f.deps, resolveExternalSongs: async () => { throw new Error('offline source'); } };
+    const initial = await post([event(5, 'local1'), event(3, yt(1)), event(2, 'deleted-local'), event(4, 'local1')],
+      { dependencies: noResolver });
+    assert.deepEqual(initial.data, { recorded: 2, acceptedEventIds: [id(5), id(2), id(4)] });
+    assert.deepEqual(rangeRows('a'), [[2, 2], [4, 5]]);
+
+    const duplicates = await Promise.all([
+      post([event(3, yt(1)), event(6, 'local1')]),
+      post([event(3, 'local1'), event(6, 'local1')]),
+    ]);
+    assert.ok(duplicates.every(result => result.status === 200 && result.data.acceptedEventIds.length === 2));
+    assert.equal(duplicates.reduce((count, result) => count + result.data.recorded, 0), 2);
+    assert.deepEqual(rangeRows('a'), [[2, 6]]);
+    for (let start = 7; start <= 107; start += 25) {
+      const events = Array.from({ length: Math.min(25, 108 - start) }, (_, index) => event(start + index, 'local1')).reverse();
+      assert.equal((await post(events)).data.recorded, events.length);
+    }
+    assert.deepEqual(rangeRows('a'), [[2, 107]]);
+    trim();
+    const replay = [event(2, 'local1'), event(3, yt(9)), event(107, 'local1')];
+    const expired = await post(replay, { dependencies: noResolver });
+    assert.deepEqual(expired.data, { recorded: 0, acceptedEventIds: replay.map(item => item.event_id) });
+    assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM Member_Offline_Play_Keys').get().n, 2);
+    assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM Member_All_Play_Events').get().n, 0);
+    assert.equal((await post([event(3, 'local1')], { account: 'b' })).data.recorded, 1);
+    f.sqlite.exec("DELETE FROM accounts WHERE account_id='a'");
+    assert.deepEqual(rangeRows('a'), []);
+    assert.deepEqual(rangeRows('b'), [[3, 3]]);
   } finally { f.sqlite.close(); }
 });
 

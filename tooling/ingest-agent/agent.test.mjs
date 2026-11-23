@@ -6,12 +6,46 @@ import { basename, join, resolve, sep } from 'node:path';
 import { startPreview } from '../dev/preview-worker.mjs';
 import { RemoteCatalog } from '../batch-ingest/remote.mjs';
 import { IngestAgent, configureAgent, readAgentConfig } from './agent.mjs';
+import { analyzePendingAudio } from './audio-analysis.mjs';
 import { openIngestHistory } from './history.mjs';
 import { classifyDeviceFiles } from '../../client/src/utils/deviceIngestClassification.js';
 
 const setupSecret = 'local-preview-only-claim-secret-not-for-deployment-2026';
 const password = 'a private local test passphrase 2026';
 const deviceId = 'd'.repeat(32);
+
+test('a temporary pending-audio body failure defers only the leased version and preserves the original error', async () => {
+  const item = { path: '/media/audio/pending.mp3', audioVersion: '"pinned"', audioSizeBytes: 100, leaseToken: 'lease-token' };
+  const calls = [];
+  const remote = {
+    async json(path, options) {
+      calls.push([path, options.method, options.body && JSON.parse(options.body)]);
+      if (path.endsWith('/pending')) return { item };
+      return { item: { ...item, state: 'pending' } };
+    },
+    async request(path, options) {
+      assert.equal(path, item.path);
+      assert.equal(options.headers['If-Match'], item.audioVersion);
+      return new Response(null, { status: 503 });
+    },
+  };
+  await assert.rejects(analyzePendingAudio(remote), /Could not read the selected media version \(HTTP 503\)/);
+  assert.deepEqual(calls, [
+    ['/api/admin/catalog/audio-analysis/pending', 'POST', undefined],
+    ['/api/admin/catalog/audio-analysis', 'PUT', { ...item, retryLater: true }],
+  ]);
+});
+
+test('pending-audio poller still supports the legacy unleased GET contract', async () => {
+  const methods = [];
+  const remote = { async json(_path, options) {
+    methods.push(options.method || 'GET');
+    if (options.method === 'POST') throw Object.assign(new Error('NOT_FOUND'), { upstreamStatus: 404 });
+    return { item: null };
+  } };
+  assert.equal(await analyzePendingAudio(remote), null);
+  assert.deepEqual(methods, ['POST', 'GET']);
+});
 
 test('one selected file travels from local Node to the existing catalog while another scanned file stays untouched', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'flaretune-agent-test-'));
