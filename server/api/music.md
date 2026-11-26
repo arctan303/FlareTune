@@ -153,7 +153,7 @@ type Song = {
 
 启用 YouTube Music 时，本地和远端歌曲共享同一 `offset`。远端续页中断且已有本页歌曲时，HTTP 200 保留该片段，`hasMore=true`，`nextOffset` 按实际返回的远端条数推进，本地歌曲同步返回该范围。`sourceWarnings` 包含 `source=youtube`、`code=unavailable` 或 `rate_limited`，以及 `reason=YOUTUBE_SEARCH_CONTINUATION_PARTIAL`。客户端按返回的 `nextOffset` 继续加载。
 
-若远端续页或冷缓存重建失败，且当前偏移只有本地歌曲可用，则按本地游标返回，并以 `reason=YOUTUBE_SEARCH_CONTINUATION_UNAVAILABLE` 提示。要补齐可能缺失的远端歌曲，从 `offset=0` 重新搜索。后续页（`offset>0`）同时没有本地歌曲时，远端失败返回 HTTP 502 和 `YOUTUBE_SEARCH_CONTINUATION_UNAVAILABLE`。若本地也无结果且单次续页预算用完仍未到达请求偏移，则返回 HTTP 409 和 `YOUTUBE_PAGINATION_RESTART`。客户端可保留已加载结果并重试同一偏移。
+若远端续页或冷缓存重建失败，且当前偏移只有本地歌曲可用，则按本地游标返回，并以 `reason=YOUTUBE_SEARCH_CONTINUATION_UNAVAILABLE` 提示。后续页返回成功只代表该页可用。客户端保留缺页提示和从 `offset=0` 重新搜索的入口，等首屏重查成功再开始新的分页。后续页（`offset>0`）同时没有本地歌曲时，远端失败返回 HTTP 502 和 `YOUTUBE_SEARCH_CONTINUATION_UNAVAILABLE`。若本地也无结果且单次续页预算用完仍未到达请求偏移，则返回 HTTP 409 和 `YOUTUBE_PAGINATION_RESTART`。客户端可保留已加载结果并重试同一偏移。
 
 ### GET /api/songs/{id}
 

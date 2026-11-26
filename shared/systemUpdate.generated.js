@@ -3,6 +3,6 @@ import { deliveryPluginManifests, compiledPluginSources } from './plugins/delive
 const plugins = Object.freeze(deliveryPluginManifests.map(manifest => Object.freeze({ id: manifest.id, version: manifest.version, manifest, source: compiledPluginSources[manifest.id] })));
 export const systemUpdateRuntime = Object.freeze({ ...{
   "version": "1.3.0",
-  "sourceDigest": "531807f7149b96dfe22f877e5bfc3adcce0cf8881b6c543853dbe0eb4f1f6d89",
+  "sourceDigest": "4d249ef2f205c758502fdd9a043a6bbd0716f00529f7f28e2222a05c2f60731e",
   "hostApiVersion": 6
 }, plugins });

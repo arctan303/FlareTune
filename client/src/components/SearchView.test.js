@@ -7,6 +7,7 @@ const readSource = (relativePath) => readFileSync(new URL(relativePath, import.m
 test('SearchView source keeps current category filters, batch actions, keyboard nav, and stable layout', () => {
   const source = readSource('./SearchView.jsx');
   const row = readSource('./search/SearchTrackRow.jsx');
+  const recentCard = readSource('./search/RecentSearchCard.jsx');
   const globalPlaylistModal = readSource('./AddToPlaylistModal.jsx');
   const keyboard = readSource('../hooks/useKeyboard.js');
   const css = readSource('../styles/components.css');
@@ -65,7 +66,8 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
   assert.match(source, /最近搜索/);
   assert.doesNotMatch(source, /热门探索/);
   assert.doesNotMatch(source, /POPULAR_TAGS/);
-  assert.match(source, /search-tag-chip/);
+  assert.match(source, /<RecentSearchCard/);
+  assert.match(recentCard, /search-tag-chip/);
 
   // Global shortcuts
   assert.match(keyboard, /Ctrl\+K \/ Cmd\+K/);

@@ -4,6 +4,8 @@ import test from 'node:test';
 import { MIGRATION_BUNDLE } from '../instance/migrationBundle.generated.js';
 import { inspectAudioObject, withAudioProperties } from '../services/songAudioProperties.js';
 import { handleLocalAudioAnalysisRoute } from './localAudioAnalysis.js';
+import { pluginRegistry } from '../plugins/registry.js';
+import { fixture as workerFixture } from '../subsonic/test-support.js';
 
 const path = '/media/audio/object.mp3';
 const key = 'media/audio/object.mp3';
@@ -60,6 +62,37 @@ test('audio analysis binds to exact object version and song replacements omit ol
   assert.equal((await api('', 'PUT', { path, audioVersion: '"second"', audioSizeBytes: 150, failureReason: 'no_loudness' })).data.item.state, 'failed');
   assert.equal((await api('/pending')).data.item, null);
   assert.equal((await song(path)).trackPeak, undefined);
+});
+
+test('the Worker includes the same local audio properties in detail, plugin search and mixed resolution', async t => {
+  const f = await workerFixture();
+  t.after(f.close);
+  await pluginRegistry.setInstalled(f.env, f.signed.session, 'youtube-music', { installed: true, revision: 0 });
+  const objectKey = 'media/audio/one.mp3';
+  await inspectAudioObject(f.db, f.env.MEDIA_BUCKET, objectKey);
+  f.sqlite.prepare(`UPDATE Song_Audio_Properties SET analysis_state = 'complete', track_gain_db = 4, track_peak = 0.8
+    WHERE object_key = ?`).run(objectKey);
+  const external = { id: 'yt:abcdefghijk', source: 'youtube', sourceId: 'abcdefghijk', title: 'YouTube track' };
+  f.sqlite.prepare(`INSERT INTO Member_External_Songs (account_id, song_id, source, source_id, metadata_json, updated_at)
+    VALUES (?, ?, 'youtube', ?, ?, ?)`).run(f.owner, external.id, external.sourceId, JSON.stringify(external), Date.now());
+
+  const read = async (...args) => {
+    const response = await f.api(...args);
+    assert.equal(response.status, 200);
+    return (await response.json()).data;
+  };
+  const properties = ({ trackGainDb, trackPeak, audioVersion, audioSizeBytes }) => ({ trackGainDb, trackPeak, audioVersion, audioSizeBytes });
+  const detail = await read('songs/s1');
+  const search = await read('songs/search?q=One');
+  const mixed = await read('songs/resolve', 'POST', { song_ids: [external.id, detail.id] });
+  assert.deepEqual(mixed.songs.map(song => song.id), [external.id, detail.id]);
+  assert.equal(mixed.songs[0].sourceUnavailable, true);
+  assert.deepEqual(mixed.songs[0].trackGainDb, undefined);
+  assert.deepEqual(mixed.songs[0].audioVersion, undefined);
+  const expected = { trackGainDb: 4, trackPeak: 0.8, audioVersion: '"test-etag"', audioSizeBytes: 5 };
+  assert.deepEqual(properties(detail), expected);
+  assert.deepEqual(properties(search.songs.find(song => song.id === detail.id)), expected);
+  assert.deepEqual(properties(mixed.songs[1]), expected);
 });
 
 test('bad head and transient body failures let later eligible rows run, with one claim per key', async t => {

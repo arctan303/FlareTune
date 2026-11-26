@@ -3,7 +3,7 @@
   "hostApiVersion": 6,
   "host": {
     "version": "1.3.0",
-    "sourceDigest": "531807f7149b96dfe22f877e5bfc3adcce0cf8881b6c543853dbe0eb4f1f6d89"
+    "sourceDigest": "4d249ef2f205c758502fdd9a043a6bbd0716f00529f7f28e2222a05c2f60731e"
   },
   "plugins": [
     {
@@ -13,7 +13,7 @@
       "apiVersion": 1,
       "source": "artifact:official:7ede0113112259022539d240dc010c97b178b256c351a1781529723bb3256ce5",
       "manifestDigest": "b73a2cf62aca517ad50ffc40d1e4f94dbcf8255147035105883f4567feca3d8b",
-      "sourceDigest": "efcbcd4749ab7a5710bb3d55b069d8fa1310cb5653253c383ce2ecf3eb3f5310",
+      "sourceDigest": "51dbc14617472a4ce112ef5768f0dc731ed5b478f2b5e39d8d62b7387cf9bcb3",
       "sources": [
         {
           "path": "client/index.html",
@@ -429,7 +429,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
+          "sha256": "076a5f2219957bf70bdb78d3770dd90e291c91dcc22a7669911e321325a1e2c8"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -782,6 +782,10 @@
         {
           "path": "client/src/components/search/HighlightText.jsx",
           "sha256": "8cdf20877614454e58ff3ef3ede55c706edb184f86a1249cce7a403230272c7e"
+        },
+        {
+          "path": "client/src/components/search/RecentSearchCard.jsx",
+          "sha256": "b783fff3e747e2488918599f5c187fdb36719874929cfc0346c0d3df5c5be268"
         },
         {
           "path": "client/src/components/search/SearchTrackRow.jsx",
@@ -1761,7 +1765,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
+          "sha256": "e262b81f0028cb480b0c64a7c59fad90fd14b63478654bffbeabae73d8274730"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -1997,7 +2001,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
+          "sha256": "aa8c36e0eab8d0c98c2457699d5977ba080449afcdd046759dc4f3bc4cdcd3c6"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -2517,7 +2521,7 @@
         },
         {
           "path": "server/src/routes/lyricTimelineRoutes.js",
-          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
+          "sha256": "a1986b3ea8248b7b55f7e79a130b24622edba26a9a187a9246083eca10bb5b99"
         },
         {
           "path": "server/src/routes/media.js",
@@ -3944,7 +3948,7 @@
       "apiVersion": 1,
       "source": "artifact:official:589f07a9045a65a592efeef20e914bb009b409535d39d1ceb2c85924ffcf806d",
       "manifestDigest": "a3a001e5da41b7e67a0887772041ac75b6234cabe22314688d35474e36c6313f",
-      "sourceDigest": "5d2579d320bf07e9ed4cfb554f8c0ba5e633e0c918a307a69283e274210e2820",
+      "sourceDigest": "9bcec744da3a52c3453e211e9ece27448c4b5568e9e072a5fb36dd117db69f13",
       "sources": [
         {
           "path": "client/index.html",
@@ -4360,7 +4364,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
+          "sha256": "076a5f2219957bf70bdb78d3770dd90e291c91dcc22a7669911e321325a1e2c8"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -4713,6 +4717,10 @@
         {
           "path": "client/src/components/search/HighlightText.jsx",
           "sha256": "8cdf20877614454e58ff3ef3ede55c706edb184f86a1249cce7a403230272c7e"
+        },
+        {
+          "path": "client/src/components/search/RecentSearchCard.jsx",
+          "sha256": "b783fff3e747e2488918599f5c187fdb36719874929cfc0346c0d3df5c5be268"
         },
         {
           "path": "client/src/components/search/SearchTrackRow.jsx",
@@ -5692,7 +5700,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
+          "sha256": "e262b81f0028cb480b0c64a7c59fad90fd14b63478654bffbeabae73d8274730"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -5928,7 +5936,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
+          "sha256": "aa8c36e0eab8d0c98c2457699d5977ba080449afcdd046759dc4f3bc4cdcd3c6"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -6448,7 +6456,7 @@
         },
         {
           "path": "server/src/routes/lyricTimelineRoutes.js",
-          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
+          "sha256": "a1986b3ea8248b7b55f7e79a130b24622edba26a9a187a9246083eca10bb5b99"
         },
         {
           "path": "server/src/routes/media.js",
@@ -8147,7 +8155,7 @@
       "apiVersion": 1,
       "source": "artifact:official:8d73b02cec743646381885b777cd1f266f0a39c515e90ab6f8e3531ddb09658f",
       "manifestDigest": "6b8d6e7de7d4f99889266d52c0239ab4ed0376e4305dc1ba20390e17bb62f23d",
-      "sourceDigest": "f41a4de55cfe2d65fc5cdb1598f857349848ff0e189860fcf7a6a626ab85a845",
+      "sourceDigest": "45c297a41d4e59e4f4dc76de012656f1fb603f371eeb35506e5e7f4307d61948",
       "sources": [
         {
           "path": "client/index.html",
@@ -8563,7 +8571,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
+          "sha256": "076a5f2219957bf70bdb78d3770dd90e291c91dcc22a7669911e321325a1e2c8"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -8916,6 +8924,10 @@
         {
           "path": "client/src/components/search/HighlightText.jsx",
           "sha256": "8cdf20877614454e58ff3ef3ede55c706edb184f86a1249cce7a403230272c7e"
+        },
+        {
+          "path": "client/src/components/search/RecentSearchCard.jsx",
+          "sha256": "b783fff3e747e2488918599f5c187fdb36719874929cfc0346c0d3df5c5be268"
         },
         {
           "path": "client/src/components/search/SearchTrackRow.jsx",
@@ -9895,7 +9907,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
+          "sha256": "e262b81f0028cb480b0c64a7c59fad90fd14b63478654bffbeabae73d8274730"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -10131,7 +10143,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
+          "sha256": "aa8c36e0eab8d0c98c2457699d5977ba080449afcdd046759dc4f3bc4cdcd3c6"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -10651,7 +10663,7 @@
         },
         {
           "path": "server/src/routes/lyricTimelineRoutes.js",
-          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
+          "sha256": "a1986b3ea8248b7b55f7e79a130b24622edba26a9a187a9246083eca10bb5b99"
         },
         {
           "path": "server/src/routes/media.js",
@@ -12202,7 +12214,7 @@
       "apiVersion": 1,
       "source": "artifact:official:ba90fa83c0ecac29b07966e4ce217e982af86be841864c2b4c4f80d2845140fd",
       "manifestDigest": "8b0029128df37c4c886fc9f46254584e3400594cbc2fd6eb897a41694eb89f38",
-      "sourceDigest": "feb4401d806e962c83c6c9bb4cc79b8e6cf9efe51580847e5992ccbedd0216bb",
+      "sourceDigest": "6b57f13af814e64a886cbd8417ab78b243c6d025816495a4f6cdf9573c2b9533",
       "sources": [
         {
           "path": "client/index.html",
@@ -12618,7 +12630,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
+          "sha256": "076a5f2219957bf70bdb78d3770dd90e291c91dcc22a7669911e321325a1e2c8"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -12971,6 +12983,10 @@
         {
           "path": "client/src/components/search/HighlightText.jsx",
           "sha256": "8cdf20877614454e58ff3ef3ede55c706edb184f86a1249cce7a403230272c7e"
+        },
+        {
+          "path": "client/src/components/search/RecentSearchCard.jsx",
+          "sha256": "b783fff3e747e2488918599f5c187fdb36719874929cfc0346c0d3df5c5be268"
         },
         {
           "path": "client/src/components/search/SearchTrackRow.jsx",
@@ -13950,7 +13966,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
+          "sha256": "e262b81f0028cb480b0c64a7c59fad90fd14b63478654bffbeabae73d8274730"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -14186,7 +14202,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
+          "sha256": "aa8c36e0eab8d0c98c2457699d5977ba080449afcdd046759dc4f3bc4cdcd3c6"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -14706,7 +14722,7 @@
         },
         {
           "path": "server/src/routes/lyricTimelineRoutes.js",
-          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
+          "sha256": "a1986b3ea8248b7b55f7e79a130b24622edba26a9a187a9246083eca10bb5b99"
         },
         {
           "path": "server/src/routes/media.js",
@@ -16081,7 +16097,7 @@
       "apiVersion": 1,
       "source": "artifact:official:d266ec9c3eb2dab7ea44b3239c9b9f81be2cc9b00327ad353e28a1fbe92a95c8",
       "manifestDigest": "2f441fa624490b208a3cd8cb3d4a3b6e3e72f3372d69cedaeadad9334e2d61ea",
-      "sourceDigest": "3d46ae11b7200cf39f8989674dc4eb14d2a7e6b688dbb8e58d579203d2591d3c",
+      "sourceDigest": "d722c056e34a53fcc2d2fb7f2678289cdf1faa0c9e67a1dd1949df13e4fafaff",
       "sources": [
         {
           "path": "client/index.html",
@@ -16497,7 +16513,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
+          "sha256": "076a5f2219957bf70bdb78d3770dd90e291c91dcc22a7669911e321325a1e2c8"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -16850,6 +16866,10 @@
         {
           "path": "client/src/components/search/HighlightText.jsx",
           "sha256": "8cdf20877614454e58ff3ef3ede55c706edb184f86a1249cce7a403230272c7e"
+        },
+        {
+          "path": "client/src/components/search/RecentSearchCard.jsx",
+          "sha256": "b783fff3e747e2488918599f5c187fdb36719874929cfc0346c0d3df5c5be268"
         },
         {
           "path": "client/src/components/search/SearchTrackRow.jsx",
@@ -17829,7 +17849,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
+          "sha256": "e262b81f0028cb480b0c64a7c59fad90fd14b63478654bffbeabae73d8274730"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -18065,7 +18085,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
+          "sha256": "aa8c36e0eab8d0c98c2457699d5977ba080449afcdd046759dc4f3bc4cdcd3c6"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -18585,7 +18605,7 @@
         },
         {
           "path": "server/src/routes/lyricTimelineRoutes.js",
-          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
+          "sha256": "a1986b3ea8248b7b55f7e79a130b24622edba26a9a187a9246083eca10bb5b99"
         },
         {
           "path": "server/src/routes/media.js",
@@ -19968,7 +19988,7 @@
       "apiVersion": 1,
       "source": "artifact:official:441a41ff8539e44077d280bf25441f261829df5acea28e901f9eb3bfc415ffe6",
       "manifestDigest": "524ddb4b18133d342c164f073c36130ed6a1c92441557ab54eed1e426c9bc302",
-      "sourceDigest": "0705d2e80826ec2bb26fcfb3a02eb779dd87ae1ed44ad6eb52786d83d3495228",
+      "sourceDigest": "7fe75033bbd01a7466fd099b947b401f6f866ae06b69e8bc2bbcc729bd0d1687",
       "sources": [
         {
           "path": "client/index.html",
@@ -20384,7 +20404,7 @@
         },
         {
           "path": "client/src/components/SearchView.jsx",
-          "sha256": "866433409ebb14805bf7d7ab71fd44d78073e03f86d90a6ce490d1498b044014"
+          "sha256": "076a5f2219957bf70bdb78d3770dd90e291c91dcc22a7669911e321325a1e2c8"
         },
         {
           "path": "client/src/components/SelectControl.jsx",
@@ -20737,6 +20757,10 @@
         {
           "path": "client/src/components/search/HighlightText.jsx",
           "sha256": "8cdf20877614454e58ff3ef3ede55c706edb184f86a1249cce7a403230272c7e"
+        },
+        {
+          "path": "client/src/components/search/RecentSearchCard.jsx",
+          "sha256": "b783fff3e747e2488918599f5c187fdb36719874929cfc0346c0d3df5c5be268"
         },
         {
           "path": "client/src/components/search/SearchTrackRow.jsx",
@@ -21716,7 +21740,7 @@
         },
         {
           "path": "client/src/utils/musicSource.js",
-          "sha256": "3773c302e6fbe6843825432e2390eb4f8362d01c0841bf8b7511be01a36e24ea"
+          "sha256": "e262b81f0028cb480b0c64a7c59fad90fd14b63478654bffbeabae73d8274730"
         },
         {
           "path": "client/src/utils/navigation.js",
@@ -21952,7 +21976,7 @@
         },
         {
           "path": "server/src/instance/httpRouter.js",
-          "sha256": "e18f43875d5accbda79401c3502703d466e6046f7d9df2eb98e1d8346e0211c5"
+          "sha256": "aa8c36e0eab8d0c98c2457699d5977ba080449afcdd046759dc4f3bc4cdcd3c6"
         },
         {
           "path": "server/src/instance/httpSecurity.js",
@@ -22472,7 +22496,7 @@
         },
         {
           "path": "server/src/routes/lyricTimelineRoutes.js",
-          "sha256": "cf458bf53fa0b11fbfac0f0a6f3467de8995e10e4677e3ef23a21844bf28f690"
+          "sha256": "a1986b3ea8248b7b55f7e79a130b24622edba26a9a187a9246083eca10bb5b99"
         },
         {
           "path": "server/src/routes/media.js",

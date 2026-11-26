@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isYouTubeEntity, canUseLocalSongLibrary, canReferenceAccountSong, songSourceMetadata, artistIdentity, artistFromSong, canRestartYouTubeSongSearch, youtubeSearchWarning } from './musicSource.js';
+import { isYouTubeEntity, canUseLocalSongLibrary, canReferenceAccountSong, songSourceMetadata, artistIdentity, artistFromSong,
+  canRestartYouTubeSongSearch, continuedSongSearchWarnings, youtubeSearchWarning } from './musicSource.js';
 import { parsePathname, formatPath } from './navigation.js';
 import { saveRecentSearchEntity, loadRecentSearchEntities, removeRecentSearchEntity } from './searchHistory.js';
 
@@ -56,6 +57,18 @@ test('partial YouTube song search can continue, while source fallback can restar
   assert.equal(canRestartYouTubeSongSearch([fallback]), true);
   assert.equal(canRestartYouTubeSongSearch([{ source: 'youtube', code: 'not_configured' }]), false);
   assert.equal(canRestartYouTubeSongSearch([{ source: 'youtube', code: 'language_filter' }]), false);
+});
+
+test('successful later pages clear resumable warnings and retain warnings for skipped YouTube pages', () => {
+  const partial = { source: 'youtube', code: 'rate_limited', reason: 'YOUTUBE_SEARCH_CONTINUATION_PARTIAL' };
+  const fallback = { source: 'youtube', code: 'unavailable', reason: 'YOUTUBE_SEARCH_CONTINUATION_UNAVAILABLE' };
+  assert.deepEqual(continuedSongSearchWarnings([partial], []), []);
+  const afterSuccess = continuedSongSearchWarnings([fallback], []);
+  assert.deepEqual(afterSuccess, [fallback]);
+  const afterPartial = continuedSongSearchWarnings(afterSuccess, [partial]);
+  assert.deepEqual(afterPartial, [fallback]);
+  assert.equal(canRestartYouTubeSongSearch(afterPartial), true);
+  assert.match(youtubeSearchWarning(afterPartial), /暂时不可用/);
 });
 
 

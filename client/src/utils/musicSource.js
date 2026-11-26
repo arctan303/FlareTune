@@ -41,10 +41,17 @@ export function artistFromSong(song, name = song?.artist || '') {
 }
 
 const isPartialYouTubeSongSearch = item => item?.source === 'youtube' && item.reason === 'YOUTUBE_SEARCH_CONTINUATION_PARTIAL';
+const requiresYouTubeSearchRestart = item => item?.source === 'youtube' && !isPartialYouTubeSongSearch(item)
+  && (item.code === 'unavailable' || item.code === 'rate_limited');
 
 export function canRestartYouTubeSongSearch(warnings) {
-  return !warnings.some(isPartialYouTubeSongSearch) && warnings.some(item =>
-    item?.source === 'youtube' && (item.code === 'unavailable' || item.code === 'rate_limited'));
+  return warnings.some(requiresYouTubeSearchRestart);
+}
+
+export function continuedSongSearchWarnings(previous, incoming) {
+  const skippedYouTubePage = previous.find(requiresYouTubeSearchRestart);
+  if (!skippedYouTubePage || canRestartYouTubeSongSearch(incoming)) return incoming;
+  return [skippedYouTubePage, ...incoming.filter(item => item?.source !== 'youtube')];
 }
 
 export function youtubeSearchWarning(warnings = []) {

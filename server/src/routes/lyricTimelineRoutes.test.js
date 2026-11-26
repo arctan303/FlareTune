@@ -95,6 +95,33 @@ test('host identity and CSRF checks, and invalid shifts, prevent shared writes',
   assert.equal(f.bucket.calls.put.length, 0);
 });
 
+test('timeline calibration accepts arithmetic at either bound and rejects timestamps genuinely outside it', async t => {
+  for (const [start, end, offsetMs, deltaMs, boundary, boundaryKey] of [
+    [0.300, 0.40025, -100, -200, 0, 'time'],
+    [86_399.89975, 86_399.998, 1, 1, 86_400, 'endTime'],
+  ]) {
+    const artifact = ready({ offsetMs });
+    artifact.original.lines[0] = { time: start, endTime: end, text: 'Hello',
+      words: [{ text: 'Hello', startTime: start, endTime: end }] };
+    const f = await setup(t, artifact);
+    const { data: base } = await (await f.api(route)).json();
+    const over = await f.api(route, 'PATCH', { deltaMs: deltaMs + Math.sign(deltaMs), etag: base.etag });
+    assert.equal(over.status, 422);
+    assert.equal((await over.json()).error, 'lyric_timeline_out_of_range');
+    assert.equal(f.bucket.calls.put.length, 0);
+
+    const exact = await f.api(route, 'PATCH', { deltaMs, etag: base.etag });
+    assert.equal(exact.status, 200);
+    const { data } = await exact.json();
+    const [line] = data.lines;
+    assert.equal(line[boundaryKey], boundary);
+    assert.deepEqual(line.words, [{ text: 'Hello', startTime: line.time, endTime: line.endTime }]);
+    const preciseKey = boundaryKey === 'time' ? 'endTime' : 'time';
+    assert.equal(line[preciseKey], base.lines[0][preciseKey] + deltaMs / 1000);
+    assert.deepEqual(f.bucket.json(key).original.lines, data.lines);
+  }
+});
+
 test('missing, plain and legacy files remain unchanged on attempted calibration', async t => {
   const legacy = { success: true, data: { source: 'LRCLib', type: 'synced', lyrics: '[00:01.00]Hello', translated_lyrics: '' } };
   const plain = ready();

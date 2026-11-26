@@ -12,13 +12,19 @@ const json = (status, body, headers = {}) => new Response(JSON.stringify({ code:
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store', ...headers },
 });
 const failure = (status, error, headers) => json(status, { error }, headers);
+// Match the Android preview. This only corrects floating-point addition at the
+// bounds, preserving sub-millisecond timestamps elsewhere.
+const TIME_BOUNDARY_EPSILON_SECONDS = 1e-10;
 
 function shiftedLines(lines, deltaMs) {
   if (deltaMs === 0) return lines;
+  const { maxTimeSeconds } = LYRIC_DOCUMENT_LIMITS;
   const shift = time => {
     const shifted = time + deltaMs / 1000;
-    if (shifted < 0 || shifted > LYRIC_DOCUMENT_LIMITS.maxTimeSeconds) throw new RangeError('Timestamp out of range');
-    return shifted;
+    if (shifted < -TIME_BOUNDARY_EPSILON_SECONDS || shifted > maxTimeSeconds + TIME_BOUNDARY_EPSILON_SECONDS) {
+      throw new RangeError('Timestamp out of range');
+    }
+    return Math.max(0, Math.min(maxTimeSeconds, shifted));
   };
   return lines.map(line => ({
     ...line,

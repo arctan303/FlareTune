@@ -345,7 +345,7 @@ async function handleApiInternal(request, env, path, instance, crossOrigin, ctx)
     }
     const source = deliveryPluginModules['youtube-music'];
     const youtubeRead = await source?.handleYouTubeMusicRoute?.(request, new URL(request.url), env, session, ctx);
-    if (youtubeRead) return youtubeRead;
+    if (youtubeRead) return await withAudioProperties(youtubeRead, env);
     const musicRead = await handleLocalMusicReadRoute(request, new URL(request.url), env.DB,
       {}, actorAccountId, { schemaVersion: instance.schemaVersion });
     if (musicRead) return await withAudioProperties(musicRead, env);
