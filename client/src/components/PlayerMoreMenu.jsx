@@ -1,14 +1,15 @@
 import { canUseLocalSongLibrary, canReferenceAccountSong } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
-import { usePluginAvailable } from '../hooks/usePluginAvailable.js';
 import React from 'react';
-import { FolderPlus, MoreHorizontal, Pencil, Languages, Puzzle } from 'lucide-react';
+import { FolderPlus, MoreHorizontal, Pencil, Languages, Puzzle, Speaker } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useUIStore } from '../store/useUIStore';
 import PlayerModeChoices from './PlayerModeChoices.jsx';
 import { usePlayerMenu } from '../hooks/usePlayerMenu.js';
 import { usePluginMenu } from '../hooks/usePluginMenu.js';
 import PluginActionDialog from './PluginActionDialog.jsx';
+import { useNativeSpeakerHost } from '../instance/speakerHost.js';
+const SpeakerOutputSettings = React.lazy(() => import('./SpeakerOutputSettings.jsx'));
 
 /**
  * 播放器统一二级更多操作菜单 (支持向上下两个方向展开)
@@ -20,6 +21,8 @@ export default function PlayerMoreMenu({
 }) {
     const [isOpen, setIsOpen] = React.useState(false);
     const pluginMenu = usePluginMenu('menu.player');
+    const speakerHost = useNativeSpeakerHost();
+    const [speakerOpen, setSpeakerOpen] = React.useState(false);
     const [mounted, setMounted] = React.useState(false);
     const [visible, setVisible] = React.useState(false);
     const moreButtonRef = React.useRef(null);
@@ -50,7 +53,6 @@ export default function PlayerMoreMenu({
     const openAddToPlaylist = useUIStore((state) => state.openAddToPlaylist);
     const openQuickSongEdit = useUIStore((state) => state.openQuickSongEdit);
     const openLyricsWorkspace = useUIStore((state) => state.openLyricsWorkspace);
-    const lyricsAvailable = usePluginAvailable('lyrics-workbench');
     const playerMode = useUIStore((state) => state.playerMode);
     const setPlayerMode = useUIStore((state) => state.setPlayerMode);
 
@@ -154,7 +156,7 @@ export default function PlayerMoreMenu({
                           );
                         })}
 
-                        {lyricsAvailable && isAuthenticated && currentSong?.id && (
+                        {isAuthenticated && currentSong?.id && (
                             <button
                                 type="button"
                                 role="menuitem"
@@ -172,10 +174,18 @@ export default function PlayerMoreMenu({
                                 <span className="classic-controls__menu-label">{t("歌词工作台")}</span>
                             </button>
                         )}
+                        {speakerHost && <button type="button" role="menuitem" tabIndex={-1}
+                          onClick={() => { menu.closeMenu(false); setSpeakerOpen(true); }}
+                          className="classic-controls__menu-item flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-all text-gray-300 hover:text-white hover:bg-white/10 text-left focus:outline-none cursor-pointer">
+                          <div className="classic-controls__menu-icon shrink-0 text-white/70"><Speaker size={16} strokeWidth={iconStrokeWidth} /></div>
+                          <span className="classic-controls__menu-label">{t('音箱输出')}</span>
+                        </button>}
                     </div>
                 </>
             )}
             {pluginMenu.selection && <PluginActionDialog selection={pluginMenu.selection} onClose={() => { pluginMenu.close(); moreButtonRef.current?.focus(); }} />}
+            {speakerOpen && speakerHost && <React.Suspense fallback={null}><SpeakerOutputSettings host={speakerHost}
+              onClose={() => { setSpeakerOpen(false); moreButtonRef.current?.focus(); }} /></React.Suspense>}
         </div>
     );
 }

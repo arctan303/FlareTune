@@ -1,6 +1,6 @@
 import { t } from './i18n/index.js';
 import { runtimeFetch } from './services/runtimeFetch.js';
-import { hydratePlayableSong } from './utils.js';
+import { trackToSong } from './utils.js';
 import { isValidSongLanguage } from './constants/language.js';
 import { getApiBaseUrl } from './services/apiBase.js';
 import { authenticatedFetch } from './services/authenticatedFetch.js';
@@ -19,7 +19,7 @@ const normalizeSongIds = (values) => {
 export async function resolveSongs(songIds, {
   fetchImpl = runtimeFetch,
   apiBase,
-  hydrateSong = hydratePlayableSong,
+  hydrateSong = trackToSong,
   signal,
 } = {}) {
   const normalizedIds = normalizeSongIds(songIds);
@@ -28,20 +28,20 @@ export async function resolveSongs(songIds, {
 
   const resolvedApiBase = apiBase ?? getApiBaseUrl();
   const csrfToken = useUIStore.getState().authSession?.csrfToken;
-  const response = await authenticatedFetch(`${resolvedApiBase}/api/songs/resolve`, {
+  const response = await authenticatedFetch(`${resolvedApiBase}/api/tracks/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'FlareTune',
       ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) },
     credentials: 'include',
-    body: JSON.stringify({ song_ids: normalizedIds }),
+    body: JSON.stringify({ trackIds: normalizedIds }),
     signal,
   }, fetchImpl);
   if (!response.ok) throw new Error(t("歌曲解析失败（{p0}）", { p0: (response.status) }));
   const payload = await response.json();
-  if (payload?.code !== 200 || !Array.isArray(payload?.data?.songs)) throw new Error('歌曲解析数据格式无效');
+  if (payload?.ok !== true || !Array.isArray(payload?.data?.tracks)) throw new Error('歌曲解析数据格式无效');
 
-  const songsById = new Map(payload.data.songs.map(hydrateSong).filter(Boolean).map((song) => [String(song.id), song]));
-  const missingSet = new Set(Array.isArray(payload.data.missing_ids) ? payload.data.missing_ids.map(String) : []);
+  const songsById = new Map(payload.data.tracks.map(hydrateSong).filter(Boolean).map((song) => [String(song.id), song]));
+  const missingSet = new Set();
   for (const id of normalizedIds) if (!songsById.has(id)) missingSet.add(id);
   return {
     songs: normalizedIds.map((id) => songsById.get(id)).filter(Boolean),

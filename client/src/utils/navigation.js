@@ -5,18 +5,17 @@
 
 import { approvePluginNavigation } from '../plugins/leaveGuard.js';
 import { compiledPluginManifests } from '../../../shared/plugins/catalog.js';
-export const SUPPORTED_PAGES = ['home', 'history', 'search', 'roam', 'library', 'settings', 'assistant', 'lyrics', 'plugin'];
+export const SUPPORTED_PAGES = ['home', 'history', 'search', 'roam', 'library', 'settings', 'lyrics'];
 export const DEFAULT_PAGE = 'home';
 const SETTINGS_PATHS = Object.freeze({
   personal: '/settings/personal',
   appearance: '/settings/appearance',
-  plugins: '/settings/plugins',
-  'admin-plugins': '/settings/admin/plugins',
-  'admin-assistant': '/settings/admin/assistant',
   'admin-catalog': '/settings/admin/catalog',
   'admin-add-song': '/settings/admin/catalog/new',
   'admin-accounts': '/settings/admin/accounts',
   'admin-system': '/settings/admin/system',
+  'admin-extensions': '/settings/admin/extensions',
+  'admin-lyrics': '/settings/features/lyrics',
 });
 const RESULT_TYPES = new Set(['songs', 'artists', 'albums']);
 const EXPLORE_TYPES = new Set(['songs', 'artists', 'albums']);
@@ -52,46 +51,25 @@ export function parsePathname(pathname = '') {
   if (firstSegment === 'roam' && rest.length === 0) return { type: 'page', page: 'roam' };
 
   if (firstSegment === 'plugins') {
-    if (rest.length === 0) return { type: 'page', page: 'plugin', section: 'list' };
-    // '_' cannot be a plugin id, so workspace routes never reserve an author's id.
-    if (rest[0] === '_' && rest.length === 2 && ['install', 'sources', 'delivery'].includes(rest[1])) {
-      return { type: 'page', page: 'plugin', section: rest[1] === 'install' ? 'list' : 'delivery' };
-    }
-    if (rest[0] !== '_' && rest.length >= 1 && rest.length <= 2) {
-      if (decodeSegment(rest[0]) === 'roam' && decodeSegment(rest[1]) === 'browse') return { type: 'page', page: 'roam' };
-      const songId = new URLSearchParams((pathname.split('?')[1] || '').split('#')[0]).get('song');
-      return { type: 'page', page: 'plugin', pluginId: decodeSegment(rest[0]), pluginPage: decodeSegment(rest[1] || 'overview'),
-        ...(rest[0] === 'lyrics-workbench' && songId ? { songId } : {}) };
-    }
-    return rest[0] === '_' ? { type: 'page', page: 'plugin', section: 'missing' } : { type: 'page', page: DEFAULT_PAGE };
+    return { type: 'page', page: 'settings', section: 'admin-extensions' };
+  }
+
+  if (firstSegment === 'lyrics' && rest[0] && rest.length <= 2) {
+    return { type: 'page', page: 'lyrics', songId: decodeSegment(rest[0]),
+      section: LYRICS_SECTIONS.has(rest[1]) ? rest[1] : 'current' };
   }
 
   if (firstSegment === 'settings') {
     if (segments.length === 1) return { type: 'page', page: 'settings', section: 'appearance' };
     if (segments.length === 2 && segments[1] === 'admin') return { type: 'page', page: 'settings', section: 'admin-system' };
-    if (segments.length === 3 && segments[1] === 'admin' && segments[2] === 'instance') {
+    if (segments.length === 3 && segments[1] === 'admin' && ['instance', 'ai'].includes(segments[2])) {
       return { type: 'page', page: 'settings', section: 'admin-system' };
     }
-    const pluginOffset = segments[1] === 'admin' ? 3 : 2;
-    if (segments[pluginOffset - 1] === 'plugins' && segments.length > pluginOffset && segments.length <= pluginOffset + 2) {
-      return { type: 'page', page: 'plugin', pluginId: decodeSegment(segments[pluginOffset]),
-        pluginPage: decodeSegment(segments[pluginOffset + 1] || 'overview') };
+    if (rest[0] === 'plugins' || (rest[0] === 'admin' && rest[1] === 'plugins')) {
+      return { type: 'page', page: 'settings', section: 'admin-extensions' };
     }
     const section = Object.keys(SETTINGS_PATHS).find((key) => SETTINGS_PATHS[key] === `/${segments.join('/')}`);
-    if (section === 'admin-assistant') return { type: 'page', page: 'plugin', pluginId: 'assistant', pluginPage: 'configuration' };
-    if (section === 'plugins' || section === 'admin-plugins') {
-      return { type: 'page', page: 'plugin', section: 'list' };
-    }
     return { type: 'page', page: 'settings', section: section || 'appearance' };
-  }
-
-  if (['assistant', 'xiaoa'].includes(firstSegment) && (rest.length === 0 || (rest.length === 1 && rest[0] === 'memory'))) {
-    return { type: 'page', page: 'plugin', pluginId: 'assistant', pluginPage: rest[0] === 'memory' ? 'memory' : 'conversation' };
-  }
-
-  if (firstSegment === 'lyrics' && rest[0]) {
-    return { type: 'page', page: 'plugin', pluginId: 'lyrics-workbench', songId: decodeSegment(rest[0]),
-      pluginPage: LYRICS_SECTIONS.has(rest[1]) ? rest[1] : 'current' };
   }
 
   if (firstSegment === 'album' && rest.length === 1) {
@@ -141,10 +119,9 @@ export function parsePathname(pathname = '') {
     }
   }
 
+  if (firstSegment === 'lyrics') return { type: 'page', page: DEFAULT_PAGE };
+
   // 3. 一级主页面: /home, /search, /roam, /library, /settings, /assistant
-  if (firstSegment === 'xiaoa') {
-    return { type: 'page', page: 'assistant' };
-  }
   if (SUPPORTED_PAGES.includes(firstSegment)) {
     return { type: 'page', page: firstSegment };
   }
@@ -160,11 +137,6 @@ function decodeSegment(value) {
 export function parseAppLocation(location = {}) {
   const route = parsePathname(location.pathname || '/');
   const params = new URLSearchParams(location.search || '');
-  if (route.page === 'plugin' && route.pluginId === 'lyrics-workbench' && params.get('song')) return { ...route, songId: params.get('song') };
-  if (route.type === 'page' && route.page === 'plugin' && route.pluginId && route.pluginPage === 'overview') {
-    const source = params.get('source'), version = params.get('version');
-    return source && version ? { ...route, catalogSource: source, catalogVersion: version } : route;
-  }
   if (route.type !== 'page' || route.page !== 'search') return route;
   return {
     ...route,
@@ -210,7 +182,8 @@ export function formatPath(route) {
   }
 
   if (route.type === 'page' && route.page === 'lyrics' && route.songId) {
-    return formatPath({ type: 'page', page: 'plugin', pluginId: 'lyrics-workbench', pluginPage: LYRICS_SECTIONS.has(route.section) ? route.section : 'current', songId: route.songId });
+    const section = LYRICS_SECTIONS.has(route.section) ? route.section : 'current';
+    return `/lyrics/${encodeURIComponent(route.songId)}/${section}`;
   }
 
   if (route.type === 'artist' && route.name) {

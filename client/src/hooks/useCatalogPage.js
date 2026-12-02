@@ -84,7 +84,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', l
       ? { ...previous, items: previous.items.filter(item => !isYouTubeEntity(item)), hasMore: false, sourceRevision }
       : { key, sourceRevision, ...emptyPage('loading') });
     if (recoverable) setRefreshing(true);
-    readCatalog(type, { query, language, artist, offset: 0, limit, signal: controller.signal })
+    readCatalog(type, { query, language, artist, limit, signal: controller.signal })
       .then((result) => {
         if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
           const page = { ...result, sourceRevision, status: 'ready' };
@@ -117,7 +117,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', l
     setLoadingMore(true);
     if (recoverable) setRequestFailure(null);
     try {
-      const result = await readCatalog(type, { query, language, artist, offset: current.nextOffset ?? current.items.length, limit });
+      const result = await readCatalog(type, { query, language, artist, cursor: current.nextCursor, limit });
       if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
         const page = { ...result, items: [...current.items, ...result.items], sourceRevision, status: 'ready' };
         rememberPage(key, page);
@@ -131,7 +131,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', l
     } finally {
       if (generation === generationRef.current) setLoadingMore(false);
     }
-  }, [artist, language, limit, loadingMore, refreshing, query, current.hasMore, current.items.length, current.nextOffset, current.status, type, key, sourceRevision, recoverable]);
+  }, [artist, language, limit, loadingMore, refreshing, query, current.hasMore, current.items, current.nextCursor, current.status, type, key, sourceRevision, recoverable]);
 
   return { ...current, loadingMore, loadMore, retry,
     refreshing: recoverable && refreshing && current.status === 'ready',

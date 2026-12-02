@@ -5,7 +5,7 @@ export const canonicalPayload = ({
   translationStartedAt = null,
   songId = 'song-1',
 } = {}) => ({
-  code: 200,
+  ok: true,
   data: {
     version: 2,
     source,

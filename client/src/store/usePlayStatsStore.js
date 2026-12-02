@@ -535,6 +535,7 @@ export const usePlayStatsStore = create(
           const syncSubject = initial.ownerSubject;
           let submitted = 0;
           let unconfirmed = 0;
+          let rejected = 0;
           const attemptedIds = new Set();
           set({ isSyncing: true });
 
@@ -554,17 +555,22 @@ export const usePlayStatsStore = create(
                 expectedSubject: syncSubject,
               });
               const acknowledgedIds = new Set(Array.isArray(response?.acceptedEventIds) ? response.acceptedEventIds : []);
+              const refusedIds = new Set(Array.isArray(response?.rejectedEventIds) ? response.rejectedEventIds : []);
               // An acknowledgement can retire only ids actually sent by this owner.
               const acceptedIds = new Set(snapshot.filter(event => acknowledgedIds.has(event.event_id)).map(event => event.event_id));
-              unconfirmed += snapshot.length - acceptedIds.size;
-              removePendingEvents(syncSubject, acceptedIds);
-              if (acceptedIds.size) acknowledgedUploadEpoch += 1;
+              const rejectedIds = new Set(snapshot.filter(event => !acceptedIds.has(event.event_id) && refusedIds.has(event.event_id))
+                .map(event => event.event_id));
+              const retiredIds = new Set([...acceptedIds, ...rejectedIds]);
+              rejected += rejectedIds.size;
+              unconfirmed += snapshot.length - retiredIds.size;
+              removePendingEvents(syncSubject, retiredIds);
+              if (retiredIds.size) acknowledgedUploadEpoch += 1;
 
               set((state) => {
                 const legacyPendingBySubject = { ...state.pendingBySubject };
                 if (!state.legacyMigrationComplete && legacyPendingBySubject[syncSubject]) {
                   const held = legacyPendingBySubject[syncSubject].filter(
-                    (event) => !acceptedIds.has(event.event_id),
+                    (event) => !retiredIds.has(event.event_id),
                   );
                   if (held.length) legacyPendingBySubject[syncSubject] = held;
                   else delete legacyPendingBySubject[syncSubject];
@@ -572,8 +578,26 @@ export const usePlayStatsStore = create(
                 if (state.ownerSubject !== syncSubject) {
                   return state.legacyMigrationComplete ? {} : { pendingBySubject: legacyPendingBySubject };
                 }
+                const correction = {};
+                if (rejectedIds.size) {
+                  const playCounts = { ...state.playCounts };
+                  let totalPlays = state.totalPlays;
+                  let totalUniqueSongs = state.totalUniqueSongs;
+                  for (const event of state.pendingQueue) {
+                    const count = playCounts[event.song_id] || 0;
+                    if (!rejectedIds.has(event.event_id) || count === 0) continue;
+                    if (count === 1) {
+                      delete playCounts[event.song_id];
+                      totalUniqueSongs = Math.max(0, totalUniqueSongs - 1);
+                    } else playCounts[event.song_id] = count - 1;
+                    totalPlays = Math.max(0, totalPlays - 1);
+                  }
+                  Object.assign(correction, { playCounts, totalPlays, totalUniqueSongs,
+                    topSongs: buildTopSongs(playCounts, state.songMetaMap, state.topSongs) });
+                }
                 return {
-                  pendingQueue: state.pendingQueue.filter((event) => !acceptedIds.has(event.event_id)),
+                  ...correction,
+                  pendingQueue: state.pendingQueue.filter((event) => !retiredIds.has(event.event_id)),
                   ...(!state.legacyMigrationComplete ? { pendingBySubject: legacyPendingBySubject } : {}),
                   lastSyncedAt: acceptedIds.size ? Date.now() : state.lastSyncedAt,
                 };
@@ -584,6 +608,10 @@ export const usePlayStatsStore = create(
 
             if (!get().identityReady || get().ownerSubject !== syncSubject) {
               return { ok: false, submitted, remaining: get().pendingQueue.length, reason: 'identity-changed' };
+            }
+            if (rejected > 0) {
+              nextRefreshTime = Date.now();
+              scheduleNextRefresh();
             }
             if (unconfirmed > 0) {
               // Expected partial acknowledgements must neither drop pending YT
@@ -601,6 +629,8 @@ export const usePlayStatsStore = create(
             nextAllowedSyncTime = 0;
             nextRetryTime = 0;
 
+            if (rejected > 0) return { ok: false, partial: submitted > 0, submitted, rejected,
+              remaining: get().pendingQueue.length, reason: 'rejected-events' };
             return { ok: true, submitted, remaining: get().pendingQueue.length };
           } catch (error) {
             const stillCurrent = get().ownerSubject === syncSubject;

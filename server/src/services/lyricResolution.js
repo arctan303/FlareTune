@@ -1,4 +1,3 @@
-import { createLyricDocument } from '../utils/lyricDocument.js';
 import { isLyricSourceId } from '../../../shared/lyricSources.js';
 import { createLyricRequestBudget } from './lyricRequestBudget.js';
 import { lyricSourceErrorCode, safeLyricRetryAfterSeconds } from './lyricSourceError.js';
@@ -8,9 +7,7 @@ import {
   LyricSourceError,
 } from './lyricSourceLoader.js';
 
-const hasTimeline = (value) => value !== undefined && value !== null && Number.isFinite(Number(value));
-const shiftedTime = (value, offsetSeconds) => Math.max(0,
-  Math.round((Number(value) + offsetSeconds) * 1000) / 1000);
+export { applyLyricOffset } from '../utils/lyricOffset.js';
 
 const SOURCE_RANK = Object.freeze({ custom_krc: 0, custom_lrc: 1, lrclib: 2 });
 
@@ -61,40 +58,6 @@ export function mergeLyricsResolutionCandidates(providerCandidateGroups) {
     if (seen.has(identity)) return false;
     seen.add(identity);
     return true;
-  });
-}
-
-export function applyLyricOffset(document, offsetMs) {
-  const numericOffset = Number(offsetMs);
-  if (!Number.isInteger(numericOffset) || numericOffset < -5000 || numericOffset > 5000) {
-    throw new RangeError('lyric offset must be an integer between -5000 and 5000 milliseconds');
-  }
-  if (!document || numericOffset === 0) return createLyricDocument(document);
-  const offsetSeconds = numericOffset / 1_000;
-  const lines = document.lines.map((line) => {
-    if (!hasTimeline(line.time)) return { ...line };
-    const time = shiftedTime(line.time, offsetSeconds);
-    const shifted = { ...line, time };
-    if (hasTimeline(line.endTime)) shifted.endTime = Math.max(time, shiftedTime(line.endTime, offsetSeconds));
-    if (Array.isArray(line.words) && line.words.length > 0) {
-      shifted.words = line.words.map((word) => {
-        const startTime = Math.max(time, shiftedTime(word.startTime, offsetSeconds));
-        return {
-          ...word,
-          startTime,
-          endTime: Math.max(startTime, shiftedTime(word.endTime, offsetSeconds)),
-        };
-      });
-      const lastWordEnd = Math.max(...shifted.words.map((word) => word.endTime));
-      shifted.endTime = Math.max(shifted.endTime ?? time, lastWordEnd);
-    }
-    return shifted;
-  });
-  return createLyricDocument({
-    source: document.source,
-    format: document.format,
-    lines,
-    providerMeta: document.providerMeta,
   });
 }
 

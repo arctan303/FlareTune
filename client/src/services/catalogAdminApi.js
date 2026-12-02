@@ -4,6 +4,7 @@ import { authenticatedFetch } from './authenticatedFetch.js';
 import { requestAccountJson } from './accountApiRequest.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { notifyAuthenticationRequired } from '../authNavigation.js';
+import { trackToSong } from '../utils.js';
 
 export class CatalogAdminError extends Error {
   constructor(message, details = {}) {
@@ -23,14 +24,43 @@ const mediaTypes = Object.freeze({
   m4a: 'audio/mp4', aac: 'audio/aac', wma: 'audio/x-ms-wma',
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
 });
-export const listCatalogSongs = ({ page = 1, q = '', limit = 30 } = {}, fetchImpl) =>
-  catalog(`songs?page=${page}&limit=${limit}&q=${encodeURIComponent(q)}`, {}, fetchImpl);
-export const getCatalogSong = (id, fetchImpl) => catalog(`songs/${encodeURIComponent(id)}`, {}, fetchImpl);
-export const createCatalogSong = (value, fetchImpl) => catalog('songs', { method: 'POST', body: body(value) }, fetchImpl);
-export const updateCatalogSong = (id, value, fetchImpl) =>
-  catalog(`songs/${encodeURIComponent(id)}`, { method: 'PUT', body: body(value) }, fetchImpl);
+function editableTrack(track) {
+  return { ...trackToSong(track), cover_url: track.coverUrl ?? '', version: track.updatedAt };
+}
+
+function catalogTrackPayload(value) {
+  const coverRef = value.cover_url
+    ? value.cover_url.replace(/^\/media\/covers\//u, 'cover/')
+    : null;
+  return {
+    title: value.title,
+    artist: value.artist,
+    album: value.album,
+    duration: value.duration,
+    language: value.language,
+    ...(value.audio_url?.startsWith('audio/') ? { mediaRef: value.audio_url } : {}),
+    coverRef,
+  };
+}
+
+export async function listCatalogSongs({ cursor, q = '', limit = 30 } = {}, fetchImpl) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (q) params.set('q', q);
+  if (cursor) params.set('cursor', cursor);
+  const result = await catalog(`tracks?${params}`, {}, fetchImpl);
+  return { songs: result.tracks.map(editableTrack), nextCursor: result.nextCursor ?? null };
+}
+export async function getCatalogSong(id, fetchImpl) {
+  return { song: editableTrack(await catalog(`tracks/${encodeURIComponent(id)}`, {}, fetchImpl)) };
+}
+export const createCatalogSong = (value, fetchImpl) => catalog('tracks', {
+  method: 'POST', body: body({ ...catalogTrackPayload(value), clientRequestId: value.id }),
+}, fetchImpl);
+export const updateCatalogSong = (id, value, fetchImpl) => catalog(`tracks/${encodeURIComponent(id)}`, {
+  method: 'PUT', body: body({ ...catalogTrackPayload(value), expectedUpdatedAt: value.expectedVersion }),
+}, fetchImpl);
 export const deleteCatalogSong = (id, expectedVersion, fetchImpl) =>
-  catalog(`songs/${encodeURIComponent(id)}`, { method: 'DELETE', body: body({ expectedVersion, confirmDelete: true }) }, fetchImpl);
+  catalog(`tracks/${encodeURIComponent(id)}`, { method: 'DELETE', body: body({ expectedUpdatedAt: expectedVersion, confirmDelete: true }) }, fetchImpl);
 
 function uploadWithProgress(url, init, onProgress) {
   return new Promise((resolve, reject) => {

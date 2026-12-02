@@ -4,7 +4,8 @@ import { t } from '../i18n/index.js';
 import React from 'react';
 import { RefreshCw, Check, Copy, UserPlus, X, Edit3, Globe, Bot, Languages, RotateCcw, Sliders } from 'lucide-react';
 import { useUIStore } from '../store/useUIStore.js';
-import { getAdminMigrationStatus, runAdminMigration } from '../instance/api.js';
+import { getInstanceStatus } from '../instance/api.js';
+import { useSettingsResource } from '../hooks/useSettingsResource.js';
 import { validLocalPassword } from '../instance/state.js';
 import AdminCatalogSection from './AdminCatalogSection.jsx';
 import PageBackButton from './PageBackButton.jsx';
@@ -12,16 +13,14 @@ import Section from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsControls.jsx';
-import DatabaseMigrationStatus from './DatabaseMigrationStatus.jsx';
-import SystemUpdatePanel from './SystemUpdatePanel.jsx';
 import AccountRow from './AdminAccountRow.jsx';
 import { Field, inputClass, buttonClass } from './AdminSettingsFields.jsx';
-import IngestDevicesPanel from './IngestDevicesPanel.jsx';
 import { GoogleAdminSettings } from './GoogleLogin.jsx';
-import LyricsSourceOrderSettings from './LyricsSourceOrderSettings.jsx';
+import LyricTranslationLanguageSettings from './LyricTranslationLanguageSettings.jsx';
+import NativeAiSettings from './NativeAiSettings.jsx';
 import { ALL_LANGUAGES, getLanguageLabel } from '../constants/language.js';
 import {
-  adminErrorMessage, createManagedAccount, getAdminOverview, parseExactHttpsOrigins,
+  adminErrorMessage, createManagedAccount, getAdminSettings, getManagedAccounts, parseExactHttpsOrigins,
   putAdminSetting,
 } from '../instance/adminApi.js';
 
@@ -32,11 +31,21 @@ const tabs = [
 export default function AdminView({ onBack, embeddedTab, onTabChange }) {
   const authSession = useUIStore((state) => state.authSession);
   const csrfToken = authSession.csrfToken;
-  const [tab, setTab] = React.useState(embeddedTab || 'general');
-  const [overview, setOverview] = React.useState(null);
+  const accountId = authSession.user?.accountId;
+  const isAdmin = authSession.user?.role === 'admin';
+  const [selectedTab, setTab] = React.useState('general');
+  const tab = embeddedTab || selectedTab;
+  const resource = tab === 'accounts' ? 'accounts' : tab === 'catalog' ? null : 'settings';
+  const showStatus = tab === 'system';
+  const load = React.useCallback(signal => {
+    if (!isAdmin || !resource) return null;
+    const options = { expectedAccountId: accountId, signal };
+    return resource === 'accounts' ? getManagedAccounts(options) : getAdminSettings(options);
+  }, [accountId, isAdmin, resource]);
+  const loadStatus = React.useCallback(signal => isAdmin && showStatus ? getInstanceStatus(undefined, signal) : null, [accountId, isAdmin, showStatus]);
+  const { data: overview, setData: setOverview, loading, error: loadError, refresh: reload } = useSettingsResource(load);
+  const { data: status, refresh: reloadStatus } = useSettingsResource(loadStatus);
   const [draft, setDraft] = React.useState({});
-  const [status, setStatus] = React.useState(null);
-  const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState('');
   const [isCreatingAccount, setIsCreatingAccount] = React.useState(false);
@@ -44,61 +53,28 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
   const [originsEditorOpen, setOriginsEditorOpen] = React.useState(false);
   const editorState = React.useRef({});
   editorState.current = { nameEditorOpen, originsEditorOpen };
-  const refreshRequest = React.useRef(0);
   const settingRevision = React.useRef({});
-  // Sync internal tab if controlled by embeddedTab prop
-  React.useEffect(() => {
-    if (embeddedTab && embeddedTab !== tab) {
-      setTab(embeddedTab);
-    }
-  }, [embeddedTab, tab]);
 
   const handleTabChange = (nextTab) => {
     setTab(nextTab);
     onTabChange?.(nextTab);
   };
 
-  const refresh = React.useCallback(async () => {
-    const request = ++refreshRequest.current;
-    setLoading(true);
+  const refresh = () => {
     setMessage('');
-    try {
-      const [next, nextStatus] = await Promise.all([getAdminOverview(csrfToken), getAdminMigrationStatus(csrfToken)]);
-      if (request !== refreshRequest.current) return;
-      setOverview(next);
-      setDraft(current => Object.fromEntries(Object.entries(next.settings).map(([key, item]) => {
-        const editing = key === 'instance.name' ? editorState.current.nameEditorOpen
-            : key === 'cors.allowed_origins' && editorState.current.originsEditorOpen;
-        return [key, editing ? current[key] : key === 'cors.allowed_origins' ? item.value.join('\n') : item.value];
-      })));
-      setStatus(nextStatus);
-    } catch (error) { if (request === refreshRequest.current) setMessage(adminErrorMessage(error)); }
-    finally { if (request === refreshRequest.current) setLoading(false); }
-  }, [csrfToken]);
+    void reload().catch(() => {});
+    if (showStatus) void reloadStatus().catch(() => {});
+  };
 
   React.useEffect(() => {
-    setOverview(null);
-    if (authSession.user?.role === 'admin') void refresh(); else setLoading(false);
-    return () => { refreshRequest.current += 1; };
-  }, [authSession.user?.accountId, authSession.user?.role, refresh]);
+    if (!overview?.settings) return;
+    setDraft(current => Object.fromEntries(Object.entries(overview.settings).map(([key, item]) => {
+      const editing = key === 'instance.name' ? editorState.current.nameEditorOpen
+        : key === 'cors.allowed_origins' && editorState.current.originsEditorOpen;
+      return [key, editing ? current[key] : key === 'cors.allowed_origins' ? item.value.join('\n') : item.value];
+    })));
+  }, [overview]);
 
-  async function upgradeDatabase() {
-    setBusy(true);
-    setMessage('');
-    try {
-      const result = await runAdminMigration(csrfToken);
-      if (result.status === 'in_progress' || result.status === 'lease_busy') {
-        window.location.reload();
-        return;
-      }
-      setStatus(await getAdminMigrationStatus(csrfToken));
-      setMessage(t("数据库已升级到当前版本。"));
-    } catch (error) {
-      setMessage(error?.code === 'backup_required'
-        ? '检测到旧共享歌单。请备份 D1，并在维护页面使用初始化密钥升级。'
-        : adminErrorMessage(error));
-    } finally { setBusy(false); }
-  }
 
   async function saveSetting(event, key, override) {
     event.preventDefault();
@@ -108,8 +84,6 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
       const value = override !== undefined ? override : key === 'cors.allowed_origins' ? parseExactHttpsOrigins(draft[key] || '') : draft[key];
       const expectedRevision = settingRevision.current[key] ?? overview.settings[key].revision;
       const result = await putAdminSetting(key, value, expectedRevision, csrfToken);
-      refreshRequest.current += 1;
-      setLoading(false);
       setOverview((current) => ({ ...current, settings: { ...current.settings, [key]: result } }));
       setMessage(t("设置已成功保存。"));
       if (key === 'instance.name') setNameEditorOpen(false);
@@ -197,12 +171,15 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
         </div>
       )}
 
-      {authSession.user?.role !== 'admin' ? (
+      {loadError && overview && <p role="alert" className="text-sm text-[var(--danger)]">{t(adminErrorMessage(loadError))}</p>}
+      {!isAdmin ? (
         <Section title={t("无权访问")}>{t("只有管理员可以打开系统管理。")}</Section>
-      ) : loading && !overview ? (
-        <SettingsSkeleton cards={3} rows={2} label="正在加载实例设置…" />
-      ) : !overview ? (
-        <Section title={t("无法加载")}>{t("请确认服务可用后刷新重试。")}</Section>
+      ) : resource && loading && !overview ? (
+        <SettingsSkeleton cards={showStatus ? 1 : 3} rows={2} label="正在加载实例设置…" />
+      ) : resource && !overview ? (
+        <Section title={t("无法加载")} action={<SettingsButton onClick={refresh}>{t('重试')}</SettingsButton>}>
+          <p role="alert">{t(adminErrorMessage(loadError))}</p>
+        </Section>
       ) : (
         <>
           {/* 独立展示时的横排 Tab 栏（嵌入设置页时由左侧二级侧栏接管导航，但保留 tabs 保证结构与契约完整） */}
@@ -429,33 +406,32 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
               {originsEditorOpen && <SettingsEditDialog title={t("管理附加允许来源")} message={message} busy={busy} onClose={() => { setDraft((current) => ({ ...current, 'cors.allowed_origins': (overview.settings['cors.allowed_origins']?.value || []).join('\n') })); setOriginsEditorOpen(false); }}>
                 {setting('cors.allowed_origins', t("精确 HTTPS Origin（每行一个）"), t("例如 https://music.example.com；不接受通配符、路径或末尾斜杠。"), true)}
               </SettingsEditDialog>}
-
-              <LyricsSourceOrderSettings key={`lyrics-${authSession.user.accountId}`} session={authSession} />
-              <GoogleAdminSettings key={authSession.user.accountId} session={authSession} />
-              <IngestDevicesPanel />
-              <Section title={t("运行概况")}>
-                <dl className="grid gap-4 sm:grid-cols-2">
-                  <div className="wallpaper-content-surface p-4 rounded-2xl bg-[var(--surface)] border border-[var(--line)]">
-                    <dt className="text-xs text-[var(--muted)]">{t("应用版本")}</dt>
-                    <dd className="mt-1 text-sm font-bold text-[var(--ink)]">FlareTune {__APP_VERSION__}</dd>
-                  </div>
-                  <div className="wallpaper-content-surface p-4 rounded-2xl bg-[var(--surface)] border border-[var(--line)]">
-                    <dt className="text-xs text-[var(--muted)]">{t("实例状态")}</dt>
-                    <dd className="mt-1 text-sm font-bold flex items-center gap-1.5">
-                      <span className={`w-2 h-2 rounded-full ${status?.state === 'ready' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                      <span className={status?.state === 'ready' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'}>
-                        {status?.state === 'ready' ? t("就绪 (Ready)") : t("暂时无法验证")}
-                      </span>
-                    </dd>
-                  </div>
-                </dl>
-                <DatabaseMigrationStatus status={status} busy={busy} onUpgrade={() => void upgradeDatabase()} />
-              </Section>
-              <SystemUpdatePanel session={authSession} />
             </div>
           )}
         </>
       )}
+      {isAdmin && showStatus && <div className="space-y-6">
+        <LyricTranslationLanguageSettings key={`lyrics:${accountId}`} session={authSession} />
+        <NativeAiSettings key={`ai:${accountId}`} session={authSession} />
+        <GoogleAdminSettings key={`google:${accountId}`} session={authSession} />
+        <Section title={t("运行概况")}>
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <div className="wallpaper-content-surface p-4 rounded-2xl bg-[var(--surface)] border border-[var(--line)]">
+              <dt className="text-xs text-[var(--muted)]">{t("应用版本")}</dt>
+              <dd className="mt-1 text-sm font-bold text-[var(--ink)]">FlareTune {__APP_VERSION__}</dd>
+            </div>
+            <div className="wallpaper-content-surface p-4 rounded-2xl bg-[var(--surface)] border border-[var(--line)]">
+              <dt className="text-xs text-[var(--muted)]">{t("实例状态")}</dt>
+              <dd className="mt-1 text-sm font-bold flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-full ${status?.state === 'ready' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                <span className={status?.state === 'ready' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'}>
+                  {status?.state === 'ready' ? t("就绪 (Ready)") : t("暂时无法验证")}
+                </span>
+              </dd>
+            </div>
+          </dl>
+        </Section>
+      </div>}
     </div>
   );
 }

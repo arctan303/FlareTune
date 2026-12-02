@@ -7,7 +7,7 @@ import { Search, Play, ListPlus, Loader2, X, FolderPlus, MoreHorizontal, History
 import { useUIStore, showToast } from '../store/useUIStore';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
-import { hydratePlayableSong } from '../utils.js';
+import { isPlayableSong, trackToSong } from '../utils.js';
 import {
   loadRecentSearchEntities,
   saveRecentSearchEntity,
@@ -78,7 +78,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   const initialPage = searchCacheRef.current.get(searchPageKey(route?.query || '', route?.language || 'all'));
   const [songs, setSongs] = useState(() => initialPage?.songs || []);
   const [songSourceWarnings, setSongSourceWarnings] = useState(() => initialPage?.sourceWarnings || []);
-  const [nextOffset, setNextOffset] = useState(() => initialPage?.nextOffset ?? PAGE_SIZE);
+  const [nextCursor, setNextCursor] = useState(() => initialPage?.nextCursor ?? null);
   useEffect(() => {
     const handleSongUpdated = (event) => {
       const updated = event.detail;
@@ -260,7 +260,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
     if (cached && !keepResultsOnRetry) {
       setSongs(cached.songs);
       setHasMore(cached.hasMore);
-      setNextOffset(cached.nextOffset ?? PAGE_SIZE);
+      setNextCursor(cached.nextCursor ?? null);
       setSongSourceWarnings(cached.sourceWarnings || []);
       setStatus('ready');
       setIsFiltering(false);
@@ -289,7 +289,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
         const languageParam = songSubCategory === 'all'
           ? ''
           : `&language=${encodeURIComponent(songSubCategory)}`;
-        const res = await authenticatedFetch(`${getSearchApiBase()}/api/songs/search?q=${encodeURIComponent(q)}&limit=${PAGE_SIZE}&offset=0${languageParam}`, {
+        const res = await authenticatedFetch(`${getSearchApiBase()}/api/tracks/search?q=${encodeURIComponent(q)}&type=tracks&limit=${PAGE_SIZE}${languageParam}`, {
           credentials: 'include',
           signal: controller.signal,
         });
@@ -307,20 +307,22 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
         }
         const data = await res.json();
         if (generation !== searchGenerationRef.current) return;
-        const batch = (data?.data?.songs || []).map(hydratePlayableSong).filter(Boolean);
-        const hasMoreBatch = data?.data?.hasMore ?? batch.length === PAGE_SIZE;
+        if (data?.ok !== true || !Array.isArray(data.data?.tracks)) throw new Error('Invalid search response');
+        const batch = data.data.tracks.map(trackToSong).filter(isPlayableSong);
+        const cursor = data.data.nextCursor ?? null;
+        const hasMoreBatch = Boolean(cursor);
         const sourceWarnings = data?.data?.sourceWarnings || [];
         if (keepResultsOnRetry && canRestartYouTubeSongSearch(sourceWarnings)) {
           setIsFiltering(false);
           return;
         }
 
-        searchCacheRef.current.set(cacheKey, { songs: batch, hasMore: hasMoreBatch, sourceWarnings, nextOffset: data?.data?.nextOffset ?? PAGE_SIZE });
+        searchCacheRef.current.set(cacheKey, { songs: batch, hasMore: hasMoreBatch, sourceWarnings, nextCursor: cursor });
 
         setSongs(batch);
         setSongSourceWarnings(sourceWarnings);
         setHasMore(hasMoreBatch);
-        setNextOffset(data?.data?.nextOffset ?? PAGE_SIZE);
+        setNextCursor(cursor);
         setStatus('ready');
         setIsFiltering(false);
       } catch (error) {
@@ -371,7 +373,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   const filteredSongs = songs;
 
   const loadMore = async () => {
-    if (loadingMore || status !== 'ready' || !hasMore || isFiltering) return;
+    if (loadingMore || status !== 'ready' || !nextCursor || isFiltering) return;
     const q = query.trim();
     if (!q) return;
     const generation = searchGenerationRef.current;
@@ -381,7 +383,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
     setLoadingMore(true);
     try {
       const languageParam = songSubCategory === 'all' ? '' : `&language=${encodeURIComponent(songSubCategory)}`;
-      const res = await authenticatedFetch(`${getSearchApiBase()}/api/songs/search?q=${encodeURIComponent(q)}&limit=${PAGE_SIZE}&offset=${nextOffset}${languageParam}`, {
+      const res = await authenticatedFetch(`${getSearchApiBase()}/api/tracks/search?q=${encodeURIComponent(q)}&type=tracks&limit=${PAGE_SIZE}&cursor=${encodeURIComponent(nextCursor)}${languageParam}`, {
         credentials: 'include',
         signal: controller.signal,
       });
@@ -392,18 +394,19 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
       }
       const data = await res.json();
       if (generation !== searchGenerationRef.current) return;
-      const batch = (data?.data?.songs || []).map(hydratePlayableSong).filter(Boolean);
+      if (data?.ok !== true || !Array.isArray(data.data?.tracks)) throw new Error('Invalid search response');
+      const batch = data.data.tracks.map(trackToSong).filter(isPlayableSong);
       const sourceWarnings = continuedSongSearchWarnings(songSourceWarnings, data?.data?.sourceWarnings || []);
-      const hasMoreBatch = data?.data?.hasMore ?? batch.length === PAGE_SIZE;
-      const followingOffset = data?.data?.nextOffset ?? nextOffset + PAGE_SIZE;
+      const followingCursor = data.data.nextCursor ?? null;
+      const hasMoreBatch = Boolean(followingCursor);
       setSongs((prev) => {
         const next = [...prev, ...batch];
         const cacheKey = searchPageKey(q, songSubCategory);
-        searchCacheRef.current.set(cacheKey, { songs: next, hasMore: hasMoreBatch, sourceWarnings, nextOffset: followingOffset });
+        searchCacheRef.current.set(cacheKey, { songs: next, hasMore: hasMoreBatch, sourceWarnings, nextCursor: followingCursor });
         return next;
       });
       setHasMore(hasMoreBatch);
-      setNextOffset(followingOffset);
+      setNextCursor(followingCursor);
       setSongSourceWarnings(sourceWarnings);
     } catch (error) {
       if (error?.name !== 'AbortError' && generation === searchGenerationRef.current) {

@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { hydrateSong, hydratePlaylistIndex } from '../utils';
+import { trackToSong, hydratePlaylistIndex } from '../utils';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useUIStore } from '../store/useUIStore';
-import { isValidMusicInitData } from '../musicDataCache';
 import { getApiBaseUrl } from '../services/apiBase.js';
 import { authenticatedFetch } from '../services/authenticatedFetch.js';
 
@@ -48,30 +47,30 @@ export function useMusicData() {
             setIsLoading(true);
             setLoadError(null);
             try {
-                const response = await authenticatedFetch(`${getApiBaseUrl()}/api/init`, {
-                    signal: controller.signal,
-                    credentials: 'include',
-                    cache: 'no-store',
-                });
-                if (!response.ok) {
-                    const error = new Error(`API /init fetch failed (${response.status})`);
-                    error.status = response.status;
-                    throw error;
-                }
-
-                const json = await response.json();
-                if (json.code !== 200 || !isValidMusicInitData(json.data)) {
-                    throw new Error('Invalid API response format');
-                }
-
-                const defaultListSongs = json.data.default_playlist.songs
-                    .map(hydrateSong)
-                    .filter((song) => song?.id != null);
+                const read = async (path) => {
+                    const response = await authenticatedFetch(`${getApiBaseUrl()}${path}`, {
+                        signal: controller.signal,
+                        credentials: 'include',
+                        cache: 'no-store',
+                        headers: { 'X-FlareTune-Expected-Account': accountId },
+                    });
+                    if (!response.ok) throw Object.assign(new Error(`Library request failed (${response.status})`), { status: response.status });
+                    const json = await response.json();
+                    if (json?.ok !== true || !json.data) throw new Error('Invalid library response');
+                    return json.data;
+                };
+                const { playlists: index } = await read('/api/account/playlists');
+                if (!Array.isArray(index)) throw new Error('Invalid library index');
+                const favorite = index.find(playlist => playlist.kind === 'favorite');
+                const favoriteDetail = favorite ? await read(`/api/account/playlists/${encodeURIComponent(favorite.id)}`) : null;
+                const defaultListSongs = (favoriteDetail?.playlist?.tracks ?? []).map(trackToSong).filter(Boolean);
                 const songsById = new Map(defaultListSongs.map((song) => [song.id, song]));
-                const playlists = [
-                    hydratePlaylistIndex(json.data.default_playlist),
-                    ...json.data.other_playlists.map(hydratePlaylistIndex),
-                ].filter(Boolean);
+                const playlists = index.map(playlist => hydratePlaylistIndex({
+                    ...playlist,
+                    source: 'member',
+                    cover_url: playlist.coverUrl,
+                    has_cover: playlist.coverUrl ? 1 : 0,
+                })).filter(Boolean);
 
                 if (cancelled) return;
                 setSongsMap(songsById);

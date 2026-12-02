@@ -19,7 +19,7 @@ export default function SubsonicSettings({ session }) {
   const mounted = React.useRef(false);
   const accountId = session.user.accountId;
   const current = () => mounted.current && useUIStore.getState().authSession?.user?.accountId === accountId;
-  const load = React.useCallback(() => instanceRequest('account/subsonic'), [accountId]);
+  const load = React.useCallback(signal => instanceRequest('account/subsonic', { expectedAccountId: accountId, signal }), [accountId]);
   const { data: status, setData: setStatus, loading, error: loadError, refresh } = useSettingsResource(load);
   React.useEffect(() => {
     mounted.current = true;

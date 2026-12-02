@@ -6,7 +6,6 @@ import { createPortal } from 'react-dom';
 import { Check, Disc, UploadCloud, X } from 'lucide-react';
 import { ALL_LANGUAGES, getLanguageLabel } from '../constants/language.js';
 import { saveSingleSong } from '../utils/singleSongIngest.js';
-import { catalogSaveApplied } from '../utils/catalogSaveVerification.js';
 import { compareSongIdentity, duplicateReviewSignature, findCatalogDuplicates, findQueueDuplicates } from '../utils/songDuplicateCheck.js';
 import { suggestSongLanguage } from '../utils/songLanguageSuggestion.js';
 import { resolveDeviceLanguage } from '../utils/deviceFolderLanguage.js';
@@ -518,7 +517,7 @@ export default function AdminSongCreatePage() {
                       }));
                     },
                   });
-                return { url: job.url };
+                return { path: job.path };
               }
               return uploadCatalogMedia(kind, file, undefined, onProgress);
             },
@@ -542,18 +541,6 @@ export default function AdminSongCreatePage() {
           }));
           completed += 1;
         } catch (error) {
-          const latest = entriesRef.current.find((entry) => entry.key === current.key);
-          const savedAudioUrl = latest?.uploaded?.audio?.url;
-          const targetId = latest?.replaceTarget?.id || current.draft.id;
-          const recovery = savedAudioUrl ? await getCatalogSong(targetId).catch(() => null) : null;
-          if (catalogSaveApplied(current.draft, recovery?.song, { audioUrl: savedAudioUrl,
-            coverUrl: latest?.uploaded?.cover?.url, hasNewCover: Boolean(current.coverFile),
-            keepExistingCover: Boolean(latest?.replaceTarget) })) {
-            updateEntry(current.key, (entry) => ({ ...entry, status: 'saved',
-              message: latest?.replaceTarget ? '已替换曲库歌曲。' : '歌曲已加入曲库。', progress: null }));
-            completed += 1;
-            continue;
-          }
           updateEntry(current.key, (entry) => ({
             ...entry, status: 'error', message: t('入库未完成：{reason}。可修改后重试。', { reason: t(error.message) }),
             ...(error.message.includes('替换目标已变化') || current.replaceTarget && error.status === 409

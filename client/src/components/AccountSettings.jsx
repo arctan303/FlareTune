@@ -11,6 +11,8 @@ import AccountAvatar from './AccountAvatar.jsx';
 import UserImageEditor from './UserImageEditor.jsx';
 import SubsonicSettings from './SubsonicSettings.jsx';
 import { GoogleAccountSettings } from './GoogleLogin.jsx';
+import SpeakerSettings from './SpeakerSettings.jsx';
+import { useNativeSpeakerHost } from '../instance/speakerHost.js';
 import { setUiLanguage, t, useLocale } from '../i18n/index.js';
 import { Edit3, KeyRound, LogOut } from 'lucide-react';
 import LanguagePicker from './LanguagePicker.jsx';
@@ -18,6 +20,7 @@ import LanguagePicker from './LanguagePicker.jsx';
 export default function AccountSettings() {
   useLocale();
   const authSession = useUIStore((state) => state.authSession);
+  const speakerHost = useNativeSpeakerHost();
   const setAuthSession = useUIStore((state) => state.setAuthSession);
   const [nickname, setNickname] = React.useState(authSession.user?.displayName || '');
   const [nicknameBusy, setNicknameBusy] = React.useState(false);
@@ -189,6 +192,7 @@ export default function AccountSettings() {
 
       {user?.accountId && <SubsonicSettings key={user.accountId} session={authSession} />}
       {user?.accountId && <GoogleAccountSettings key={`google-${user.accountId}`} session={authSession} />}
+      {speakerHost && <SpeakerSettings key={`xiaomi-${user.accountId}`} host={speakerHost} />}
 
       <SettingsSection
         title={t('界面语言')}

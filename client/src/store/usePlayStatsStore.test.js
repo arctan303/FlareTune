@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
 import { memoryStore, resetStats, usePlayStatsStore, useUIStore, resetSyncBackoff } from './playStatsTestSupport.js';
 
+function readSubmittedBody(init) {
+  const { events } = JSON.parse(init.body);
+  return { events: events.map(({ eventId, trackId, playedAt }) => ({ event_id: eventId, song_id: trackId, played_at: playedAt })) };
+}
+
 function queuedEvents(count) {
   return Array.from({ length: count }, (_, index) => ({
     event_id: `event_${index + 1}`,
@@ -65,10 +70,10 @@ test('usePlayStatsStore: first play uploads by ten minutes while stats wait one 
     requests.push(init.method);
     if (init.method === 'GET') {
       return new Response(JSON.stringify({ ok: true, data: {
-        songs: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0,
+        tracks: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0,
       } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
-    const { events } = JSON.parse(init.body);
+    const { events } = readSubmittedBody(init);
     return new Response(JSON.stringify({ ok: true, data: {
       recorded: events.length,
       acceptedEventIds: events.map((event) => event.event_id),
@@ -106,9 +111,9 @@ test('usePlayStatsStore: ten plays upload as one batch without refreshing stats'
   globalThis.fetch = async (_url, init) => {
     requests.push(init.method);
     if (init.method === 'GET') return new Response(JSON.stringify({ ok: true, data: {
-      songs: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0,
+      tracks: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0,
     } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    const { events } = JSON.parse(init.body);
+    const { events } = readSubmittedBody(init);
     assert.equal(events.length, 10);
     return new Response(JSON.stringify({ ok: true, data: {
       recorded: events.length, acceptedEventIds: events.map((event) => event.event_id),
@@ -139,11 +144,11 @@ test('usePlayStatsStore: failed batch retries automatically with unchanged event
   globalThis.fetch = async (_url, init) => {
     if (init.method === 'GET') {
       return new Response(JSON.stringify({ ok: true, data: {
-        songs: [{ id: 'song-1', title: 'Song One', play_count: 1 }],
+        tracks: [{ id: 'song-1', title: 'Song One', playCount: 1 }],
         totalPlays: 1, totalUniqueSongs: 1,
       } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
-    const { events } = JSON.parse(init.body);
+    const { events } = readSubmittedBody(init);
     attempts.push(events.map((event) => event.event_id));
     if (attempts.length === 1) {
       return new Response(JSON.stringify({ ok: false, error: 'MUSIC_STORAGE_UNAVAILABLE' }), {
@@ -277,7 +282,7 @@ test('usePlayStatsStore: another tab acknowledgement is rebased without double c
   assert.deepEqual(usePlayStatsStore.getState().pendingQueue, []);
   assert.equal(usePlayStatsStore.getState().getPlayCount('song-a'), 1);
   globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, data: {
-    songs: [{ id: 'song-a', title: 'Song A', play_count: 1 }],
+    tracks: [{ id: 'song-a', title: 'Song A', playCount: 1 }],
     totalPlays: 1, totalUniqueSongs: 1,
   } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   assert.equal((await store.refreshRemoteStats()).ok, true);
@@ -300,7 +305,7 @@ test('usePlayStatsStore: a stats refresh waits for an in-flight upload before re
       } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     });
     return new Response(JSON.stringify({ ok: true, data: {
-      songs: [{ id: 'song-a', play_count: 1 }], playCounts: { 'song-a': 1 },
+      tracks: [{ id: 'song-a', playCount: 1 }], playCounts: { 'song-a': 1 },
       totalPlays: 1, totalUniqueSongs: 1,
     } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
@@ -333,15 +338,15 @@ test('usePlayStatsStore: forced and keepalive uploads cannot make a concurrent s
           getCount += 1;
           if (getCount === 1) return new Promise((resolve) => {
             releaseStaleGet = () => resolve(new Response(JSON.stringify({ ok: true, data: {
-              songs: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0,
+              tracks: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0,
             } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
           });
           return new Response(JSON.stringify({ ok: true, data: {
-            songs: [{ id: 'song-a', play_count: 1 }], playCounts: { 'song-a': 1 },
+            tracks: [{ id: 'song-a', playCount: 1 }], playCounts: { 'song-a': 1 },
             totalPlays: 1, totalUniqueSongs: 1,
           } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
-        const { events } = JSON.parse(init.body);
+        const { events } = readSubmittedBody(init);
         return new Response(JSON.stringify({ ok: true, data: {
           recorded: 1, acceptedEventIds: events.map((event) => event.event_id),
         } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -441,7 +446,7 @@ test('usePlayStatsStore: failed per-event storage writes trigger immediate best-
   };
   let submitted = 0;
   globalThis.fetch = async (_url, init) => {
-    const { events } = JSON.parse(init.body);
+    const { events } = readSubmittedBody(init);
     submitted += events.length;
     return new Response(JSON.stringify({ ok: true, data: {
       recorded: events.length,
@@ -466,11 +471,11 @@ test('usePlayStatsStore: hidden page pauses due upload until visible', async () 
     requests.push(init.method);
     if (init.method === 'GET') {
       return new Response(JSON.stringify({ ok: true, data: {
-        songs: [{ id: 'song-a', title: 'Song A', play_count: 1 }],
+        tracks: [{ id: 'song-a', title: 'Song A', playCount: 1 }],
         totalPlays: 1, totalUniqueSongs: 1,
       } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
-    const { events } = JSON.parse(init.body);
+    const { events } = readSubmittedBody(init);
     return new Response(JSON.stringify({ ok: true, data: {
       recorded: events.length,
       acceptedEventIds: events.map((event) => event.event_id),
@@ -504,7 +509,7 @@ test('usePlayStatsStore: explicit keepalive flush submits pending events', async
   const requests = [];
   globalThis.fetch = async (_url, init) => {
     requests.push(init);
-    const { events } = JSON.parse(init.body);
+    const { events } = readSubmittedBody(init);
     return new Response(JSON.stringify({ ok: true, data: {
       recorded: events.length,
       acceptedEventIds: events.map((event) => event.event_id),
@@ -527,7 +532,7 @@ test('usePlayStatsStore: 51 events flush in three D1-safe batches and concurrent
   let releaseFirst;
   const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
   globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(init.body);
+    const body = readSubmittedBody(init);
     requests.push(body);
     if (requests.length === 1) await firstGate;
     return new Response(JSON.stringify({
@@ -590,7 +595,7 @@ test('usePlayStatsStore: remote refresh is subject-bound and returns an honest r
   globalThis.fetch = async () => new Response(JSON.stringify({
     ok: true,
     data: {
-      songs: [{ id: 'remote-song', title: 'Remote', play_count: 7, last_played_at: 9000 }],
+      tracks: [{ id: 'remote-song', title: 'Remote', playCount: 7, lastPlayedAt: 9000 }],
       topAlbums: [{ id: 'album-a', title: 'Album A', artist: 'Artist', playCount: 7 }],
       totalPlays: 7,
       totalUniqueSongs: 1,
@@ -620,7 +625,7 @@ test('usePlayStatsStore: complete cloud counts preserve a low-ranked locally kno
     totalPlays: 2, totalUniqueSongs: 1,
   });
   globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, data: {
-    songs: [{ id: 'top-song', title: 'Top Song', play_count: 20 }],
+    tracks: [{ id: 'top-song', title: 'Top Song', playCount: 20 }],
     playCounts: { 'top-song': 20, 'low-song': 2 },
     totalPlays: 22, totalUniqueSongs: 2,
   } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -638,7 +643,7 @@ test('usePlayStatsStore: complete cloud counts drop deleted songs but overlay un
     songMetaMap: { 'deleted-song': { id: 'deleted-song', title: 'Deleted' } },
   });
   globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, data: {
-    songs: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0,
+    tracks: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0,
   } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   assert.equal((await usePlayStatsStore.getState().refreshRemoteStats()).ok, true);
   assert.equal(usePlayStatsStore.getState().getPlayCount('deleted-song'), 0);
@@ -740,7 +745,7 @@ test('usePlayStatsStore: authoritative refresh removes deleted songs and preserv
   usePlayStatsStore.getState().recordQualifiedPlay({ id: 'in-flight-song', title: 'In Flight' });
   resolveRefresh(new Response(JSON.stringify({
     ok: true,
-    data: { songs: [], totalPlays: 0, totalUniqueSongs: 0 },
+    data: { tracks: [], totalPlays: 0, totalUniqueSongs: 0 },
   }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
 
   assert.equal((await syncing).ok, true);
@@ -836,7 +841,7 @@ test('partial playback acknowledgements retire local events once and retry the s
   const [ytEvent,localEvent]=usePlayStatsStore.getState().pendingQueue;
   const sent=[];let acceptYouTube=false;
   globalThis.fetch=async (_url,init)=>{
-    const {events}=JSON.parse(init.body);sent.push(events);
+    const {events}=readSubmittedBody(init);sent.push(events);
     assert.ok(events.every(event=>Object.keys(event).sort().join(',')==='event_id,played_at,song_id'));
     return Response.json({ok:true,data:{recorded:events.length,acceptedEventIds:events
       .filter(event=>acceptYouTube||event.song_id==='local-song').map(event=>event.event_id)}});
@@ -865,7 +870,7 @@ test('unconfirmed YouTube batches do not starve later local events or create an 
   resetStats({ownerSubject:'account-a',identityReady:true,pendingQueue:[...ytEvents,local]});
   const beforeFetch=globalThis.fetch,requests=[];
   globalThis.fetch=async (_url,init)=>{
-    const {events}=JSON.parse(init.body);requests.push(events);
+    const {events}=readSubmittedBody(init);requests.push(events);
     return Response.json({ok:true,data:{acceptedEventIds:events.filter(event=>event.song_id===local.song_id).map(event=>event.event_id)}});
   };
   try {
@@ -900,18 +905,42 @@ test('partial A acknowledgements cannot clear B or unsubmitted event ids after a
 test('remote account statistics preserve YouTube metadata for common listening previews and replay', async () => {
   resetStats({ownerSubject:'account-a',identityReady:true});
   const beforeFetch=globalThis.fetch;
-  const song={id:'yt:QBtVFL0Qefs',source:'youtube',sourceId:'QBtVFL0Qefs',title:'YT song',artist:'A',
-    audio_url:'/media/youtube/audio/QBtVFL0Qefs',cover_url:'/media/youtube/image?url=x',
-    artists:[{id:'yt:artist:UCtest',name:'A'}],albumId:'yt:album:MPREb_test',play_count:4,last_played_at:Date.now()};
-  globalThis.fetch=async ()=>Response.json({ok:true,data:{songs:[song],playCounts:{[song.id]:4},totalPlays:4,totalUniqueSongs:1}});
+  const song={id:'trk_youtube_QBtVFL0Qefs',source:'youtube',title:'YT song',artist:'A',
+    mediaUrl:'/media/tracks/trk_youtube_QBtVFL0Qefs',coverUrl:'/media/covers/artwork.jpg',availability:{status:'available'},
+    artists:[{id:'art_youtube_UCtest',name:'A'}],albumId:'alb_youtube_MPREb_test',playCount:4,lastPlayedAt:Date.now()};
+  globalThis.fetch=async ()=>Response.json({ok:true,data:{tracks:[song],playCounts:{[song.id]:4},totalPlays:4,totalUniqueSongs:1}});
   try {
     assert.equal((await usePlayStatsStore.getState().refreshRemoteStats()).ok,true);
     const state=usePlayStatsStore.getState();
     for(const saved of [state.topSongs[0],state.listeningPreview[0]]) {
-      assert.equal(saved.source,'youtube');assert.equal(saved.sourceId,song.sourceId);
-      assert.equal(saved.audio_url,song.audio_url);assert.equal(saved.cover_url,song.cover_url);
+      assert.equal(saved.source,'youtube');assert.equal(saved.sourceId,undefined);
+      assert.equal(saved.audio_url,song.mediaUrl);assert.equal(saved.cover_url,song.coverUrl);
       assert.deepEqual(saved.artists,song.artists);assert.equal(saved.albumId,song.albumId);
     }
     assert.equal(state.getPlayCount(song.id),4);
   } finally {globalThis.fetch=beforeFetch;resetSyncBackoff();}
+});
+
+test('a rejected event is removed and reconciled while a deferred play remains pending', async () => {
+  resetStats({ ownerSubject: 'account-a', identityReady: true });
+  const beforeFetch = globalThis.fetch;
+  const store = usePlayStatsStore.getState();
+  store.recordQualifiedPlay({ id: 'trk_loc_rejected', source: 'local' });
+  store.recordQualifiedPlay({ id: 'trk_youtube_deferred', source: 'youtube' });
+  const pending = usePlayStatsStore.getState().pendingQueue;
+  const rejected = pending.find(event => event.song_id === 'trk_loc_rejected');
+  const deferred = pending.find(event => event.song_id === 'trk_youtube_deferred');
+  globalThis.fetch = async () => Response.json({ ok: true, data: {
+    acceptedEventIds: [], rejectedEventIds: [rejected.event_id], deferredEventIds: [deferred.event_id],
+  } });
+  try {
+    const result = await store.flushQueue({ force: true });
+    assert.equal(result.submitted, 0);
+    assert.equal(result.remaining, 1);
+    const state = usePlayStatsStore.getState();
+    assert.deepEqual(state.pendingQueue, [deferred]);
+    assert.equal(state.getPlayCount(rejected.song_id), 0);
+    assert.equal(state.getPlayCount(deferred.song_id), 1);
+    assert.equal(state.totalPlays, 1);
+  } finally { globalThis.fetch = beforeFetch; resetSyncBackoff(); }
 });

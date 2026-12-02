@@ -1,7 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 
-export default function FloatingTrackMenu({ anchorRef, onDismiss, label, children, onClick, autoFocusFirstItem = false }) {
+export default function FloatingTrackMenu({ anchorRef, onDismiss, label, children, onClick, onKeyDown, onBlur, autoFocusFirstItem = false }) {
   const menuRef = React.useRef(null);
   const didAutoFocusRef = React.useRef(false);
   const [position, setPosition] = React.useState(null);
@@ -37,7 +37,8 @@ export default function FloatingTrackMenu({ anchorRef, onDismiss, label, childre
 
   return createPortal(<>
     <div className="fixed inset-0 z-40" onClick={(event) => { event.stopPropagation(); onDismiss(); }} />
-    <div ref={menuRef} className="track-row__menu" role="menu" aria-label={label} onClick={onClick}
+    <div ref={menuRef} className="track-row__menu" role="menu" aria-label={label}
+      onClick={onClick} onKeyDown={onKeyDown} onBlur={onBlur}
       style={{ position: 'fixed', right: 'auto', left: position?.left ?? 0, top: position?.top ?? 0,
         visibility: position ? 'visible' : 'hidden' }}>
       {children}

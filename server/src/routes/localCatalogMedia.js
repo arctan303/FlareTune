@@ -196,9 +196,8 @@ export async function handleLocalCatalogMediaRoute(request, url, db, headers = {
   }
   return reply({ ok: true, data: {
     path: relativePath,
-    url: `/media/${relativePath}`,
-    objectKey,
+    ...(kind === 'cover' ? { url: `/media/covers/${id}.${extension}` } : {}),
     size: object.size,
-    etag: object.etag || object.httpEtag || '',
+    etag: object.httpEtag || '',
   } }, 201, headers);
 }

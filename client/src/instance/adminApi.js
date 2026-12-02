@@ -1,9 +1,7 @@
 import { instanceRequest } from './api.js';
 
-export const getAdminOverview = (csrfToken, fetchImpl) => Promise.all([
-  instanceRequest('admin/settings', { csrfToken, fetchImpl }),
-  instanceRequest('admin/accounts', { csrfToken, fetchImpl }),
-]).then(([settings, accounts]) => ({ ...settings, accounts: accounts.accounts }));
+export const getAdminSettings = options => instanceRequest('admin/settings', options);
+export const getManagedAccounts = options => instanceRequest('admin/accounts', options);
 
 export const putAdminSetting = (key, value, expectedRevision, csrfToken, fetchImpl) =>
   instanceRequest('admin/settings', {

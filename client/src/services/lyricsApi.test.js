@@ -2,16 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { requestLyricTranslation, putLyricSourceOrder } from './lyricsApi.js';
 
-test('unified translation submits only the signed result with session mutation guards', async () => {
+test('unified translation submits only the signed result to the current track with session mutation guards', async () => {
   let request;
-  const result = await requestLyricTranslation('opaque-result', {
+  const result = await requestLyricTranslation('trk_youtube_fixture', 'opaque-result', {
     session: { csrfToken: 'csrf-fixture', user: { accountId: 'account-fixture' } },
     fetchImpl: async (url, init) => {
       request = { url, init };
-      return { ok: true, json: async () => ({ code: 200, data: { translation: { state: 'pending' } } }) };
+      return Response.json({ ok: true, data: { translation: { state: 'pending' } } });
     },
   });
-  assert.ok(request.url.endsWith('/api/lyrics/translation'));
+  assert.ok(request.url.endsWith('/api/tracks/trk_youtube_fixture/lyrics/translate'));
+  assert.equal(request.init.method, 'POST');
   assert.deepEqual(JSON.parse(request.init.body), { resultRef: 'opaque-result' });
   assert.equal(request.init.headers['X-CSRF-Token'], 'csrf-fixture');
   assert.equal(request.init.headers['X-FlareTune-Expected-Account'], 'account-fixture');

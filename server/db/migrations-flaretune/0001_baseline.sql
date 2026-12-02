@@ -1,303 +1,486 @@
--- FlareTune 5.0 empty-instance baseline. Apply before exposing a new Worker.
--- Never apply this file to the source project's database.
+-- FlareTune 1.0.0 empty-instance baseline schema.
+-- Single authoritative DDL for fresh D1/SQLite initialization.
+
+-- ============================================================================
+-- 2.1 Instance, Settings, Extensions & Audit
+-- ============================================================================
 
 CREATE TABLE ft_instance (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    schema_version INTEGER NOT NULL CHECK (schema_version >= 1),
-    min_worker_schema INTEGER NOT NULL DEFAULT 1 CHECK (min_worker_schema >= 1 AND min_worker_schema <= schema_version),
-    initialized_at INTEGER,
-    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-INSERT INTO ft_instance (id, schema_version, initialized_at, created_at, updated_at)
-VALUES (1, 1, NULL, CAST(unixepoch() * 1000 AS INTEGER), CAST(unixepoch() * 1000 AS INTEGER));
-
-CREATE TABLE ft_migrations (
-    version INTEGER PRIMARY KEY CHECK (version >= 1),
-    name TEXT NOT NULL UNIQUE,
-    checksum TEXT NOT NULL CHECK (length(checksum) = 64),
-    stage TEXT NOT NULL CHECK (stage IN ('baseline', 'expand', 'migrate', 'contract')),
-    state TEXT NOT NULL CHECK (state IN ('running', 'completed', 'failed')),
-    started_at INTEGER NOT NULL,
-    completed_at INTEGER,
-    error_code TEXT,
-    CHECK ((state = 'completed' AND completed_at IS NOT NULL AND error_code IS NULL)
-        OR (state = 'running' AND completed_at IS NULL AND error_code IS NULL)
-        OR (state = 'failed' AND completed_at IS NULL AND error_code IS NOT NULL))
-);
--- Checksum is SHA-256 of this file after replacing the 64 hex digits below with zeroes.
-INSERT INTO ft_migrations (version, name, checksum, stage, state, started_at, completed_at)
-VALUES (1, '0001_baseline.sql', 'b7e91ab45df5adc1389afb58b53bd87e23af85b7d45e7a06e6c931f586737481',
-    'baseline', 'completed', CAST(unixepoch() * 1000 AS INTEGER), CAST(unixepoch() * 1000 AS INTEGER));
-
-CREATE TABLE ft_migration_lock (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    owner_token TEXT,
-    lease_expires_at INTEGER NOT NULL DEFAULT 0,
-    updated_at INTEGER NOT NULL DEFAULT 0,
-    CHECK ((owner_token IS NULL AND lease_expires_at = 0) OR
-        (owner_token IS NOT NULL AND length(owner_token) >= 32 AND lease_expires_at > 0))
-);
-INSERT INTO ft_migration_lock (id) VALUES (1);
-
-CREATE TABLE ft_recovery_audit (
-    id TEXT PRIMARY KEY,
-    action TEXT NOT NULL,
-    result TEXT NOT NULL CHECK (result IN ('started', 'succeeded', 'failed')),
-    error_code TEXT,
-    created_at INTEGER NOT NULL
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version >= 1),
+  initialized_at TEXT,
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1)
 );
 
-CREATE TABLE accounts (
-    account_id TEXT PRIMARY KEY,
-    username TEXT NOT NULL UNIQUE CHECK (length(username) BETWEEN 3 AND 64),
-    display_name TEXT NOT NULL DEFAULT '' CHECK (length(display_name) <= 80),
-    role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
-    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    disabled_at INTEGER
-);
-CREATE INDEX idx_accounts_usable_admin ON accounts(role, status);
-
-CREATE TABLE account_credentials (
-    account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
-    kdf TEXT NOT NULL,
-    kdf_version INTEGER NOT NULL CHECK (kdf_version >= 1),
-    kdf_params_json TEXT NOT NULL CHECK (json_valid(kdf_params_json)),
-    salt TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1)),
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE account_sessions (
-    token_hash TEXT PRIMARY KEY,
-    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
-    mode TEXT NOT NULL CHECK (mode IN ('normal', 'must_change_password')),
-    created_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL,
-    revoked_at INTEGER,
-    CHECK (expires_at > created_at)
-);
-CREATE INDEX idx_account_sessions_owner ON account_sessions(account_id, expires_at);
-CREATE INDEX idx_account_sessions_expiry ON account_sessions(expires_at);
+INSERT INTO ft_instance (id, schema_version, initialized_at, revision)
+VALUES (1, 1, NULL, 1);
 
 CREATE TABLE instance_settings (
-    key TEXT PRIMARY KEY,
-    value_json TEXT NOT NULL CHECK (json_valid(value_json)),
-    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
-    updated_at INTEGER NOT NULL,
-    updated_by TEXT NOT NULL
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL CHECK (json_valid(value_json)),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
 );
+
+CREATE TABLE extensions (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('source','output','protocol','ai','feature')),
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  epoch TEXT,
+  status TEXT NOT NULL DEFAULT 'disabled' CHECK (status IN ('disabled','ready','auth_expired','error')),
+  config_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(config_json)),
+  secrets_enc TEXT,
+  secrets_iv TEXT,
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
+
+CREATE INDEX idx_extensions_kind_enabled ON extensions(kind, enabled);
+
+INSERT INTO extensions (id, kind, enabled, epoch, status, config_json, revision, updated_at, updated_by) VALUES
+  ('local',            'source',   1, '1', 'ready',    '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('youtube',          'source',   0, '0', 'disabled', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('xiaomi',           'output',   0, '0', 'disabled', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('subsonic',         'protocol', 0, '0', 'disabled', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('ai-gateway',       'ai',       0, '0', 'disabled', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('lyrics-workbench', 'feature',  1, '1', 'ready',    '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system');
+
 CREATE TABLE audit_events (
-    id TEXT PRIMARY KEY,
-    actor_account_id TEXT REFERENCES accounts(account_id) ON DELETE SET NULL,
-    action TEXT NOT NULL,
-    target_type TEXT,
-    target_id TEXT,
-    result TEXT NOT NULL CHECK (result IN ('success', 'failure')),
-    detail_code TEXT,
-    created_at INTEGER NOT NULL
-);
-CREATE INDEX idx_audit_events_created ON audit_events(created_at DESC);
-
-CREATE TABLE Songs (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    artist TEXT,
-    album TEXT,
-    duration REAL,
-    audio_url TEXT,
-    cover_url TEXT,
-    language TEXT,
-    created_at INTEGER
-);
-CREATE TABLE Playlists (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    description TEXT,
-    author TEXT NOT NULL DEFAULT 'FlareTune',
-    type TEXT,
-    has_cover INTEGER NOT NULL DEFAULT 0 CHECK (has_cover IN (0, 1)),
-    cover_url TEXT,
-    preview_covers TEXT,
-    order_index INTEGER,
-    created_at INTEGER
-);
-CREATE TABLE Playlist_Songs (
-    playlist_id TEXT NOT NULL REFERENCES Playlists(id) ON DELETE CASCADE,
-    song_id TEXT NOT NULL REFERENCES Songs(id) ON DELETE CASCADE,
-    sort_order INTEGER NOT NULL,
-    PRIMARY KEY (playlist_id, song_id)
-);
-CREATE INDEX idx_playlist_songs_song_id ON Playlist_Songs(song_id);
-
-CREATE TABLE Member_Playlists (
-    id TEXT PRIMARY KEY,
-    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('favorite', 'regular')),
-    name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 40),
-    description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 300),
-    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX idx_member_playlists_favorite ON Member_Playlists(account_id) WHERE kind = 'favorite';
-CREATE INDEX idx_member_playlists_owner_created ON Member_Playlists(account_id, created_at, id);
-CREATE TABLE Member_Playlist_Songs (
-    playlist_id TEXT NOT NULL REFERENCES Member_Playlists(id) ON DELETE CASCADE,
-    song_id TEXT NOT NULL REFERENCES Songs(id) ON DELETE CASCADE,
-    sort_order INTEGER NOT NULL CHECK (sort_order >= 0),
-    added_at INTEGER NOT NULL,
-    PRIMARY KEY (playlist_id, song_id)
-);
-CREATE INDEX idx_member_playlist_songs_order ON Member_Playlist_Songs(playlist_id, sort_order, song_id);
-CREATE INDEX idx_member_playlist_songs_song ON Member_Playlist_Songs(song_id, playlist_id);
-CREATE TABLE Member_Playlist_Shelf (
-    account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
-    items_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(items_json)),
-    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    updated_at INTEGER NOT NULL
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_account_id TEXT,
+  action TEXT NOT NULL,
+  target_type TEXT,
+  target_id TEXT,
+  detail_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(detail_json)),
+  created_at TEXT NOT NULL
 );
 
-CREATE TABLE Member_Song_Plays (
-    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
-    song_id TEXT NOT NULL REFERENCES Songs(id) ON DELETE CASCADE,
-    play_count INTEGER NOT NULL DEFAULT 1 CHECK (play_count >= 1),
-    last_played_at INTEGER NOT NULL,
-    PRIMARY KEY (account_id, song_id)
+CREATE INDEX idx_audit_events_created ON audit_events(created_at DESC, id DESC);
+CREATE INDEX idx_audit_events_actor ON audit_events(actor_account_id, created_at DESC);
+CREATE INDEX idx_audit_events_action_target ON audit_events(action, target_id, created_at);
+CREATE INDEX idx_audit_events_action_username ON audit_events(action, json_extract(detail_json, '$.usernameBucket'), created_at);
+
+-- ============================================================================
+-- 2.2 Accounts, Sessions, Google OAuth, Protocols, Output & AI
+-- ============================================================================
+
+CREATE TABLE accounts (
+  account_id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin','member')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
+  avatar_ref TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
-CREATE INDEX idx_member_song_plays_rank ON Member_Song_Plays(account_id, play_count DESC, last_played_at DESC);
-CREATE TABLE Member_Play_Events (
-    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
-    event_id TEXT NOT NULL,
-    song_id TEXT NOT NULL REFERENCES Songs(id) ON DELETE CASCADE,
-    played_at INTEGER NOT NULL,
-    received_at INTEGER NOT NULL,
-    PRIMARY KEY (account_id, event_id)
+
+CREATE INDEX idx_accounts_role_status ON accounts(role, status);
+
+CREATE TABLE account_credentials (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
+  kdf TEXT NOT NULL,
+  kdf_iterations INTEGER NOT NULL CHECK (kdf_iterations > 0),
+  salt TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1)),
+  updated_at TEXT NOT NULL
 );
-CREATE INDEX idx_member_play_events_received ON Member_Play_Events(account_id, received_at);
-CREATE TRIGGER trg_member_play_events_apply AFTER INSERT ON Member_Play_Events BEGIN
-    INSERT INTO Member_Song_Plays (account_id, song_id, play_count, last_played_at)
-    VALUES (NEW.account_id, NEW.song_id, 1, NEW.played_at)
-    ON CONFLICT(account_id, song_id) DO UPDATE SET
-        play_count = Member_Song_Plays.play_count + 1,
-        last_played_at = MAX(Member_Song_Plays.last_played_at, excluded.last_played_at);
+
+CREATE TABLE account_sessions (
+  token_hash TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  csrf_token TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'browser',
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+
+CREATE INDEX idx_account_sessions_account ON account_sessions(account_id, expires_at);
+CREATE INDEX idx_account_sessions_expires ON account_sessions(expires_at);
+
+CREATE TABLE offline_device_proofs (
+  proof_hash TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1))
+);
+CREATE INDEX idx_offline_device_proofs_account ON offline_device_proofs(account_id);
+
+CREATE TABLE account_google_links (
+  google_sub TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL UNIQUE REFERENCES accounts(account_id) ON DELETE CASCADE,
+  email TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE google_oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  code_verifier TEXT,
+  redirect_uri TEXT,
+  mode TEXT NOT NULL DEFAULT 'web',
+  account_id TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_google_oauth_states_expires ON google_oauth_states(expires_at);
+
+CREATE TABLE subsonic_credentials (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  password_enc TEXT NOT NULL,
+  password_iv TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE xiaomi_connections (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
+  credentials_enc TEXT NOT NULL,
+  credentials_iv TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ready',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE ai_providers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  base_url TEXT,
+  api_key_enc TEXT,
+  api_key_iv TEXT,
+  config_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(config_json)),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE ai_model_profiles (
+  id TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL REFERENCES ai_providers(id) ON DELETE CASCADE,
+  model TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  config_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(config_json)),
+  is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_ai_model_profiles_purpose ON ai_model_profiles(purpose, is_default);
+
+-- ============================================================================
+-- 2.3 Unified Multi-Source Catalog & FTS5 Search
+-- ============================================================================
+
+CREATE TABLE artists (
+  id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  name_norm TEXT NOT NULL DEFAULT '',
+  romanized_norm TEXT NOT NULL DEFAULT '',
+  search_grams TEXT NOT NULL DEFAULT '',
+  cover_ref TEXT,
+  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(source, source_id)
+);
+
+CREATE INDEX idx_artists_source_name_norm ON artists(source, name_norm, id);
+CREATE INDEX idx_artists_name_norm ON artists(name_norm, id);
+
+CREATE TABLE albums (
+  id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  title_norm TEXT NOT NULL DEFAULT '',
+  romanized_norm TEXT NOT NULL DEFAULT '',
+  search_grams TEXT NOT NULL DEFAULT '',
+  artist_display TEXT NOT NULL DEFAULT '',
+  artist_id TEXT REFERENCES artists(id) ON DELETE SET NULL,
+  year INTEGER,
+  cover_ref TEXT,
+  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(source, source_id)
+);
+
+CREATE INDEX idx_albums_source_title_norm ON albums(source, title_norm, id);
+CREATE INDEX idx_albums_artist_id ON albums(artist_id, year DESC, id);
+CREATE INDEX idx_albums_title_norm ON albums(title_norm, id);
+
+CREATE VIRTUAL TABLE artists_fts USING fts5(
+  name_norm, romanized_norm, search_grams, content='artists', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER trg_artists_fts_insert AFTER INSERT ON artists BEGIN
+  INSERT INTO artists_fts(rowid, name_norm, romanized_norm, search_grams) VALUES (new.rowid, new.name_norm, new.romanized_norm, new.search_grams);
 END;
 
-CREATE TABLE Lyric_Translations (
-    song_id TEXT NOT NULL REFERENCES Songs(id) ON DELETE CASCADE,
-    source TEXT NOT NULL CHECK (source IN ('kugou', 'lrclib')),
-    target_lang TEXT NOT NULL DEFAULT 'zh-CN',
-    raw_hash TEXT NOT NULL,
-    source_language TEXT,
-    chinese_ratio REAL,
-    translation_lrc TEXT,
-    status TEXT NOT NULL CHECK (status IN ('generating', 'cached', 'failed')),
-    generation_token TEXT,
-    provider TEXT,
-    model TEXT,
-    prompt_version TEXT NOT NULL,
-    error_code TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (song_id, source, target_lang, raw_hash, prompt_version)
-);
-CREATE INDEX idx_lyric_translations_lookup ON Lyric_Translations(song_id, source, target_lang, raw_hash, prompt_version, status);
-CREATE INDEX idx_lyric_translations_latest_cached ON Lyric_Translations(song_id, source, target_lang, prompt_version, status, updated_at DESC);
-CREATE TABLE AI_Daily_Usage (
-    usage_date TEXT NOT NULL,
-    action TEXT NOT NULL,
-    generation_count INTEGER NOT NULL DEFAULT 0,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (usage_date, action)
+CREATE TRIGGER trg_artists_fts_delete AFTER DELETE ON artists BEGIN
+  INSERT INTO artists_fts(artists_fts, rowid, name_norm, romanized_norm, search_grams) VALUES ('delete', old.rowid, old.name_norm, old.romanized_norm, old.search_grams);
+END;
+
+CREATE TRIGGER trg_artists_fts_update AFTER UPDATE OF name_norm, romanized_norm, search_grams ON artists BEGIN
+  INSERT INTO artists_fts(artists_fts, rowid, name_norm, romanized_norm, search_grams) VALUES ('delete', old.rowid, old.name_norm, old.romanized_norm, old.search_grams);
+  INSERT INTO artists_fts(rowid, name_norm, romanized_norm, search_grams) VALUES (new.rowid, new.name_norm, new.romanized_norm, new.search_grams);
+END;
+
+CREATE VIRTUAL TABLE albums_fts USING fts5(
+  title_norm, romanized_norm, search_grams, content='albums', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
 );
 
-CREATE TABLE music_chat_threads (
-    account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
-    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    next_sequence INTEGER NOT NULL DEFAULT 1 CHECK (next_sequence >= 1),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE music_chat_thread_messages (
-    id TEXT PRIMARY KEY,
-    account_id TEXT NOT NULL REFERENCES music_chat_threads(account_id) ON DELETE CASCADE,
-    sequence INTEGER NOT NULL CHECK (sequence >= 1),
-    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-    content TEXT NOT NULL,
-    extra_json TEXT,
-    client_message_id TEXT,
-    turn_id TEXT,
-    created_at INTEGER NOT NULL,
-    UNIQUE (account_id, sequence)
-);
-CREATE UNIQUE INDEX idx_music_chat_messages_client_id ON music_chat_thread_messages(account_id, client_message_id)
-    WHERE client_message_id IS NOT NULL;
-CREATE INDEX idx_music_chat_messages_latest ON music_chat_thread_messages(account_id, sequence DESC);
-CREATE TABLE music_chat_turns (
-    id TEXT PRIMARY KEY,
-    account_id TEXT NOT NULL REFERENCES music_chat_threads(account_id) ON DELETE CASCADE,
-    client_message_id TEXT NOT NULL,
-    base_revision INTEGER NOT NULL CHECK (base_revision >= 0),
-    reserved_revision INTEGER NOT NULL CHECK (reserved_revision >= 1),
-    assistant_id TEXT NOT NULL DEFAULT 'xiaoa',
-    status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
-    assistant_message_id TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    UNIQUE (account_id, client_message_id)
-);
-CREATE INDEX idx_music_chat_turns_status ON music_chat_turns(account_id, status, updated_at DESC);
+CREATE TRIGGER trg_albums_fts_insert AFTER INSERT ON albums BEGIN
+  INSERT INTO albums_fts(rowid, title_norm, romanized_norm, search_grams) VALUES (new.rowid, new.title_norm, new.romanized_norm, new.search_grams);
+END;
 
-CREATE TABLE music_assistant_configs (
-    id TEXT PRIMARY KEY CHECK (id = 'xiaoa'),
-    name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 80),
-    description TEXT NOT NULL CHECK (length(trim(description)) BETWEEN 1 AND 500),
-    avatar_icon TEXT NOT NULL DEFAULT 'bot',
-    persona TEXT NOT NULL CHECK (length(trim(persona)) BETWEEN 1 AND 12000),
-    welcome_message TEXT NOT NULL CHECK (length(trim(welcome_message)) BETWEEN 1 AND 1000),
-    system_rules TEXT NOT NULL CHECK (length(trim(system_rules)) BETWEEN 1 AND 24000),
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    temperature REAL NOT NULL DEFAULT 0.7 CHECK (temperature BETWEEN 0 AND 2),
-    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    updated_by TEXT NOT NULL
-);
-INSERT INTO music_assistant_configs
-    (id, name, description, persona, welcome_message, system_rules, provider, model, created_at, updated_at, updated_by)
-VALUES
-    ('xiaoa', '小A', 'FlareTune 音乐助手', '你是 FlareTune 的音乐助手小A，回答自然、清楚；事实以可信现场和工具结果为准。',
-     '你好，我是小A。想听什么？', '不得编造数据库、工具或播放结果；只有实际成功的操作才能声称完成。',
-     'deepseek', 'deepseek-chat', CAST(unixepoch() * 1000 AS INTEGER), CAST(unixepoch() * 1000 AS INTEGER), 'baseline');
+CREATE TRIGGER trg_albums_fts_delete AFTER DELETE ON albums BEGIN
+  INSERT INTO albums_fts(albums_fts, rowid, title_norm, romanized_norm, search_grams) VALUES ('delete', old.rowid, old.title_norm, old.romanized_norm, old.search_grams);
+END;
 
-CREATE TABLE AI_Assistants (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    system_prompt TEXT NOT NULL,
-    temperature REAL DEFAULT 0.2,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+CREATE TRIGGER trg_albums_fts_update AFTER UPDATE OF title_norm, romanized_norm, search_grams ON albums BEGIN
+  INSERT INTO albums_fts(albums_fts, rowid, title_norm, romanized_norm, search_grams) VALUES ('delete', old.rowid, old.title_norm, old.romanized_norm, old.search_grams);
+  INSERT INTO albums_fts(rowid, title_norm, romanized_norm, search_grams) VALUES (new.rowid, new.title_norm, new.romanized_norm, new.search_grams);
+END;
+
+CREATE TABLE tracks (
+  id TEXT PRIMARY KEY,
+  media_type TEXT NOT NULL DEFAULT 'audio' CHECK (media_type IN ('audio','video')),
+  source TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  recording_version TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  artist_display TEXT NOT NULL DEFAULT '',
+  album_display TEXT NOT NULL DEFAULT '',
+  artist_id TEXT REFERENCES artists(id) ON DELETE SET NULL,
+  album_id TEXT REFERENCES albums(id) ON DELETE SET NULL,
+  track_number INTEGER,
+  disc_number INTEGER,
+  duration_sec REAL,
+  language TEXT,
+  mime_type TEXT,
+  file_size INTEGER,
+  media_ref TEXT,
+  cover_ref TEXT,
+  capabilities_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(capabilities_json)),
+  availability TEXT NOT NULL DEFAULT 'available' CHECK (availability IN ('available','source_disabled','auth_expired','temporarily_unavailable','deleted')),
+  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
+  title_norm TEXT NOT NULL DEFAULT '',
+  artist_norm TEXT NOT NULL DEFAULT '',
+  album_norm TEXT NOT NULL DEFAULT '',
+  romanized_norm TEXT NOT NULL DEFAULT '',
+  search_grams TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(source, source_id)
 );
-INSERT INTO AI_Assistants
-    (id, name, provider, model, system_prompt, temperature, created_at, updated_at)
-VALUES
-    ('lyric_translator', '歌词翻译助手', 'deepseek', 'deepseek-chat',
-     '你是一位精通多国语言的音乐歌词翻译专家。将外语歌词译为准确、自然的简体中文，并严格按照请求所需的 JSON 格式输出。',
-     0.2, CAST(unixepoch() * 1000 AS INTEGER), CAST(unixepoch() * 1000 AS INTEGER));
-CREATE TABLE Artist_Photos (
-    artist_name TEXT PRIMARY KEY,
-    photo_url TEXT NOT NULL,
-    photos TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(photos)),
-    source TEXT NOT NULL DEFAULT 'multi',
-    width INTEGER,
-    height INTEGER,
-    data_version INTEGER NOT NULL DEFAULT 3,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+
+CREATE INDEX idx_tracks_source_avail_created ON tracks(source, availability, created_at DESC, id);
+CREATE INDEX idx_tracks_source_avail_id ON tracks(source, availability, id);
+CREATE INDEX idx_tracks_source_title ON tracks(source, title_norm, id);
+CREATE INDEX idx_tracks_artist_id ON tracks(artist_id, album_id, disc_number, track_number, id);
+CREATE INDEX idx_tracks_album_id ON tracks(album_id, disc_number, track_number, id);
+CREATE INDEX idx_tracks_avail_source ON tracks(availability, source, id);
+
+CREATE TABLE track_audio_properties (
+  track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  replaygain_track_db REAL,
+  replaygain_track_peak REAL,
+  object_generation TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE tracks_fts USING fts5(
+  title_norm,
+  artist_norm,
+  album_norm,
+  romanized_norm,
+  search_grams,
+  content='tracks',
+  content_rowid='rowid',
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER trg_tracks_fts_insert AFTER INSERT ON tracks BEGIN
+  INSERT INTO tracks_fts(rowid, title_norm, artist_norm, album_norm, romanized_norm, search_grams)
+  VALUES (new.rowid, new.title_norm, new.artist_norm, new.album_norm, new.romanized_norm, new.search_grams);
+END;
+
+CREATE TRIGGER trg_tracks_fts_delete AFTER DELETE ON tracks BEGIN
+  INSERT INTO tracks_fts(tracks_fts, rowid, title_norm, artist_norm, album_norm, romanized_norm, search_grams)
+  VALUES ('delete', old.rowid, old.title_norm, old.artist_norm, old.album_norm, old.romanized_norm, old.search_grams);
+END;
+
+CREATE TRIGGER trg_tracks_fts_update AFTER UPDATE OF title_norm, artist_norm, album_norm, romanized_norm, search_grams ON tracks BEGIN
+  INSERT INTO tracks_fts(tracks_fts, rowid, title_norm, artist_norm, album_norm, romanized_norm, search_grams)
+  VALUES ('delete', old.rowid, old.title_norm, old.artist_norm, old.album_norm, old.romanized_norm, old.search_grams);
+  INSERT INTO tracks_fts(rowid, title_norm, artist_norm, album_norm, romanized_norm, search_grams)
+  VALUES (new.rowid, new.title_norm, new.artist_norm, new.album_norm, new.romanized_norm, new.search_grams);
+END;
+
+CREATE TABLE catalog_upload_receipts (
+  client_request_id TEXT NOT NULL,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  account_id TEXT NOT NULL,
+  request_fingerprint TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, client_request_id)
+);
+
+CREATE INDEX idx_catalog_upload_receipts_track ON catalog_upload_receipts(track_id);
+
+-- ============================================================================
+-- 2.4 Personal Library, Playlists, Play Events & Structured R2 Lyrics
+-- ============================================================================
+
+CREATE TABLE account_track_registrations (
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  registered_via TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, track_id)
+);
+
+CREATE INDEX idx_account_track_registrations_track ON account_track_registrations(track_id, account_id);
+
+CREATE TABLE member_playlists (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'regular' CHECK (kind IN ('favorite','regular')),
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  cover_ref TEXT,
+  cached_item_count INTEGER NOT NULL DEFAULT 0 CHECK (cached_item_count >= 0),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX idx_member_playlists_favorite ON member_playlists(account_id) WHERE kind = 'favorite';
+CREATE INDEX idx_member_playlists_owner_created ON member_playlists(account_id, created_at, id);
+
+CREATE TABLE member_playlist_create_receipts (
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  playlist_id TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  PRIMARY KEY (account_id, request_id)
+);
+
+CREATE TABLE member_playlist_items (
+  playlist_id TEXT NOT NULL REFERENCES member_playlists(id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE RESTRICT,
+  sort_order INTEGER NOT NULL,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (playlist_id, track_id)
+);
+
+CREATE INDEX idx_member_playlist_items_order ON member_playlist_items(playlist_id, sort_order, track_id);
+CREATE INDEX idx_member_playlist_items_track ON member_playlist_items(track_id, playlist_id);
+
+CREATE TRIGGER trg_member_playlist_items_insert AFTER INSERT ON member_playlist_items BEGIN
+  UPDATE member_playlists
+  SET cached_item_count = cached_item_count + 1
+  WHERE id = new.playlist_id;
+END;
+
+CREATE TRIGGER trg_member_playlist_items_delete AFTER DELETE ON member_playlist_items BEGIN
+  UPDATE member_playlists
+  SET cached_item_count = MAX(0, cached_item_count - 1)
+  WHERE id = old.playlist_id;
+END;
+
+CREATE TRIGGER trg_member_playlist_items_move AFTER UPDATE OF playlist_id ON member_playlist_items
+WHEN old.playlist_id <> new.playlist_id BEGIN
+  UPDATE member_playlists
+  SET cached_item_count = MAX(0, cached_item_count - 1)
+  WHERE id = old.playlist_id;
+  UPDATE member_playlists
+  SET cached_item_count = cached_item_count + 1
+  WHERE id = new.playlist_id;
+END;
+
+CREATE TABLE member_library_refs (
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  ref_type TEXT NOT NULL,
+  ref_id TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, ref_type, ref_id)
+);
+
+CREATE INDEX idx_member_library_refs_order ON member_library_refs(account_id, ref_type, sort_order, ref_id);
+
+CREATE TABLE member_play_events (
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL,
+  track_id TEXT NOT NULL REFERENCES tracks(id),
+  played_at TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, event_id)
+);
+
+CREATE INDEX idx_member_play_events_received ON member_play_events(account_id, received_at DESC);
+CREATE INDEX idx_member_play_events_played ON member_play_events(account_id, played_at DESC, track_id);
+
+CREATE TABLE member_track_plays (
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL REFERENCES tracks(id),
+  play_count INTEGER NOT NULL DEFAULT 0 CHECK (play_count >= 0),
+  last_played_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, track_id)
+);
+
+CREATE INDEX idx_member_track_plays_rank ON member_track_plays(account_id, play_count DESC, last_played_at DESC, track_id ASC);
+
+CREATE TABLE member_play_receipt_counts (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
+  total_count INTEGER NOT NULL DEFAULT 0 CHECK (total_count >= 0),
+  updated_at TEXT NOT NULL
+);
+
+CREATE TRIGGER trg_member_play_events_apply AFTER INSERT ON member_play_events BEGIN
+  INSERT INTO member_track_plays (account_id, track_id, play_count, last_played_at)
+  VALUES (new.account_id, new.track_id, 1, new.played_at)
+  ON CONFLICT(account_id, track_id) DO UPDATE SET
+    play_count = member_track_plays.play_count + 1,
+    last_played_at = MAX(member_track_plays.last_played_at, excluded.last_played_at);
+  INSERT INTO member_play_receipt_counts (account_id, total_count, updated_at)
+  VALUES (new.account_id, 1, new.received_at)
+  ON CONFLICT(account_id) DO UPDATE SET
+    total_count = member_play_receipt_counts.total_count + 1,
+    updated_at = MAX(member_play_receipt_counts.updated_at, excluded.updated_at);
+END;
+
+CREATE TRIGGER trg_member_play_events_delete AFTER DELETE ON member_play_events BEGIN
+  UPDATE member_play_receipt_counts
+  SET total_count = MAX(0, total_count - 1),
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE account_id = old.account_id;
+END;
+
+CREATE TABLE member_play_event_ranges (
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  stream_key TEXT NOT NULL,
+  range_start INTEGER NOT NULL,
+  range_end INTEGER NOT NULL,
+  PRIMARY KEY (account_id, stream_key, range_start)
+);
+
+CREATE TABLE lyric_records (
+  track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  recording_version TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('ready','not_found','instrumental')),
+  source TEXT,
+  r2_key TEXT,
+  r2_etag TEXT,
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  has_translation INTEGER NOT NULL DEFAULT 0 CHECK (has_translation IN (0, 1)),
+  retry_after TEXT,
+  updated_at TEXT NOT NULL
 );

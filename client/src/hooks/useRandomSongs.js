@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildRandomSongsUrl } from '../randomSongRequest.js';
-import { hydrateSong } from '../utils';
+import { trackToSong } from '../utils';
 import { getApiBaseUrl } from '../services/apiBase.js';
 import { authenticatedFetch } from '../services/authenticatedFetch.js';
 import { createDailyRecommendations } from '../services/dailyRecommendations.js';
@@ -34,8 +34,8 @@ export function useRandomSongs(authenticated, { accountId = '', active = true } 
                 });
                 if (!response.ok) throw Object.assign(new Error('Recommendation request failed'), { status: response.status });
                 const json = await response.json();
-                if (json.code !== 200 || !Array.isArray(json?.data?.songs)) throw new Error('Invalid recommendation response');
-                return json.data.songs.map(hydrateSong);
+                if (json?.ok !== true || !Array.isArray(json.data?.tracks)) throw new Error('Invalid recommendation response');
+                return json.data.tracks.map(trackToSong).filter(Boolean);
             } finally {
                 clearTimeout(timeout);
                 signal.removeEventListener('abort', abort);

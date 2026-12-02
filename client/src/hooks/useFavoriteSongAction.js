@@ -74,6 +74,9 @@ export function useFavoriteSongAction() {
       return true;
     } catch (error) {
       if (!isAccountPlaylistStaleError(error)) {
+        if (error?.status === 409 && isRemoving) {
+          await accountPlaylistsStore.getState().loadDetail(favoritePlaylist.id).catch(() => {});
+        }
         showToast(error?.status === 409 ? '歌单已更新，请重试' : '我的收藏更新失败');
       }
       return false;

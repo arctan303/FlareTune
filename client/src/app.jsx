@@ -18,8 +18,6 @@ import { useUIStore, showToast } from './store/useUIStore';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerContext } from './hooks/usePlayerContext';
 import { useAudioEngine } from './hooks/useAudioEngine';
-import { usePluginRuntime } from './hooks/usePluginRuntime.js';
-import { usePlugins } from './hooks/usePlugins.js';
 import { usePlaybackVolume } from './hooks/usePlaybackVolume.js';
 import { getShellThemeStyle } from './constants/shellThemes';
 import { useCoverAccent } from './hooks/useCoverAccent';
@@ -35,6 +33,8 @@ import { parsePathname, parseAppLocation, formatPath, syncBrowserHistory, ensure
 import DrawerErrorBoundary from './components/drawers/DrawerErrorBoundary.jsx';
 import DrawerFallbackSurface from './components/drawers/DrawerFallbackSurface.jsx';
 import { musicOverviewNeedsBootstrap } from './utils/musicPageState.js';
+import { useNativeSpeakerHost } from './instance/speakerHost.js';
+import { mountSpeakerOutput } from '../../shared/extensions/web/xiaomi-speaker/client/useSpeakerOutput.js';
 
 const retryDynamicImport = (importer, retries = 2, delayMs = 600) => async () => {
     try {
@@ -156,6 +156,10 @@ export default function App({ validatedSession }) {
     const hasOpenedAccountPlaylistDrawer = useOpenedOnce(isAccountPlaylistOpen);
 
     const audioRef = useRef(null);
+    const speakerHost = useNativeSpeakerHost(audioRef);
+    useEffect(() => {
+        if (speakerHost?.isCurrent() && audioRef.current) return mountSpeakerOutput(speakerHost);
+    }, [speakerHost]);
     const playbackVolume = usePlaybackVolume({ volume, setVolume, audioRef });
     const { outputEnabled: speakerOutputEnabled, outputError: speakerOutputError } = playbackVolume;
     useEffect(() => {
@@ -202,9 +206,7 @@ export default function App({ validatedSession }) {
         persistSeekPosition,
         restorePosition,
     });
-    usePluginRuntime({ audioRef });
-    const pluginSession = useUIStore((state) => state.authSession);
-    usePlugins(pluginSession);
+    const csrfToken = useUIStore((state) => state.authSession.csrfToken);
 
     useEffect(() => {
         if (toastMessage) lastToastRef.current = toastMessage;
@@ -231,7 +233,7 @@ export default function App({ validatedSession }) {
     useLayoutEffect(() => {
         usePlayerStore.getState().setQueueContextReady(isPlayerContextReady);
         return () => usePlayerStore.getState().setQueueContextReady(false);
-    }, [isPlayerContextReady, accountId, pluginSession.csrfToken]);
+    }, [isPlayerContextReady, accountId, csrfToken]);
 
     useLayoutEffect(() => {
         if (authInitialized && authenticated) setPlaybackSessionReady(true);
@@ -280,11 +282,6 @@ export default function App({ validatedSession }) {
         if (!init) return;
         if (window.location.pathname === '/' || window.location.pathname === '') {
             syncBrowserHistory('/home', { replace: true });
-        } else if (init.type === 'page' && init.page === 'roam' && window.location.pathname === '/plugins/roam/browse') {
-            syncBrowserHistory('/roam', { replace: true });
-        } else if (init.type === 'page' && init.page === 'plugin'
-            && (['/settings/', '/assistant', '/xiaoa', '/lyrics/'].some(prefix => window.location.pathname.startsWith(prefix)) || ['/roam', '/plugins/_/install', '/plugins/_/sources'].includes(window.location.pathname))) {
-            syncBrowserHistory(formatPath(init), { replace: true });
         } else if (init.type === 'artist' && init.name) {
             useUIStore.getState().openArtistDrawer({ ...init, view: init.view || 'overview' });
         }

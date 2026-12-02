@@ -37,6 +37,7 @@ export default function AllPlaylistsView({
     const [errorMsg, setErrorMsg] = React.useState('');
     const nameInputRef = React.useRef(null);
     const createModalRef = React.useRef(null);
+    const createAttemptRef = React.useRef(null);
     useModalFocus({ active: isCreateOpen, modalRef: createModalRef, initialFocusRef: nameInputRef,
         onClose: () => setIsCreateOpen(false), busy: isCreating });
 
@@ -91,6 +92,7 @@ export default function AllPlaylistsView({
     }, [combinedPlaylists, isOrdering]);
 
     React.useEffect(() => {
+        createAttemptRef.current = null;
         if (isCreateOpen) {
             setName('');
             setDescription('');
@@ -312,15 +314,17 @@ export default function AllPlaylistsView({
     const handleCreate = async (event) => {
         event?.preventDefault();
         const trimmedName = name.trim();
+        const cleanDescription = description.trim();
         if (!trimmedName || Array.from(trimmedName).length > 40) {
             setErrorMsg('歌单名称需为 1 到 40 个字符。');
             return;
         }
-        if (Array.from(description.trim()).length > 300) {
+        if (Array.from(cleanDescription).length > 300) {
             setErrorMsg('歌单简介不能超过 300 个字符。');
             return;
         }
-        if (regularCount >= 50) {
+        const requestInput = JSON.stringify([trimmedName, cleanDescription]);
+        if (regularCount >= 50 && createAttemptRef.current?.input !== requestInput) {
             setErrorMsg('已达 50 个歌单上限。');
             return;
         }
@@ -328,9 +332,13 @@ export default function AllPlaylistsView({
         setIsCreating(true);
         setErrorMsg('');
         try {
+            if (createAttemptRef.current?.input !== requestInput) {
+                createAttemptRef.current = { input: requestInput, key: crypto.randomUUID() };
+            }
             const result = await accountPlaylistsStore.getState().createPlaylist({
                 name: trimmedName,
-                description: description.trim(),
+                description: cleanDescription,
+                idempotencyKey: createAttemptRef.current.key,
             });
             showToast(t("已创建歌单《{p0}》", { p0: (result.playlist?.name || trimmedName) }));
             setIsCreateOpen(false);

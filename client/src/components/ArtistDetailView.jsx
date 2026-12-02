@@ -11,11 +11,12 @@ import {
   getArtistPhotoApiBase,
   ARTIST_PHOTO_CACHE,
   preloadAndDecodeImage,
+  publishArtistPhotoUpdate,
 } from '../hooks/useArtistPhotos.js';
 import { showToast, useUIStore } from '../store/useUIStore.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { authenticatedFetch } from '../services/authenticatedFetch.js';
-import { readArtist } from '../services/catalogRead.js';
+import { readArtist, resolveLocalArtist } from '../services/catalogRead.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { usePrivateMediaImage } from '../hooks/usePrivateMediaSource.js';
 import SongColumnShelf from './catalog/SongColumnShelf.jsx';
@@ -26,6 +27,7 @@ import SectionHeading from './catalog/SectionHeading.jsx';
 import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 import PageBackButton from './PageBackButton.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
+import ArtistPhotoMenu from './ArtistPhotoMenu.jsx';
 
 export default function ArtistDetailView({
   artist,
@@ -43,19 +45,22 @@ export default function ArtistDetailView({
   const [scrollTop, setScrollTop] = useState(0);
   const [songScrollOverflow, setSongScrollOverflow] = useState(false);
   const [albumVisibleCount, setAlbumVisibleCount] = useState(0);
+  const session = useUIStore(state => state.authSession);
+  const [identifiedArtist, setIdentifiedArtist] = useState(null);
+  const artistId = artist?.id || (identifiedArtist?.routeName === artist?.name ? identifiedArtist.id : null);
 
   const currentSubView = artist?.view || 'overview';
 
   const navigateSubView = (targetView) => {
     if (targetView === 'overview') {
-      const overviewUrl = formatPath({ type: 'artist', name: artist?.name, id: artist?.id, view: 'overview' });
+      const overviewUrl = formatPath({ type: 'artist', name: artist?.name, id: artistId, view: 'overview' });
       if (returnToParentRoute(overviewUrl) === 'replace') {
-        useUIStore.getState().openArtistDrawer({ ...artist, view: 'overview' });
+        useUIStore.getState().openArtistDrawer({ ...artist, id: artistId, view: 'overview' });
       }
       return;
     }
-    syncBrowserHistory(formatPath({ type: 'artist', name: artist?.name, id: artist?.id, view: targetView }));
-    useUIStore.getState().openArtistDrawer({ ...artist, view: targetView });
+    syncBrowserHistory(formatPath({ type: 'artist', name: artist?.name, id: artistId, view: targetView }));
+    useUIStore.getState().openArtistDrawer({ ...artist, id: artistId, view: targetView });
   };
 
   // 监听祖先滚动容器的滚动进度，实现 Apple Music 视差虚化与元素蜕变
@@ -71,7 +76,7 @@ export default function ArtistDetailView({
   }, []);
 
   const sourceRevision = useMusicSourcesRevision();
-  const artistKey = artistIdentity(artist);
+  const artistKey = artistId || artistIdentity(artist);
   const isYouTubeArtist = isYouTubeEntity(artist);
   const [remoteArtist, setRemoteArtist] = useState(null);
   const profile = remoteArtist?.key === artistKey && (!isYouTubeArtist || remoteArtist.revision === sourceRevision) ? remoteArtist.data : null;
@@ -79,6 +84,10 @@ export default function ArtistDetailView({
   const fallbackCover = profile?.photoUrl || profile?.coverUrl || artist?.coverUrl || '';
   const [artistPhoto, setArtistPhoto] = useState(null);
   const [isPhotoLoading, setIsPhotoLoading] = useState(false);
+  const photoReadVersion = useRef(0);
+  const photoOwner = useRef(null);
+  const currentPhotoOwner = artistId && session?.user?.accountId ? `${session.user.accountId}:${artistId}` : null;
+  photoOwner.current = currentPhotoOwner;
 
   const [fetchedSongs, setFetchedSongs] = useState([]);
   const artistGenerationRef = useRef(0);
@@ -87,29 +96,43 @@ export default function ArtistDetailView({
   const [retryVersion, setRetryVersion] = useState(0);
   const retryArtist = () => setRetryVersion(value => value + 1);
   const [artistPage, setArtistPage] = useState({ hasMore: false, total: 0, loadingMore: false });
-  const localAlbumResults = useCatalogPage('albums', { artist: artistName,
-    limit: currentSubView === 'albums' ? 50 : 10, enabled: !isYouTubeArtist, recoverable: true });
+  const localAlbumResults = useCatalogPage('albums', { artist: artistId || '',
+    limit: currentSubView === 'albums' ? 50 : 10, enabled: !isYouTubeArtist && Boolean(artistId), recoverable: true });
   const albumResults = isYouTubeArtist
     ? { items: profile?.albums || [], status: songsStatus, hasMore: false, total: profile?.albums?.length ?? 0, retry: retryArtist }
     : localAlbumResults;
 
-  // Use the artist endpoint so the full view is not capped by the first search page.
+  useEffect(() => {
+    const routeName = artist?.name;
+    if (artistId || !routeName || isYouTubeArtist) return;
+    const controller = new AbortController();
+    setFetchedSongs([]);
+    setArtistPage({ hasMore: false, total: 0, loadingMore: false });
+    setSongsStatus('loading');
+    resolveLocalArtist(routeName, controller.signal).then(resolved => {
+      if (controller.signal.aborted) return;
+      setIdentifiedArtist({ routeName, id: resolved?.id ?? null });
+      if (!resolved) setSongsStatus('ready');
+    }).catch(() => { if (!controller.signal.aborted) setSongsStatus('error'); });
+    return () => controller.abort();
+  }, [artistId, artist?.name, isYouTubeArtist, retryVersion]);
+
   useEffect(() => {
     const generation = ++artistGenerationRef.current;
-    const name = artistKey.trim();
-    if (!name) return;
+    const id = artistId;
+    if (!id) return;
     const controller = new AbortController();
     const owner = `${artistKey}:${isYouTubeArtist ? sourceRevision : 0}`;
     if (songsOwnerRef.current !== owner) setFetchedSongs([]);
     songsOwnerRef.current = owner;
     setArtistPage(previous => ({ ...previous, error: false, loadingMore: false }));
     setSongsStatus('loading');
-    readArtist(name, { signal: controller.signal })
+    readArtist(id, { signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted || (generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
         setRemoteArtist({ key: artistKey, data, revision: sourceRevision });
         setFetchedSongs(data.songs);
-        setArtistPage({ hasMore: data.hasMore, total: data.total, loadingMore: false });
+        setArtistPage({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total, loadingMore: false });
         setSongsStatus('ready');
       })
       .catch((error) => { if (error.name !== 'AbortError' && !controller.signal.aborted && generation === artistGenerationRef.current && (!isYouTubeArtist || sourceRevision === getMusicSourcesRevision())) { console.warn('获取歌手歌曲失败:', error); setSongsStatus('error'); } });
@@ -121,10 +144,10 @@ export default function ArtistDetailView({
     const generation = artistGenerationRef.current;
     setArtistPage((previous) => ({ ...previous, loadingMore: true, error: false }));
     try {
-      const data = await readArtist(artistKey, { offset: fetchedSongs.length });
+      const data = await readArtist(artistId, { cursor: artistPage.nextCursor });
       if ((generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
       setFetchedSongs((previous) => [...previous, ...data.songs]);
-      setArtistPage({ hasMore: data.hasMore, total: data.total, loadingMore: false });
+      setArtistPage({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total, loadingMore: false });
     } catch {
       if ((generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
       setArtistPage((previous) => ({ ...previous, loadingMore: false, error: true }));
@@ -152,37 +175,40 @@ export default function ArtistDetailView({
 
   // 获取歌手高清写真
   useEffect(() => {
-    if (isYouTubeArtist || !artistName.trim()) {
+    if (!session?.authenticated || isYouTubeArtist || !artistId) {
       setArtistPhoto(null);
       setIsPhotoLoading(false);
       return;
     }
 
-    const trimmed = artistName.trim();
-    if (ARTIST_PHOTO_CACHE.has(trimmed)) {
-      const cached = ARTIST_PHOTO_CACHE.get(trimmed);
+    if (ARTIST_PHOTO_CACHE.has(artistId)) {
+      const cached = ARTIST_PHOTO_CACHE.get(artistId);
       if (Array.isArray(cached) && cached.length > 0 && cached[0]?.url) {
-        setArtistPhoto(cached[0].url);
+        setArtistPhoto(cached[0]);
+        setIsPhotoLoading(false);
         preloadAndDecodeImage(cached[0].url);
         return;
       }
     }
 
+    const version = ++photoReadVersion.current;
     let isCancelled = false;
+    setArtistPhoto(null);
     setIsPhotoLoading(true);
 
     const apiBase = getArtistPhotoApiBase();
-    authenticatedFetch(`${apiBase}/api/artist-photo?name=${encodeURIComponent(trimmed)}`, { credentials: 'include' })
+    const query = new URLSearchParams({ id: artistId });
+    authenticatedFetch(`${apiBase}/api/artist-photo?${query}`, { credentials: 'include' })
       .then((res) => res.json())
       .then(async (data) => {
-        if (isCancelled) return;
+        if (isCancelled || version !== photoReadVersion.current) return;
         const photos = data?.data?.photos || [];
-        ARTIST_PHOTO_CACHE.set(trimmed, photos);
+        ARTIST_PHOTO_CACHE.set(artistId, photos);
         if (photos.length > 0 && photos[0]?.url) {
           const photoUrl = photos[0].url;
           await preloadAndDecodeImage(photoUrl);
-          if (!isCancelled) {
-            setArtistPhoto(photoUrl);
+          if (!isCancelled && version === photoReadVersion.current) {
+            setArtistPhoto(photos[0]);
           }
         }
       })
@@ -190,17 +216,18 @@ export default function ArtistDetailView({
         console.warn('Failed to fetch artist photo for view:', err);
       })
       .finally(() => {
-        if (!isCancelled) setIsPhotoLoading(false);
+        if (!isCancelled && version === photoReadVersion.current) setIsPhotoLoading(false);
       });
 
     return () => {
       isCancelled = true;
     };
-  }, [artistName, isYouTubeArtist]);
+  }, [artistId, isYouTubeArtist, session?.authenticated]);
 
   // 视觉大片兜底：写真优先 -> 外部传入封面 -> 第一首歌曲专辑封面
   const firstSongCover = songs.length > 0 ? (songs[0].cover_url || songs[0].coverUrl) : '';
-  const displayAvatar = artistPhoto || fallbackCover || firstSongCover;
+  const displayAvatar = artistPhoto?.url || fallbackCover || firstSongCover;
+  const canManagePhotos = session?.authenticated && !session.mustChangePassword && !isYouTubeArtist && Boolean(artistId);
   const { url: resolvedAvatar, onError: onAvatarError } = usePrivateMediaImage(displayAvatar);
 
   // 播放全部
@@ -379,28 +406,39 @@ export default function ArtistDetailView({
           </span>
         </div>
 
-        {/* 右侧：迷你播放控制钮 (仅滚动后淡入) */}
-        <div
-          aria-hidden={!isScrolled || undefined}
-          inert={!isScrolled ? '' : undefined}
-          className={`pointer-events-auto flex items-center gap-2 transition-all duration-300 ${
-            isScrolled ? 'opacity-100 scale-100' : 'opacity-0 scale-90 pointer-events-none'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={isCurrentArtistPlaying ? () => usePlayerStore.getState().togglePlay() : handlePlayAll}
-            disabled={songs.length === 0}
-            className="w-8 h-8 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white flex items-center justify-center shadow-md hover:scale-105 active:scale-95 transition-transform cursor-pointer disabled:opacity-40"
-            title={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
-            aria-label={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+        <div className="flex shrink-0 items-center gap-1">
+          {/* 迷你播放控制钮仅在滚动后出现。 */}
+          <div
+            aria-hidden={!isScrolled || undefined}
+            inert={!isScrolled ? '' : undefined}
+            className={`pointer-events-auto flex items-center gap-2 transition-all duration-300 ${
+              isScrolled ? 'opacity-100 scale-100' : 'opacity-0 scale-90 pointer-events-none'
+            }`}
           >
-            {isCurrentArtistPlaying ? (
-              <Pause size={14} fill="currentColor" />
-            ) : (
-              <Play size={14} fill="currentColor" className="ml-0.5" />
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={isCurrentArtistPlaying ? () => usePlayerStore.getState().togglePlay() : handlePlayAll}
+              disabled={songs.length === 0}
+              className="w-8 h-8 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white flex items-center justify-center shadow-md hover:scale-105 active:scale-95 transition-transform cursor-pointer disabled:opacity-40"
+              title={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+              aria-label={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+            >
+              {isCurrentArtistPlaying ? (
+                <Pause size={14} fill="currentColor" />
+              ) : (
+                <Play size={14} fill="currentColor" className="ml-0.5" />
+              )}
+            </button>
+          </div>
+          {canManagePhotos && <ArtistPhotoMenu key={currentPhotoOwner}
+            artist={{ id: artistId, name: artistName }} session={session} onHero={!isScrolled} onSaved={value => {
+              if (photoOwner.current !== currentPhotoOwner) return;
+              const photos = value.photos || [];
+              photoReadVersion.current += 1;
+              publishArtistPhotoUpdate(artistName, photos, artistId);
+              setArtistPhoto(photos[0] || null);
+              setIsPhotoLoading(false);
+            }} />}
         </div>
       </header>
 

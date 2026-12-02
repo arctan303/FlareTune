@@ -17,6 +17,7 @@ export const lyricTranslationLanguageMatches = (actual, target) => actual === ta
 export const isCustomLyricSourceId = id => typeof id === 'string'
   && (/^lyric_[a-f0-9]{32}$/u.test(id) || ['custom_krc', 'custom_lrc'].includes(id));
 export const isLyricSourceId = id => id === 'lrclib' || isCustomLyricSourceId(id);
+export const isCustomLyricProtocol = protocol => ['auto', 'custom_krc', 'custom_lrc'].includes(protocol);
 export const MAX_LYRIC_SOURCES = 8;
 export const DEFAULT_LYRIC_CHANNELS = Object.freeze({ version: 2, sources: Object.freeze([]) });
 export const DEFAULT_LYRIC_SOURCES = Object.freeze({
@@ -82,17 +83,18 @@ export function normalizeLyricChannels(value, { migrateLegacy = false } = {}) {
     if (!source || typeof source !== 'object' || Array.isArray(source)
       || Object.keys(source).length !== fields.length || Object.keys(source).some(key => !fields.includes(key))
       || !isCustomLyricSourceId(source.id) || ids.has(source.id)
-      || !['custom_krc', 'custom_lrc'].includes(source.protocol)
+      || !isCustomLyricProtocol(source.protocol)
       || (['custom_krc', 'custom_lrc'].includes(source.id) && source.protocol !== source.id)
       || typeof source.name !== 'string' || !source.name.trim() || source.name.length > 80
       || typeof source.note !== 'string' || source.note.length > 500
       || /[\u0000-\u001f\u007f]/u.test(source.name)
       || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(source.note)) throw new Error('LYRIC_SOURCES_INVALID');
     ids.add(source.id);
-    const config = normalizeLyricSources({ [source.protocol]: {
+    const configProtocol = source.protocol === 'auto' ? 'custom_krc' : source.protocol;
+    const config = normalizeLyricSources({ [configProtocol]: {
       enabled: source.enabled, searchUrl: source.searchUrl, downloadUrl: source.downloadUrl,
       translationLanguage: source.translationLanguage,
-    } })[source.protocol];
+    } })[configProtocol];
     return { id: source.id, name: source.name.trim(), note: source.note.trim(), protocol: source.protocol, ...config };
   });
   return { version: 2, sources };

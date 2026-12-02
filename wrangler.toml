@@ -69,13 +69,6 @@ migrations_dir = "server/db/migrations-flaretune"
 binding = "YTM_KV"
 id = "__FLARETUNE_DEV_YTM_KV_ID__"
 
-[env.dev.durable_objects]
-bindings = [{ name = "YTM_RUNTIME", class_name = "YouTubeRuntime" }]
-
-[[env.dev.migrations]]
-tag = "yt-runtime-v1"
-new_sqlite_classes = ["YouTubeRuntime"]
-
 [[env.dev.r2_buckets]]
 binding = "MEDIA_BUCKET"
 bucket_name = "flaretune-files-dev"

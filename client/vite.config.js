@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pluginSdkImports } from '../shared/plugins/sdkImports.js';
 
 const clientRoot = fileURLToPath(new URL('.', import.meta.url));
 const repositoryRoot = resolve(clientRoot, '..');
@@ -29,6 +30,12 @@ export default defineConfig({
   root: clientRoot,
   envDir: repositoryRoot,
   plugins: [react()],
+  resolve: {
+    alias: Object.entries(pluginSdkImports)
+      .filter(([, entry]) => entry.side === 'client')
+      .sort(([left], [right]) => right.length - left.length)
+      .map(([find, { target }]) => ({ find, replacement: resolve(repositoryRoot, target) })),
+  },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

@@ -2,7 +2,7 @@ import { t } from '../i18n/index.js';
 import { runtimeFetch } from './runtimeFetch.js';
 import { accountPlaylistsStore } from '../accountPlaylists.js';
 import { useUIStore } from '../store/useUIStore.js';
-import { hydrateSong } from '../utils.js';
+import { hydrateSong, trackToSong } from '../utils.js';
 import {
   createExpiringAsyncCache,
   revalidateExpiringCache,
@@ -59,21 +59,23 @@ export const createPlaylistPayloadLoader = ({
     const langKey = playlist.langKey || playlist.id.replace('lang-', '');
     const sort = playlist.sort || 'desc';
     const page = playlist.page || 1;
+    const cursor = playlist.cursor ?? null;
     const limit = playlist.limit || 30;
     const apiBase = resolveApiBase();
-    const cacheKey = JSON.stringify([apiBase, getAccountId(), langKey, sort, page, limit]);
+    const cacheKey = JSON.stringify([apiBase, getAccountId(), langKey, sort, cursor, limit]);
     const loader = async () => {
-      const apiUrl = `${apiBase}/api/songs?language=${encodeURIComponent(langKey)}&page=${page}&limit=${limit}&sort=${sort}`;
+      const params = new URLSearchParams({ language: langKey, limit: String(limit), sort });
+      if (cursor) params.set('cursor', cursor);
+      const apiUrl = `${apiBase}/api/tracks?${params}`;
       const response = await authenticatedFetch(apiUrl, { credentials: 'include', cache: 'no-store' }, fetchImpl);
       if (!response.ok) throw new Error(t("曲库加载失败（{p0}）", { p0: (response.status) }));
       const json = await response.json();
-      if (json.code !== 200 || !json.data) throw new Error('曲库数据格式无效');
-      const rawSongs = json.data.songs || [];
-      const songs = rawSongs.map((songObj) => hydrate(songObj)).filter(Boolean);
+      if (json?.ok !== true || !Array.isArray(json.data?.tracks)) throw new Error('曲库数据格式无效');
+      const songs = json.data.tracks.map(trackToSong).filter(Boolean);
       const langLabelMap = { zh: '中文', en: '英语', ja: '日语', ko: '韩语', instrumental: '纯音乐', other: '其他' };
       const label = t(langLabelMap[langKey] || langKey);
-      const total = json.data.total != null ? json.data.total : songs.length;
-      const hasMore = Boolean(json.data.hasMore);
+      const total = playlist.songCount ?? null;
+      const nextCursor = json.data.nextCursor ?? null;
       return {
         playlist: {
           ...playlist,
@@ -87,14 +89,15 @@ export const createPlaylistPayloadLoader = ({
             total,
             page,
             pageSize: limit,
-            hasMore,
+            hasMore: Boolean(nextCursor),
+            nextCursor,
             sort,
             langKey,
           },
         },
         songs,
         info: {
-          description: t("全库共收录 {p0} 首{p1}歌曲 · 支持新旧排序与单曲收听", { p0: (total), p1: (label) }),
+          description: total == null ? '' : t("全库共收录 {p0} 首{p1}歌曲 · 支持新旧排序与单曲收听", { p0: total, p1: label }),
           creator: '官方曲库',
           createdAt: sort === 'desc' ? '按最新收录' : '按最早收录',
         },

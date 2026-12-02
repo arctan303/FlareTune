@@ -1,5 +1,3 @@
-import { listeningSchemaReady } from '../../instance/listeningSchema.js';
-
 const proofFormat = /^[a-f0-9]{64}$/;
 const encoder = new TextEncoder();
 
@@ -12,7 +10,6 @@ export async function offlineDeviceSession(db, request, session, sessionToken, n
   const accountId = request.headers.get('X-FlareTune-Expected-Account');
   const proof = request.headers.get('X-FlareTune-Offline-Device');
   if (!accountId || accountId.length > 128 || !proof || (proof !== '1' && !proofFormat.test(proof))) return {};
-  if (!await listeningSchemaReady(db)) return {};
   const origin = new URL(request.url).origin;
 
   const matchingSession = session?.mode === 'normal' && session.account.accountId === accountId;
@@ -39,7 +36,7 @@ export async function offlineDeviceSession(db, request, session, sessionToken, n
     JOIN account_credentials c ON c.account_id = a.account_id
     WHERE a.account_id = ? AND a.status = 'active' AND s.token_hash = ?
       AND s.mode = 'normal' AND s.revoked_at IS NULL AND s.expires_at > ? AND c.must_change_password = 0
-    ON CONFLICT(proof_hash) DO NOTHING`).bind(proofHash, accountId, session.tokenHash, now).run();
+    ON CONFLICT(proof_hash) DO NOTHING`).bind(proofHash, accountId, session.tokenHash, new Date(now).toISOString()).run();
   const issued = await db.prepare(`SELECT 1 AS valid FROM offline_device_proofs
     WHERE proof_hash = ? AND account_id = ? AND deleted = 0`).bind(proofHash, accountId).first();
   return issued ? { offlineDeviceToken } : {};

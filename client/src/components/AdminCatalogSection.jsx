@@ -35,6 +35,8 @@ const blankSong = { id: '', title: '', artist: '', album: '', duration: '', lang
 
 export default function AdminCatalogSection() {
   const [page, setPage] = React.useState(1);
+  const [pageCursors, setPageCursors] = React.useState([null]);
+  const cursor = pageCursors[page - 1];
   const [query, setQuery] = React.useState('');
   const [search, setSearch] = React.useState('');
   const [list, setList] = React.useState({ songs: [], total: 0, limit: 30 });
@@ -61,14 +63,14 @@ export default function AdminCatalogSection() {
     setLoading(true);
     setListError('');
     try {
-      const result = await listCatalogSongs({ page, q: search });
+      const result = await listCatalogSongs({ cursor, q: search });
       if (isCurrent()) { setList(result); setLoaded(true); }
     } catch (error) {
       if (isCurrent()) setListError(error.message || '曲库数据加载失败，请重试。');
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [page, search]);
+  }, [cursor, search]);
 
   React.useEffect(() => {
     void load();
@@ -106,7 +108,7 @@ export default function AdminCatalogSection() {
     try {
       const { draft } = editor;
       const value = catalogSongBody(draft, false);
-      await updateCatalogSong(draft.id, { ...value, expectedVersion: editor.version });
+      await updateCatalogSong(draft.id, { ...value, audio_url: draft.audio_url, expectedVersion: editor.version });
       setEditor(null);
       setMessage(t("歌曲已成功保存到曲库。"));
       await load();
@@ -145,7 +147,7 @@ export default function AdminCatalogSection() {
         ...current,
         draft: {
           ...current.draft,
-          [kindToUpload === 'audio' ? 'audio_url' : 'cover_url']: result.url,
+          [kindToUpload === 'audio' ? 'audio_url' : 'cover_url']: result.path,
         },
       }));
       setUploadNotice(t("文件上传成功！请点击底部「保存」以写入曲库。"));
@@ -157,14 +159,13 @@ export default function AdminCatalogSection() {
   }
 
   const items = list.songs || [];
-  const pages = Math.max(1, Math.ceil((list.total || 0) / (list.limit || 30)));
   const setDraft = (key, value) => setEditor((current) => current && ({ ...current, draft: { ...current.draft, [key]: value } }));
 
   return (
     <div className="admin-catalog space-y-6">
       {/* 分类切换与搜索栏 */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <span className="text-xs font-semibold text-[var(--muted)]">{loaded ? <>{t("单曲 (")}{list.total || 0})</> : t('单曲')}</span>
+        <span className="text-xs font-semibold text-[var(--muted)]">{t('单曲')}</span>
 
         {/* 搜索框 */}
         <form
@@ -172,6 +173,7 @@ export default function AdminCatalogSection() {
             e.preventDefault();
             invalidateList();
             setPage(1);
+            setPageCursors([null]);
             setSearch(query.trim());
             if (page === 1 && search === query.trim()) void load();
           }}
@@ -193,6 +195,7 @@ export default function AdminCatalogSection() {
                 setSearch('');
                 invalidateList();
                 setPage(1);
+                setPageCursors([null]);
               }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
             >
@@ -328,7 +331,7 @@ export default function AdminCatalogSection() {
       {/* 分页控制栏 */}
       {items.length > 0 && (
         <div className="flex items-center justify-between text-xs text-[var(--muted)] pt-1">
-          <span>{t("共")}{' '}{list.total || 0}{' '}{t("项 · 第")}{' '}{page} / {pages}{' '}{t("页")}</span>
+          <span>{t("第")}{' '}{page}{' '}{t("页")}</span>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -342,8 +345,12 @@ export default function AdminCatalogSection() {
             <span className="px-2 font-mono text-[var(--ink)]">{page}</span>
             <button
               type="button"
-              disabled={page >= pages || loading || busy}
-              onClick={() => { invalidateList(); setPage(page + 1); }}
+              disabled={!list.nextCursor || loading || busy}
+              onClick={() => {
+                invalidateList();
+                setPageCursors(current => [...current.slice(0, page), list.nextCursor]);
+                setPage(page + 1);
+              }}
               className="p-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] hover:bg-[var(--surface)] disabled:opacity-30 cursor-pointer"
               title={t("下一页")}
             >

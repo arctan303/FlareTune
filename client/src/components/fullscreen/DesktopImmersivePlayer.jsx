@@ -244,6 +244,8 @@ export default function DesktopImmersivePlayer({ motionProfile = 'full', instant
             <ImmersiveBackground
                 theme={activeTheme}
                 artistName={currentSong?.artist || ''}
+                artistId={currentSong?.artistId}
+                artistSource={currentSong?.source}
                 coverUrl={resolveCoverUrl(currentSong?.cover_url || '')}
                 isPlaying={isPlaying}
                 isBuffering={isBuffering}

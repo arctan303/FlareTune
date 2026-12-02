@@ -10,6 +10,7 @@ import {
 } from './lyricSourceMatching.js';
 import {
   createLyricDocument,
+  LYRIC_DOCUMENT_LIMITS,
   parseLrcDocument,
 } from '../utils/lyricDocument.js';
 import { isNonLyricText } from '../utils/lyricsParsing.js';
@@ -94,14 +95,49 @@ export function buildCustomLrcSearchKeywords(song) {
   return [...new Set(variants.map((v) => v.trim()).filter(Boolean))].slice(0, 4);
 }
 
+function parseWordTimedLrc(text, providerMeta) {
+  const { maxLyricTextLength, maxLineTextLength, maxLines, maxWords, maxTimeSeconds } = LYRIC_DOCUMENT_LIMITS;
+  if (typeof text !== 'string' || text.length > maxLyricTextLength) return null;
+  const lines = [];
+  let wordCount = 0;
+  for (const row of text.split(/\r?\n/u)) {
+    const line = row.trimStart();
+    if (!line.trim() || LRC_METADATA_REGEX.test(line) || /^\{.*\}\s*$/u.test(line)) continue;
+    const header = /^\[(\d{1,9}),(\d{1,9})\](.*)$/u.exec(line);
+    if (!header) return null;
+    const time = Number(header[1]) / 1000;
+    const endTime = (Number(header[1]) + Number(header[2])) / 1000;
+    const payload = header[3];
+    if (endTime > maxTimeSeconds || payload.length > maxLineTextLength * 26) return null;
+    if (!payload.trim()) continue;
+    const wordTags = [...payload.matchAll(/\((\d{1,9}),(\d{1,9}),\d{1,4}\)/gu)];
+    if (wordTags[0]?.index !== 0) return null;
+    wordCount += wordTags.length;
+    if (wordCount > maxWords || lines.length >= maxLines) return null;
+    const words = wordTags.map((tag, index) => {
+      const startTime = Number(tag[1]) / 1000;
+      return { startTime, endTime: (Number(tag[1]) + Number(tag[2])) / 1000,
+        text: payload.slice(tag.index + tag[0].length, wordTags[index + 1]?.index ?? payload.length) };
+    });
+    if (words.some(word => /\([-+]?\d+\s*,/u.test(word.text))) return null;
+    lines.push({ time, endTime, text: words.map(word => word.text).join(''), words });
+  }
+  try {
+    const document = createLyricDocument({ source: 'custom_lrc', format: 'lrc', lines, providerMeta });
+    return document.syncMode === 'word' ? document : null;
+  } catch (error) {
+    if (error instanceof RangeError || error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
 export function parseCustomLrcLyricDocument(data, { providerMeta } = {}) {
-  const lrcText = data?.lrc?.lyric;
-  if (!lrcText || typeof lrcText !== 'string' || !lrcText.trim()
-    || data?.nolyric === true || data?.uncollected === true) {
+  if (data?.nolyric === true || data?.uncollected === true) {
     throw new LyricSourceError('unavailable', 'custom_lrc', 'lyrics', 'CustomLrc song has no lyrics');
   }
-
-  const baseDocument = parseLrcDocument(lrcText, { source: 'custom_lrc', format: 'lrc', providerMeta });
+  const baseDocument = parseWordTimedLrc(data?.yrc?.lyric, providerMeta)
+    ?? parseWordTimedLrc(data?.klyric?.lyric, providerMeta)
+    ?? parseLrcDocument(data?.lrc?.lyric, { source: 'custom_lrc', format: 'lrc', providerMeta });
   if (!baseDocument.lines || baseDocument.lines.length === 0) {
     throw new LyricSourceError('unavailable', 'custom_lrc', 'lyrics', 'CustomLrc lyric contains no valid lines');
   }
@@ -221,7 +257,20 @@ export async function loadCustomLrcSelection(selection, signal, {
   const providerMeta = createProviderMeta('custom_lrc', selection.candidate, selection);
   const url = new URL(config.downloadUrl);
   url.search = new URLSearchParams({ id: String(candidateId), lv: '1', kv: '1', tv: '1' });
-  const lyricData = await fetchCustomLrcJson(fetchImpl, url.href, { stage: 'download-lyric', timeoutMs, signal, requestBudget });
+  const request = () => fetchCustomLrcJson(fetchImpl, url.href, { stage: 'download-lyric', timeoutMs, signal, requestBudget });
+  const preferred = async () => {
+    url.searchParams.set('yv', '1');
+    try {
+      const data = await request();
+      if (![400, 422].includes(data?.code)) return data;
+    } catch (error) {
+      if (![400, 422].includes(error?.httpStatus)) throw error;
+    }
+    // Some older compatible interfaces reject the optional word-lyrics parameter.
+    url.searchParams.delete('yv');
+    return request();
+  };
+  const lyricData = await preferred();
 
   if (lyricData?.code !== undefined && lyricData.code !== 200) {
     if (lyricData.code === 404) {

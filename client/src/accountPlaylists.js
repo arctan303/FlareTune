@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { getApiBaseUrl } from './services/apiBase.js';
 import { requestAccountJson } from './services/accountApiRequest.js';
+import { trackToSong } from './utils.js';
 
 export class AccountPlaylistRequestError extends Error {
   constructor(message, { status = 0, code = 'REQUEST_FAILED', data } = {}) {
@@ -38,10 +39,14 @@ const normalizePlaylist = (playlist) => playlist?.kind === 'favorite'
   ? { ...playlist, name: '我的收藏', description: '' }
   : playlist;
 const normalizePlaylists = (playlists) => (playlists || []).map(normalizePlaylist);
+const withSongs = playlist => normalizePlaylist({
+  ...playlist,
+  songs: (playlist?.tracks ?? []).map(trackToSong).filter(Boolean),
+});
 
 const batchFailureStatus = (code) => {
   if (['REVISION_CONFLICT', 'PLAYLIST_LIMIT_REACHED', 'PLAYLIST_SONG_LIMIT_REACHED'].includes(code)) return 409;
-  if (['PLAYLIST_NOT_FOUND', 'SONG_NOT_FOUND'].includes(code)) return 404;
+  if (['PLAYLIST_NOT_FOUND', 'TRACK_NOT_FOUND'].includes(code)) return 404;
   return 400;
 };
 
@@ -50,7 +55,7 @@ const throwBatchFailure = (data) => {
   const failure = data.results?.find((item) => item.outcome === 'failed') || {};
   const code = failure.error || 'REQUEST_FAILED';
   throw new AccountPlaylistRequestError('个人歌单未能更新。', {
-    status: batchFailureStatus(code),
+    status: failure.status ?? batchFailureStatus(code),
     code,
     data,
   });
@@ -72,6 +77,7 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase }
     errorLabel: '个人歌单请求失败',
   });
   const store = createStore((set, get) => {
+    let listEpoch = 0;
     const isCurrent = (subject, generation) => {
       const state = get();
       return state.subject === subject && state.generation === generation;
@@ -98,12 +104,16 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase }
     };
     const applyDetail = (playlist, current) => {
       if (!playlist || !isCurrent(current.subject, current.generation)) return;
-      if (!get().playlists.some((item) => item.id === playlist.id)) return;
+      const state = get();
+      const summary = state.playlists.find(item => item.id === playlist.id);
+      if (!summary || summary.revision > playlist.revision || state.details[playlist.id]?.revision > playlist.revision) return;
       set((state) => ({ details: { ...state.details, [playlist.id]: normalizePlaylist(playlist) } }));
     };
     const applySummary = (playlist, current) => {
       if (!playlist || !isCurrent(current.subject, current.generation)) return;
-      const summary = normalizePlaylist(playlist);
+      const { songs, tracks, ...summary } = normalizePlaylist(playlist);
+      if (get().playlists.some(item => item.id === summary.id && item.revision > summary.revision)) return;
+      listEpoch += 1;
       set((state) => ({
         playlists: state.playlists.some((item) => item.id === playlist.id)
           ? state.playlists.map((item) => item.id === playlist.id ? normalizePlaylist({ ...item, ...summary }) : item)
@@ -121,13 +131,18 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase }
       },
       async refreshLists() {
         return run(async (current) => {
+          const epoch = ++listEpoch;
           const data = await jsonRequest('/api/account/playlists');
-          const playlists = normalizePlaylists(data.playlists);
-          if (isCurrent(current.subject, current.generation)) set((state) => ({
-            playlists,
-            details: retainCurrentDetails(state.details, playlists),
-          }));
-          return { ...data, playlists };
+          if (isCurrent(current.subject, current.generation) && epoch === listEpoch) {
+            const state = get();
+            const currentById = new Map(state.playlists.map(item => [item.id, item]));
+            const playlists = normalizePlaylists(data.playlists).map(item => {
+              const previous = currentById.get(item.id);
+              return previous?.revision > item.revision ? previous : item;
+            });
+            set({ playlists, details: retainCurrentDetails(state.details, playlists) });
+          }
+          return { ...data, playlists: get().playlists };
         });
       },
       async refreshShelf() {
@@ -139,37 +154,24 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase }
       },
       async refresh() {
         const current = requireSubject();
-        if (isCurrent(current.subject, current.generation)) set({ status: 'loading', error: null });
-        const [listsResult, shelfResult] = await Promise.allSettled([
-            jsonRequest('/api/account/playlists'),
-            jsonRequest('/api/account/playlist-shelf'),
-        ]);
-        if (!isCurrent(current.subject, current.generation)) throw staleAccountPlaylistError();
-
-        const error = listsResult.status === 'rejected'
-          ? listsResult.reason
-          : shelfResult.status === 'rejected'
-            ? shelfResult.reason
-            : null;
-        const playlists = listsResult.status === 'fulfilled' ? normalizePlaylists(listsResult.value.playlists) : null;
-        set((state) => ({
-          status: error ? 'error' : 'ready',
-          ...(listsResult.status === 'fulfilled' ? {
-            playlists,
-            details: retainCurrentDetails(state.details, playlists),
-          } : {}),
-          ...(shelfResult.status === 'fulfilled' ? { shelf: shelfResult.value.shelf || null } : {}),
-          error,
-        }));
-        if (error) throw error;
-        return { ...listsResult.value, playlists, ...shelfResult.value };
+        set({ status: 'loading', error: null });
+        try {
+          const data = await get().refreshLists();
+          if (!isCurrent(current.subject, current.generation)) throw staleAccountPlaylistError();
+          set({ status: 'ready' });
+          return data;
+        } catch (error) {
+          if (!isCurrent(current.subject, current.generation)) throw staleAccountPlaylistError();
+          set({ status: 'error', error });
+          throw error;
+        }
       },
       async loadDetail(playlistId) {
         return run(async (current) => {
           const data = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}`);
-          const playlist = normalizePlaylist(data.playlist);
+          const playlist = withSongs(data.playlist);
           applyDetail(playlist, current);
-          return playlist;
+          return get().details[playlist.id] ?? playlist;
         }, { availability: true });
       },
       async createPlaylist(input) {
@@ -182,7 +184,7 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase }
       },
       async updatePlaylist(playlistId, input) {
         return run(async (current) => {
-          const data = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}`, { method: 'PUT', body: JSON.stringify(input) });
+          const data = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}`, { method: 'PATCH', body: JSON.stringify(input) });
           applySummary(data.playlist, current);
           if (get().details[playlistId]) applyDetail({ ...get().details[playlistId], ...data.playlist }, current);
           return data;
@@ -191,17 +193,37 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase }
       async deletePlaylist(playlistId, expectedRevision) {
         return run(async (current) => {
           const data = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}`, { method: 'DELETE', body: JSON.stringify({ expectedRevision }) });
-          if (isCurrent(current.subject, current.generation)) set((state) => {
-            const details = { ...state.details };
-            delete details[playlistId];
-            return { playlists: state.playlists.filter((item) => item.id !== playlistId), details, shelf: data.shelf || state.shelf };
-          });
+          if (isCurrent(current.subject, current.generation)) {
+            listEpoch += 1;
+            set((state) => {
+              const details = { ...state.details };
+              delete details[playlistId];
+              return { playlists: state.playlists.filter((item) => item.id !== playlistId), details, shelf: data.shelf || state.shelf };
+            });
+          }
           return data;
         });
       },
       async addSongs(targets, songIds) {
         return run(async (current) => {
-          const data = await jsonRequest('/api/account/playlist-songs', { method: 'POST', body: JSON.stringify({ targets, songIds }) });
+          const results = await Promise.all(targets.map(async ({ playlistId, expectedRevision }) => {
+            try {
+              const result = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}/items`, {
+                method: 'POST', body: JSON.stringify({ trackIds: songIds, expectedRevision }),
+              });
+              return { playlistId, outcome: result.outcome, revision: result.playlist?.revision,
+                addedSongIds: result.addedTrackIds, noopSongIds: result.noopTrackIds };
+            } catch (error) {
+              if (error.status === 401 || error.status === 403) throw error;
+              return { playlistId, outcome: 'failed', error: error.code, status: error.status,
+                revision: error.data?.playlist?.revision };
+            }
+          }));
+          const succeeded = results.filter(item => item.outcome !== 'failed');
+          const outcome = succeeded.length === 0 ? 'failed'
+            : succeeded.length < results.length ? 'partial'
+              : succeeded.some(item => item.outcome === 'applied') ? 'applied' : 'noop';
+          const data = { outcome, results };
           let refreshFailed = false;
           if (isCurrent(current.subject, current.generation)) {
             try {
@@ -219,16 +241,20 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase }
       },
       async removeSong(playlistId, songId, expectedRevision) {
         return run(async (current) => {
-          const data = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}/songs/${encodeURIComponent(songId)}`, { method: 'DELETE', body: JSON.stringify({ expectedRevision }) });
-          applyDetail(data.playlist, current);
+          const data = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}/items`, {
+            method: 'DELETE', body: JSON.stringify({ trackIds: [songId], expectedRevision }),
+          });
+          applyDetail(withSongs(data.playlist), current);
           applySummary(data.playlist, current);
           return data;
         });
       },
-      async replaceSongs(playlistId, songIds, expectedRevision) {
+      async replaceSongs(playlistId, songIds, expectedRevision, metadata = {}) {
         return run(async (current) => {
-          const data = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}/songs`, { method: 'PUT', body: JSON.stringify({ songIds, expectedRevision }) });
-          applyDetail(data.playlist, current);
+          const data = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}/items`, {
+            method: 'PUT', body: JSON.stringify({ ...metadata, trackIds: songIds, expectedRevision }),
+          });
+          applyDetail(withSongs(data.playlist), current);
           applySummary(data.playlist, current);
           return data;
         });

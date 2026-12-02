@@ -22,7 +22,7 @@ import PlayHistoryView from './PlayHistoryView.jsx';
 import PlayStatsDetailView from './PlayStatsDetailView.jsx';
 import SettingsView from './SettingsView.jsx';
 const AdminSongCreatePage = React.lazy(() => import('./AdminSongCreatePage.jsx'));
-const PluginPageView = React.lazy(() => import('./PluginPageView.jsx'));
+const NativeLyricsWorkspace = React.lazy(() => import('./NativeLyricsWorkspace.jsx'));
 import ArtistDetailView from './ArtistDetailView.jsx';
 import AlbumDetailView from './AlbumDetailView.jsx';
 import CatalogBrowserView from './CatalogBrowserView.jsx';
@@ -77,7 +77,6 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
     const setIsAccountPlaylistOpen = useUIStore(s => s.setIsAccountPlaylistOpen);
     const openAddToPlaylist = useUIStore((s) => s.openAddToPlaylist);
     const authUser = useUIStore((state) => state.authSession.user || null);
-    const pluginSession = useUIStore((state) => state.authSession);
     const isAuthenticated = useUIStore((state) => Boolean(state.authSession.authenticated));
     const topSongs = usePlayStatsStore((state) => state.listeningPreview);
     const resolvedTopSongs = React.useMemo(() => (topSongs || []).map((song) => {
@@ -149,6 +148,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                 langKey: pagination.langKey || activePlaylist.langKey || activePlaylist.id.replace('lang-', ''),
                 sort: pagination.sort || 'desc',
                 page: nextPage,
+                cursor: pagination.nextCursor,
                 limit: pagination.pageSize || 30,
             }, authUser, { revalidate: true });
             const currentSongs = useUIStore.getState().playlistSongs;
@@ -464,11 +464,11 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
     );
 
     const isAssistantActive = activeRoute?.pluginId === 'assistant' && ['conversation', 'memory'].includes(activeRoute.pluginPage) && !isViewingAdmin;
-    const isLyricsCurrentActive = activeRoute?.pluginId === 'lyrics-workbench'
-        && activeRoute.pluginPage === 'current'
+    const isLyricsCurrentActive = activePage === 'lyrics'
+        && activeRoute?.section === 'current'
         && !isViewingPlaylist && !isArtistDrawerOpen && !isViewingAdmin;
-    const isLyricsCandidatesActive = activeRoute?.pluginId === 'lyrics-workbench'
-        && activeRoute.pluginPage === 'candidates'
+    const isLyricsCandidatesActive = activePage === 'lyrics'
+        && activeRoute?.section === 'candidates'
         && !isViewingPlaylist && !isArtistDrawerOpen && !isViewingAdmin;
     const isHomeActive = activePage === 'home' && (!activeRoute || activeRoute.type === 'page')
         && !isArtistDrawerOpen && !isViewingAdmin;
@@ -586,9 +586,10 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                         : activePage === 'library' ? renderLibrary()
                         : activePage === 'roam' ? <RoamBrowseView />
                             : activePage === 'settings' ? (isIngestActive ? null : <SettingsView route={activeRoute} section={activeRoute?.section} themePreference={themePreference} selectTheme={selectTheme} />)
-                                : activePage === 'plugin' ? <React.Suspense fallback={<div className="app-page" role="status">{t('正在加载…')}</div>}>
-                                    <PluginPageView route={activeRoute} session={pluginSession} />
-                                  </React.Suspense>
+                                : activePage === 'lyrics' ? <React.Suspense fallback={<p role="status">{t('正在打开歌词工作台…')}</p>}>
+                                    <NativeLyricsWorkspace key={viewerKey} session={useUIStore.getState().authSession}
+                                        songId={activeRoute?.songId} section={activeRoute?.section} />
+                                </React.Suspense>
                                 : null
             )}
         </div>

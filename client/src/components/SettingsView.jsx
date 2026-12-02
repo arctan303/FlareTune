@@ -29,9 +29,10 @@ import SettingsSection from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
+import AdminView from './AdminView.jsx';
+import LyricWorkbenchSettings from './LyricWorkbenchSettings.jsx';
 
-const AdminView = React.lazy(() => import('./AdminView.jsx'));
-const PluginSettingsView = React.lazy(() => import('./PluginSettingsView.jsx'));
+const ExtensionSettings = React.lazy(() => import('./ExtensionSettings.jsx'));
 
 /**
  * 播放器形态微缩沙盘模型
@@ -119,7 +120,7 @@ export default function SettingsView({ route, section, themePreference = 'system
   const authSession = useUIStore((state) => state.authSession);
 
   const isAdmin = authSession?.authenticated && authSession?.user?.role === 'admin';
-  const validSections = ['personal', 'appearance', 'plugins', 'admin-plugins', 'admin-catalog', 'admin-add-song', 'admin-accounts', 'admin-system'];
+  const validSections = ['personal', 'appearance', 'admin-catalog', 'admin-add-song', 'admin-accounts', 'admin-system', 'admin-extensions', 'admin-lyrics'];
   const requestedSection = section || 'appearance';
   const activeSection = validSections.includes(requestedSection)
     && (isAdmin || !requestedSection.startsWith('admin'))
@@ -679,25 +680,22 @@ export default function SettingsView({ route, section, themePreference = 'system
 
           {activeSection === 'personal' && <AccountSettings />}
 
-          {['plugins', 'admin-plugins'].includes(activeSection) && (
-            <React.Suspense fallback={<SettingsSkeleton cards={2} rows={2} />}>
-              <PluginSettingsView route={{ ...route, section: activeSection }} session={authSession} />
-            </React.Suspense>
-          )}
-
           {/* 分支 3：系统管理各个子页面 */}
 
-          {activeSection.startsWith('admin-') && !['admin-add-song', 'admin-plugins'].includes(activeSection) && isAdmin && (
+          {activeSection.startsWith('admin-') && activeSection !== 'admin-add-song' && isAdmin && (
             <div className="space-y-6 sm:space-y-7 animate-[fade-in_0.2s_ease-out]">
               <header className="border-b border-[var(--line)] pb-4">
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">
-                  {{ 'admin-catalog': t("曲库管理"), 'admin-accounts': t("账号管理"), 'admin-system': t("实例设置") }[activeSection] || t("站点管理")}
+                  {{ 'admin-catalog': t("曲库管理"), 'admin-accounts': t("账号管理"), 'admin-system': t("实例设置"),
+                    'admin-extensions': t("曲库拓展"), 'admin-lyrics': t('歌词工作台') }[activeSection] || t("站点管理")}
                 </h1>
               </header>
               <React.Suspense fallback={<SettingsSkeleton cards={3} rows={2} label="正在打开站点管理…" />}>
-                <AdminView
-                  embeddedTab={activeSection.replace('admin-', '')}
-                />
+                {activeSection === 'admin-extensions'
+                  ? <ExtensionSettings key={authSession.user.accountId} session={authSession} />
+                  : activeSection === 'admin-lyrics'
+                    ? <LyricWorkbenchSettings key={authSession.user.accountId} session={authSession} />
+                  : <AdminView key={`${authSession.user.accountId}:${activeSection}`} embeddedTab={activeSection.replace('admin-', '')} />}
               </React.Suspense>
             </div>
           )}

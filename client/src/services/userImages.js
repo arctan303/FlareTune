@@ -12,8 +12,9 @@ export async function uploadUserImage(blob, purpose, session, fetchImpl = runtim
   });
   if (!current(session.user.accountId)) throw new InstanceApiError(409, 'account_context_changed');
   const value = await response.json();
-  if (!response.ok) throw new InstanceApiError(response.status, value.error);
-  return value;
+  if (!current(session.user.accountId)) throw new InstanceApiError(409, 'account_context_changed');
+  if (!response.ok || value?.ok === false) throw new InstanceApiError(response.status, value?.error);
+  return value?.ok === true ? value.data : value;
 }
 export async function saveUserImageSlot(purpose, target, imageId, revision, session) {
   if (!current(session.user.accountId)) throw new InstanceApiError(409, 'account_context_changed');

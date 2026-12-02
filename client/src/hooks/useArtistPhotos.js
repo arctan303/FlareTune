@@ -1,6 +1,7 @@
 import React from 'react';
 import { getApiBaseUrl } from '../services/apiBase.js';
 import { authenticatedFetch } from '../services/authenticatedFetch.js';
+import { readArtist } from '../services/catalogRead.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { isPageVisible, usePageVisibility } from './usePageVisibility.js';
 import { createArtistImagePreloader, ExpiringLruMap } from '../utils/artistPhotoResources.js';
@@ -12,6 +13,13 @@ export const ARTIST_PHOTO_PLAYBACK_PROGRESS = new ExpiringLruMap({ maxEntries: 6
 
 export const getArtistPhotoApiBase = () => getApiBaseUrl();
 
+export function publishArtistPhotoUpdate(artistName, photos, artistId) {
+    const name = artistName.trim();
+    ARTIST_PHOTO_CACHE.set(name, photos);
+    if (artistId) ARTIST_PHOTO_CACHE.set(artistId, photos);
+    globalThis.window?.dispatchEvent(new CustomEvent('flaretune:artist-photo', { detail: { name, artistId } }));
+}
+
 // 全站写真请求共享两路加载/解码，布尔缓存仅表示近期成功，不持有位图。
 export const preloadAndDecodeImage = createArtistImagePreloader(ARTIST_PHOTO_IMAGE_CACHE);
 
@@ -21,6 +29,8 @@ export const preloadAndDecodeImage = createArtistImagePreloader(ARTIST_PHOTO_IMA
  */
 export function useArtistPhotos({
     artistName = '',
+    artistId = null,
+    artistSource = 'local',
     enabled = true,
     isPlaying = true,
     isBuffering = false,
@@ -34,6 +44,18 @@ export function useArtistPhotos({
     const [photoLayers, setPhotoLayers] = React.useState([]);
     const [isPhotoLoading, setIsPhotoLoading] = React.useState(false);
     const [readyArtist, setReadyArtist] = React.useState('');
+    const [photoRevision, setPhotoRevision] = React.useState(0);
+    React.useEffect(() => {
+        const target = globalThis.window;
+        if (!target?.addEventListener) return undefined;
+        const refresh = event => {
+            if (artistSource === 'local' && (artistId ? event.detail?.artistId === artistId : event.detail?.name === artistName.trim())) {
+                setPhotoRevision(value => value + 1);
+            }
+        };
+        target.addEventListener('flaretune:artist-photo', refresh);
+        return () => target.removeEventListener('flaretune:artist-photo', refresh);
+    }, [artistId, artistName, artistSource]);
     const rotationTimerRef = React.useRef(null);
     const crossFadeTimerRef = React.useRef(null);
     const fadeOutRafRef = React.useRef(null);
@@ -158,7 +180,7 @@ export function useArtistPhotos({
         let isCancelled = false;
         const isCurrent = () => !isCancelled && requestGenerationRef.current === generation && isPageVisible();
         const cancel = () => { isCancelled = true; };
-        if (!canLoadPhotos || !artistName.trim()) {
+        if (!canLoadPhotos || !artistName.trim() || (artistSource === 'youtube' && !artistId)) {
             setArtistPhotos([]);
             clearPhotoTransition();
             shownPhotoRef.current = null;
@@ -171,6 +193,7 @@ export function useArtistPhotos({
         if (!pageVisible) { setIsPhotoLoading(false); return cancel; }
 
         const trimmedArtist = artistName.trim();
+        const cacheKey = artistId || trimmedArtist;
         setReadyArtist('');
         const getSavedIndex = (count) => {
             if (!count) return 0;
@@ -178,8 +201,8 @@ export function useArtistPhotos({
             return (typeof saved === 'number' && saved >= 0) ? (saved % count) : 0;
         };
 
-        if (ARTIST_PHOTO_CACHE.has(trimmedArtist)) {
-            const cached = ARTIST_PHOTO_CACHE.get(trimmedArtist);
+        if (ARTIST_PHOTO_CACHE.has(cacheKey)) {
+            const cached = ARTIST_PHOTO_CACHE.get(cacheKey);
             setArtistPhotos(cached);
             const initialIdx = getSavedIndex(cached.length);
             setPhotoIndex(initialIdx);
@@ -193,12 +216,16 @@ export function useArtistPhotos({
         setIsPhotoLoading(true);
 
         const apiBase = getArtistPhotoApiBase();
-        authenticatedFetch(`${apiBase}/api/artist-photo?name=${encodeURIComponent(trimmedArtist)}`, { credentials: 'include' })
-            .then(res => res.json())
-            .then((data) => {
+        const lookup = artistSource === 'youtube'
+            ? readArtist(artistId, { limit: 1 }).then(artist => artist.coverUrl ? [{ url: artist.coverUrl }] : [])
+            : (artistId
+                ? authenticatedFetch(`${apiBase}/api/artist-photo?id=${encodeURIComponent(artistId)}`, { credentials: 'include' })
+                : authenticatedFetch(`${apiBase}/api/artist-photo?name=${encodeURIComponent(trimmedArtist)}`, { credentials: 'include' }))
+                .then(res => res.json()).then(data => data?.data?.photos || []);
+        lookup
+            .then((photos) => {
                 if (!isCurrent()) return;
-                const photos = data?.data?.photos || [];
-                ARTIST_PHOTO_CACHE.set(trimmedArtist, photos);
+                ARTIST_PHOTO_CACHE.set(cacheKey, photos);
                 setArtistPhotos(photos);
                 const initialIdx = getSavedIndex(photos.length);
                 setPhotoIndex(initialIdx);
@@ -215,7 +242,7 @@ export function useArtistPhotos({
             });
 
         return cancel;
-    }, [canLoadPhotos, artistName, applyInitialPhoto, clearPhotoTransition, pageVisible]);
+    }, [canLoadPhotos, artistName, artistId, artistSource, applyInitialPhoto, clearPhotoTransition, pageVisible, photoRevision]);
 
     // 歌手写真多图自动轮播：严格在后台完全下载与完全解码位图后再触发 showPhoto 动画
     React.useEffect(() => {
@@ -262,6 +289,7 @@ export function useArtistPhotos({
         artistPhotos,
         photoIndex,
         photoLayers,
+        activePhoto: artistPhotos[photoIndex],
         isPhotoLoading,
         hasPhotos: artistPhotos.length > 0,
         showPhotos: canLoadPhotos && photoLayers.length > 0,

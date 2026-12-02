@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { getAdminMigrationStatus, getInstanceStatus, getSession, instanceRequest, InstanceApiError, login, messageForError, setupInstance, verifySetupSecret } from './api.js';
+import { getInstanceStatus, getSession, instanceRequest, InstanceApiError, login, messageForError, setupInstance, verifySetupSecret } from './api.js';
 
 const respond = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
 test('all instance requests stay on same-origin API and never put secrets into URL', async () => {
   const calls = [];
-  const fetchImpl = async (...args) => { calls.push(args); return respond({ ok: true }); };
+  const fetchImpl = async (...args) => { calls.push(args); return respond({ ok: true, data: {} }); };
   await verifySetupSecret({ setupSecret: 'private-value' }, fetchImpl);
   await setupInstance({ proof: 'signed-proof', username: 'admin', password: 'long-password' }, fetchImpl);
   await login({ username: 'admin', password: 'long-password' }, fetchImpl);
@@ -26,25 +26,41 @@ test('authenticated mutation sends session CSRF token', async () => {
   const calls = [];
   await instanceRequest('auth/change-password', {
     method: 'POST', body: { currentPassword: 'old', newPassword: 'new' }, csrfToken: 'csrf-value',
-    fetchImpl: async (...args) => { calls.push(args); return respond({ ok: true }); },
+    fetchImpl: async (...args) => { calls.push(args); return respond({ ok: true, data: {} }); },
   });
   assert.equal(calls[0][1].headers['X-CSRF-Token'], 'csrf-value');
 });
 
+test('a heartbeat response preserves the final lyric conflict for the caller', async () => {
+  const fetchImpl = async () => new Response(' \n\n{"ok":false,"code":409,"error":"LYRIC_RESULT_CHANGED"}');
+  await assert.rejects(() => instanceRequest('tracks/song/lyrics/translate', { method: 'POST', fetchImpl }),
+    { status: 409, code: 'LYRIC_RESULT_CHANGED' });
+});
+
 test('status and session responses fail closed', async () => {
-  assert.deepEqual(await getInstanceStatus(async () => respond({ state: 'surprise' })), { state: 'unavailable' });
-  assert.equal((await getSession(async () => respond({ authenticated: false }))).authenticated, false);
+  assert.deepEqual(await getInstanceStatus(async () => respond({ ok: true, data: { state: 'surprise' } })), { state: 'unavailable' });
+  assert.equal((await getSession(async () => respond({ ok: true, data: { authenticated: false } }))).authenticated, false);
   assert.equal((await getSession(async () => respond({ error: 'not_authenticated' }, 401))).authenticated, false);
   await assert.rejects(() => getSession(async () => respond({ error: 'database_unavailable' }, 503)), InstanceApiError);
 });
 
-test('private migration status preserves same-version supplemental upgrades', async () => {
-  const status = await getAdminMigrationStatus('csrf', async (url, init) => {
-    assert.equal(url, '/api/admin/system/migration');
+test('instance reports the single current database version through the normal response envelope', async () => {
+  const status = await getInstanceStatus(async (url, init) => {
+    assert.equal(url, '/api/instance/status');
     assert.equal(init.credentials, 'same-origin');
-    return respond({ schemaVersion: 2, targetVersion: 2, state: 'ready', supplementalPending: true });
+    return respond({ ok: true, data: { schemaVersion: 1, targetVersion: 1, state: 'ready' } });
   });
-  assert.equal(status.supplementalPending, true);
+  assert.equal(status.schemaVersion, 1);
+  assert.equal(status.state, 'ready');
+});
+
+test('an account-bound read includes the expected account header without a mutation token', async () => {
+  await instanceRequest('admin/extensions/youtube', { expectedAccountId: 'original-account', fetchImpl: async (url, init) => {
+    assert.equal(url, '/api/admin/extensions/youtube');
+    assert.equal(init.headers['X-FlareTune-Expected-Account'], 'original-account');
+    assert.equal(init.headers['X-CSRF-Token'], undefined);
+    return respond({ ok: true, data: {} });
+  } });
 });
 
 test('error copy avoids exposing server details or credential existence', () => {

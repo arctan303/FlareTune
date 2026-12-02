@@ -36,12 +36,16 @@ export function findQueueDuplicates(candidate, entries, currentKey) {
 
 async function collectSongs(query, listSongs) {
   const result = [];
-  for (let page = 1; ; page += 1) {
-    const data = await listSongs({ page, q: query });
+  let cursor = null;
+  do {
+    const data = await listSongs({ cursor, q: query });
     result.push(...data.songs);
-    if (data.total > 300) throw new Error('同名搜索结果过多，无法自动完成查重');
-    if (result.length >= data.total || !data.songs.length) return result;
-  }
+    if (result.length > 300 || (data.nextCursor && data.nextCursor === cursor)) {
+      throw new Error('同名搜索结果过多，无法自动完成查重');
+    }
+    cursor = data.nextCursor;
+  } while (cursor);
+  return result;
 }
 
 export async function findCatalogDuplicates(candidate, listSongs) {

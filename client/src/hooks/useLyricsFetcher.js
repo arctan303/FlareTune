@@ -22,6 +22,7 @@ const VALID_TRANSLATION_STATES = new Set(['unavailable', 'missing', 'idle', 'pen
 const TRANSLATION_POLL_INTERVAL_MS = 2_000;
 const TRANSLATION_POLL_WINDOW_MS = 30_000;
 const pendingTranslationCompletions = new Map();
+const translationRequestKey = (songId, ownership, resultRef) => `${songId}:${ownership}:${resultRef}`;
 
 const waitForLyricsRetry = (delayMs, signal) => new Promise((resolve) => {
     if (signal?.aborted) { resolve(); return; }
@@ -109,6 +110,10 @@ export const normalizeLyricsResult = (value) => {
         format: typeof value?.format === 'string' ? value.format : 'none',
         syncMode: noLyrics || !VALID_SYNC_MODES.has(value?.syncMode) ? 'none' : value.syncMode,
         lyrics,
+        interludes: !noLyrics && Array.isArray(value?.interludes)
+            ? value.interludes.filter(range => Number.isFinite(range?.time) && range.time >= 0
+                && Number.isFinite(range.endTime) && range.endTime > range.time)
+                .map(({ time, endTime }) => ({ time, endTime })) : [],
         rawLrc: value?.rawLrc || '',
         tlyric: translationAvailable ? (value?.tlyric || '') : '',
         translationAvailable,
@@ -156,7 +161,7 @@ export const createLyricsResultFromResponse = (payload, responseStatus = 200) =>
     }
 
     const data = payload?.data || {};
-    if (payload?.code !== 200) throw new Error('Unsupported lyric response');
+    if (payload?.ok !== true) throw new Error('Unsupported lyric response');
     if (data.status === 'not_needed' || data.reason === 'instrumental') {
         return normalizeLyricsResult({ lyrics: NO_LYRICS, status: 'none' });
     }
@@ -177,6 +182,7 @@ export const createLyricsResultFromResponse = (payload, responseStatus = 200) =>
         format: data.format,
         syncMode: data.syncMode,
         lyrics,
+        interludes: data.interludes,
         rawLrc: data.lrc || '',
         tlyric: data.tlyric || '',
         translationAvailable: Boolean(data.translationAvailable),
@@ -202,8 +208,8 @@ export const fetchLyricsAsset = async (song, options = {}) => {
     if (pendingRequest?.epoch === requestEpoch) return pendingRequest.promise;
 
     const request = (async () => {
-        const url = `${getApiBaseUrl()}/api/lyrics?songId=${encodeURIComponent(song.id)}`
-            + (requestOptions.resultRef ? `&resultRef=${encodeURIComponent(requestOptions.resultRef)}` : '');
+        const url = `${getApiBaseUrl()}/api/tracks/${encodeURIComponent(song.id)}/lyrics`
+            + (requestOptions.resultRef ? `?resultRef=${encodeURIComponent(requestOptions.resultRef)}` : '');
         const response = requestOptions.signal
             ? await authenticatedFetch(url, { credentials: 'include', cache: 'no-store', signal: requestOptions.signal, headers: { 'Accept-Language': getLocale() } })
             : await authenticatedFetch(url, { credentials: 'include', headers: { 'Accept-Language': getLocale() } });
@@ -282,6 +288,9 @@ const hasSameOriginalDocument = (state, result) => (
     && state.lyricFormat === result.format
     && state.lyricSyncMode === result.syncMode
     && state.lyricOffsetMs === result.offsetMs
+    && (state.lyricInterludes?.length ?? 0) === result.interludes.length
+    && result.interludes.every(({ time, endTime }, index) => state.lyricInterludes[index]?.time === time
+        && state.lyricInterludes[index]?.endTime === endTime)
     && Array.isArray(state.lyrics)
     && state.lyrics.length === result.lyrics.length
     && state.lyrics.every((line, index) => {
@@ -300,6 +309,7 @@ const applyLyricsDocumentSnapshot = (
 ) => {
     state.setLyricsDocumentSnapshot({
         lyrics,
+        interludes: result.interludes,
         status: result.status,
         source: result.source,
         format: result.format,
@@ -429,7 +439,7 @@ export function createLyricsTranslationPoller({
 export async function requestLyricsTranslationCompletion({
     songId,
     authenticated,
-    completeTranslation = requestLyricTranslation,
+    completeTranslation,
     getPlayerState = usePlayerStore.getState,
     notify = () => {},
     now = Date.now,
@@ -448,7 +458,7 @@ export async function requestLyricsTranslationCompletion({
     const ownership = current.playbackOwnershipGeneration;
     const resultRef = current.lyricsResultRef;
     const revision = current.lyricsRefreshRevision;
-    const requestKey = `${normalizedSongId}:${ownership}:${resultRef}`;
+    const requestKey = translationRequestKey(normalizedSongId, ownership, resultRef);
     const belongsToPlayback = latest => String(latest.currentSong?.id) === normalizedSongId
         && latest.playbackOwnershipGeneration === ownership
         && latest.lyricsRefreshRevision === revision
@@ -466,7 +476,9 @@ export async function requestLyricsTranslationCompletion({
     });
     const request = (async () => {
         try {
-            const response = await completeTranslation(resultRef);
+            const response = await (completeTranslation
+                ? completeTranslation(resultRef)
+                : requestLyricTranslation(normalizedSongId, resultRef));
             const responseState = response?.data?.status;
             const serverStartedAt = response?.data?.translationStartedAt ?? response?.data?.startedAt;
             const latest = getPlayerState();
@@ -528,6 +540,7 @@ export async function loadLyricsDocumentIntoStore({
         store().setLyricFormat('none');
         store().setLyricSyncMode('none');
         store().setLyricOffsetMs(0);
+        store().setLyricInterludes?.([]);
         setTranslationSnapshot(store(), { available: false, supported: false, state: 'unavailable', startedAt: null, error: null });
         store().setLyricsResultRef?.(null);
         store().setLyricSourceId?.(null);
@@ -665,20 +678,25 @@ export function useLyricsFetcher({ enabled = true } = {}) {
 
     useEffect(() => {
         if (!enabled || !currentSong || translationState !== 'pending' || (!resultRef && !translationStartedAt)) return undefined;
+        const requestKey = translationRequestKey(normalizeSongId(currentSong.id), playbackOwnershipGeneration, resultRef);
         const poller = createLyricsTranslationPoller({
             songId: currentSong.id,
             lyricsRefreshRevision,
             startedAt: translationStartedAt,
             resultRef,
-            loadDocument: (signal) => loadLyricsDocumentIntoStore({
-                currentSong,
-                resolvedHasLyrics,
-                lyricsRefreshRevision,
-                preserveExisting: true,
-                fetchLyrics: (song) => fetchLyricsAsset(song, { signal, resultRef, dedupe: false }),
-                isCancelled: () => signal.aborted,
-                reportError: () => {},
-            }),
+            loadDocument: (signal) => {
+                // The native submit streams the completed result. Only poll while no submit is awaiting its reply.
+                if (pendingTranslationCompletions.has(requestKey)) return;
+                return loadLyricsDocumentIntoStore({
+                    currentSong,
+                    resolvedHasLyrics,
+                    lyricsRefreshRevision,
+                    preserveExisting: true,
+                    fetchLyrics: (song) => fetchLyricsAsset(song, { signal, resultRef, dedupe: false }),
+                    isCancelled: () => signal.aborted,
+                    reportError: () => {},
+                });
+            },
         });
         return poller.stop;
     }, [currentSong, enabled, resolvedHasLyrics, lyricsRefreshRevision, translationStartedAt, translationState, resultRef, playbackOwnershipGeneration]);

@@ -10,14 +10,14 @@ export class InstanceApiError extends Error {
   }
 }
 
-export async function instanceRequest(path, { method = 'GET', body, csrfToken, expectedAccountId,
+export async function instanceRequest(path, { method = 'GET', body, csrfToken, expectedAccountId, signal,
   fetchImpl = runtimeFetch } = {}) {
   const headers = { Accept: 'application/json' };
+  if (expectedAccountId) headers['X-FlareTune-Expected-Account'] = expectedAccountId;
   if (method !== 'GET') {
     headers['Content-Type'] = 'application/json';
     headers['X-Requested-With'] = 'FlareTune';
     if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-    if (expectedAccountId) headers['X-FlareTune-Expected-Account'] = expectedAccountId;
   }
   let response;
   try {
@@ -26,6 +26,7 @@ export async function instanceRequest(path, { method = 'GET', body, csrfToken, e
       credentials: 'same-origin',
       cache: 'no-store',
       headers,
+      ...(signal ? { signal } : {}),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch {
@@ -37,13 +38,16 @@ export async function instanceRequest(path, { method = 'GET', body, csrfToken, e
   } catch {
     throw new InstanceApiError(response.status, 'invalid_response');
   }
-  if (!response.ok) {
-    throw new InstanceApiError(response.status, typeof payload?.error === 'string' ? payload.error : 'request_failed');
+  if (!response.ok || payload?.ok !== true) {
+    const status = response.ok && payload?.ok === false && Number.isInteger(payload.code) && payload.code >= 400 && payload.code <= 599
+      ? payload.code : response.status;
+    throw new InstanceApiError(status, typeof payload?.error === 'string' ? payload.error : 'request_failed');
   }
-  return payload;
+  if (!Object.hasOwn(payload, 'data')) throw new InstanceApiError(response.status, 'invalid_response');
+  return payload.data;
 }
 
-export const getInstanceStatus = (fetchImpl) => instanceRequest('instance/status', { fetchImpl }).then(normalizeInstanceStatus);
+export const getInstanceStatus = (fetchImpl, signal) => instanceRequest('instance/status', { fetchImpl, signal }).then(normalizeInstanceStatus);
 export const getAdminMigrationStatus = (csrfToken, fetchImpl) => instanceRequest('admin/system/migration', { csrfToken, fetchImpl });
 
 export async function getSession(fetchImpl) {
@@ -77,7 +81,7 @@ export function messageForError(error, context = 'request') {
   if (error?.status === 503 || error?.status === 0) return '服务暂时不可用，请稍后重试。';
   if (context === 'login') return '用户名或密码不正确。';
   if (context === 'verify_setup') return '初始化密钥无效或已过期，请检查后重试。';
-  if (context === 'setup') return error?.code === 'invalid_setup'
+  if (context === 'setup') return error?.status === 403
     ? '初始化验证已失效，请重新验证密钥。'
     : '无法完成初始化。请检查管理员用户名和密码后重试。';
   if (context === 'change') return '无法修改密码，请检查输入后重试。';

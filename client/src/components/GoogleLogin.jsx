@@ -75,7 +75,7 @@ export function GoogleAccountSettings({ session }) {
   const [password, setPassword] = React.useState('');
   const [message, setMessage] = React.useState(() => googleReturnMessage());
   const accountId = session.user.accountId;
-  const load = React.useCallback(() => instanceRequest('account/google'), [accountId]);
+  const load = React.useCallback(signal => instanceRequest('account/google', { expectedAccountId: accountId, signal }), [accountId]);
   const { data: status, loading, error: loadError, refresh } = useSettingsResource(load);
   const close = () => { if (busy) return; setAction(''); setPassword(''); setMessage(''); };
   const submit = async event => {
@@ -133,8 +133,8 @@ export function GoogleAdminSettings({ session }) {
   const [secret, setSecret] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState('');
-  const load = React.useCallback(async () => {
-    const result = await instanceRequest('admin/google');
+  const load = React.useCallback(async signal => {
+    const result = await instanceRequest('admin/google', { expectedAccountId: session.user.accountId, signal });
     return { ...result, callbackOrigin: result.callbackOrigin || window.location.origin };
   }, [session.user.accountId]);
   const { data: config, setData: setConfig, loading, error: loadError, refresh } = useSettingsResource(load);

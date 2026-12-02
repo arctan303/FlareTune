@@ -13,6 +13,7 @@ export class LyricSourceError extends Error {
     this.kind = kind;
     this.provider = provider;
     this.stage = stage;
+    if (Number.isInteger(options.httpStatus)) this.httpStatus = options.httpStatus;
     const retryAfterSeconds = safeLyricRetryAfterSeconds(options.retryAfterSeconds);
     if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds;
   }

@@ -30,7 +30,7 @@ const fail = (code, message) => {
 
 const byteLength = (value) => new TextEncoder().encode(value).byteLength;
 
-function normalizeCandidates(candidates) {
+function normalizeCandidates(candidates, isCandidateSource) {
   if (!Array.isArray(candidates)) fail('invalid_candidates', 'candidates must be an array');
   if (candidates.length > LYRIC_CANDIDATE_INSPECTION_LIMITS.maxCandidates) {
     fail('too_many_candidates', 'at most 12 candidates may be inspected');
@@ -46,7 +46,7 @@ function normalizeCandidates(candidates) {
     }
     const source = candidate.source;
     const providerLyricId = candidate.providerLyricId;
-    if (!isLyricSourceId(source) || typeof providerLyricId !== 'string'
+    if (!isCandidateSource(source) || typeof providerLyricId !== 'string'
       || !PROVIDER_ID_PATTERN.test(providerLyricId)) {
       fail('invalid_candidate', 'candidate source or providerLyricId is invalid');
     }
@@ -163,6 +163,7 @@ function projectDocument(candidate, rawDocument) {
       format: document.format,
       syncMode: document.syncMode,
       lines: document.lines.map(copyOriginalLine),
+      ...(document.interludes ? { interludes: document.interludes } : {}),
     },
     translation: translationAvailable ? { lines: translationLines,
       ...(document.providerMeta?.translationLanguage ? { language: document.providerMeta.translationLanguage } : {}),
@@ -212,8 +213,9 @@ export async function inspectLyricCandidates(song, candidates, {
   batchTimeoutMs = LYRIC_CANDIDATE_INSPECTION_LIMITS.batchTimeoutMs,
   maxResponseBytes = LYRIC_CANDIDATE_INSPECTION_LIMITS.maxResponseBytes,
   requestBudget = createLyricRequestBudget(),
+  isCandidateSource = isLyricSourceId,
 } = {}) {
-  const normalized = normalizeCandidates(candidates);
+  const normalized = normalizeCandidates(candidates, isCandidateSource);
   if (typeof createProviderSnapshot !== 'function') {
     fail('missing_snapshot_loader', 'createProviderSnapshot is required');
   }

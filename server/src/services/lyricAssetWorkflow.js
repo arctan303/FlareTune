@@ -10,7 +10,7 @@ import { scheduleLyricAssetUpgrade } from './lyricAssetUpgrade.js';
 import { lyricSourceLoaderForDb } from './lyricSourcesConfig.js';
 import { LEGACY_LYRIC_SOURCES, isCustomLyricSourceId, lyricTranslationLanguageMatches, isValidLyricTranslationTarget, storedLyricTranslationLanguage } from '../../../shared/lyricSources.js';
 import { createLyricRequestBudget } from './lyricRequestBudget.js';
-import { preferredAutomaticDocument } from './lyricAutomaticSelection.js';
+import { lyricLanguageScript, preferredAutomaticDocument } from './lyricAutomaticSelection.js';
 import { LyricSourceError } from './lyricSourceError.js';
 import { meaningfulLyricLines, resolveLyricTranslationNeed, getCurrentLyricTranslationDecision,
   hasCurrentLyricNoTranslationDecision } from './lyricTranslationPolicy.js';
@@ -86,6 +86,7 @@ export async function buildReadyLyricArtifact(song, document, {
     format: canonical.format,
     syncMode: canonical.syncMode,
     lines,
+    ...(canonical.interludes ? { interludes: canonical.interludes } : {}),
   };
   const textHash = await computeHash(lyricTextForHash(lines));
   const providerTranslationLines = canonical.lines.map((line) => String(line.tlyric || '').trim());
@@ -93,6 +94,7 @@ export async function buildReadyLyricArtifact(song, document, {
     (canonical.source === 'custom_krc' && canonical.format === 'krc')
     || (canonical.source === 'custom_lrc' && canonical.format === 'lrc')
     || (isCustomLyricSourceId(canonical.source) && !['custom_krc', 'custom_lrc'].includes(canonical.source))
+    || (canonical.source === 'youtube' && canonical.providerMeta?.translationLanguage)
     || canonical.source === 'manual'
     || Object.hasOwn(LEGACY_LYRIC_SOURCES, canonical.source)
   ) && providerTranslationLines.some(Boolean);
@@ -104,6 +106,7 @@ export async function buildReadyLyricArtifact(song, document, {
         lines: providerTranslationLines,
         ...(canonical.source === 'manual' && targetLanguage ? { language: targetLanguage }
           : canonical.providerMeta?.translationLanguage ? { language: canonical.providerMeta.translationLanguage } : {}),
+        ...(canonical.source === 'youtube' ? { kind: 'machine' } : {}),
         updatedAt,
       }
     : null;
@@ -125,14 +128,14 @@ export async function buildReadyLyricArtifact(song, document, {
 }
 
 export async function buildEditedLyricArtifact(song, lines, {
-  now = Date.now(), targetLanguage = 'zh', translationLanguage = targetLanguage,
+  now = Date.now(), targetLanguage = 'zh', translationLanguage = targetLanguage, interludes,
 } = {}) {
   if (!isValidLyricTranslationTarget(translationLanguage) && !['zh-CN', 'zh-TW'].includes(translationLanguage)) {
     throw new RangeError('translation language is invalid');
   }
   const hasWords = lines.some((line) => Array.isArray(line.words) && line.words.length > 0);
   const canonical = createLyricDocument({
-    source: 'manual', format: hasWords ? 'lyricsfile' : 'lrc', lines,
+    source: 'manual', format: hasWords ? 'lyricsfile' : 'lrc', lines, interludes,
   });
   if (canonical.lines.length !== lines.length || !canonical.lines.some((line) => line.text.trim())) {
     throw new RangeError('edited lyric lines are invalid');
@@ -147,6 +150,7 @@ export async function buildEditedLyricArtifact(song, lines, {
     status: 'ready',
     original: {
       source: 'manual', format: canonical.format, syncMode: canonical.syncMode, lines: originalLines,
+      ...(canonical.interludes ? { interludes: canonical.interludes } : {}),
     },
     translation: projectLyricTranslation({ lines: originalLines }, translations.some(Boolean) ? {
       source: 'manual', originalTextHash: textHash, lines: translations,
@@ -279,14 +283,6 @@ export function isFreshLyricAiPending(aiCompletion, now = Date.now()) {
   return Number.isFinite(startedAt) && ageMs >= 0 && ageMs <= LYRIC_AI_PENDING_FRESH_MS;
 }
 
-function languageScript(language) {
-  return ['zh', 'zh-CN', 'zh-TW', 'zh-Hant', 'yue'].includes(language) ? /\p{Script=Han}/u
-    : language === 'ja' ? /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
-      : language === 'ko' ? /\p{Script=Hangul}/u : language === 'ru' ? /\p{Script=Cyrillic}/u
-        : language === 'th' ? /\p{Script=Thai}/u
-          : ['en', 'es', 'fr', 'de', 'sv', 'vi', 'it', 'pt'].includes(language) ? /\p{Script=Latin}/u : null;
-}
-
 export function projectLyricTranslation(original, translation, { targetLanguage = null, song = {} } = {}) {
   if (!translation) return null;
   const language = storedLyricTranslationLanguage(translation);
@@ -303,7 +299,7 @@ export function projectLyricTranslation(original, translation, { targetLanguage 
   // A declared language cannot make an obviously incompatible script valid.
   // Latin remains ambiguous between several languages; this is rejection
   // evidence only, never language inference or a catalog metadata update.
-  const script = languageScript(language);
+  const script = lyricLanguageScript(language);
   if (script && !script.test(translatedBody)) return null;
   // A translated song may keep a name or phrase unchanged. Render that row
   // once while retaining alignment and the rest of the useful translation.
@@ -325,7 +321,7 @@ function activeTranslation(artifact, targetLanguage, song = {}) {
   const need = target ? resolveLyricTranslationNeed(artifact.original, song, { targetLanguage: target }) : null;
   // Legacy unassessed AI layers retain their read-only script sanity check.
   // This neither classifies a song nor reopens tagged dominant-language rules.
-  const targetScript = languageScript(target);
+  const targetScript = lyricLanguageScript(target);
   const originalText = meaningfulLyricLines(artifact.original, song).map(line => line.text).join('\n');
   if (artifact.translation?.source === 'ai' && need?.state === 'unknown' && decision?.status !== 'translated'
     && decision?.status !== 'needed' && (!targetScript || targetScript.test(originalText))) return null;

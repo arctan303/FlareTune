@@ -34,6 +34,16 @@ export const hydratePlayableSong = (song) => {
     return isPlayableSong(hydrated) ? hydrated : null;
 };
 
+export function trackToSong(track) {
+    if (!track?.id) return null;
+    const canStream = track.capabilities?.stream !== false && track.availability?.status === 'available';
+    return hydrateSong({
+        ...track,
+        audio_url: canStream ? track.mediaUrl : '',
+        cover_url: track.coverUrl,
+    });
+}
+
 export const resolveCoverUrl = (raw) => {
     if (!raw || raw === '/placeholder-album.svg') return '/placeholder-album.svg';
     if (typeof raw !== 'string') return '/placeholder-album.svg';

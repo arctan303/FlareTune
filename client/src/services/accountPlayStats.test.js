@@ -11,17 +11,17 @@ test('accountPlayStats client: summary keeps the same authenticated account boun
   const data = await fetchAccountPlayStats({
     summaryOnly: true, limit: 50, expectedSubject: 'account-a', apiBase: 'https://test-api.example.com',
     fetchImpl: async (url, init) => {
-      assert.equal(url, 'https://test-api.example.com/api/account/play-stats?limit=50&view=summary');
+      assert.equal(url, 'https://test-api.example.com/api/account/play-events?limit=50&view=summary');
       assert.equal(init.credentials, 'include');
       assert.equal(init.headers['X-FlareTune-Expected-Account'], 'account-a');
-      return Response.json({ ok: true, data: { songs: [], view: 'summary' } });
+      return Response.json({ ok: true, data: { tracks: [] } });
     },
   });
-  assert.equal(data.view, 'summary');
+  assert.deepEqual(data.songs, []);
   assert.equal(data.playCounts, undefined);
 });
 
-test('accountPlayStats client: fetchAccountPlayStats queries play-stats endpoint', async () => {
+test('accountPlayStats client: maps unified ranked tracks from the play-events endpoint', async () => {
   let requestedUrl = null;
   let requestedInit = null;
   const mockFetch = async (url, init) => {
@@ -30,7 +30,7 @@ test('accountPlayStats client: fetchAccountPlayStats queries play-stats endpoint
     return new Response(JSON.stringify({
       ok: true,
       data: {
-        songs: [{ id: 's1', title: 'Song 1', play_count: 5 }],
+        tracks: [{ id: 's1', title: 'Song 1', playCount: 5, lastPlayedAt: 987 }],
         totalPlays: 5,
         totalUniqueSongs: 1,
       },
@@ -44,10 +44,12 @@ test('accountPlayStats client: fetchAccountPlayStats queries play-stats endpoint
     apiBase: 'https://test-api.example.com',
   });
 
-  assert.equal(requestedUrl, 'https://test-api.example.com/api/account/play-stats?limit=10');
+  assert.equal(requestedUrl, 'https://test-api.example.com/api/account/play-events?limit=10');
   assert.equal(requestedInit.credentials, 'include');
   assert.equal(requestedInit.headers['X-FlareTune-Expected-Account'], 'account-a');
   assert.equal(data.songs.length, 1);
+  assert.equal(data.songs[0].play_count, 5);
+  assert.equal(data.songs[0].last_played_at, 987);
   assert.equal(data.totalPlays, 5);
 });
 
@@ -76,13 +78,15 @@ test('accountPlayStats client: submitAccountPlayStats sends idempotent events wi
     keepalive: true,
   });
 
-  assert.equal(requestedUrl, 'https://test-api.example.com/api/account/play-stats');
+  assert.equal(requestedUrl, 'https://test-api.example.com/api/account/play-events');
   assert.equal(requestedInit.method, 'POST');
   assert.equal(requestedInit.headers['X-Requested-With'], 'FlareTune');
   assert.equal(requestedInit.headers['X-CSRF-Token'], 'local-csrf-test');
   assert.equal(requestedInit.headers['X-FlareTune-Expected-Account'], 'account-a');
   assert.equal(requestedInit.keepalive, true);
-  assert.deepEqual(JSON.parse(requestedInit.body), { events });
+  assert.deepEqual(JSON.parse(requestedInit.body), { events: [
+    { eventId: 'event_1', trackId: 's1', playedAt: 1000 }, { eventId: 'event_2', trackId: 's2', playedAt: 2000 },
+  ] });
   assert.equal(data.recorded, 2);
   assert.deepEqual(data.acceptedEventIds, ['event_1', 'event_2']);
 });

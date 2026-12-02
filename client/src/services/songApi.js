@@ -1,6 +1,7 @@
 import { runtimeFetch } from './runtimeFetch.js';
 import { getApiBaseUrl } from './apiBase.js';
 import { authenticatedFetch } from './authenticatedFetch.js';
+import { trackToSong } from '../utils.js';
 
 export class SongFetchError extends Error {
   constructor(status) {
@@ -18,7 +19,7 @@ export async function fetchSongById(songId, {
   if (!normalizedId) return null;
 
   const resolvedBase = String(apiBase ?? getApiBaseUrl()).replace(/\/$/, '');
-  const response = await authenticatedFetch(`${resolvedBase}/api/songs/${encodeURIComponent(normalizedId)}`, {
+  const response = await authenticatedFetch(`${resolvedBase}/api/tracks/${encodeURIComponent(normalizedId)}`, {
     credentials: 'include',
     cache: 'no-store',
   }, fetchImpl);
@@ -26,8 +27,8 @@ export async function fetchSongById(songId, {
   if (!response.ok) throw new SongFetchError(response.status);
 
   const payload = await response.json();
-  const song = payload?.code === 200 && payload?.data && !Array.isArray(payload.data)
-    ? payload.data
+  const song = payload?.ok === true && payload.data?.id === normalizedId
+    ? trackToSong(payload.data)
     : null;
   return song?.id ? song : null;
 }

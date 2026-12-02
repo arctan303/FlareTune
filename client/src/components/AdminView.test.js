@@ -8,9 +8,9 @@ const accountSource = readFileSync(new URL('./AdminAccountRow.jsx', import.meta.
 test('instance management replaces the retired Admin Key console', () => {
   for (const label of ['常规', '访问', '曲库', '账号', '系统']) assert.match(source, new RegExp(label));
   assert.doesNotMatch(source, /AI 与助手|AiProfilesPanel|putAssistant/);
-  assert.match(source, /getAdminOverview\(csrfToken\)/);
-  assert.match(source, /getAdminMigrationStatus\(csrfToken\)/);
-  assert.match(source, /DatabaseMigrationStatus status=\{status\} busy=\{busy\}/);
+  assert.match(source, /getAdminSettings\(options\)/);
+  assert.match(source, /getManagedAccounts\(options\)/);
+  assert.match(source, /getInstanceStatus\(undefined, signal\)/);
   assert.match(source, /authSession\.user\?\.role === 'admin'/);
   assert.doesNotMatch(source, /manageApi|AdminAuthPanel|setAdminKey|adminKeyInput|ADMIN_API_KEY/);
 });

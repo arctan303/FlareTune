@@ -6,24 +6,29 @@ export const isYouTubeEntity = (value) => value?.source === 'youtube'
 // Editing/importing a catalog record is distinct from retaining an account reference.
 export const canUseLocalSongLibrary = (song) => !isYouTubeEntity(song);
 const YOUTUBE_SONG_ID = /^yt:([A-Za-z0-9_-]{11})$/;
+const UNIFIED_TRACK_ID = /^trk_[A-Za-z0-9_-]+$/u;
 export function canReferenceAccountSong(songOrId) {
   const value = songOrId && typeof songOrId === 'object' ? songOrId.id : songOrId;
   const id = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
   if (!id || id.length > 256) return false;
-  return !(isYouTubeEntity(songOrId) || id.startsWith('yt:')) || YOUTUBE_SONG_ID.test(id);
+  return UNIFIED_TRACK_ID.test(id) || !(isYouTubeEntity(songOrId) || id.startsWith('yt:')) || YOUTUBE_SONG_ID.test(id);
 }
 
 // Keep a small public reference in browser history/statistics; never retain signed streams.
 export function songSourceMetadata(song) {
+  const artists = (Array.isArray(song?.artists) ? song.artists : []).flatMap(artist =>
+    typeof artist?.id === 'string' && typeof artist?.name === 'string' ? [{ id: artist.id, name: artist.name }] : []);
+  const album = typeof song?.albumId === 'string' ? { albumId: song.albumId } : {};
+  if (UNIFIED_TRACK_ID.test(String(song?.id || ''))) {
+    return {
+      ...(typeof song.source === 'string' ? { source: song.source } : {}),
+      ...(typeof song.artistId === 'string' ? { artistId: song.artistId } : {}),
+      artists, ...album,
+    };
+  }
   const match = String(song?.id || '').match(YOUTUBE_SONG_ID);
   if (!match) return {};
-  return {
-    source: 'youtube', sourceId: match[1],
-    artists: (Array.isArray(song.artists) ? song.artists : []).flatMap(artist =>
-      typeof artist?.id === 'string' && typeof artist?.name === 'string'
-        ? [{ id: artist.id, name: artist.name }] : []),
-    ...(typeof song.albumId === 'string' ? { albumId: song.albumId } : {}),
-  };
+  return { source: 'youtube', sourceId: match[1], artists, ...album };
 }
 
 export function artistIdentity(artist) {

@@ -181,7 +181,7 @@ const sameJsonValue = (left, right) => (
 );
 
 function normalizeOriginal(value) {
-  assertExactFields(value, ORIGINAL_FIELDS, ORIGINAL_FIELDS, 'original');
+  assertExactFields(value, [...ORIGINAL_FIELDS, 'interludes'], ORIGINAL_FIELDS, 'original');
   if (!Array.isArray(value.lines) || value.lines.length === 0) {
     validationError('original.lines must contain lyrics');
   }
@@ -195,6 +195,7 @@ function normalizeOriginal(value) {
       source: value.source,
       format: value.format,
       lines,
+      interludes: value.interludes,
     });
   } catch (error) {
     validationError(error instanceof Error ? error.message : String(error));
@@ -207,6 +208,7 @@ function normalizeOriginal(value) {
     format: document.format,
     syncMode: document.syncMode,
     lines: document.lines,
+    ...(document.interludes ? { interludes: document.interludes } : {}),
   };
   if (!sameJsonValue(value, normalized)) {
     validationError('original must use the canonical lyric line and word structure');

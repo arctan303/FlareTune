@@ -43,6 +43,7 @@ export const usePlayerStore = create(
                   lyricFormat: 'none',
                   lyricSyncMode: 'none',
                   lyricOffsetMs: 0,
+                  lyricInterludes: [],
               };
 
           let computedDirection = extraState.switchDirection;
@@ -182,6 +183,7 @@ export const usePlayerStore = create(
                   lyricFormat: 'none',
                   lyricSyncMode: 'none',
                   lyricOffsetMs: 0,
+                  lyricInterludes: [],
               });
           } else {
               set({ currentSong: song });
@@ -237,6 +239,7 @@ export const usePlayerStore = create(
               lyricFormat: 'none',
               lyricSyncMode: 'none',
               lyricOffsetMs: 0,
+              lyricInterludes: [],
           });
           notify('onQueueCleared');
       },
@@ -314,8 +317,11 @@ export const usePlayerStore = create(
 
       lyricOffsetMs: 0,
       setLyricOffsetMs: makeSetter('lyricOffsetMs'),
+      lyricInterludes: [],
+      setLyricInterludes: makeSetter('lyricInterludes'),
       setLyricsDocumentSnapshot: (snapshot) => set({
           lyrics: Array.isArray(snapshot.lyrics) ? snapshot.lyrics : [],
+          lyricInterludes: snapshot.interludes || [],
           lyricsStatus: snapshot.status,
           resolvedLyricSource: snapshot.source,
           lyricFormat: snapshot.format,

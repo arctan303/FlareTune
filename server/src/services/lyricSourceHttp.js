@@ -111,7 +111,9 @@ export async function fetchLimitedJson(fetchImpl, url, {
       await waitForRetry(delayMs, controller.signal);
     }
     if (!response?.ok) {
+      try { await response?.body?.cancel(); } catch { /* best effort */ }
       throw new LyricSourceError(responseStatusKind(response), provider, stage, `${provider} ${stage} HTTP ${response?.status || 0}`, {
+        httpStatus: response?.status,
         ...(response?.status === 429 ? { retryAfterSeconds: parseLyricRetryAfter(response.headers?.get?.('retry-after')) } : {}),
       });
     }

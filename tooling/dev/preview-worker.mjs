@@ -3,13 +3,13 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { verifyWorkerHttp } from '../verify/verify-worker-http.mjs';
-import { runPlaylistCountMigration } from '../../server/src/instance/playlistCountMigration.js';
+import { PREVIEW_SETUP_SECRET, verifyWorkerHttp } from '../verify/verify-worker-http.mjs';
 import { bundleWorkerModules } from './bundle-worker-modules.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const configPath = resolve(root, 'server/preview/wrangler.toml');
 const previewStateRoot = resolve(root, 'server/.wrangler');
+const runtimeTemp = resolve(root, '.tmp/worker-preview-runtime');
 const forbiddenEnv = /(?:SECRET|TOKEN|API_KEY|PASSWORD|OAUTH|OPENAI|DEEPSEEK|GEMINI)/i;
 
 export function buildChildEnv(source = process.env) {
@@ -19,6 +19,11 @@ export function buildChildEnv(source = process.env) {
   env.CLOUDFLARE_INCLUDE_PROCESS_ENV = 'false';
   env.WRANGLER_LOG_PATH = resolve(root, '.tmp/wrangler-preview.log');
   env.WRANGLER_REGISTRY_PATH = resolve(root, 'server/.wrangler/registry-preview');
+  env.MINIFLARE_REGISTRY_PATH = resolve(runtimeTemp, 'registry');
+  env.XDG_CONFIG_HOME = resolve(runtimeTemp, 'config');
+  env.TEMP = runtimeTemp;
+  env.TMP = runtimeTemp;
+  env.TMPDIR = runtimeTemp;
   return env;
 }
 
@@ -47,42 +52,8 @@ async function loadRuntime() {
   return { wrangler, miniflare, esbuild };
 }
 
-async function seed(db, bucket, splitSqlQuery, { migrationPending = false } = {}) {
-  let existing;
-  try { existing = await db.prepare('SELECT id FROM ft_instance WHERE id = 1').first(); }
-  catch { existing = null; }
-  if (!existing) {
-    for (const file of ['0001_baseline.sql', '0002_expand_playlist_count.sql']) {
-      const sql = await readFile(resolve(root, 'server/db/migrations-flaretune', file), 'utf8');
-      const statements = splitSqlQuery(sql).map((statement) => statement.trim()).filter(Boolean);
-      await db.batch(statements.map((statement) => db.prepare(statement)));
-    }
-    if (!migrationPending) {
-      let migration;
-      for (let step = 0; step < 4; step += 1) {
-        migration = await runPlaylistCountMigration(db, {
-          ownerToken: crypto.randomUUID().replaceAll('-', ''),
-        });
-        if (migration.status === 'completed') break;
-      }
-      if (migration.status !== 'completed') throw new Error('Preview D1 failed to complete the built-in v2 migration.');
-    }
-  }
-  if (!migrationPending) {
-    const memoryTable = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'assistant_memories'").first();
-    if (!memoryTable) {
-      const sql = await readFile(resolve(root, 'server/db/migrations-flaretune/0008_assistant_memory.sql'), 'utf8');
-      const statements = splitSqlQuery(sql).map((statement) => statement.trim()).filter(Boolean);
-      await db.batch(statements.map((statement) => db.prepare(statement)));
-    }
-  }
-  await bucket.put('media/audio/fixture-song.mp3', new Uint8Array([73, 68, 51, 4, 0, 0, 0, 0]), {
-    httpMetadata: { contentType: 'audio/mpeg' },
-  });
-}
-
 async function startRuntime({ runtime: { wrangler, miniflare, esbuild }, statePath,
-  workerTestBindings = null, seedMigrationPending = false, seedEmpty = false, port = 8790 }) {
+  workerTestBindings = null, ephemeral = false, port = 8790 }) {
   const [generated, bundle] = await Promise.all([
     wrangler.unstable_getMiniflareWorkerOptions(configPath),
     bundleWorkerModules({ esbuild, entryPoint: resolve(root, 'server/src/flaretune.js') }),
@@ -92,15 +63,13 @@ async function startRuntime({ runtime: { wrangler, miniflare, esbuild }, statePa
   let mf;
   try {
     mf = new miniflare.Miniflare(miniflare.convertV4MiniflareOptions({
-      host: '127.0.0.1', port, cachePersist: statePath, d1Persist: statePath, r2Persist: statePath,
-      workers: [{ ...options, bindings: { ...options.bindings, ...workerTestBindings },
+      host: '127.0.0.1', port,
+      ...(ephemeral ? {} : { d1Persist: statePath, r2Persist: statePath }),
+      workers: [{ ...options, bindings: { ...options.bindings, SETUP_SECRET: PREVIEW_SETUP_SECRET, ...workerTestBindings },
         name: 'flaretune-preview', ...bundle,
         outboundService: () => { throw new Error('PREVIEW_OUTBOUND_BLOCKED'); } }, ...generated.externalWorkers],
     }));
     await mf.ready;
-    const bindings = await mf.getBindings('flaretune-preview');
-    if (!seedEmpty) await seed(bindings.DB, bindings.MEDIA_BUCKET, wrangler.unstable_splitSqlQuery,
-      { migrationPending: seedMigrationPending });
     return mf;
   } catch (error) {
     if (mf?.dispose) {
@@ -119,22 +88,20 @@ async function cleanupPreview({ mf, statePath, removeState }) {
 }
 
 export async function startPreview({ ephemeral = false, runtimeLoader = loadRuntime, runtimeStarter = startRuntime,
-  statePath: override, workerTestBindings = null, seedMigrationPending = false, seedEmpty = false } = {}) {
+  statePath: override, workerTestBindings = null } = {}) {
   await validatePreviewConfig();
   if (workerTestBindings && (!ephemeral || Object.keys(workerTestBindings).some((key) => key !== 'SETUP_SECRET'))) {
     throw new Error('Only an ephemeral local preview can receive a test SETUP_SECRET binding');
   }
-  if (seedMigrationPending && !ephemeral) throw new Error('Pending-migration seed is only allowed in ephemeral previews');
-  if (seedEmpty && (!ephemeral || seedMigrationPending)) throw new Error('Empty seed is only allowed in an ephemeral fresh preview');
   const statePath = override || (ephemeral
     ? resolve(previewStateRoot, `state-preview-smoke-${process.pid}-${crypto.randomUUID()}`)
-    : resolve(previewStateRoot, 'state-preview'));
+    : resolve(previewStateRoot, 'state-preview-v1'));
   assertPreviewStatePath(statePath);
   let mf;
   try {
     await mkdir(statePath, { recursive: true });
     mf = await runtimeStarter({ runtime: await runtimeLoader(), statePath,
-      workerTestBindings, seedMigrationPending, seedEmpty, port: ephemeral ? 0 : 8790 });
+      workerTestBindings, ephemeral, port: ephemeral ? 0 : 8790 });
   } catch (error) {
     const cleanupErrors = await cleanupPreview({ mf, statePath, removeState: ephemeral });
     if (cleanupErrors.length) error.cleanupErrors = [...(error.cleanupErrors || []), ...cleanupErrors];
@@ -143,6 +110,7 @@ export async function startPreview({ ephemeral = false, runtimeLoader = loadRunt
   let stopped = false;
   return {
     origin: mf.ready ? new URL(await mf.ready).origin : 'http://127.0.0.1:8790',
+    dispatchFetch: (...args) => mf.dispatchFetch(...args),
     async stop() {
       if (stopped) return;
       stopped = true;
@@ -154,6 +122,7 @@ export async function startPreview({ ephemeral = false, runtimeLoader = loadRunt
 
 async function main() {
   if (!process.argv.includes('--isolated-child')) {
+    await mkdir(runtimeTemp, { recursive: true });
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--isolated-child', ...process.argv.slice(2)], {
       cwd: root, env: buildChildEnv(), stdio: 'inherit', windowsHide: true,
     });
@@ -164,13 +133,17 @@ async function main() {
     return;
   }
   const smoke = process.argv.includes('--smoke');
-  const preview = await startPreview({ ephemeral: smoke, seedEmpty: smoke });
+  const preview = await startPreview({ ephemeral: smoke });
   const stop = () => preview.stop().then(() => process.exit(0), (error) => { console.error(error); process.exit(1); });
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   console.log(`isolated worker preview: ${preview.origin}`);
+  if (!smoke) console.log(`local preview setup code: ${PREVIEW_SETUP_SECRET}`);
   if (smoke) {
-    try { await verifyWorkerHttp(preview.origin); console.log('isolated worker preview smoke: PASS'); }
+    try {
+      await verifyWorkerHttp(preview.origin, { fetchImpl: preview.dispatchFetch });
+      console.log('isolated worker preview smoke: PASS');
+    }
     finally { await preview.stop(); }
   }
 }
