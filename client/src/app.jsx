@@ -295,16 +295,17 @@ export default function App({ validatedSession }) {
                 type: 'artist',
                 name: activeArtistData.name,
                 id: activeArtistData.id,
+                source: activeArtistData.source,
                 view: activeArtistData.view || 'overview',
             });
             syncBrowserHistory(targetUrl);
-        } else if (!isArtistDrawerOpen && !isViewingPlaylist) {
+        } else if (!isArtistDrawerOpen && !isViewingPlaylist && !useUIStore.getState().isArtistDrawerOpen) {
             const currentRoute = parsePathname(window.location.pathname);
             if (currentRoute.type === 'artist') {
                 syncBrowserHistory(`/${activePage}`);
             }
         }
-    }, [isArtistDrawerOpen, activeArtistData?.name, activeArtistData?.id, activeArtistData?.view, activePage, isViewingPlaylist]);
+    }, [isArtistDrawerOpen, activeArtistData?.name, activeArtistData?.id, activeArtistData?.source, activeArtistData?.view, activePage, isViewingPlaylist]);
 
     // 当前 URL 是内容页的唯一来源；替换搜索词不增加历史条目。
     useEffect(() => {
@@ -356,7 +357,7 @@ export default function App({ validatedSession }) {
                 if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
                 const currentData = ui.activeArtistData;
                 const isSameArtist = route.id ? currentData?.id === route.id
-                    : !currentData?.id && currentData?.name?.toLowerCase() === route.name.toLowerCase();
+                    : !currentData?.id && currentData?.source === route.source && currentData?.name?.toLowerCase() === route.name.toLowerCase();
                 ui.openArtistDrawer(
                     isSameArtist
                         ? { ...currentData, view: route.view || 'overview' }

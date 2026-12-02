@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { sortLyricsCandidates, projectProviderWarnings } from './LyricsManagementWorkspace.state.js';
-import { sortLyricsCandidates as sortWorkbenchCandidates } from '../../../shared/extensions/web/lyrics-workbench/client/candidates.js';
+import { filterLyricsCandidates, sortLyricsCandidates as sortWorkbenchCandidates } from '../../../shared/extensions/web/lyrics-workbench/client/candidates.js';
 
 const menu = readFileSync(new URL('./PlayerMoreMenu.jsx', import.meta.url), 'utf8');
 const entry = readFileSync(new URL('./LyricsWorkspaceEntry.jsx', import.meta.url), 'utf8');
@@ -38,4 +38,33 @@ test('native candidate order prioritizes recording fit, then timing and target t
     'lrclib:wrong': inspected('word', true) };
   assert.deepEqual(sortWorkbenchCandidates(candidates, inspections, { targetLanguage: 'zh' }).map(item => item.providerLyricId),
     ['exact', 'target', 'close', 'line', 'far', 'wrong']);
+});
+
+test('checked candidates use the scoring result and its duration tie-breaker instead of search guesses', () => {
+  const candidates = [{ source: 'lrclib', providerLyricId: 'a', durationDelta: 0, score: 100 },
+    { source: 'lrclib', providerLyricId: 'b', durationDelta: 7 },
+    { source: 'lrclib', providerLyricId: 'c', durationDelta: 5 },
+    { source: 'lrclib', providerLyricId: 'd', durationDelta: 3 }];
+  const checked = (score, durationDelta) => ({ state: 'ready', ranking: { score, durationDelta } });
+  const inspections = { 'lrclib:a': checked(null, 0), 'lrclib:b': checked(34, 2), 'lrclib:c': checked(34, 4) };
+  assert.deepEqual(sortWorkbenchCandidates(candidates, inspections, { targetLanguage: 'zh' }).map(item => item.providerLyricId),
+    ['b', 'c', 'd', 'a']);
+});
+
+test('translation filters distinguish available languages from a complete target translation', () => {
+  const ids = ['translated', 'partial', 'other', 'unknown-language', 'no-translation', 'failed', 'unchecked'];
+  const candidates = ids.map(providerLyricId => ({ source: 'lrclib', providerLyricId }));
+  const translated = (language, targetTranslationAvailable = false) => ({ state: 'ready', syncMode: 'line', translationAvailable: true,
+    translation: { language, lines: ['example'] }, targetTranslationAvailable });
+  const inspections = { 'lrclib:translated': translated('zh-CN', true), 'lrclib:partial': translated('zh-Hans'),
+    'lrclib:other': translated('PL'), 'lrclib:unknown-language': translated('und'),
+    'lrclib:no-translation': { state: 'ready', syncMode: 'line', translationAvailable: false },
+    'lrclib:failed': { state: 'error' } };
+  const filtered = translation => filterLyricsCandidates(candidates, inspections, 'line', translation).map(item => item.providerLyricId);
+  assert.deepEqual(filtered('target'), ['translated']);
+  assert.deepEqual(filtered('language:zh'), ['translated', 'partial']);
+  assert.deepEqual(filtered('language:pl'), ['other']);
+  assert.deepEqual(filtered('language:und'), []);
+  assert.deepEqual(filtered('yes'), ['translated', 'partial', 'other', 'unknown-language']);
+  assert.deepEqual(filtered('no'), ['no-translation']);
 });

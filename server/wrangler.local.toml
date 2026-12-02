@@ -11,6 +11,14 @@ fallthrough = true
 binding = "YTM_KV"
 id = "00000000000000000000000000000006"
 
+[[durable_objects.bindings]]
+name = "YTM_MEDIA_RUNTIME"
+class_name = "YouTubeMediaRuntime"
+
+[[migrations]]
+tag = "ytm-media-v1"
+new_sqlite_classes = ["YouTubeMediaRuntime"]
+
 [vars]
 MEDIA_PREFIX = "media"
 

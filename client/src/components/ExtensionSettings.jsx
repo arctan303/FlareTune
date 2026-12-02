@@ -2,6 +2,7 @@ import React from 'react';
 import { t, useLocale } from '../i18n/index.js';
 import { YOUTUBE_CONTENT_LOCALES } from '../../../shared/youtubeContentLocales.js';
 import { instanceRequest } from '../instance/api.js';
+import { useSettingsResource } from '../hooks/useSettingsResource.js';
 import { notifyMusicSourcesChanged } from '../services/musicSources.js';
 import SettingsSection from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
@@ -19,43 +20,34 @@ function connectionLabel(status) {
 }
 
 export default function ExtensionSettings({ session }) {
-  const [status, setStatus] = React.useState(null);
-  const [loading, setLoading] = React.useState(true);
+  const accountId = session.user.accountId;
+  const load = React.useCallback(signal => instanceRequest(youtubePath, { expectedAccountId: accountId, signal }), [accountId]);
+  const { data, loading, error: loadError, setData, refresh } = useSettingsResource(load);
+  const denied = loadError?.code === 'ACCOUNT_MISMATCH' || loadError?.status === 401 || loadError?.status === 403;
+  const status = denied ? null : data;
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
-  const [reload, setReload] = React.useState(0);
   const [dialog, setDialog] = React.useState(null);
   const inFlight = React.useRef(false);
   const lastStatus = React.useRef(null);
-
-  const updateStatus = React.useCallback(next => {
-    const previous = lastStatus.current;
-    lastStatus.current = next;
-    setStatus(next);
-    if (previous && (previous.epoch !== next.epoch || previous.connected !== next.connected
-      || previous.enabled !== next.enabled || previous.status !== next.status)) {
-      notifyMusicSourcesChanged('youtube-music');
-    }
-  }, []);
+  const reload = () => refresh().catch(() => {});
 
   React.useEffect(() => {
-    let current = true;
-    setLoading(true);
-    instanceRequest(youtubePath, { expectedAccountId: session.user.accountId }).then(value => {
-      if (current) updateStatus(value);
-    }).catch(failure => {
-      if (!current) return;
-      if (failure.code === 'ACCOUNT_MISMATCH' || failure.status === 401 || failure.status === 403) {
-        lastStatus.current = null;
-        setStatus(null);
-        setDialog(null);
-      }
+    if (denied) {
+      lastStatus.current = null;
+      setData(null);
+      setDialog(null);
       setError('无法读取 YouTube Music 状态。');
-    }).finally(() => {
-      if (current) setLoading(false);
-    });
-    return () => { current = false; };
-  }, [reload, session.csrfToken, session.user.accountId, updateStatus]);
+      return;
+    }
+    if (!status) return;
+    const previous = lastStatus.current;
+    lastStatus.current = status;
+    if (previous && (previous.epoch !== status.epoch || previous.connected !== status.connected
+      || previous.enabled !== status.enabled || previous.status !== status.status)) {
+      notifyMusicSourcesChanged('youtube-music');
+    }
+  }, [denied, status, setData]);
 
   async function submit(path, body, method = 'POST', expectedRevision = status?.revision) {
     if (!status || inFlight.current || loading) return;
@@ -67,15 +59,15 @@ export default function ExtensionSettings({ session }) {
         method,
         body: { ...body, expectedRevision },
         csrfToken: session.csrfToken,
-        expectedAccountId: session.user.accountId,
+        expectedAccountId: accountId,
       });
-      updateStatus(updated);
+      setData(updated);
       return updated;
     } catch (failure) {
       const needsReload = failure.status === 409 || failure.status >= 500 || failure.status === 0;
       setError(failure.status === 409 ? '状态已变更，请核对后重试。'
         : failure.status === 429 ? '请稍后再检查授权。' : '操作暂时无法完成，请稍后重试。');
-      if (needsReload) setReload(value => value + 1);
+      if (needsReload) void reload();
     } finally {
       setBusy(false);
       inFlight.current = false;
@@ -85,7 +77,7 @@ export default function ExtensionSettings({ session }) {
   if (!status && loading) return <SettingsSkeleton cards={1} rows={2} />;
   const pending = status?.pending;
   const unavailable = busy || loading;
-  const stale = dialog && status.revision !== dialog.revision;
+  const stale = dialog && status?.revision !== dialog.revision;
 
   async function updateConnection(path, body, method) {
     const snapshot = dialog;
@@ -103,9 +95,11 @@ export default function ExtensionSettings({ session }) {
       const { contentLocale, lyricsEnabled } = status.config;
       setDialog({ draft: { contentLocale, lyricsEnabled }, revision: status.revision, confirmDisconnect: false });
     }}>{t('配置')}</SettingsButton>}>
-    {error && !dialog && <p role="alert" className="text-sm text-[var(--danger)]">{t(error)}</p>}
-    {!status && <SettingsButton disabled={loading} onClick={() => { setError(''); setReload(value => value + 1); }}>{t('重试')}</SettingsButton>}
-    {dialog && <SettingsEditDialog title={t('配置 YouTube Music')}
+    {error && (!dialog || !status) && <p role="alert" className="text-sm text-[var(--danger)]">{t(error)}</p>}
+    {loadError && !denied && !dialog && <p role="alert" className="text-sm text-[var(--danger)]">{t('无法读取 YouTube Music 状态。')}</p>}
+    {(!status || (loadError && !dialog)) && <SettingsButton disabled={loading || busy}
+      onClick={() => { setError(''); void reload(); }}>{t('重试')}</SettingsButton>}
+    {dialog && status && <SettingsEditDialog title={t('配置 YouTube Music')}
       busy={busy} onClose={() => { setDialog(null); setError(''); }} message={error} messageTone="error">
       <div className="space-y-4">
         <div className="space-y-2 border-b border-[var(--line)] pb-4">
@@ -137,6 +131,10 @@ export default function ExtensionSettings({ session }) {
             </SettingsActions>
           </div>}
         </div>
+        {loadError && <div className="space-y-2" role="alert">
+          <p className="text-sm text-[var(--danger)]">{t('无法读取 YouTube Music 状态。')}</p>
+          <SettingsButton disabled={unavailable} onClick={() => void reload()}>{t('重试')}</SettingsButton>
+        </div>}
         <YouTubeConfigForm draft={dialog.draft} legacyConfig={status.config} busy={unavailable} stale={stale}
           change={(key, value) => setDialog(current => ({ ...current, draft: { ...current.draft, [key]: value } }))}
           save={async () => {

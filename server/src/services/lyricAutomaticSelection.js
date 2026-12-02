@@ -46,23 +46,20 @@ export function completeTargetTranslation(document, song, targetLanguage) {
   return Boolean(changed && (!script || script.test(changed)));
 }
 
-function compareNativeOperationDocuments(left, right, { song, targetLanguage }) {
-  const rank = document => {
-    const quality = documentQuality(document);
-    if (!quality || !reliableAutomaticMatch(document)) return [0, 0, 0, 0];
-    const exact = document.source === 'youtube' && song?.source === 'youtube'
-      && document.providerMeta?.providerLyricId === song.id;
-    if (document.source === 'youtube' && !exact) return [0, 0, 0, 0];
-    const delta = durationDelta(document);
-    const version = exact ? 4 : delta <= AUTOMATIC_LYRIC_CLOSE_DURATION_SECONDS ? 3 : Number.isFinite(delta) ? 1 : 2;
-    return [version, quality, Number(completeTargetTranslation(document, song, targetLanguage)), -delta];
-  };
-  const a = rank(left);
-  const b = rank(right);
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+export function nativeLyricCandidateScore(document, { song, targetLanguage }) {
+  const delta = durationDelta(document);
+  const knownDelta = Number.isFinite(delta) ? delta : null;
+  const quality = documentQuality(document);
+  const exact = document?.source === 'youtube' && song?.source === 'youtube'
+    && document.providerMeta?.providerLyricId === song.id;
+  if (!quality || !reliableAutomaticMatch(document) || (document.source === 'youtube' && !exact)) {
+    return { score: null, version: 0, sync: 0, translation: 0, eligible: false, durationDelta: knownDelta };
   }
-  return 0;
+  const version = exact ? 40 : delta <= AUTOMATIC_LYRIC_CLOSE_DURATION_SECONDS ? 30 : Number.isFinite(delta) ? 10 : 20;
+  // A version tier outweighs all other points. Each sync level outweighs the translation bonus.
+  const sync = quality * 2;
+  const translation = Number(completeTargetTranslation(document, song, targetLanguage));
+  return { score: version + sync + translation, version, sync, translation, eligible: true, durationDelta: knownDelta };
 }
 
 const automaticScore = (document) => {
@@ -84,9 +81,11 @@ const durationDelta = (document) => Number.isFinite(document?.providerMeta?.dura
 // Positive means left is preferred. Equality deliberately keeps the current
 // candidate, so equal-quality provider results do not cause asset churn.
 export function compareAutomaticDocuments(left, right, options) {
-  if (options?.targetLanguage) return compareNativeOperationDocuments(left, right, options);
-  const leftScore = automaticScore(left);
-  const rightScore = automaticScore(right);
+  const score = options?.targetLanguage
+    ? document => nativeLyricCandidateScore(document, options).score ?? Number.NEGATIVE_INFINITY
+    : automaticScore;
+  const leftScore = score(left);
+  const rightScore = score(right);
   if (leftScore !== rightScore) return leftScore > rightScore ? 1 : -1;
   if (leftScore === Number.NEGATIVE_INFINITY) return 0;
   const leftDelta = durationDelta(left);

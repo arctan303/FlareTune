@@ -2,7 +2,7 @@ import { isLyricSourceId } from '../../../../shared/lyricSources.js';
 import { inspectLyricCandidates, LyricCandidateInspectionError,
   LYRIC_CANDIDATE_INSPECTION_LIMITS } from '../../services/lyricCandidateInspection.js';
 import { listLyricsResolutionCandidates } from '../../services/lyricResolution.js';
-import { completeTargetTranslation, preferredAutomaticDocument } from '../../services/lyricAutomaticSelection.js';
+import { completeTargetTranslation, nativeLyricCandidateScore, preferredAutomaticDocument } from '../../services/lyricAutomaticSelection.js';
 import { createLyricRequestBudget } from '../../services/lyricRequestBudget.js';
 import { lyricSourceLoaderForDb } from '../../services/lyricSourcesConfig.js';
 import { LyricSourceError } from '../../services/lyricSourceError.js';
@@ -88,6 +88,7 @@ export async function inspectTrackLyricCandidates(context, trackId, body, { sign
   const track = await readLyricTrack(context, trackId);
   assertAudio(track);
   const target = searchSong(track, body.searchTitle, body.searchArtist);
+  const changedSearch = target.title !== track.title?.trim() || target.artist !== track.artist?.trim();
   if (Object.keys(body).some(key => !['candidates', 'searchTitle', 'searchArtist'].includes(key))) throw badQuery();
   const policy = await lookupPolicy(context);
   let loader;
@@ -101,17 +102,19 @@ export async function inspectTrackLyricCandidates(context, trackId, body, { sign
     } };
   };
   try {
-    const { items, truncated } = await inspectLyricCandidates(target, body.candidates, {
+    const { items: results, truncated } = await inspectLyricCandidates(target, body.candidates, {
       signal, executionContext: context.executionContext, createProviderSnapshot,
       isCandidateSource: isWorkbenchCandidateSource,
+      projectDetails(document) {
+        const ranking = nativeLyricCandidateScore(document, { song: track, targetLanguage: policy.targetLanguage });
+        const targetTranslationAvailable = ranking.eligible ? ranking.translation > 0
+          : completeTargetTranslation(document, track, policy.targetLanguage);
+        const rankingUsesSearch = changedSearch && document.source !== youtube;
+        return { ranking, targetTranslationAvailable, ...(rankingUsesSearch && { rankingUsesSearch }) };
+      },
       // Reserve room for the host envelope around the bounded response.
       maxResponseBytes: LYRIC_CANDIDATE_INSPECTION_LIMITS.maxResponseBytes - 640,
     });
-    const results = items.map(item => item.state !== 'ready' ? item : { ...item,
-      targetTranslationAvailable: completeTargetTranslation({
-        lines: item.lyrics.lines.map((line, index) => ({ ...line, tlyric: item.translation?.lines[index] })),
-        providerMeta: { translationLanguage: item.translation?.language },
-      }, track, policy.targetLanguage) });
     return { results, truncated, targetLanguage: policy.targetLanguage };
   } catch (error) {
     if (error instanceof LyricCandidateInspectionError

@@ -133,7 +133,7 @@ const copyOriginalLine = (line) => {
   return result;
 };
 
-function projectDocument(candidate, rawDocument) {
+function projectDocument(candidate, rawDocument, projectDetails) {
   const document = createLyricDocument(rawDocument);
   const actualId = document.providerMeta?.providerLyricId;
   if (document.source !== candidate.source || actualId !== candidate.providerLyricId) {
@@ -168,6 +168,7 @@ function projectDocument(candidate, rawDocument) {
     translation: translationAvailable ? { lines: translationLines,
       ...(document.providerMeta?.translationLanguage ? { language: document.providerMeta.translationLanguage } : {}),
     } : null,
+    ...projectDetails?.(document),
   };
 }
 
@@ -202,7 +203,8 @@ function enforceResponseLimit(items, maximumBytes) {
 /**
  * Inspect provider candidates without persistence. createProviderSnapshot must
  * perform one fresh search and retain any private download credentials inside
- * its loadDocument closure; this service never accepts or returns those fields.
+ * its loadDocument closure. projectDetails may add safe fields from the
+ * normalized document; those fields count toward the response size limit.
  */
 export async function inspectLyricCandidates(song, candidates, {
   createProviderSnapshot,
@@ -214,6 +216,7 @@ export async function inspectLyricCandidates(song, candidates, {
   maxResponseBytes = LYRIC_CANDIDATE_INSPECTION_LIMITS.maxResponseBytes,
   requestBudget = createLyricRequestBudget(),
   isCandidateSource = isLyricSourceId,
+  projectDetails,
 } = {}) {
   const normalized = normalizeCandidates(candidates, isCandidateSource);
   if (typeof createProviderSnapshot !== 'function') {
@@ -293,7 +296,7 @@ export async function inspectLyricCandidates(song, candidates, {
             ),
             { signal: batchController.signal, timeoutMs },
           );
-          items[index] = projectDocument(candidate, document);
+          items[index] = projectDocument(candidate, document, projectDetails);
         } catch (error) {
           items[index] = errorItem(candidate, safeErrorCode(
             error,

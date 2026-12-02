@@ -48,6 +48,7 @@ export default function TrackRow({
     selectable = false,
     selected = false,
     onToggleSelect,
+    preferAlbum = false,
     currentSong,
     isPlaying,
     playSong,
@@ -61,8 +62,12 @@ export default function TrackRow({
 }) {
     useLocale();
     const isDetail = variant === 'detail';
+    const album = !hideAlbum && typeof song.album === 'string' ? song.album.trim() : '';
+    const showSource = !preferAlbum && isYouTubeEntity(song);
+    const featuredContext = preferAlbum ? album : showSource ? 'YouTube Music' : null;
     const active = usePageActivity();
-    const playable = isPlayableSong(song);
+    const availability = song.availability?.status;
+    const playable = isPlayableSong(song) && (!availability || availability === 'available');
     const isCurrent = playable && currentSong?.id === song.id;
     const isBuffering = usePlayerStore((state) => state.isBuffering);
     const [isMoreOpen, setIsMoreOpen] = useState(false);
@@ -176,11 +181,11 @@ export default function TrackRow({
                             </>
                         ) : (
                             <>
-                                {isYouTubeEntity(song) && <span className="ml-2 text-xs">YouTube Music</span>}
-                                {!hideAlbum && song.album && (
+                                {showSource && <span className="ml-2 text-xs">YouTube Music</span>}
+                                {album && (
                                     <>
                                         <span className="mx-2 opacity-50 text-[10px]">•</span>
-                                        <span className="track-row__album truncate">{song.album}</span>
+                                        <span className="track-row__album truncate">{album}</span>
                                     </>
                                 )}
                                 {showPlayCount && song.play_count != null && song.play_count > 0 && (
@@ -198,7 +203,7 @@ export default function TrackRow({
                     <div className="flex items-center gap-1.5 mt-1 truncate">
                         <p className="track-row__meta truncate text-xs">
                             {artistLabel}
-                            {unavailableText ? ` · ${unavailableText}` : (isYouTubeEntity(song) ? ' · YouTube Music' : '')}
+                            {(unavailableText || featuredContext) && ` · ${unavailableText || featuredContext}`}
                         </p>
                     </div>
                 )}

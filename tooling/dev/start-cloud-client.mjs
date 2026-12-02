@@ -7,7 +7,7 @@ const port = Number(process.env.FLARETUNE_DEV_CLIENT_PORT || 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('FLARETUNE_DEV_CLIENT_PORT 必须是有效端口号。');
 }
-const worker = process.env.FLARETUNE_DEV_WORKER_ORIGIN || 'https://flaretune-dev.arctan.workers.dev';
+const worker = process.env.FLARETUNE_DEV_WORKER_ORIGIN || 'https://tune-dev.arctan.workers.dev';
 if (!/^https:\/\//i.test(worker)) throw new Error('开发 Worker 地址必须使用 HTTPS。');
 const origin = `http://127.0.0.1:${port}`;
 console.info(`本地前端：${origin} → 开发 Worker：${worker}`);

@@ -17,6 +17,19 @@ not_found_handling = "single-page-application"
 [vars]
 MEDIA_PREFIX = "media"
 
+[[kv_namespaces]]
+binding = "YTM_KV"
+id = "00000000000000000000000000000006"
+remote = false
+
+[[durable_objects.bindings]]
+name = "YTM_MEDIA_RUNTIME"
+class_name = "YouTubeMediaRuntime"
+
+[[migrations]]
+tag = "ytm-media-v1"
+new_sqlite_classes = ["YouTubeMediaRuntime"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "flaretune-preview"

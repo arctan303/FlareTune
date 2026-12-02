@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBackgroundModuleHarness, flushBackgroundAsync } from '../test/fullscreenBackgroundHarness.js';
+import { libraryItemKey } from '../personalLibrary.js';
 
 const artist = { id: 'local-14', name: 'Artist' };
 const session = { user: { accountId: 'member' }, csrfToken: 'csrf' };
 
-function createMenu(instanceRequest) {
+function createMenu(instanceRequest, { libraryState = {}, libraryRef = null, photo = artist } = {}) {
   const toasts = [];
   const saved = [];
   const harness = createBackgroundModuleHarness({ file: new URL('./ArtistPhotoMenu.jsx', import.meta.url),
@@ -13,15 +14,17 @@ function createMenu(instanceRequest) {
       'lucide-react': { Ellipsis: 'ellipsis', Loader2: 'loader' },
       '../i18n/index.js': { t: value => value },
       '../instance/api.js': { instanceRequest },
+      '../personalLibrary.js': { libraryItemKey, usePersonalLibrary: () => libraryState,
+        personalLibraryStore: { getState: () => ({ subject: 'member' }) } },
       '../store/useUIStore.js': { showToast: value => toasts.push(value) },
       '../utils/playerMenuKeyboard.js': { handlePlayerMenuKeyDown() {} },
       './ArtistPhotoSettings.jsx': 'manual-editor', './catalog/FloatingTrackMenu.jsx': 'floating-menu',
     }, globals: { AbortController }, nodes: { button: { focus() {} } },
   });
-  const render = () => harness.render({ artist, session, onSaved: value => saved.push(value) });
+  const render = () => harness.render({ artist: photo, libraryRef, session, onSaved: value => saved.push(value) });
   const open = () => {
     render().props.children[0].props.onClick();
-    return render().props.children[1];
+    return Array.from(render().props.children[1].props.children).filter(Boolean);
   };
   return { harness, render, open, toasts, saved };
 }
@@ -29,8 +32,8 @@ function createMenu(instanceRequest) {
 test('artist photo menu offers automatic and manual replacement, and closing the manual draft writes nothing', () => {
   const fixture = createMenu(() => assert.fail('closing a draft must not call an automatic mutation'));
   const menu = fixture.open();
-  assert.deepEqual(Array.from(menu.props.children, option => option.props.children.join('')), ['自动', '手动替换']);
-  menu.props.children[1].props.onClick();
+  assert.deepEqual(menu.map(option => option.props.children.join('')), ['自动', '手动替换']);
+  menu[1].props.onClick();
   const editor = fixture.render().props.children[2];
   assert.equal(editor.type, 'manual-editor');
   assert.equal(editor.props.artist.id, artist.id);
@@ -46,13 +49,33 @@ test('a normal member can request automatic selection without replacing the curr
     calls.push({ path, options });
     return calls.length === 1 ? { revision: 7 } : { revision: 7, outcome: 'no_match' };
   });
-  await fixture.open().props.children[0].props.onClick();
+  await fixture.open()[0].props.onClick();
   assert.deepEqual(calls.map(({ path }) => path), ['artists/local-14/photos', 'artists/local-14/photos/automatic']);
   assert.equal(calls[1].options.expectedAccountId, 'member');
   assert.equal(calls[1].options.method, 'POST');
   assert.equal(calls[1].options.body.expectedRevision, 7);
   assert.deepEqual(fixture.saved, []);
   assert.deepEqual(fixture.toasts, ['没有找到合适的高清横图。']);
+  fixture.harness.unmount();
+});
+
+test('a saved entity toggles its own library reference in the same menu without using artist photo actions', async () => {
+  const writes = [];
+  const libraryRef = { kind: 'artist', source: 'youtube', id: 'art_youtube_UCfixture' };
+  const libraryState = { data: { items: [] }, async save(body, actor) {
+    writes.push({ body, actor });
+    libraryState.data.items = body.action === 'add' ? [body.item] : [];
+  } };
+  const fixture = createMenu(() => assert.fail('pinning is not a photo action'), { libraryState, libraryRef, photo: null });
+  let menu = fixture.open();
+  assert.deepEqual(menu.map(option => option.props.children.join('')), ['加入资料库']);
+  await menu[0].props.onClick();
+  menu = fixture.open();
+  assert.deepEqual(menu.map(option => option.props.children.join('')), ['从资料库移除']);
+  await menu[0].props.onClick();
+  assert.deepEqual(writes.map(({ body }) => body.action), ['add', 'remove']);
+  assert.ok(writes.every(({ body, actor }) => body.item === libraryRef && actor === session));
+  assert.deepEqual(fixture.toasts, ['已加入资料库', '已从资料库移除']);
   fixture.harness.unmount();
 });
 

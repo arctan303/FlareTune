@@ -3,7 +3,7 @@ import React from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { ArrowUpDown, GripVertical, Loader2, Plus, X } from 'lucide-react';
 import PlaylistShelfGrid from './PlaylistShelfGrid.jsx';
-import PlaylistCover from './PlaylistCover.jsx';
+import { CollectionCardCover, collectionCardCopy } from './catalog/CollectionCard.jsx';
 import PageBackButton from './PageBackButton.jsx';
 import { accountPlaylistsStore, useAccountPlaylists } from '../accountPlaylists.js';
 import { showToast, useUIStore } from '../store/useUIStore.js';
@@ -11,6 +11,7 @@ import { nearestPlaylistSlot } from '../playlistGridDrag.js';
 import { albumColumnsForWidth, albumGridLayout } from './catalog/albumGridLayout.js';
 import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
 import { useModalFocus } from '../hooks/useModalFocus.js';
+import { libraryShelfEntries, usePersonalLibrary } from '../personalLibrary.js';
 
 const LOCAL_SHELF_ORDER_PREFIX = 'flaretune:library-order:v1:';
 
@@ -54,12 +55,14 @@ export default function AllPlaylistsView({
     accountError,
     onRetryAccount,
     onOpen,
+    onOpenPinned,
     onPrefetch,
     onBack,
     onManageShelf,
     isAuthenticated,
     isLeaving = false,
     standalone = false,
+    session,
 }) {
     const memberPlaylists = useAccountPlaylists((state) => state.playlists);
     const serverShelf = useAccountPlaylists((state) => state.shelf);
@@ -91,30 +94,44 @@ export default function AllPlaylistsView({
             const exists = playlists.some((p) => String(p.id) === String(favoriteInAccount.id) || p.kind === 'favorite');
             if (!exists) base = [{ ...favoriteInAccount, source: 'member' }, ...playlists];
         }
-        if (sortMode === 'custom') {
-            if (hasServerShelf || !localOrderIds.length) return base;
-            const orderMap = new Map(localOrderIds.map((id, idx) => [String(id), idx]));
-            return [...base].sort((a, b) => {
-                const ai = orderMap.has(String(a.id)) ? orderMap.get(String(a.id)) : Number.MAX_SAFE_INTEGER;
-                const bi = orderMap.has(String(b.id)) ? orderMap.get(String(b.id)) : Number.MAX_SAFE_INTEGER;
-                return ai - bi;
-            });
-        }
-        const pinned = base.filter((p) => p.kind === 'favorite');
-        const rest = base.filter((p) => p.kind !== 'favorite');
+        if (hasServerShelf || !localOrderIds.length) return base;
+        const orderMap = new Map(localOrderIds.map((id, idx) => [String(id), idx]));
+        const orderOf = item => orderMap.get(String(item.id)) ?? Number.MAX_SAFE_INTEGER;
+        return [...base].sort((a, b) => orderOf(a) - orderOf(b));
+    }, [playlists, favoriteInAccount, hasServerShelf, localOrderIds]);
+
+    const library = usePersonalLibrary(standalone ? session?.user?.accountId : null);
+    const libraryEntries = React.useMemo(() => {
+        const entries = libraryShelfEntries(library.data, combinedPlaylists);
+        if (sortMode === 'custom') return entries;
+        const favorites = entries.filter(item => item.kind === 'favorite');
+        const rest = entries.filter(item => item.kind !== 'favorite');
         if (sortMode === 'updated') {
-            rest.sort((a, b) => (Number(b.updatedAt || b.createdAt) || 0) - (Number(a.updatedAt || a.createdAt) || 0));
+            const updatedAt = item => Number(item.updatedAt || item.createdAt || item.addedAt) || 0;
+            rest.sort((a, b) => updatedAt(b) - updatedAt(a));
         } else if (sortMode === 'name') {
-            rest.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+            const label = item => String(item.name || item.title || '');
+            rest.sort((a, b) => label(a).localeCompare(label(b)));
         } else if (sortMode === 'tracks') {
             rest.sort((a, b) => (Number(b.songCount) || 0) - (Number(a.songCount) || 0));
         }
-        return [...pinned, ...rest];
-    }, [playlists, favoriteInAccount, sortMode, hasServerShelf, localOrderIds]);
+        return [...favorites, ...rest];
+    }, [library.data, combinedPlaylists, sortMode]);
+    const libraryPlaylistIds = JSON.stringify(combinedPlaylists.map(playlist => playlist.id).sort());
+    const refreshLibrary = library.refresh;
+    const observedMembers = React.useRef(null);
+    React.useEffect(() => {
+        const previous = observedMembers.current;
+        observedMembers.current = { subject: library.subject, ids: libraryPlaylistIds };
+        if (refreshLibrary) void refreshLibrary({
+            fresh: previous?.subject === library.subject && previous.ids !== libraryPlaylistIds,
+        }).catch(() => {});
+    }, [refreshLibrary, library.subject, libraryPlaylistIds]);
 
     // 页面内直接排序编辑模式
     const [isOrdering, setIsOrdering] = React.useState(false);
-    const [draftPlaylists, setDraftPlaylists] = React.useState(combinedPlaylists);
+    const [draftPlaylists, setDraftPlaylists] = React.useState(libraryEntries);
+    const mixedOrderRevision = React.useRef(null);
     const [isSavingOrder, setIsSavingOrder] = React.useState(false);
     const [activeDragIndex, setActiveDragIndex] = React.useState(null);
     const [floatingDrag, setFloatingDrag] = React.useState(null);
@@ -149,9 +166,9 @@ export default function AllPlaylistsView({
 
     React.useEffect(() => {
         if (!isOrdering) {
-            setDraftPlaylists(combinedPlaylists);
+            setDraftPlaylists(libraryEntries);
         }
-    }, [combinedPlaylists, isOrdering]);
+    }, [libraryEntries, isOrdering]);
 
     React.useEffect(() => {
         createAttemptRef.current = null;
@@ -163,12 +180,13 @@ export default function AllPlaylistsView({
     }, [isCreateOpen]);
 
     const handleStartOrdering = () => {
-        setDraftPlaylists([...combinedPlaylists]);
+        mixedOrderRevision.current = library.data?.revision ?? null;
+        setDraftPlaylists([...libraryEntries]);
         setIsOrdering(true);
     };
 
     const handleCancelOrdering = () => {
-        setDraftPlaylists([...combinedPlaylists]);
+        setDraftPlaylists([...libraryEntries]);
         setIsOrdering(false);
         setActiveDragIndex(null);
         dragIndexRef.current = null;
@@ -349,6 +367,26 @@ export default function AllPlaylistsView({
     };
 
     const handleSaveOrder = async () => {
+        const mixedRevision = mixedOrderRevision.current;
+        if (mixedRevision !== null) {
+            setIsSavingOrder(true);
+            try {
+                await library.save({ items: draftPlaylists.map(item => item.libraryRef), expectedRevision: mixedRevision }, session);
+                setSortMode('custom');
+                showToast(t('唱片架调整已保存'));
+                handleCancelOrdering();
+            } catch (error) {
+                if (error?.name === 'AbortError') return;
+                if (error?.status === 409) {
+                    showToast(t('资料库顺序已在其他位置更新，正在刷新'));
+                    await refreshLibrary().catch(() => {});
+                    handleCancelOrdering();
+                } else showToast(t('操作未完成，请重试。'));
+            } finally {
+                setIsSavingOrder(false);
+            }
+            return;
+        }
         const orderedIds = draftPlaylists.map((p) => String(p.id));
         const shelf = accountPlaylistsStore.getState().shelf;
         if (!shelf || !Number.isInteger(shelf.revision)) {
@@ -445,10 +483,12 @@ export default function AllPlaylistsView({
         </button>
     ) : null;
 
-    const displayPlaylists = isOrdering ? draftPlaylists : combinedPlaylists;
-    const hasPlaylists = combinedPlaylists.length > 0;
-    const isLoading = accountStatus === 'idle' || accountStatus === 'loading';
-    const failed = accountStatus === 'error';
+    const displayPlaylists = isOrdering ? draftPlaylists : libraryEntries;
+    const hasPlaylists = libraryEntries.length > 0;
+    const isLoading = !library.data && (accountStatus === 'idle' || accountStatus === 'loading');
+    const failed = !library.data && accountStatus === 'error';
+    const floatingKind = floatingDrag?.playlist.libraryRef?.kind ?? 'playlist';
+    const floatingCopy = floatingDrag && collectionCardCopy(floatingKind, floatingDrag.playlist);
     const gridLayout = albumGridLayout(availableColumns, displayPlaylists.length + (createSkeletonCard ? 1 : 0), Infinity);
 
     return (
@@ -462,7 +502,7 @@ export default function AllPlaylistsView({
                     <div>
                         <h2 className="all-playlists-title text-2xl sm:text-3xl font-semibold tracking-tight">{standalone ? t("资料库") : t("全部歌单")}</h2>
                         <p className="all-playlists-meta text-xs sm:text-sm text-[var(--muted)] mt-1">
-                            {hasPlaylists || (!isLoading && !failed)
+                            {library.data ? t('共 {p0} 项', { p0: libraryEntries.length }) : hasPlaylists || (!isLoading && !failed)
                                 ? t("共 {p0} 个歌单", { p0: combinedPlaylists.length })
                                 : isLoading ? t("正在加载歌单…") : t("歌单加载失败，请重试。")}
                         </p>
@@ -516,9 +556,9 @@ export default function AllPlaylistsView({
                                     <button
                                         type="button"
                                         onClick={handleStartOrdering}
-                                        disabled={accountStatus !== 'ready' || !hasPlaylists}
+                                        disabled={(standalone ? !library.data : accountStatus !== 'ready') || !hasPlaylists}
                                         className="text-button text-button--accent inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-medium rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] hover:bg-[var(--surface)] cursor-pointer transition-all shadow-2xs"
-                                        aria-label={t("调整歌单展示顺序")}
+                                        aria-label={t(standalone ? '调整资料库顺序' : '调整歌单展示顺序')}
                                     >
                                         <ArrowUpDown size={14} aria-hidden="true" />
                                         <span>{t("排序编辑")}</span>
@@ -530,7 +570,11 @@ export default function AllPlaylistsView({
                 </div>
             </header>
 
-            <section ref={contentRef} className="all-playlists-content" aria-label={t("全量歌单列表")} aria-busy={isLoading}>
+            <section ref={contentRef} className="all-playlists-content" aria-label={t(standalone ? '资料库' : '全量歌单列表')} aria-busy={isLoading}>
+                {standalone && library.status === 'error' && <div className="app-inline-notice" role="alert">
+                    <span>{t('资料库暂时无法加载。')}</span>
+                    <button type="button" className="app-section-link" onClick={() => void refreshLibrary().catch(() => {})}>{t('重试')}</button>
+                </div>}
                 {failed && (
                     <div className="app-inline-notice" role="alert">
                         <span>{t("个人歌单暂时不可用。")}{accountError?.status > 0 ? ` (HTTP ${accountError.status})` : ''}</span>
@@ -546,8 +590,11 @@ export default function AllPlaylistsView({
                     playlists={displayPlaylists}
                     songsMap={songsMap}
                     loadState={loadState}
-                    onOpen={isOrdering ? undefined : onOpen}
-                    onPrefetch={isOrdering ? undefined : onPrefetch}
+                    onOpen={isOrdering ? undefined : (item, event) => item.libraryRef && item.libraryRef.kind !== 'playlist'
+                        ? onOpenPinned?.(item) : onOpen?.(item, event)}
+                    onPrefetch={isOrdering || !onPrefetch ? undefined : item => {
+                        if (!item.libraryRef || item.libraryRef.kind === 'playlist') onPrefetch(item);
+                    }}
                     appendChild={createSkeletonCard}
                     isOrdering={isOrdering}
                     activeDragIndex={activeDragIndex}
@@ -660,13 +707,13 @@ export default function AllPlaylistsView({
                             </div>
                         </div>
                         <div className="record-card__cover mb-3 overflow-hidden rounded-xl flex-1 pointer-events-none">
-                            <PlaylistCover playlist={floatingDrag.playlist} songsMap={songsMap} />
+                            <CollectionCardCover kind={floatingKind} item={floatingDrag.playlist} songsMap={songsMap} />
                         </div>
                         <h3 className="record-card__title truncate text-sm font-semibold">
-                            {floatingDrag.playlist?.kind === 'favorite' ? t('我的收藏') : floatingDrag.playlist?.name}
+                            {floatingCopy.title}
                         </h3>
                         <p className="record-card__meta mt-1 truncate text-xs text-[var(--muted)]">
-                            {t("{p0} 首", { p0: (floatingDrag.playlist?.songCount || 0) })}
+                            {floatingCopy.meta}
                         </p>
                     </div>
                 </div>,

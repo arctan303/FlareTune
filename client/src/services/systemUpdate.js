@@ -1,12 +1,12 @@
 import { instanceRequest, InstanceApiError, getInstanceStatus } from '../instance/api.js';
-import { runtimeFetch, isDemoRuntime } from './runtimeFetch.js';
+import { runtimeFetch } from './runtimeFetch.js';
 import { getLocale } from '../i18n/index.js';
 import { deliveryErrorMessage } from './pluginDelivery.js';
 
 export const SYSTEM_UPDATE_STATUS_EVENT = 'tune-system-update-status-refresh';
 
 export async function recheckSystemUpdateStatus({ signal, isCurrent = () => true, fetchImpl = runtimeFetch, target = globalThis.window } = {}) {
-  if (isDemoRuntime || signal?.aborted || !isCurrent()) return false;
+  if (signal?.aborted || !isCurrent()) return false;
   try {
     const status = await getInstanceStatus((url, init) => fetchImpl(url, { ...init, signal }));
     if (signal?.aborted || !isCurrent() || status.state !== 'maintenance' || status.reason !== 'system_update_running') return false;
@@ -18,7 +18,7 @@ export async function recheckSystemUpdateStatus({ signal, isCurrent = () => true
 }
 
 export function systemUpdateRequest(session, path = '', { method = 'GET', body, signal, fetchImpl = runtimeFetch } = {}) {
-  if (isDemoRuntime || !session?.authenticated || session.mustChangePassword || session.user?.role !== 'admin') {
+  if (!session?.authenticated || session.mustChangePassword || session.user?.role !== 'admin') {
     return Promise.reject(new InstanceApiError(403, 'forbidden'));
   }
   return instanceRequest(`admin/system-update${path}`, {

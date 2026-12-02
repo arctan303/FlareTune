@@ -75,12 +75,6 @@ export function parsePathname(pathname = '') {
     if (segments.length === 3 && segments[1] === 'admin' && segments[2] === 'instance') {
       return { type: 'page', page: 'settings', section: 'admin-system' };
     }
-    if (segments.length === 3 && segments[1] === 'admin' && segments[2] === 'ai') {
-      return { type: 'page', page: 'settings', section: 'admin-ai' };
-    }
-    if (segments.length === 3 && segments[1] === 'admin' && segments[2] === 'extensions') {
-      return { type: 'page', page: 'settings', section: 'admin-extensions' };
-    }
     if (rest[0] === 'plugins' || (rest[0] === 'admin' && rest[1] === 'plugins')) {
       return { type: 'page', page: 'settings', section: 'admin-extensions' };
     }
@@ -121,8 +115,8 @@ export function parsePathname(pathname = '') {
 
     const rawName = nameSegments.join('/');
     const name = decodeSegment(rawName);
-    return { type: 'artist', name, view,
-      ...(name.startsWith('yt:artist:') ? { id: name, source: 'youtube' } : {}) };
+    const source = /^(?:yt:artist:|art_youtube_)/u.test(name) ? 'youtube' : name.startsWith('art_loc_') ? 'local' : null;
+    return { type: 'artist', name, view, ...(source ? { id: name, source } : {}) };
   }
 
   // 2. 歌单路由: /playlist/:id
@@ -164,6 +158,10 @@ export function parseAppLocation(location = {}) {
       ...route,
       tab: params.get('tab') === 'artists' ? 'artists' : 'songs',
     };
+  }
+  if (route.type === 'artist' && !route.id) {
+    const source = params.get('source');
+    return ['local', 'youtube'].includes(source) ? { ...route, source } : route;
   }
   if (route.type !== 'page' || route.page !== 'search') return route;
   return {
@@ -225,10 +223,11 @@ export function formatPath(route) {
   }
 
   if (route.type === 'artist' && route.name) {
-    const encoded = encodeURIComponent(route.id?.startsWith('yt:artist:') ? route.id : route.name);
-    if (route.view === 'songs') return `/artist/${encoded}/songs`;
-    if (route.view === 'albums') return `/artist/${encoded}/albums`;
-    return `/artist/${encoded}`;
+    const hasArtistId = /^(?:yt:artist:|art_(?:youtube|loc)_)/u.test(route.id ?? '');
+    const encoded = encodeURIComponent(hasArtistId ? route.id : route.name);
+    const view = ['songs', 'albums'].includes(route.view) ? `/${route.view}` : '';
+    const source = !hasArtistId && ['local', 'youtube'].includes(route.source) ? `?source=${route.source}` : '';
+    return `/artist/${encoded}${view}${source}`;
   }
 
   if (route.type === 'playlist' && route.id) {

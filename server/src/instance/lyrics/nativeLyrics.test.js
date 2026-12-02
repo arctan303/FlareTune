@@ -119,6 +119,7 @@ test('native YouTube candidate is opted in, scoped to a registered recording and
   assert.deepEqual(argumentsSeen.at(-1), { id: videoId, hl: 'ja', includeTranslation: true });
   assert.equal(result.translation.language, 'ja');
   assert.equal(result.targetTranslationAvailable, true);
+  assert.deepEqual(result.ranking, { score: 45, version: 40, sync: 4, translation: 1, eligible: true, durationDelta: null });
   assert.deepEqual({ providerReads, policyReads }, { providerReads: 1, policyReads: 1 });
   assert.equal((await inspect(ytTrack)).results[0].state, 'error');
   sqlite.prepare("UPDATE extensions SET config_json=? WHERE id='youtube'").run('{"lyricsEnabled":true}');
@@ -126,10 +127,12 @@ test('native YouTube candidate is opted in, scoped to a registered recording and
   result = (await inspect(ytTrack)).results[0];
   assert.equal(result.translation.language, 'ko');
   assert.equal(result.targetTranslationAvailable, false);
+  assert.deepEqual(result.ranking, { score: 44, version: 40, sync: 4, translation: 0, eligible: true, durationDelta: null });
   actual = null;
   result = (await inspect(ytTrack)).results[0];
   assert.deepEqual(result.translation, { lines: ['日本語の歌詞'] });
   assert.equal(result.targetTranslationAvailable, false);
+  assert.equal(result.ranking.score, 44);
   assert.equal(files.size, 0);
 
   actual = 'ja';
@@ -167,6 +170,36 @@ test('native YouTube candidate is opted in, scoped to a registered recording and
   nativeTimeout.abort(new DOMException('Fixture native deadline', 'TimeoutError'));
   try { assert.equal((await fallback).lines[0].text, 'Generic fallback'); }
   finally { release.resolve(); }
+});
+
+test('inspected external candidates expose recording evidence from the loaded document without writing lyrics', async t => {
+  const { first, sqlite, files } = fixture(t);
+  sqlite.prepare("UPDATE instance_settings SET value_json = ? WHERE key = 'lyrics.ai'").run('{"onlineEnabled":true}');
+  sqlite.prepare("UPDATE tracks SET artist_display = 'Artist', duration_sec = 40 WHERE id = ?").run(trackId);
+  const rows = [
+    { id: 71, trackName: 'Fixture', duration: 43 },
+    { id: 72, trackName: 'Fixture', duration: 51 },
+    { id: 73, trackName: 'Fixture Live', duration: 43 },
+  ].map(row => ({ ...row, artistName: 'Artist', syncedLyrics: '[00:01.00]Fixture lyric' }));
+  t.mock.method(globalThis, 'fetch', async () => Response.json(rows));
+
+  const { results } = await inspectTrackLyricCandidates(first, trackId, { candidates: [...rows, { id: 74 }]
+    .map(({ id }) => ({ source: 'lrclib', providerLyricId: String(id) })) });
+  assert.deepEqual(results.map(({ ranking }) => ranking), [
+    { score: 34, version: 30, sync: 4, translation: 0, eligible: true, durationDelta: 3 },
+    { score: 14, version: 10, sync: 4, translation: 0, eligible: true, durationDelta: 11 },
+    { score: null, version: 0, sync: 0, translation: 0, eligible: false, durationDelta: 3 },
+    undefined,
+  ]);
+  assert.equal(results[2].state, 'ready');
+  assert.ok(results[2].warnings.includes('version_mismatch'));
+  assert.equal(results[3].state, 'error');
+  assert.equal(results[0].rankingUsesSearch, undefined);
+  const customSearch = await inspectTrackLyricCandidates(first, trackId, { searchTitle: 'Fixture Live',
+    candidates: [{ source: 'lrclib', providerLyricId: '73' }] });
+  assert.equal(customSearch.results[0].ranking.score, 34);
+  assert.equal(customSearch.results[0].rankingUsesSearch, true);
+  assert.equal(files.size, 0);
 });
 
 test('first available original ranks exact recording, precision, and only then complete target translation', () => {

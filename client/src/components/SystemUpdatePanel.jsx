@@ -60,7 +60,7 @@ export function systemUpdateAvailable(data) {
 
 export function SystemUpdateView({ update }) {
   const locale = useLocale();
-  const { data, loading, busy, error, demo, refresh, action, verify, verification } = update;
+  const { data, loading, busy, error, refresh, action, verify, verification } = update;
   const [editing, setEditing] = React.useState(false);
   const [hookUrl, setHookUrl] = React.useState('');
   const [buildToken, setBuildToken] = React.useState('');
@@ -141,7 +141,6 @@ export function SystemUpdateView({ update }) {
     }
     if (await action('/start', 'POST', body)) setSelection(null);
   };
-  if (demo) return <SettingsSection title={t('系统更新')}><p className="text-sm text-[var(--muted)]">{t('演示模式不连接真实更新通道。')}</p></SettingsSection>;
   if (!data) return loading ? <SettingsSkeleton cards={1} rows={2} label="正在读取系统更新…" /> : <SettingsSection title={t('系统更新')}>
     <p role="alert" className="text-sm text-[var(--danger)]">{t(error || '无法读取系统更新状态。')}</p>
     <SettingsActions><SettingsButton disabled={loading || busy} onClick={() => void refresh()}>{t('重试')}</SettingsButton></SettingsActions>

@@ -13,7 +13,7 @@ export const getPlaylistCoverUrls = (playlist, songsMap) => {
         ...(Array.isArray(preview) ? preview : []),
         ...(playlist.preloadedSongs || playlist.songs || []).map((entry) => {
             const song = typeof entry === 'object' && entry !== null ? entry : songsMap?.get(String(entry));
-            return song ? hydrateSong(song)?.cover_url : null;
+            return song && song.availability?.status !== 'deleted' ? hydrateSong(song)?.cover_url : null;
         }),
     ];
     const first = entries.find((url) => typeof url === 'string' && url && url !== PLAYLIST_COVER_FALLBACK);

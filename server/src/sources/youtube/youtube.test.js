@@ -22,6 +22,7 @@ import {
 import { clearIsolateCache } from './cache.js';
 import { evaluatePlayerInEngine } from './evaluator-core.js';
 import { availabilityOfState, readExtensionState } from './extension-store.js';
+import { item } from './normalize.js';
 import { createPlayer } from './player.js';
 
 const TEST_SECRET = 'flaretune-test-setup-secret-at-least-32-chars-long';
@@ -888,6 +889,29 @@ test('OAuth 400 and 403 also trip auth_expired circuit breaker; YTM_KV, fetchLyr
   } finally {
     sqlite.close();
   }
+});
+
+test('song metadata reads an album link after the play-count column without treating unlinked labels as albums', () => {
+  const column = (text, browseId) => ({ title: { runs: [
+    { text, ...(browseId && { endpoint: { payload: { browseId } } }) },
+  ] } });
+  const track = {
+    id: 'SJKoWAd5ySo', item_type: 'song', title: '晴天',
+    flex_columns: [column('晴天'), column('周杰倫', 'UCL2MDNdwEtV6aYUgNjFQGZA'),
+      column('209M plays'), column('葉惠美', 'MPREb_nqKuADavt3c')],
+  };
+  const result = item(track);
+  assert.equal(result.album, '葉惠美');
+  assert.equal(result.albumId, 'alb_youtube_MPREb_nqKuADavt3c');
+
+  const parsed = item({ ...track, album: { id: 'MPREb_other', name: 'Parsed album relation' } });
+  assert.equal(parsed.album, 'Parsed album relation');
+  assert.equal(parsed.albumId, 'alb_youtube_MPREb_other');
+
+  const unlinked = item({ ...track, flex_columns: [...track.flex_columns.slice(0, 3), column('葉惠美'),
+    column('Another label', 'VLPLnot_an_album')] });
+  assert.equal(unlinked.album, '');
+  assert.equal(unlinked.albumId, null);
 });
 
 test('copied vendor/quickjs-release.wasm instantiates and evaluates player n/sig sandbox safely', async () => {

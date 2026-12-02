@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { systemUpdateRequest, systemUpdateErrorMessage, recheckSystemUpdateStatus } from '../services/systemUpdate.js';
-import { isDemoRuntime } from '../services/runtimeFetch.js';
 import { ACTIVE_PLUGIN_BUILDS } from '../../../shared/plugins/delivery.js';
 
 const running = new Set(['queued', 'building', 'backup', 'uploaded', 'deploying', 'migrating', 'verifying', 'activation_pending', 'rolling_back']);
@@ -11,7 +10,7 @@ export const activePluginUpdate = build => ACTIVE_PLUGIN_BUILDS.has(build?.statu
 const verificationKey = job => job?.taskId
   ? JSON.stringify([job.taskId, job.providerBuildId, job.status, job.updatedAt, job.receipt?.nextVersionId,
     job.receipt?.uploadStarted, job.receipt?.migrationCompleted]) : '';
-const subject = session => !isDemoRuntime && session?.authenticated && !session.mustChangePassword && session.user?.role === 'admin'
+const subject = session => session?.authenticated && !session.mustChangePassword && session.user?.role === 'admin'
   ? JSON.stringify([session.user.accountId, session.csrfToken]) : '';
 
 export function useSystemUpdate(session) {
@@ -116,5 +115,5 @@ export function useSystemUpdate(session) {
   return { data, loading: state.owner !== owner ? !!owner : state.loading,
     busy: state.owner === owner && state.busy, error: state.owner === owner ? state.error : '',
     verification: verification?.owner === owner && verification.key === verificationKey(data?.job) ? verification : null,
-    demo: isDemoRuntime, refresh, action, verify };
+    refresh, action, verify };
 }

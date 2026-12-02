@@ -1,3 +1,5 @@
+import { normalizeTranslationTarget } from '../shared/translation-languages.js';
+
 const PROVIDER_WARNING_LABELS = Object.freeze({
   circuit_open: '暂时熔断',
   invalid: '返回异常',
@@ -151,11 +153,8 @@ export function sortLyricsCandidates(candidates, inspections = {}, { targetLangu
     const matchDifference = getCandidateMatchTier(b.candidate, inspectionB, Boolean(targetLanguage))
       - getCandidateMatchTier(a.candidate, inspectionA, Boolean(targetLanguage));
     if (targetLanguage) {
-      const rank = { word: 3, line: 2, none: 1 };
-      return matchDifference
-        || (rank[inspectionB?.syncMode] ?? 0) - (rank[inspectionA?.syncMode] ?? 0)
-        || Number(Boolean(inspectionB?.targetTranslationAvailable)) - Number(Boolean(inspectionA?.targetTranslationAvailable))
-        || (a.candidate.durationDelta ?? Infinity) - (b.candidate.durationDelta ?? Infinity)
+      return nativeCandidateScore(b.candidate, inspectionB) - nativeCandidateScore(a.candidate, inspectionA)
+        || candidateDurationDelta(a.candidate, inspectionA) - candidateDurationDelta(b.candidate, inspectionB)
         || a.index - b.index;
     }
     // User-configured sources are the primary choices; built-in LRCLIB follows.
@@ -181,6 +180,18 @@ export function sortLyricsCandidates(candidates, inspections = {}, { targetLangu
   return indexed.map((item) => item.candidate);
 }
 
+function nativeCandidateScore(candidate, inspection) {
+  if (inspection?.ranking) return inspection.ranking.score ?? 0;
+  const version = getCandidateMatchTier(candidate, inspection, true);
+  const sync = { word: 3, line: 2, none: 1 }[inspection?.syncMode] ?? 0;
+  return version ? version * 10 + sync * 2 + Number(Boolean(inspection?.targetTranslationAvailable)) : 0;
+}
+
+function candidateDurationDelta(candidate, inspection) {
+  const delta = inspection?.ranking ? inspection.ranking.durationDelta : candidate.durationDelta;
+  return delta ?? Infinity;
+}
+
 export function getCandidateMatchTier(candidate, inspection, native = false) {
   if (candidate?.versionMismatch || candidate?.warnings?.includes('version_mismatch')
     || inspection?.warnings?.includes('version_mismatch')) return 0;
@@ -190,6 +201,18 @@ export function getCandidateMatchTier(candidate, inspection, native = false) {
   if (candidate?.versionMatch === 'exact') return 4;
   if (!Number.isFinite(candidate?.durationDelta)) return 2;
   return candidate.durationDelta <= 5 ? 3 : 1;
+}
+
+export function candidateTranslationLanguage(inspection) {
+  const raw = inspection?.translation?.language;
+  if (inspection?.state !== 'ready' || typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const [language] = Intl.getCanonicalLocales(raw.trim().replaceAll('_', '-'));
+    if (!language || /^und(?:-|$)/u.test(language)) return null;
+    return normalizeTranslationTarget(language) || language;
+  } catch {
+    return null;
+  }
 }
 
 export function filterLyricsCandidates(candidates, inspections = {}, filter = 'all', translation = 'all') {
@@ -215,6 +238,9 @@ export function filterLyricsCandidates(candidates, inspections = {}, filter = 'a
     if (filter === 'translation') return translationAvailable;
     if (translation === 'yes' && !translationAvailable) return false;
     if (translation === 'no' && translationAvailable) return false;
+    if (translation === 'target' && !inspection.targetTranslationAvailable) return false;
+    if (translation.startsWith('language:') && (!translationAvailable
+      || candidateTranslationLanguage(inspection) !== translation.slice('language:'.length))) return false;
     return true;
   });
 }

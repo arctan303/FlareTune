@@ -33,6 +33,7 @@ const makeSong = (id) => ({ id, title: id, audio_url: `/${id}.mp3` });
 const resetStore = () => {
   usePlayerStore.setState({
     playlist: [],
+    playbackCollectionKey: null,
     currentSong: null,
     isPlaying: false,
     shouldAutoPlay: false,
@@ -52,6 +53,26 @@ const resetStore = () => {
     queueContextReady: true,
   });
 };
+
+test('detail playback keeps the named collection across queue playback and clears it on replacement', () => {
+  resetStore();
+  const songs = [makeSong('shared'), makeSong('next')];
+  const player = usePlayerStore.getState();
+
+  assert.equal(player.playSong(songs[0], songs, { collectionKey: 'playlist:member:a' }), true);
+  assert.equal(usePlayerStore.getState().playbackCollectionKey, 'playlist:member:a');
+  player.reorderPlaylist(0, 1);
+  assert.equal(usePlayerStore.getState().playbackCollectionKey, 'playlist:member:a');
+
+  assert.equal(player.playShuffled(songs, { collectionKey: 'playlist:member:b' }), true);
+  assert.equal(usePlayerStore.getState().playbackCollectionKey, 'playlist:member:b');
+  assert.equal(player.playSong(songs[0], [songs[0]]), true);
+  assert.equal(usePlayerStore.getState().playbackCollectionKey, null);
+
+  player.playSong(songs[0], songs, { collectionKey: 'album:local:test' });
+  player.clearPlaylist();
+  assert.equal(usePlayerStore.getState().playbackCollectionKey, null);
+});
 
 test('switching songs resets all resolved lyric document metadata', () => {
   resetStore();

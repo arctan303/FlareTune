@@ -64,12 +64,15 @@ test('MainContent renders ArtistDetailView when artist is active', () => {
   assert.match(main, /artist=\{activeArtistData\}/);
 });
 
-test('current home opens artist drawer from its artist preview row', () => {
+test('home history cards and discover artist previews open the artist drawer', () => {
   const main = readSource('./MainContent.jsx');
   const home = readSource('./HomeOverview.jsx');
+  const discover = readSource('./DiscoverView.jsx');
 
   assert.match(main, /onOpenArtist=\{\(artist\) => useUIStore\.getState\(\)\.openArtistDrawer\(artist\)\}/);
-  assert.match(home, /<ArtistPreviewRow artists=\{topArtists\} onOpen=\{onOpenArtist\}/);
+  assert.match(home, /onOpenArtist\?\.\(item\.artist\)/);
+  assert.match(discover, /<ArtistPreviewRow artists=\{artists\.items\} onOpen=\{openArtist\}/);
+  assert.match(discover, /const openArtist = \(artist\) => useUIStore\.getState\(\)\.openArtistDrawer\(/);
 });
 
 test('ArtistDrawer follows Rules of Hooks with all hooks called unconditionally before early return', () => {

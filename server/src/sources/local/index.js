@@ -26,6 +26,14 @@ function browseLanguageFilter(language, field) {
   return buildSongLanguageFilter(language === 'all' ? null : language, field) ?? { sql: '0', bindings: [] };
 }
 
+const usableThumbnail = column => `NULLIF(NULLIF(TRIM(${column}), ''), '/placeholder-album.svg')`;
+const thumbnailRef = `COALESCE(${usableThumbnail('t.cover_ref')}, ${usableThumbnail('l.cover_ref')})`;
+const artistCardCover = alias => `(SELECT ${thumbnailRef}
+  FROM tracks t LEFT JOIN albums l ON l.id = t.album_id AND l.source = 'local'
+  WHERE t.artist_id = ${alias}.id AND t.source = 'local' AND t.availability = 'available'
+    AND ${thumbnailRef} IS NOT NULL
+  ORDER BY t.album_id, t.disc_number, t.track_number, t.id LIMIT 1) AS thumbnail_ref`;
+
 function countCatalogMatches(db, table, where, params) {
   return db.prepare(`SELECT COUNT(*) AS total FROM ${table} WHERE ${where.join(' AND ')}`).bind(...params).first();
 }
@@ -152,7 +160,7 @@ export class LocalSourceProvider {
 
     if (searchArtists) {
       const { results = [] } = await db.prepare(`
-        SELECT a.*
+        SELECT a.*, ${artistCardCover('a')}
         FROM artists_fts
         CROSS JOIN artists a ON a.rowid = artists_fts.rowid
         WHERE artists_fts MATCH ? AND a.source = 'local'
@@ -341,7 +349,7 @@ export class LocalSourceProvider {
     }
 
     const [{ results = [] }, count] = await Promise.all([db.prepare(`
-      SELECT * FROM artists
+      SELECT artists.*, ${artistCardCover('artists')} FROM artists
       WHERE ${where.join(' AND ')}
       ORDER BY name_norm ASC, id ASC
       LIMIT ?

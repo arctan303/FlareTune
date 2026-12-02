@@ -42,6 +42,24 @@ test('song artist links preserve the upstream browse id, including raw upstream 
   assert.equal(artistFromSong({ ...song, artists: [{ id: 'yt:artist:UCa', name: 'A' }] }).id, 'yt:artist:UCa');
 });
 
+test('name-only artist links keep the song source available for lookup', () => {
+  for (const source of ['local', 'youtube']) {
+    const artist = artistFromSong({ source, artist: 'Same Artist' });
+    assert.equal(artist.id, undefined);
+    assert.equal(artist.source, source);
+    assert.equal(formatPath({ type: 'artist', ...artist }), `/artist/Same%20Artist?source=${source}`);
+  }
+});
+
+test('stable library artist links round trip their exact id from either source', () => {
+  for (const [id, source] of [['art_loc_sample', 'local'], ['art_youtube_UCsample', 'youtube']]) {
+    const href = formatPath({ type: 'artist', id, name: 'Same artist', view: 'albums' });
+    assert.deepEqual(parsePathname(href), { type: 'artist', id, source, view: 'albums', name: id });
+    assert.equal(artistIdentity({ id, name: 'Same artist' }), id);
+    assert.equal(artistFromSong({ source, artist: 'Same artist', artistId: id }).id, id);
+  }
+});
+
 test('YouTube source failures are visible while an unconfigured optional source remains quiet', () => {
   assert.equal(youtubeSearchWarning([{ source:'youtube', code:'not_configured' }]), '');
   assert.match(youtubeSearchWarning([{ source:'youtube', code:'unavailable' }]), /暂时不可用/);

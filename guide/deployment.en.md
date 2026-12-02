@@ -2,7 +2,7 @@
 
 [简体中文](deployment.md) · [English](deployment.en.md)
 
-Try the player and full settings in the [live demo](https://flaretune.arcinks.com) before deploying your own library. The demo uses publicly licensed music; your installation needs your own audio and stores data separately from the [demo](demo.en.md).
+**1.0.0 starts with an empty database.** If you already run FlareTune, set a new Worker name and bind a separate empty D1 database, private R2 bucket, and YouTube KV namespace before deploying. The legacy system-update instructions below are for maintaining older installations.
 
 ## Free allowances and costs
 
@@ -21,9 +21,9 @@ The public template and isolated local initialization/access flows have been ver
 
 ## Deployment method
 
-The public template's root `wrangler.toml` declares the Worker, static assets, D1, and R2. Cloudflare's deployment wizard creates and binds these resources and prompts for `SETUP_SECRET` according to `.dev.vars.example`.
+The root `wrangler.toml` declares the Worker, static assets, D1, private R2, and YouTube Music's `YTM_KV` and same-Worker `YTM_MEDIA_RUNTIME` bindings. The `ytm-media-v1` migration creates the SQLite-backed `YouTubeMediaRuntime` Durable Object on the first deployment. Keep both bindings and the migration in custom configurations. Set `SETUP_SECRET` using `.dev.vars.example` as a reference.
 
-[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune). D1/R2 names and the empty database ID in the root `wrangler.toml` are defaults for the deploy button; the wizard creates the deployer's resources and writes their bindings. Do not run `wrangler d1 migrations apply` for a new installation. The app performs initial setup using its built-in migration transaction. Running `npm run deploy` directly from the source directory is a real remote deployment; first bind the configuration to your own existing D1/R2 resources.
+[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune). The root `wrangler.toml` supplies default resource names and leaves IDs blank for the deployer's account. Start a new instance with an empty D1 database. The app creates the schema during setup. `npm run deploy` performs a remote deployment. Verify the Cloudflare account, Worker and resource bindings before running it. [Cloudflare resource configuration](https://developers.cloudflare.com/workers/wrangler/configuration/)
 
 ## First installation
 
@@ -34,6 +34,8 @@ The public template's root `wrangler.toml` declares the Worker, static assets, D
 `SETUP_SECRET` is not a daily sign-in password. It also authorizes known database upgrades that block sign-in and derives separate encryption keys for saved AI model keys, the optional Google Client Secret, opt-in Subsonic password copies and optional Xiaomi authorization in the development version. After rotating it, administrators must re-enter model keys and the Google Secret, users must reconnect Xiaomi and verify their current password to re-enable Subsonic. It cannot reset an administrator account. See the [Google setup guide](google-login.en.md).
 
 ## Existing instances and upgrades
+
+This section and “System updates in administration” describe the legacy upgrade workflow. Use “First installation” for 1.0.0.
 
 Application releases use System update below. Base schema and individual feature migrations in the runtime overview maintain the current Worker database and are a separate operation. Only the older manual maintenance flow requires the deployer to verify `SETUP_SECRET` and continue in batches when an administrator request cannot finish or a known old version requires a pause. A system update's own maintenance window waits and verifies automatically without asking for the setup secret again. Unknown versions, inconsistent migration records and damaged structures remain closed and require diagnosis outside the app using backups.
 

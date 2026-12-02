@@ -4,6 +4,7 @@ import React from 'react';
 import { User } from 'lucide-react';
 import LazyImage from '../LazyImage.jsx';
 import { resolveCoverUrl } from '../../utils.js';
+import { useArtistCardPhoto } from '../../hooks/useArtistCardPhoto.js';
 
 export default function ArtistCard({ artist, onOpen }) {
   const subtitle = artist.songCount != null
@@ -12,20 +13,26 @@ export default function ArtistCard({ artist, onOpen }) {
       ? t("{p0} 首歌曲", { p0: artist.songs.length })
       : t('歌手');
 
-  const cover = artist.photoUrl || artist.coverUrl;
+  const { containerRef, photoUrl } = useArtistCardPhoto(artist);
+  const thumbnail = artist.thumbnailUrl && resolveCoverUrl(artist.thumbnailUrl);
+  const artwork = photoUrl || artist.photoUrl || artist.coverUrl;
+  const artworkSrc = artwork && resolveCoverUrl(artwork);
+  const [failedArtwork, setFailedArtwork] = React.useState(null);
+  const cover = artworkSrc && failedArtwork !== artworkSrc ? artworkSrc : thumbnail;
 
   return (
     <button
       type="button"
-      onClick={() => onOpen?.(artist)}
+      ref={containerRef}
+      onClick={() => onOpen?.(photoUrl ? { ...artist, photoUrl } : artist)}
       className="artist-card group relative flex flex-col items-center text-center cursor-pointer select-none border-0 bg-transparent p-0 focus-visible:outline-none"
       aria-label={t("查看歌手 {p0}", { p0: (artist.name) })}
     >
       <div className="artist-card__avatar relative aspect-square w-full max-w-[160px] overflow-hidden rounded-full bg-[var(--surface-raised)] shadow-[0_4px_16px_rgba(0,0,0,0.08)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.35)] transition-all duration-300 ease-out group-hover:shadow-[0_8px_24px_rgba(0,0,0,0.14)] dark:group-hover:shadow-[0_8px_24px_rgba(0,0,0,0.5)] group-hover:-translate-y-1">
         {cover ? (
           <LazyImage
-            src={resolveCoverUrl(cover)}
-            fallback="/placeholder-album.svg"
+            src={cover}
+            onSourceError={thumbnail && cover === artworkSrc && cover !== thumbnail ? setFailedArtwork : undefined}
             alt={artist.name}
             className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
           />

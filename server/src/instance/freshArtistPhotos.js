@@ -11,7 +11,7 @@ import { downloadKugouPhoto, findKugouArtistPhotos } from './artistPhotoKugou.js
 const MAX_BYTES = 8 * 1024 * 1024;
 const NO_RESULT_TTL = 24 * 60 * 60 * 1000;
 const RETRY_TTL = 5 * 60 * 1000;
-const AUTO_MATCH_VERSION = 4;
+const AUTO_MATCH_VERSION = 5;
 const CANDIDATE_TTL = 10 * 60 * 1000;
 const mimeExtensions = Object.freeze({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' });
 const COVER_REF = /^cover\/([a-f0-9]{16}\.(?:jpe?g|png|webp))$/u;

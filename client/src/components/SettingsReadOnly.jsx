@@ -1,7 +1,7 @@
 import React from 'react';
 
-// Opt-in presentation policy. Real instances retain their existing permissions;
-// the independent demo supplies this context around shared configuration screens.
+// Opt-in presentation policy for shared configuration controls. Authorization
+// remains the responsibility of the instance.
 export const SettingsReadOnlyContext = React.createContext(false);
 export const useSettingsReadOnly = () => React.useContext(SettingsReadOnlyContext);
 

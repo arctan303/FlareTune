@@ -109,11 +109,15 @@ export async function findKugouArtistPhotos(fetcher, name, { titles = [], exactA
   const authorName = author?.base?.author_name;
   if (typeof authorName !== 'string' || authorName.length > 200 || normalizeSearchText(authorName) !== normalizeSearchText(name)) return [];
   if (!Array.isArray(author.imgs)) throw new Error('Kugou artist images unavailable');
-  const urls = new Map();
-  for (const photo of author.imgs) {
-    if (photo?.type !== 2 && photo?.type !== 3) continue;
+  const pictures = author.imgs.flatMap(photo => {
+    if (photo?.type !== 2 && photo?.type !== 3) return [];
     const url = kugouImageUrl(photo.file);
-    if (url) urls.set(url.href, url);
+    return url ? [{ type: photo.type, url, date: url.pathname.split('/').at(-2) }] : [];
+  });
+  if (auto) pictures.sort((a, b) => b.type - a.type || b.date.localeCompare(a.date));
+  const urls = new Map();
+  for (const { url } of pictures) {
+    urls.set(url.href, url);
     if (urls.size >= 6) break;
   }
   const outcomes = await Promise.allSettled([...urls.values()].map(async url => {

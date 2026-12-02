@@ -6,6 +6,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import test from 'node:test';
 import * as esbuild from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { unstable_readConfig as readWranglerConfig } from 'wrangler';
 import { readFreshInstance } from '../../server/src/instance/freshAuth.js';
 import { sealExtensionSecrets } from '../../server/src/sources/youtube/crypto.js';
 import { PROFILE } from '../../server/src/sources/youtube/player.js';
@@ -360,17 +361,22 @@ test('artist photo routes match a catalog recording and let normal members choos
 
 async function runtime(t, outboundService = () => { throw new Error('External requests are disabled in this fixture'); }) {
   const sourceRoot = process.env.FLARETUNE_WORKER_SOURCE_ROOT || fileURLToPath(new URL('../../', import.meta.url));
-  const entryPoint = resolve(sourceRoot, 'server/src/flaretune.js');
+  const config = readWranglerConfig({ config: resolve(sourceRoot, 'wrangler.toml') });
+  const mediaRuntime = config.durable_objects.bindings.find(({ name }) => name === 'YTM_MEDIA_RUNTIME');
+  assert.ok(mediaRuntime && !mediaRuntime.script_name, 'Fresh installations need a same-Worker YouTube media runtime');
+  const useSQLite = config.migrations.some(({ new_sqlite_classes }) => new_sqlite_classes?.includes(mediaRuntime.class_name));
+  assert.ok(useSQLite, 'Fresh installations must create the YouTube media runtime with SQLite storage');
+  const entryPoint = resolve(sourceRoot, config.main);
   const bundle = await bundleWorkerModules({ esbuild, entryPoint, buildOptions: { absWorkingDir: sourceRoot } });
   const workers = [{
     name: 'fresh-install',
     ...bundle,
-    compatibilityDate: '2026-09-23',
+    compatibilityDate: config.compatibility_date,
     bindings: { SETUP_SECRET: setupSecret },
     d1Databases: ['DB'],
     r2Buckets: ['MEDIA_BUCKET'],
-    kvNamespaces: ['YTM_KV'],
-    durableObjects: { YTM_MEDIA_RUNTIME: { className: 'YouTubeMediaRuntime', useSQLite: true } },
+    kvNamespaces: config.kv_namespaces.map(({ binding }) => binding),
+    durableObjects: { [mediaRuntime.name]: { className: mediaRuntime.class_name, useSQLite } },
     outboundService,
   }];
   const worker = new Miniflare(convertV4MiniflareOptions({ workers }));
@@ -942,4 +948,49 @@ test('language browse routes expose the same track-language membership in all th
     const all = await read(resource, 'all', null, 10);
     assert.ok(all[resource].length > firstPage.total);
   }
+
+  const library = '/api/account/library';
+  const shelf = '/api/account/playlist-shelf';
+  const artist = (await read('artists', 'zh')).artists[0];
+  const album = (await read('albums', 'zh')).albums[0];
+  const artistRef = { kind: 'artist', id: artist.id };
+  const albumRef = { kind: 'album', id: album.id, source: 'local' };
+  const update = (body, path = library) => call(path, { method: 'PUT', session: member, body });
+  const ids = data => data.items.map(item => item.id);
+  const list = async session => inspect(await call(library, { session }), 200);
+  await inspect(await call(library), 401);
+  await inspect(await call(library, { session: member,
+    headers: { 'X-FlareTune-Expected-Account': admin.data.user.accountId } }), 409);
+  await inspect(await call(library, { method: 'PUT',
+    session: { ...member, data: { ...member.data, csrfToken: 'incorrect' } },
+    body: { action: 'add', item: albumRef } }), 403);
+  const initial = await list(member);
+  assert.equal(initial.items.length, 1);
+  const favorite = initial.items[0];
+  assert.equal(favorite.kind, 'playlist');
+  const created = (await inspect(await call('/api/account/playlists', {
+    method: 'POST', session: member, body: { name: 'Personal playlist' },
+  }), 201)).playlist;
+  await inspect(await update({ action: 'add', item: { ...albumRef, source: 'youtube' } }), 400);
+  await inspect(await update({ action: 'add', item: { kind: 'artist', id: 'art_loc_missing' } }), 404);
+  const writes = await Promise.all([artistRef, albumRef].map(async item => inspect(await update({ action: 'add', item }), 200)));
+  assert.deepEqual(writes.map(data => data.revision).sort(), [1, 2]);
+  const saved = await list(member);
+  assert.deepEqual(new Set(ids(saved)), new Set([favorite.id, created.id, artist.id, album.id]));
+  assert.equal(saved.items.find(item => item.id === artist.id).title, artist.name);
+  assert.equal(saved.items.find(item => item.id === album.id).title, album.title);
+  assert.deepEqual((await list(admin)).items.map(item => item.kind), ['playlist']);
+  const refs = [albumRef, { kind: 'playlist', id: created.id }, artistRef, { kind: 'playlist', id: favorite.id }];
+  await inspect(await update({ expectedRevision: 0, items: refs }), 409);
+  const ordered = await inspect(await update({ expectedRevision: saved.revision, items: refs }), 200);
+  assert.deepEqual(ids(ordered), refs.map(item => item.id));
+  const projection = (await inspect(await call(shelf, { session: member }), 200)).shelf;
+  assert.deepEqual(ids(projection), [created.id, favorite.id]);
+  await inspect(await update({ expectedRevision: projection.revision, items: [...projection.items].reverse() }, shelf), 200);
+  const projected = await list(member);
+  assert.deepEqual(ids(projected), [album.id, favorite.id, artist.id, created.id]);
+  const removed = await inspect(await update({ action: 'remove', item: artistRef }), 200);
+  assert.deepEqual(ids(removed), [album.id, favorite.id, created.id]);
+  assert.deepEqual(await inspect(await update({ action: 'remove', item: artistRef }), 200), removed);
+  assert.deepEqual(await list(member), removed);
 });

@@ -16,7 +16,7 @@ const getInitialState = (src, fallback) => {
         : { requestedSrc, displaySrc: null, status: 'loading', reveal: false };
 };
 
-export default function LazyImage({ src, alt = t('专辑封面'), className = '', fallback = '/placeholder-album.svg', style = {}, eager = false }) {
+export default function LazyImage({ src, alt = t('专辑封面'), className = '', fallback = '/placeholder-album.svg', style = {}, eager = false, onSourceError }) {
     const active = usePageActivity();
     const requestedSrc = src || fallback;
     const routeRevision = usePrivateMediaRouteRevision();
@@ -51,6 +51,7 @@ export default function LazyImage({ src, alt = t('专辑封面'), className = ''
         }
 
         const cachedSrc = imageLoadRegistry.getReadySource(requestedSrc, fallback);
+        if (cachedSrc === fallback && requestedSrc !== fallback) onSourceError?.(requestedSrc);
         if (imageLoadRegistry.isPrivateMediaUrl(requestedSrc) && !imageLoadRegistry.shouldLoadPrivately(requestedSrc)) {
             setImageState({ requestedSrc, displaySrc: null, status: 'loading', reveal: false });
             return undefined;
@@ -62,12 +63,14 @@ export default function LazyImage({ src, alt = t('专辑封面'), className = ''
                 ? { requestedSrc, displaySrc: null, status: 'loading', reveal: false } : current);
             void imageLoadRegistry.loadWithFallback(requestedSrc, fallback).then((result) => {
                 if (cancelled) return;
+                if (result.usedFallback) onSourceError?.(requestedSrc);
                 const { url, displayAuthorization } = imageLoadRegistry.resolveDisplaySource(requestedSrc, result);
                 setImageState((current) => current.requestedSrc === requestedSrc
                     ? current.displaySrc === url ? current : { requestedSrc, displaySrc: url, displayAuthorization, status: 'displaying', reveal: false }
                     : current);
             }).catch(() => {
                 if (cancelled) return;
+                onSourceError?.(requestedSrc);
                 setImageState((current) => current.requestedSrc === requestedSrc
                     ? { requestedSrc, displaySrc: null, status: 'error', reveal: false }
                     : current);
@@ -85,7 +88,7 @@ export default function LazyImage({ src, alt = t('专辑封面'), className = ''
             };
         });
         return undefined;
-    }, [requestedSrc, fallback, inView, routeRevision, active]);
+    }, [requestedSrc, fallback, inView, routeRevision, active, onSourceError]);
 
     const handleDisplayedImageError = (failedSrc) => {
         const recovery = imageLoadRegistry.resolveDisplaySource(requestedSrc, {
@@ -97,6 +100,7 @@ export default function LazyImage({ src, alt = t('专辑封面'), className = ''
             return;
         }
         imageLoadRegistry.markError(failedSrc.startsWith('blob:') ? requestedSrc : failedSrc);
+        if (failedSrc !== fallback) onSourceError?.(requestedSrc);
         setImageState((current) => {
             if (current.requestedSrc !== requestedSrc || current.displaySrc !== failedSrc) return current;
             if (fallback && failedSrc !== fallback) {

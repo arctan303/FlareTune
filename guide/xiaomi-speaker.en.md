@@ -23,7 +23,7 @@ Xiaomi receives a temporary URL for the current track. Anyone holding it may acc
 
 The URL permits GET, HEAD and Range requests for one track, lasts at most one day, includes at least the track duration plus fifteen minutes of buffer, and requires the issuing web session to remain valid. Sign in again if the remaining session lifetime is insufficient. Missing or abnormal track duration cannot guarantee playback. Replacing a track, stopping, unlinking, signing out, session expiry or account suspension denies subsequent requests. Bytes already delivered or buffered cannot be recalled. An expired connection can also be unlinked to remove its saved authorization.
 
-The R2 bucket and existing `/media/` session checks stay private. The instance needs a valid HTTPS address reachable from the speaker's network; a localhost address cannot serve speaker audio. The public Demo does not connect Xiaomi accounts or send speaker commands.
+The R2 bucket and existing `/media/` session checks stay private. The instance needs a valid HTTPS address reachable from the speaker's network; a localhost address cannot serve speaker audio.
 
 Media URLs use the current instance origin by default. Operators may set `SPEAKER_MEDIA_ORIGIN` to another HTTPS hostname on the same Worker, such as `https://music.example.com`, to check device network reachability separately. Supply only the origin, without a path, query or credentials. Bind it to the same Worker, retain Worker-first handling for `/speaker-media/*`, and redact query strings in logs. This setting does not proxy external audio or add redirects.
 

@@ -1,7 +1,7 @@
 // Source identity must survive queues, deep links and metadata-only references.
 // YouTube ids identify a particular upload/version, rather than an acoustic work.
 export const isYouTubeEntity = (value) => value?.source === 'youtube'
-  || /^yt:/.test(String(value?.id ?? value ?? ''));
+  || /^(?:yt:|(?:trk|art|alb)_youtube_)/u.test(String(value?.id ?? value ?? ''));
 
 // Editing/importing a catalog record is distinct from retaining an account reference.
 export const canUseLocalSongLibrary = (song) => !isYouTubeEntity(song);
@@ -32,7 +32,7 @@ export function songSourceMetadata(song) {
 }
 
 export function artistIdentity(artist) {
-  return isYouTubeEntity(artist) && String(artist?.id || '').startsWith('yt:artist:')
+  return /^(?:yt:artist:|art_(?:youtube|loc)_)/u.test(artist?.id ?? '')
     ? artist.id : artist?.name || '';
 }
 
@@ -40,9 +40,11 @@ export function artistFromSong(song, name = song?.artist || '') {
   const match = song?.artists?.find(artist => artist.name === name) || song?.artists?.[0];
   const rawId = match?.id || song?.artistId;
   const id = rawId && isYouTubeEntity(song)
-    ? (String(rawId).startsWith('yt:artist:') ? rawId : `yt:artist:${rawId}`) : undefined;
+    ? (/^(?:yt:artist:|art_youtube_)/u.test(rawId) ? rawId : `yt:artist:${rawId}`)
+    : (/^art_loc_/u.test(rawId ?? '') ? rawId : undefined);
+  const source = isYouTubeEntity(song) ? 'youtube' : (id || song?.source === 'local' ? 'local' : null);
   return { name: match?.name || name, coverUrl: song?.cover_url,
-    ...(id ? { id, source: 'youtube' } : {}) };
+    ...(id ? { id } : {}), ...(source ? { source } : {}) };
 }
 
 const isPartialYouTubeSongSearch = item => item?.source === 'youtube' && item.reason === 'YOUTUBE_SEARCH_CONTINUATION_PARTIAL';

@@ -105,6 +105,7 @@ export const usePlayerStore = create(
       // Runtime-only ownership. A restored/new playback may reuse the same
       // cached song and audio URL; retired plugin cleanup must distinguish it.
       playbackOwnershipGeneration: 0,
+      playbackCollectionKey: null,
       queueContextReady: false,
       queueContextOwner: null,
       setQueueContextReady: value => {
@@ -113,6 +114,7 @@ export const usePlayerStore = create(
           if (!ready) continuation.consumed();
           if (get().queueContextReady !== ready || get().queueContextOwner !== owner) snapshotRevision++;
           set({ queueContextReady: ready, queueContextOwner: owner,
+              ...(!ready || get().queueContextOwner !== owner ? { playbackCollectionKey: null } : {}),
               ...(ready && (!get().queueContextReady || get().queueContextOwner !== owner)
                   ? { playbackOwnershipGeneration: get().playbackOwnershipGeneration + 1 } : {}) });
       },
@@ -129,7 +131,7 @@ export const usePlayerStore = create(
           const playlist = sanitizePlayableQueue(songs);
           if (!playlist.length) return false;
           continuation.prepare();
-          return selectSongForPlayback(playlist[0], { playlist, playMode: 'sequence' });
+          return selectSongForPlayback(playlist[0], { playlist, playMode: 'sequence', playbackCollectionKey: null });
       },
       appendQueueContinuation: (songs, options = {}) => {
           const snapshot = queueSnapshot();
@@ -204,7 +206,7 @@ export const usePlayerStore = create(
       playlist: [],
       setPlaylist: (value) => {
           const nextPlaylist = sanitizePlayableQueue(typeof value === 'function' ? value(get().playlist) : value);
-          set({ playlist: nextPlaylist });
+          set({ playlist: nextPlaylist, playbackCollectionKey: null });
           notify(nextPlaylist.length ? 'onExplicitPlay' : 'onQueueCleared');
       },
       reorderPlaylist: (fromIndex, toIndex) => {
@@ -222,6 +224,7 @@ export const usePlayerStore = create(
           }
           set({
               playlist: [],
+              playbackCollectionKey: null,
               currentSong: null,
               isPlaying: false,
               progress: 0,
@@ -259,7 +262,7 @@ export const usePlayerStore = create(
           const removedSong = playlist[index];
           const nextPlaylist = playlist.filter((_, itemIndex) => itemIndex !== index);
           if (nextPlaylist.length === 0) {
-              set({ playlist: [], currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
+              set({ playlist: [], playbackCollectionKey: null, currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
               notify('onQueueCleared');
               return true;
           }
@@ -499,7 +502,10 @@ export const usePlayerStore = create(
               }
           }
           notify('onExplicitPlay');
-          return selectSongForPlayback(song, playableList ? { playlist: playableList } : {});
+          return selectSongForPlayback(song, {
+              ...(playableList ? { playlist: playableList } : {}),
+              playbackCollectionKey: playableList?.length ? options.collectionKey || null : null,
+          });
       },
 
       playSingleAsNext: (song) => {
@@ -517,7 +523,7 @@ export const usePlayerStore = create(
               ? insertion.playlist
               : [song, ...playlist.filter((item) => String(item.id) !== String(song.id))];
           notify('onExplicitPlay');
-          return selectSongForPlayback(song, { playlist: nextQueue });
+          return selectSongForPlayback(song, { playlist: nextQueue, playbackCollectionKey: null });
       },
 
       enqueueSongs: (songsOrSong) => {
@@ -527,7 +533,7 @@ export const usePlayerStore = create(
           const { playlist, currentSong } = get();
           if (!currentSong && playlist.length === 0) {
               notify('onExplicitPlay');
-              selectSongForPlayback(playable[0], { playlist: playable });
+              selectSongForPlayback(playable[0], { playlist: playable, playbackCollectionKey: null });
               return { action: 'play', count: playable.length };
           }
           const result = planQueueEdit(playlist, currentSong, playable, 'append');
@@ -538,7 +544,7 @@ export const usePlayerStore = create(
           return { action: result.action, count: 0 };
       },
 
-      playShuffled: (list) => {
+      playShuffled: (list, options) => {
           const playable = sanitizePlayableQueue(list);
           if (!playable.length) return false;
           const shuffled = [...playable];
@@ -546,7 +552,7 @@ export const usePlayerStore = create(
               const swapIndex = Math.floor(Math.random() * (index + 1));
               [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
           }
-          return get().playSong(shuffled[0], shuffled);
+          return get().playSong(shuffled[0], shuffled, options);
       },
 
       insertAndPlay: (song, e = null) => {

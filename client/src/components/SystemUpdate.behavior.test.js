@@ -15,7 +15,7 @@ function subject() {
   const writes = [], data = { revision: 1, configured: true, current: { version: '1.2.1', sourceDigest: 'old' },
     latest: { id: 'approved', version: '1.3.0', host: { sourceDigest: 'next' }, channel: 'stable', notes: { zh: '正式更新说明', en: 'Release notes' }, migration: { compatible: true } },
     job: null, configuration: { hookConfigured: true, tokenConfigured: true }, blockingReason: null };
-  const update = { data, loading: false, busy: false, error: '', demo: false, refresh: async () => { writes.push(['refresh']); },
+  const update = { data, loading: false, busy: false, error: '', refresh: async () => { writes.push(['refresh']); },
     action: async (...args) => { writes.push(structuredClone(args)); return data; } };
   const harness = createBackgroundModuleHarness({ file: new URL('./SystemUpdatePanel.jsx', import.meta.url), exportName: 'SystemUpdateView',
     modules: { '../i18n/index.js': { t: key => key, useLocale: () => 'zh' },
@@ -218,14 +218,12 @@ test('candidate builds are marked as unannounced and a changed release cannot be
   assert.deepEqual(s.writes, []); s.unmount();
 });
 
-test('Demo and initial errors expose no update or configuration action', () => {
-  const demo = subject(); demo.update.demo = true;
-  assert.match(text(demo.view()), /演示模式不连接真实更新通道/);
-  assert.equal(button(demo.view(), '升级系统'), undefined); assert.equal(button(demo.view(), '配置更新通道'), undefined);
-  demo.unmount();
+test('initial errors expose retry instead of update or configuration actions', () => {
   const failed = subject(); failed.update.data = null; failed.update.error = '无法读取系统更新状态。';
   assert.equal(nodes(failed.view()).find(node => node.props?.role === 'alert').props.children[0], '无法读取系统更新状态。');
-  assert.equal(button(failed.view(), '升级系统'), undefined); assert.ok(button(failed.view(), '重试')); failed.unmount();
+  assert.equal(button(failed.view(), '升级系统'), undefined);
+  assert.equal(button(failed.view(), '配置更新通道'), undefined);
+  assert.ok(button(failed.view(), '重试')); failed.unmount();
 });
 
 test('an open confirmation rechecks blockers and tolerates unavailable current runtime metadata', async () => {

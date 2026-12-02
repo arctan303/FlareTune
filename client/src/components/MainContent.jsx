@@ -444,7 +444,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
 
     const renderLibrary = () => (
         <div className="app-page library-page">
-            <AllPlaylistsView
+            <AllPlaylistsView key={viewerKey}
                 playlists={shelfPlaylists}
                 songsMap={songsMap}
                 loadState={playlistLoadState}
@@ -452,10 +452,16 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                 accountError={accountError}
                 onRetryAccount={retryAccountPlaylists}
                 onOpen={openPlaylist}
+                onOpenPinned={item => {
+                    const { kind, id, source } = item.libraryRef;
+                    if (kind === 'album') syncBrowserHistory(formatPath({ type: 'album', id }));
+                    else useUIStore.getState().openArtistDrawer({ id, source, name: item.title, coverUrl: item.coverUrl });
+                }}
                 onBack={() => onNavigate('home')}
                 onManageShelf={() => setIsAccountPlaylistOpen(true)}
                 isAuthenticated
                 standalone
+                session={useUIStore.getState().authSession}
             />
         </div>
     );

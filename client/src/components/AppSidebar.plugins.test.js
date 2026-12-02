@@ -40,34 +40,32 @@ function sidebar(manifest = plugin, { locale = 'zh', translate = key => key } = 
   return { ...harness, state, ui, playback, navigations, actions, render };
 }
 
-test('plugin administration stays inside the existing settings sidebar for both roles', () => {
+test('settings sidebar shows reorganized personal, feature, and admin groups by role', () => {
   const view = sidebar();
   let tree = view.render();
   const portal = nodes(tree).filter(node => node.type === 'button' && text(node) === '插件');
   assert.equal(portal.length, 0);
   nodes(tree).find(node => node.type === 'button' && text(node) === '设置').props.onClick();
   assert.deepEqual(view.navigations.at(-1), ['settings', undefined]);
-  tree = view.render({ type: 'page', page: 'plugin', section: 'list' });
-  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '插件列表'));
-  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '外观与播放'));
-  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '个人设置'));
-  assert.equal(nodes(tree).find(node => node.type === 'button' && text(node) === '外观与播放').props['aria-current'], undefined);
-  assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === '安装插件'), false);
-  assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === '插件源'), false);
-  view.ui.authSession.user.role = 'admin';
-  tree = view.render({ type: 'page', page: 'plugin', section: 'delivery' });
-  const sources = nodes(tree).find(node => node.type === 'button' && text(node) === '来源与部署');
-  assert.equal(sources.props['aria-current'], 'page');
-  const workspaceNav = nodes(tree).find(node => node.type === 'nav');
-  const pluginGroup = nodes(workspaceNav).find(node => node.type === 'div' && node.props['aria-label'] === '插件');
-  assert.deepEqual(nodes(pluginGroup).filter(node => node.type === 'button').map(text), ['插件列表', '来源与部署']);
-  assert.ok(nodes(workspaceNav).some(node => node.type === 'button' && text(node) === '账号管理'));
-  assert.ok(nodes(workspaceNav).some(node => node.type === 'back'));
-  sources.props.onClick();
-  assert.equal(view.navigations.at(-1), '/plugins/_/delivery');
+
   tree = view.render({ type: 'page', page: 'settings', section: 'appearance' });
-  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '插件列表'));
-  assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === '插件'), false);
+  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '常规与外观'));
+  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '账号与安全'));
+  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '连接与设备'));
+  assert.equal(nodes(tree).find(node => node.type === 'button' && text(node) === '常规与外观').props['aria-current'], 'page');
+  assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === 'AI 设置'), false);
+  assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === '账号管理'), false);
+  assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === '安装插件'), false);
+
+  view.ui.authSession.user.role = 'admin';
+  tree = view.render({ type: 'page', page: 'settings', section: 'admin-ai' });
+  const workspaceNav = nodes(tree).find(node => node.type === 'nav');
+  const featureGroup = nodes(workspaceNav).find(node => node.type === 'div' && node.props['aria-label'] === '功能设置');
+  assert.deepEqual(nodes(featureGroup).filter(node => node.type === 'button').map(text), ['歌词设置', 'AI 设置', '外部音源']);
+  const adminGroup = nodes(workspaceNav).find(node => node.type === 'div' && node.props['aria-label'] === '站点管理');
+  assert.deepEqual(nodes(adminGroup).filter(node => node.type === 'button').map(text), ['曲库管理', '歌曲入库', '账号管理', '系统设置']);
+  assert.equal(nodes(workspaceNav).find(node => node.type === 'button' && text(node) === 'AI 设置').props['aria-current'], 'page');
+  assert.ok(nodes(workspaceNav).some(node => node.type === 'back'));
   assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === 'Reading administration'), false);
   view.unmount();
 });
@@ -87,34 +85,50 @@ test('registered primary/service/secondary entries navigate within the one host 
   view.unmount();
 });
 
-test('roam stays in the primary sidebar before installation, after installation and after uninstall', () => {
-  const view = sidebar({ ...compiledPluginManifests.find(item => item.id === 'roam'), entries: [{
-    id: 'open-roam', slot: 'sidebar.primary', page: 'browse', roles: ['admin', 'member'], label: '漫游', icon: 'shuffle', order: 30,
-  }] });
+test('primary sidebar exposes Home, Discover, Search, Library and filters out legacy roam plugin entries', () => {
+  const roamFixture = {
+    id: 'roam', version: '1.0.0', apiVersion: 1, hostApiVersion: 1, name: 'Roam', description: 'Legacy roam fixture', icon: 'shuffle',
+    pages: [{ id: 'browse', kind: 'service', access: 'authenticated', label: '漫游', icon: 'shuffle' }],
+    entries: [{ id: 'open-roam', slot: 'sidebar.primary', page: 'browse', access: 'authenticated', label: '漫游', icon: 'shuffle', order: 30 }],
+  };
+  const view = sidebar([roamFixture]);
   for (const role of ['member', 'admin']) {
     view.ui.authSession.user.role = role;
     for (const installedIds of [[], ['roam'], []]) {
       view.state.installedIds = installedIds;
       const entries = nodes(nodes(view.render()).find(node => node.type === 'nav')).filter(node => node.type === 'button');
-      assert.deepEqual(entries.slice(0, 4).map(text), ['主页', '搜索', '漫游', '资料库']);
-      assert.equal(entries.filter(node => text(node) === '漫游').length, 1, 'legacy plugin entries cannot duplicate the fixed browse entry');
-      entries.find(node => text(node) === '漫游').props.onClick();
-      assert.deepEqual(view.navigations.at(-1), ['roam', undefined]);
+      assert.deepEqual(entries.slice(0, 4).map(text), ['主页', '发现', '搜索', '资料库']);
+      assert.equal(entries.some(node => text(node) === '漫游'), false, 'legacy roam plugin entries are excluded');
+      entries.find(node => text(node) === '发现').props.onClick();
+      assert.deepEqual(view.navigations.at(-1), ['discover', undefined]);
     }
   }
-  view.state.availabilityById.roam = { available: false, reason: 'incompatible_version' };
-  const tree = view.render(parsePathname('/plugins/roam/browse'));
+  const tree = view.render(parsePathname('/roam'));
   assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '主页'));
-  assert.equal(nodes(tree).find(node => node.type === 'button' && text(node) === '漫游').props['aria-current'], 'page');
-  assert.equal(nodes(tree).some(node => node.type === 'back'), false, 'browse does not become a plugin workspace');
+  assert.equal(nodes(tree).find(node => node.type === 'button' && text(node) === '发现').props['aria-current'], 'page');
+  assert.equal(nodes(tree).some(node => node.type === 'back'), false, 'discover stays in the primary sidebar');
   assert.equal(nodes(tree).filter(node => node.type === 'aside').length, 1);
-  const overview = view.render(parsePathname('/plugins/roam/overview'));
-  assert.ok(nodes(overview).some(node => node.type === 'back'), 'plugin metadata remains inside plugin management');
   view.unmount();
 });
 
-test('assistant navigation follows installation and Gateway availability for members and administrators', () => {
-  const view = sidebar(compiledPluginManifests);
+test('assistant-style dependent plugin navigation follows installation and availability for members and administrators', () => {
+  const manifests = [
+    { id: 'ai-gateway', version: '1.0.0', apiVersion: 1, hostApiVersion: 1, name: 'Gateway', description: 'Fixture', icon: 'bot', pages: [], entries: [] },
+    {
+      id: 'assistant', version: '1.0.0', apiVersion: 1, hostApiVersion: 1, name: '助手', description: 'Fixture', icon: 'bot',
+      dependencies: { 'ai-gateway': { apiVersion: 1, version: '^1.0.0' } },
+      pages: [
+        { id: 'conversation', kind: 'service', access: 'authenticated', label: '助手', icon: 'bot', group: 'assistant' },
+        { id: 'memory', kind: 'service', access: 'authenticated', label: '记忆', icon: 'brain', group: 'assistant' },
+        { id: 'configuration', kind: 'settings', access: 'admin', label: '配置', icon: 'settings' },
+      ],
+      entries: [
+        { id: 'open-assistant', slot: 'sidebar.primary', page: 'conversation', access: 'authenticated', label: '助手', icon: 'bot', order: 50 },
+        { id: 'open-memory', slot: 'sidebar.secondary', page: 'memory', access: 'authenticated', label: '记忆', icon: 'brain', group: 'assistant', order: 20 },
+      ],
+    },
+  ];
+  const view = sidebar(manifests);
   const assistant = tree => nodes(tree).find(node => node.type === 'button' && text(node) === '助手');
   view.state.installedIds = [];
   assert.equal(assistant(view.render()), undefined);

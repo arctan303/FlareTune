@@ -1,4 +1,4 @@
-import { formatUnifiedTrack } from '../sources/registry.js';
+import { formatCoverUrl, formatUnifiedTrack } from '../sources/registry.js';
 import { unavailableYouTubeTrackState, YOUTUBE_EXTENSION_ID } from '../sources/youtube/extension-store.js';
 import { assertRegistrationSourceCurrent, prepareExternalRegistration, registrationStatements, trackReferenceScope } from './externalTrackRegistration.js';
 import { InstanceRequestError } from './freshAuth.js';
@@ -46,7 +46,7 @@ function writeAuthority(session, protocolScope) {
   return protocolScope;
 }
 
-function playlistSummary(row) {
+export function playlistSummary(row, previewCoverUrl = formatCoverUrl(row.preview_cover_ref)) {
   return {
     id: row.id,
     kind: row.kind,
@@ -57,13 +57,24 @@ function playlistSummary(row) {
     createdAt: Date.parse(row.created_at),
     updatedAt: Date.parse(row.updated_at),
     coverUrl: row.cover_ref,
+    customCoverUrl: row.cover_ref?.startsWith('/api/account/images/') ? row.cover_ref : null,
+    previewCovers: row.kind === 'regular' && previewCoverUrl ? [previewCoverUrl] : [],
   };
 }
 
+export function accountPlaylistIndexStatement(db, accountId) {
+  return db.prepare(`SELECT l.*, (
+      SELECT t.cover_ref FROM member_playlist_items p JOIN tracks t ON t.id = p.track_id
+      WHERE p.playlist_id = l.id AND l.kind = 'regular' AND t.availability <> 'deleted'
+        AND TRIM(t.cover_ref) NOT IN ('', '/placeholder-album.svg')
+      ORDER BY p.sort_order, p.track_id LIMIT 1
+    ) AS preview_cover_ref FROM member_playlists l WHERE l.account_id = ?
+    ORDER BY l.kind = 'favorite' DESC, l.created_at, l.id`).bind(accountId);
+}
+
 export async function readAccountPlaylists(db, accountId) {
-  const { results } = await db.prepare(`SELECT * FROM member_playlists WHERE account_id = ?
-    ORDER BY kind = 'favorite' DESC, created_at ASC, id ASC`).bind(accountId).all();
-  return { playlists: results.map(playlistSummary) };
+  const { results } = await accountPlaylistIndexStatement(db, accountId).all();
+  return { playlists: results.map(row => playlistSummary(row)) };
 }
 
 function playlistDetailStatements(db, accountId, id) {
@@ -88,7 +99,12 @@ async function playlistDetail([playlist, members], sourceContext) {
     }),
     addedAt: Date.parse(track.added_at), sortOrder: track.sort_order,
   }));
-  return { playlist: { ...playlistSummary(row), tracks } };
+  const firstCover = members.results.find(track => {
+    const cover = track.cover_ref?.trim();
+    return cover && cover !== '/placeholder-album.svg' && track.availability !== 'deleted';
+  });
+  const previewCoverUrl = formatCoverUrl(firstCover?.cover_ref);
+  return { playlist: { ...playlistSummary(row, previewCoverUrl), tracks } };
 }
 
 export async function readAccountPlaylist(db, accountId, id, sourceContext) {

@@ -133,7 +133,10 @@ export default function PlaylistDetailView({
         return copy;
     }, [playlistSongs, viewSort]);
 
-    const isPlaylistActive = Boolean(currentSong && sortedSongs.some((song) => String(song.id) === String(currentSong.id)));
+    const playbackCollectionKey = usePlayerStore((state) => state.playbackCollectionKey);
+    const collectionKey = playlist?.id ? `playlist:${playlist.source || ''}:${playlist.id}` : null;
+    const isPlaylistActive = Boolean(collectionKey && currentSong && playbackCollectionKey === collectionKey
+        && sortedSongs.some((song) => String(song.id) === String(currentSong.id)));
     const isPlaylistPlaying = isPlaylistActive && isPlaying;
 
     const recordPlaylistHistory = React.useCallback(() => {
@@ -151,7 +154,7 @@ export default function PlaylistDetailView({
     const handlePlayAll = () => {
         if (!sortedSongs.length) return;
         recordPlaylistHistory();
-        onPlaySong(sortedSongs[0], sortedSongs);
+        onPlaySong(sortedSongs[0], sortedSongs, { collectionKey });
     };
 
     const handlePrimaryPlay = () => {
@@ -165,7 +168,7 @@ export default function PlaylistDetailView({
     const handleShuffle = (event) => {
         if (!sortedSongs.length) return;
         recordPlaylistHistory();
-        playShuffledWithFeedback(sortedSongs, event);
+        playShuffledWithFeedback(sortedSongs, event, { collectionKey });
     };
 
     const toggleSelectSong = (song) => {
@@ -491,7 +494,7 @@ export default function PlaylistDetailView({
                                                     isPlaying={isPlaying}
                                                     playSong={(selected, list) => {
                                                         recordPlaylistHistory();
-                                                        onPlaySong(selected, list);
+                                                        onPlaySong(selected, list, { collectionKey });
                                                     }}
                                                     isLiked={isSongLiked(song)}
                                                     onToggleLiked={showFavoriteAction ? onToggleLiked : null}

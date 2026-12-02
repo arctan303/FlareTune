@@ -4,7 +4,6 @@ export default {
     "./client/index.html",
     "./client/src/**/*.{js,ts,jsx,tsx}",
     "./shared/extensions/web/**/*.{js,jsx}",
-    "./demo/**/*.{html,js,jsx}",
   ],
   darkMode: 'class',
   theme: {

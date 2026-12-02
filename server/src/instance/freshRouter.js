@@ -16,6 +16,7 @@ import { unavailableYouTubeTrackState } from '../sources/youtube/extension-store
 import { disconnectConnection, getYouTubeExtensionStatus, importConnection, pollDeviceOAuth,
   setYouTubeEnabled, startDeviceOAuth, updateYouTubeConfig } from '../sources/youtube/admin.js';
 import { createAccountPlaylist, readAccountPlaylist, readAccountPlaylists, updateAccountPlaylist } from './freshLibrary.js';
+import { handleFreshPersonalLibrary } from './freshPersonalLibrary.js';
 import { inspectTrackLyricCandidates, listTrackLyricCandidates, previewTrackLyrics, readLyricWorkspace,
   readTrackLyrics, readTrackLyricsSources, saveTrackLyrics, translateTrackLyrics } from './freshLyrics.js';
 import { createAiProfile, createAiProvider, deleteAiProfile, deleteAiProvider,
@@ -459,6 +460,9 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
     if (path === '/api/account/subsonic') {
       if (method === 'GET') return success(await readFreshSubsonicSettings(db, session, env));
       if (method === 'PUT') return success(await writeFreshSubsonicSettings(db, session, await readBoundedJson(request), env, request));
+    }
+    if (path === '/api/account/library' || path === '/api/account/playlist-shelf') {
+      return await handleFreshPersonalLibrary(request, url, context, youtube, success);
     }
     if (path.startsWith('/api/account/playlists')) {
       return await handleAccountPlaylists(request, path, context) ?? failure('NOT_FOUND', 404, 'Unknown playlist endpoint');

@@ -29,7 +29,7 @@ npm.cmd run dev
 
 前端地址是 `http://127.0.0.1:3000`，本地 Worker 默认在 `http://127.0.0.1:8789`。前端同源 `/api`、`/auth`、`/media` 和 `/rest` 请求默认代理到本机 Worker；端口被占用时前端会报错，不自动换端口。需要连接自己管理的其他隔离 Worker 时，可显式设置 `FLARETUNE_DEV_WORKER_ORIGIN`；不要把陌生实例用于本地测试。
 
-只开发前端并连接本项目线上**开发** Worker 时，先停止已经占用 3000 端口的本地前端，再在仓库根目录运行 `npm.cmd run dev:cloud`，打开 `http://127.0.0.1:3000`。此命令将 `/api`、`/auth`、`/media`、`/rest` 代理至 `https://flaretune-dev.arctan.workers.dev`，无需启动本地 Wrangler；登录使用开发实例的管理员账号。默认 `npm.cmd run dev` 仍连接本地模拟 Worker。需要更换端口可设置 `FLARETUNE_DEV_CLIENT_PORT` 后启动 `dev:cloud`；云端模式也支持 `FLARETUNE_DEV_WORKER_ORIGIN`，但要求 HTTPS。登录、上传和设置操作作用于选定的云端实例，云端开发数据不与本地模拟数据同步。
+只开发前端并连接本项目线上**开发** Worker 时，先停止已经占用 3000 端口的本地前端，再在仓库根目录运行 `npm.cmd run dev:cloud`，打开 `http://127.0.0.1:3000`。此命令将 `/api`、`/auth`、`/media`、`/rest` 代理至 `https://tune-dev.arctan.workers.dev`，无需启动本地 Wrangler；登录使用开发实例的管理员账号。默认 `npm.cmd run dev` 连接本地模拟 Worker。可用 `FLARETUNE_DEV_CLIENT_PORT` 更换端口，也可用 `FLARETUNE_DEV_WORKER_ORIGIN` 指定另一个 HTTPS 开发实例。登录、上传和设置操作作用于选定的云端实例。
 
 首次访问先验证 `SETUP_SECRET`，再填写管理员用户名和密码。密钥验证不写 D1；最终提交会安装当前内置数据库结构。
 
@@ -37,7 +37,7 @@ npm.cmd run dev
 
 日常改动提交到 `dev`，经过开发环境验证后再进入 `main`。本地 `npm.cmd run dev:worker` 使用模拟 D1/R2；切换 Git 分支不会改变这些绑定。
 
-维护者已有独立的 `flaretune-dev` Worker、开发 D1 和开发 R2。云端开发的手动部署配置保存在被 Git 忽略的 `server/dev/wrangler.toml`；Cloudflare Builds 则使用根目录 `wrangler.toml` 的 `dev` 环境和仅限 `dev` 分支的部署脚本。构建变量 `FLARETUNE_DEV_D1_ID` 只在 Cloudflare 设置，不提交资源 ID；其他贡献者应绑定自己的隔离资源。不要将开发资源 ID、密钥或个人配置写入仓库根 `wrangler.toml`，该文件供使用者一键部署。
+新版 `tune-dev` 绑定独立的 D1、KV、私有 R2 和 YouTube Music 取流用 SQLite Durable Object。根 `wrangler.toml` 的 `dev` 环境只提供绑定模板。维护者从专属 Wrangler 配置部署，实际资源 ID 和密钥保存在各实例的配置和 Secret Store。其他贡献者应使用自己账号中的隔离资源。旧版 `npm run deploy:dev:ci` 已退役。
 
 Cloudflare 的分支 Preview 也需要单独配置变量及 D1/R2 绑定，不会继承生产 Worker 的资源；见[官方 Preview 配置说明](https://developers.cloudflare.com/workers/previews/configuration/)。
 
@@ -74,12 +74,8 @@ npm.cmd run verify:worker
 npm.cmd run verify:worker:preview
 ```
 
-按改动范围选验证：`npm test` 以四个并发进程运行 `client/server/shared/demo/tooling/tests` 中的 Node 测试，不扫描 `output`、构建产物或依赖中的历史快照。定向运行可用 `node --experimental-sqlite --test <测试文件>`，需要串行时加 `--test-concurrency=1`。`build` 构建前端并检查 Worker 静态资产；`verify:i18n` 检查语言目录和公开文档链接，`verify:dist-css` 检查已有构建的 CSS。
+按改动范围选验证。`npm test` 以四个并发进程运行 `client`、`server`、`shared`、`tooling` 和 `tests` 中的 Node 测试，排除构建产物、依赖及历史快照。定向运行可用 `node --experimental-sqlite --test <测试文件>`，需要串行时加 `--test-concurrency=1`。`build` 构建前端并检查 Worker 静态资产。`verify:i18n` 检查语言目录和公开文档链接，`verify:dist-css` 检查已有构建的 CSS。
 
 `verify:worker` 会先构建，再用标准配置做 dry run，不执行线上发布；`verify:worker:preview` 会先构建，再运行隔离的本地 Worker HTTP 冒烟并清理该次临时状态。`preview:worker` 启动本地整站预览。`verify:worker-http` 检查已运行的预览 Worker，默认 `http://127.0.0.1:8790`；其他本地地址使用 `npm.cmd run verify:worker-http -- http://127.0.0.1:端口`，该命令不会启动 Worker。诊断工具及旧本地网页的边界见[诊断说明](../tooling/diagnostics/README.md)。开发脚本和本地 D1 结果不替代全新 Cloudflare 实例的安装验收。
-
-## 独立演示构建
-
-运行 `npm run demo:media` 下载并验证清单中的授权音频，再运行 `npm run demo:dev`（端口 39183）或 `npm run demo:build`。音频与生成封面不提交到 Git；清单固定来源及 SHA-256，来源文件改变会使验证失败。演示使用独立域名与浏览器存储前缀，业务请求在浏览器内处理；其配置没有 D1、R2、AI 或账号服务绑定。不要用演示存储替代正常实例的账号授权。
 
 翻译修改后运行 `npm run verify:i18n`。界面语言目录按需加载，加载失败保留当前界面并允许重试。

@@ -14,6 +14,7 @@ import {
   writeStoredPlayerMode,
 } from '../constants/playerModes.js';
 import { accountPlaylistsStore } from '../accountPlaylists.js';
+import { personalLibraryStore } from '../personalLibrary.js';
 import { usePlayStatsStore } from './usePlayStatsStore.js';
 import { usePlayHistoryStore } from './usePlayHistoryStore.js';
 import { discardUnownedSearchHistory } from '../utils/searchHistory.js';
@@ -223,6 +224,10 @@ export const useUIStore = create(
       openAddToPlaylist: (songsOrSong) => {
         if (!get().authSession?.authenticated) return false;
         const songs = Array.isArray(songsOrSong) ? songsOrSong : (songsOrSong ? [songsOrSong] : []);
+        if (songs.length > 100) {
+          showToast(t('每次最多向歌单添加 100 首歌曲。'));
+          return false;
+        }
         if (songs.some(song => !canReferenceAccountSong(song))) {
           showToast(t('当前未选择歌曲'));
           return false;
@@ -242,6 +247,7 @@ export const useUIStore = create(
         const previousAccountId = previous?.authenticated ? previous.user?.accountId || null : null;
         const nextAccountId = next?.authenticated ? next.user?.accountId || null : null;
         accountPlaylistsStore.getState().setSubject(nextAccountId);
+        personalLibraryStore.getState().setSubject(nextAccountId);
         if (next?.initialized) {
           usePlayStatsStore.getState().setSubject(nextAccountId);
           usePlayHistoryStore.getState().setSubject(nextAccountId);

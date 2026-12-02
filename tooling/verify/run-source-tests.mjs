@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const sourceRoots = ['client', 'server', 'shared', 'demo', 'tooling', 'tests'];
+const sourceRoots = ['client', 'server', 'shared', 'tooling', 'tests'];
 const generatedDirectories = new Set(['node_modules', '.git', '.wrangler', '.delivery', '.delivery-recovery', '.generated', 'dist', 'dist-demo', 'output']);
 
 export function sourceTestFiles(directory = root) {

@@ -1,9 +1,9 @@
 import { instanceRequest, InstanceApiError } from '../instance/api.js';
-import { runtimeFetch, isDemoRuntime } from './runtimeFetch.js';
+import { runtimeFetch } from './runtimeFetch.js';
 import { getLocale } from '../i18n/index.js';
 
 export function pluginDeliveryRequest(session, path = '', { method = 'GET', body, signal, fetchImpl = runtimeFetch } = {}) {
-  if (isDemoRuntime || !session?.authenticated || session.user?.role !== 'admin') {
+  if (!session?.authenticated || session.user?.role !== 'admin') {
     return Promise.reject(new InstanceApiError(403, 'forbidden'));
   }
   return instanceRequest(`admin/plugin-delivery${path}`, {

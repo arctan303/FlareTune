@@ -1,13 +1,33 @@
 import React from 'react';
 import { Loader2, Search } from 'lucide-react';
 import { t, useLocale, SelectControl } from "@flaretune/plugin-sdk";
-import { filterLyricsCandidates, sortLyricsCandidates, projectProviderWarnings, projectCandidateInspectionError, lyricRetryAt } from "./candidates.js";
+import { candidateTranslationLanguage, filterLyricsCandidates, sortLyricsCandidates, projectProviderWarnings,
+  projectCandidateInspectionError, lyricRetryAt } from "./candidates.js";
 import { normalizeTranslationTarget, translationLanguageMatches, translationTargetLabel } from '../shared/translation-languages.js';
 
-const SOURCES = { custom_krc: '自定义逐字源', custom_lrc: '自定义逐行源', lrclib: 'LRCLIB' };
+const SOURCES = { custom_krc: '自定义逐字源', custom_lrc: '自定义逐行源', lrclib: 'LRCLIB', youtube: 'YouTube Music' };
 const MODES = { word: '逐字', line: '逐行', none: '无时间轴' };
+const VERSION_LABELS = { 40: '原音源同一录音', 30: '时长接近', 20: '时长未知', 10: '时长有差异' };
 const keyOf = (value) => `${value?.source || ''}:${value?.providerLyricId || ''}`;
+const resultDurationDelta = (candidate, result) => result?.ranking ? result.ranking.durationDelta : candidate?.durationDelta;
 const BATCH_SIZE = 4;
+
+function languageName(language, locale) {
+  const label = translationTargetLabel(language, locale);
+  if (label !== language) return label;
+  try { return new Intl.DisplayNames(locale, { type: 'language' }).of(language); }
+  catch { return language; }
+}
+
+function translationLabel(result, target, locale) {
+  if (!result.translationAvailable) return t('无翻译');
+  const actual = candidateTranslationLanguage(result);
+  if (!actual) return t('译文语言未知');
+  const language = languageName(actual, locale);
+  if (!target) return language;
+  if (!translationLanguageMatches(actual, target)) return t('{language} · 其他语言', { language });
+  return result.targetTranslationAvailable ? language : t('{language} · 未获加分', { language });
+}
 
 export default function LyricsCandidatePanel({ song, authenticated, canEdit, saving, api: lyricsWorkspaceApi,
   onImport, Preview, currentTime, followsPlayback, active = true }) {
@@ -28,19 +48,24 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
   const [selectedKey, setSelectedKey] = React.useState('');
   const [searching, setSearching] = React.useState(false);
   const [inspecting, setInspecting] = React.useState([]);
+  const [targetRevision, setTargetRevision] = React.useState(0);
   const [error, setError] = React.useState('');
   const [warnings, setWarnings] = React.useState([]);
   const [clock, setClock] = React.useState(Date.now);
   const requests = React.useRef({ generation: 0, inspectionVersion: 0, disposed: false });
   const current = React.useRef({});
-  current.current = { snapshot, candidates, inspections };
+  current.current = { snapshot, candidates, inspections, targetLanguage };
   const filtered = mode !== 'all' || translation !== 'all';
+  const translationLanguages = React.useMemo(() => [...new Set(Object.values(inspections)
+    .map(candidateTranslationLanguage).filter(Boolean))].sort(), [inspections]);
   const sorted = React.useMemo(() => sortLyricsCandidates(candidates, inspections, { targetLanguage }), [candidates, inspections, targetLanguage]);
   const visible = React.useMemo(() => filterLyricsCandidates(sorted, inspections, mode, translation), [sorted, inspections, mode, translation]);
   const selected = visible.find(item => keyOf(item) === selectedKey) || visible[0] || null;
   const selectedIndex = visible.indexOf(selected);
   const inspection = selected && inspections[keyOf(selected)];
   const inspectionTarget = inspection?.targetLanguage || targetLanguage;
+  const ranking = inspection?.ranking;
+  const durationDelta = resultDurationDelta(selected, inspection);
   const keepsSelectedTranslation = translationLanguageMatches(inspection?.translation?.language, inspectionTarget);
   const importsOriginalOnly = inspectionTarget && inspection?.translationAvailable && !keepsSelectedTranslation;
   const inspectionError = projectCandidateInspectionError(inspection?.error);
@@ -73,7 +98,7 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
       if (active) {
         setSources(response.data.sources || []);
         setSourceNames(Object.fromEntries((response.data.details || []).map(item => [item.id, item.name])));
-        setTargetLanguage(response.data.targetLanguage || null);
+        setTargetLanguage(previous => previous || response.data.targetLanguage || null);
       }
     }).catch(() => { if (active) setError('歌词源加载失败，请重试。'); });
     return () => {
@@ -107,14 +132,24 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
         requested.map(({ source: provider, providerLyricId }) => ({ source: provider, providerLyricId })),
         { ...query, signal: controller.signal });
       if (!isCurrent()) return;
+      const inspectedTarget = response.data?.targetLanguage;
       const results = new Map((response.data?.results || []).map(item => {
         const retryAt = lyricRetryAt(item.error, Date.now());
-        return [keyOf(item), { ...item, targetLanguage: response.data.targetLanguage,
+        return [keyOf(item), { ...item, targetLanguage: inspectedTarget,
           ...(retryAt ? { error: { ...item.error, retryAt } } : {}) }];
       }));
       setClock(Date.now());
-      setInspections(previous => ({ ...previous, ...Object.fromEntries(requested.map(item => [keyOf(item),
-        results.get(keyOf(item)) || { ...item, state: 'error', error: { code: 'missing_result' } }])) }));
+      if (inspectedTarget) {
+        const previousTarget = current.current.targetLanguage;
+        if (previousTarget && previousTarget !== inspectedTarget) setTargetRevision(revision => revision + 1);
+        setTargetLanguage(inspectedTarget);
+      }
+      setInspections(previous => ({
+        ...Object.fromEntries(Object.entries(previous).filter(([, item]) => !inspectedTarget
+          || !item.targetLanguage || item.targetLanguage === inspectedTarget)),
+        ...Object.fromEntries(requested.map(item => [keyOf(item),
+          results.get(keyOf(item)) || { ...item, state: 'error', error: { code: 'missing_result' } }])),
+      }));
     } catch {
       if (isCurrent()) setInspections(previous => ({ ...previous,
         ...Object.fromEntries(requested.map(item => [keyOf(item), { ...item, state: 'error' }])) }));
@@ -169,18 +204,22 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
     const nearby = filtered ? candidates : candidates.slice(start, start + BATCH_SIZE);
     const missing = nearby.filter(item => !current.current.inspections[keyOf(item)]);
     if (missing.length) void inspect(missing);
-  }, [active, snapshot, candidates, selectedKey, mode, translation]);
+  }, [active, snapshot, candidates, selectedKey, mode, translation, targetRevision]);
 
   const changeSource = (nextSource) => {
     setSource(nextSource);
     if (snapshot) void search({ ...snapshot, source: nextSource });
   };
-  const metadataWarnings = (candidate, result) => <>
-    {(candidate.versionMismatch || candidate.warnings?.includes('version_mismatch')
-      || result?.warnings?.includes('version_mismatch')) && <span className="lyric-studio__match-warning">{t('版本不符')}</span>}
-    {candidate.durationDelta !== null && candidate.durationDelta !== undefined && candidate.durationDelta > 3
-      && <span className={candidate.durationDelta > 15 ? 'lyric-studio__match-warning' : ''}>{t('时长差 {seconds} 秒', { seconds: Math.round(candidate.durationDelta * 10) / 10 })}</span>}
-  </>;
+  const metadataWarnings = (candidate, result) => {
+    const delta = resultDurationDelta(candidate, result);
+    const mismatched = result?.state === 'ready' ? result.warnings?.includes('version_mismatch')
+      : candidate.versionMismatch || candidate.warnings?.includes('version_mismatch');
+    return <>
+      {mismatched && <span className="lyric-studio__match-warning">{t('版本不符')}</span>}
+      {delta > 3 && <span className={delta > 15 ? 'lyric-studio__match-warning' : ''}>
+        {t('时长差 {seconds} 秒', { seconds: Math.round(delta * 10) / 10 })}</span>}
+    </>;
+  };
   return <div className="lyric-studio__candidate-content" hidden={!active}>
     <form className="lyric-studio__search" onSubmit={event => { event.preventDefault(); void search(); }}>
       <label>{t('歌名')}<input value={title} onChange={event => setTitle(event.target.value)} /></label>
@@ -197,7 +236,12 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
         <option value="line">{t('逐行')}</option><option value="none">{t('无时间轴')}</option>
       </SelectControl></label>
       <label>{t('译文')}<SelectControl aria-label={t('译文')} value={translation} onChange={event => setTranslation(event.target.value)}>
-        <option value="all">{t('不限译文')}</option><option value="yes">{t('有翻译')}</option><option value="no">{t('无翻译')}</option>
+        <option value="all">{t('不限译文')}</option>
+        {targetLanguage && <option value="target">{t('完整目标译文')}</option>}
+        <option value="yes">{t('有翻译')}</option><option value="no">{t('无翻译')}</option>
+        {translation.startsWith('language:') && !translationLanguages.includes(translation.slice('language:'.length))
+          && <option value={translation}>{languageName(translation.slice('language:'.length), locale)}</option>}
+        {translationLanguages.map(language => <option key={language} value={`language:${language}`}>{languageName(language, locale)}</option>)}
       </SelectControl></label>
     </div>
     {warnings.length > 0 && <div className="lyric-studio__warning" role="status">{warnings.map(item =>
@@ -209,9 +253,10 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
       </div>)}</div>}
     {error && <p className="lyric-studio__error" role="alert">{t(error)}</p>}
     {candidates.length > 0 && <div className="lyric-studio__inspection-status" role="status">
-      <span>{t('已检查 {checked}/{total} 份，符合 {matched} 份', { checked: readyCount, total: candidates.length, matched: visible.length })}</span>
-      {unknown.length > 0 && <span>{t('还有 {count} 份候选未检查', { count: unknown.length })}</span>}
+      <span>{t('已检查 {checked}/{total} 份', { checked: readyCount, total: candidates.length })}</span>
+      {filtered && <span>{t('{count} 份符合筛选', { count: visible.length })}</span>}
       {failed.length > 0 && <span>{t('{count} 份检查失败', { count: failed.length })}</span>}
+      {targetLanguage && <span>{t('目标译文 · {language}', { language: languageName(targetLanguage, locale) })}</span>}
       {inspecting.length > 0 ? <span>{t('正在检查候选…')}</span> : <>
         {filtered && unknown.length > 0 && <button type="button" onClick={() => void inspect(unknown)}>{t('继续检查')}</button>}
         {failed.length > 0 && <button type="button" disabled={!retryable.length} onClick={() => void inspect(retryable)}>{t('重试失败项')}</button>}
@@ -220,17 +265,32 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
     <div className="lyric-studio__candidate-list" aria-label={t('切换候选歌词')}>
       {visible.map(candidate => {
         const result = inspections[keyOf(candidate)];
+        const ready = result?.state === 'ready';
+        const candidateScore = result?.ranking;
+        const isSelected = keyOf(candidate) === keyOf(selected);
         return <button type="button" key={keyOf(candidate)}
-          className={'lyric-studio__candidate' + (keyOf(candidate) === keyOf(selected) ? ' is-selected' : '')}
+          aria-pressed={isSelected} className={'lyric-studio__candidate' + (isSelected ? ' is-selected' : '')}
           onClick={() => setSelectedKey(keyOf(candidate))}>
-          <strong>{candidate.matchedTitle || song.title}</strong>
-          <small>{candidate.matchedArtist || song.artist || t('未知歌手')} · {sourceName(candidate.source)}</small>
-          {candidate.matchedAlbum && <small>{candidate.matchedAlbum}</small>}
-          <span>{result?.state === 'ready' ? `${t(MODES[result.syncMode] || '无时间轴')} · ${result.translation?.language
-            ? translationTargetLabel(normalizeTranslationTarget(result.translation.language) || result.translation.language, locale)
-            : result.translationAvailable ? t('有翻译') : t('无翻译')}`
-            : inspecting.includes(keyOf(candidate)) ? t('正在检查候选…') : result?.state === 'error' ? t('检测失败') : t('选中后检测')}</span>
-          {metadataWarnings(candidate, result)}
+          <span className="lyric-studio__candidate-top">
+            <strong title={sourceName(candidate.source)}>{sourceName(candidate.source)}</strong>
+            {candidateScore?.eligible && <b className="lyric-studio__candidate-score">{t('{score} 分', { score: candidateScore.score })}</b>}
+          </span>
+          <span className="lyric-studio__candidate-recording">
+            <strong title={candidate.matchedTitle || song.title}>{candidate.matchedTitle || song.title}</strong>
+            <small title={[candidate.matchedArtist || song.artist, candidate.matchedAlbum].filter(Boolean).join(' · ')}>
+              {candidate.matchedArtist || song.artist || t('未知歌手')}{candidate.matchedAlbum && ` · ${candidate.matchedAlbum}`}
+            </small>
+          </span>
+          <span className="lyric-studio__candidate-facts">
+            {ready ? <>
+              <span className="lyric-studio__candidate-sync">{t(MODES[result.syncMode] || '无时间轴')}</span>
+              <span>{translationLabel(result, result.targetLanguage || targetLanguage, locale)}</span>
+              {candidateScore && (result.rankingUsesSearch || !candidateScore.eligible) && <span className={candidateScore.eligible ? '' : 'lyric-studio__match-warning'}>
+                {t(result.rankingUsesSearch ? candidateScore.eligible ? '搜索参考分' : '未达到搜索评分条件' : '不参与自动择优')}</span>}
+            </> : <span>{inspecting.includes(keyOf(candidate)) ? t('正在检查候选…')
+              : result?.state === 'error' ? t('检测失败') : t('选中后检测')}</span>}
+            {metadataWarnings(candidate, result)}
+          </span>
         </button>;
       })}
       {!searching && !visible.length && <p className="lyric-studio__empty is-small">{!snapshot ? t('输入歌名后查找可用歌词。')
@@ -241,7 +301,7 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
       <div className="lyric-studio__candidate-preview-heading">
         <div className="lyric-studio__candidate-navigation">
           <button type="button" disabled={selectedIndex <= 0} onClick={() => setSelectedKey(keyOf(visible[selectedIndex - 1]))} aria-label={t('上一份候选')}>‹</button>
-          <strong>{selectedIndex + 1} / {visible.length} · {sourceName(selected.source)} · {t(MODES[inspection?.syncMode] || (inspection?.state === 'error' ? '检测失败' : '读取中'))}</strong>
+          <strong>{selectedIndex + 1} / {visible.length} · {sourceName(selected.source)}</strong>
           <button type="button" disabled={selectedIndex >= visible.length - 1} onClick={() => setSelectedKey(keyOf(visible[selectedIndex + 1]))} aria-label={t('下一份候选')}>›</button>
         </div>
         {inspection?.state === 'error' && <button type="button" disabled={inspecting.length > 0 || inspection.error?.retryAt > clock}
@@ -249,6 +309,22 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
         {canEdit && <button type="button" className="is-primary" disabled={inspection?.state !== 'ready' || saving}
           onClick={importSelection}>{t(importsOriginalOnly ? '仅导入歌词原文' : '导入当前歌词草稿')}</button>}
       </div>
+      {inspection?.state === 'ready' && <dl className="lyric-studio__candidate-details">
+        {ranking?.eligible ? <>
+          <div><dt>{t(inspection.rankingUsesSearch ? '版本得分（按搜索词）' : '版本得分')}</dt>
+            <dd>{t(VERSION_LABELS[ranking.version])} · {t('{score} 分', { score: ranking.version })}</dd></div>
+          <div><dt>{t('同步类型')}</dt><dd>{t(MODES[inspection.syncMode] || '无时间轴')} · {t('{score} 分', { score: ranking.sync })}</dd></div>
+          <div><dt>{t('译文加分')}</dt><dd>{translationLabel(inspection, inspectionTarget, locale)} · {t('+{score} 分', { score: ranking.translation })}</dd></div>
+        </> : <>
+          {ranking?.eligible === false && <div><dt>{t('版本得分')}</dt>
+            <dd>{t(inspection.rankingUsesSearch ? '未达到搜索评分条件' : '不参与自动择优')}</dd></div>}
+          <div><dt>{t('同步类型')}</dt><dd>{t(MODES[inspection.syncMode] || '无时间轴')}</dd></div>
+          <div><dt>{t('译文')}</dt><dd>{translationLabel(inspection, inspectionTarget, locale)}</dd></div>
+        </>}
+        {Number.isFinite(durationDelta) && <div>
+          <dt>{t('时长差（同分时比较）')}</dt><dd>{t('{seconds} 秒', { seconds: Math.round(durationDelta * 10) / 10 })}</dd>
+        </div>}
+      </dl>}
       {inspection?.state === 'ready' ? <Preview key={keyOf(selected)} value={inspection} currentTime={currentTime} followsPlayback={followsPlayback} />
         : <p className="lyric-studio__empty is-small">{inspection?.state === 'error' ? <>
           {t('候选预览失败。')}{inspectionError && ` ${t('{source}：{reason}', {

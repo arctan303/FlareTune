@@ -1,20 +1,22 @@
 # FlareTune 宿主 HTTP 接口
 
-## 1.0.0 已有歌词读取
+## 1.0.0 原生歌词接入
 
-从新版实例读取已保存的歌词使用 `GET /api/tracks/{id}/lyrics`。路径使用统一曲目 ID，请求带有效会话。响应通过 `{ "ok": true, "data": { "version": 2, ... } }` 提供时间轴、译文与状态。旧版翻译、调时和来源配置接口保留在下文的历史合同，1.0.0 的相关接线仍在实施。见[歌词读取合同](api/lyrics.md#100-已有歌词读取)。
+- 读取和播放歌词使用 `GET /api/tracks/{id}/lyrics`，带统一曲目 ID 和有效会话。从 `{ "ok": true, "data": { "version": 2, ... } }` 读取 `status`、`syncMode`、`lines` 与 `translation`。
+- 需要补译时，使用读取响应中的 `resultRef` 向 `POST /api/tracks/{id}/lyrics/translate` 提交 `{"resultRef":"<当前歌词引用>"}`。POST 继续使用当前会话和写操作请求头。解析完整 JSON 并检查 `ok`。切歌、换账号或会话结束时，取消旧请求并丢弃旧结果。
+- 工作台曲目来源、候选、时间轴和管理员设置入口见 [1.0.0 原生歌词读写](api/lyrics.md#100-原生歌词读写)。
 
 ## 历史接口合同
 
-面向官方客户端及其他应用开发者的项目接口文档。覆盖宿主已接线的系统能力，不按某个客户端当前页面裁切。插件私有业务接口（小爱、助手、漫游、在线音源、工作台内部接口等）不在此合同内；宿主统一歌词入口、插件能力发现和安装/来源/构建管理仍在范围内。
+以下内容记录旧版宿主的系统能力和接入方式，供维护旧实例参考。新版歌词以本页上方章节为准。
 
-核对基线：2026-11-12，宿主 `1.3.0` 开发代码，HEAD `3d0076d8431e8cb9501c5029d1af55bddb40ac9a` 加本轮本地完善。文档说明本地代码合同，不等于生产/Demo或任一目标实例已部署相同能力。后端字段名、大小写、响应信封按各章保留，未统一改写旧 API；客户端应容忍新增字段。
+核对基线：2026-11-12，宿主 `1.3.0` 开发代码，HEAD `3d0076d8431e8cb9501c5029d1af55bddb40ac9a` 加当时的本地完善。后端字段名、大小写和响应信封按各章保留。
 
 ## 阅读入口与完整范围
 
 | 文档 | 接口范围 |
 | --- | --- |
-| [歌词接入（优先交付）](api/lyrics.md) | 统一取词、逐行/逐词时间轴、译文状态/重试、resultRef、来源顺序、错误与原生播放器接入 |
+| [旧版歌词接入](api/lyrics.md#历史接入合同) | 统一取词、逐行/逐词时间轴、译文状态/重试、resultRef、来源顺序、错误与原生播放器接入 |
 | [实例、认证与个人账号](api/authentication.md) | status/health、setup/maintenance、Cookie会话、改密、Google、资料/语言、Subsonic开关、个人图片/封面 |
 | [音乐与个人歌单](api/music.md) | 曲库/搜索/发现、专辑/歌手、现代歌单CRUD/架排序/喜欢、兼容读取、播放统计、媒体Range |
 | [管理员与入库](api/administration.md) | 账户/角色/重置密码、实例设置/迁移、后台系统更新及专用构建通道、共享曲库CRUD/删除预检/批删、原始媒体上传、设备扫描/任务/进度/重试 |
@@ -126,8 +128,6 @@ Content-Type: application/json
 ```
 
 修改歌曲顺序：`PUT /api/account/playlists/{id}/songs`，正文 `{"expectedRevision":3,"songIds":["<songB>","<songA>"]}`；提交完整成员排列。取消喜欢：先在现代列表识别kind=favorite的真实ID，再 `DELETE /api/account/playlists/{favoriteId}/songs/{songId}`，正文 `{"expectedRevision":3}`。两者仍需上述写请求头。
-
-歌词：`GET /api/lyrics?songId={编码ID}`，根据version2结构化lines及syncMode渲染。翻译仅在响应声明支持时，`POST /api/lyrics/translation` 正文 `{"resultRef":"<当前歌词引用>"}`。pending轮询保留该引用；切歌/换账号/会话失效应取消旧任务并丢弃旧结果。
 
 ## 与插件、旧接口和客户端的关系
 

@@ -1,5 +1,17 @@
 # 宿主音乐、个人歌单、统计、歌词与媒体 API
 
+## 1.0.0 个人资料库
+
+`GET /api/account/library` 返回当前账号的 `{ "ok": true, "data": { "revision": 0, "items": [...] } }`。条目 `kind` 为 `playlist`、`album` 或 `artist`，`source` 为 `local` 或 `youtube`，`id` 为对应原详情的统一 ID。已固定的专辑和歌手在音源断开时继续显示，并可取消固定。
+
+普通歌单的 `previewCovers` 返回曲序中首张可用歌曲封面的 URL。没有可用记录时返回空数组。`coverUrl` 保留歌单已有的自定义封面。歌单列表和详情接口也返回该预览字段。
+
+用 `PUT /api/account/library` 固定或取消固定，正文为 `{"action":"add","item":{"kind":"artist","source":"local","id":"<歌手ID>"}}`，取消时用 `action: "remove"`。来源也可由统一 ID 推断。用 `{"expectedRevision":0,"items":[...]}` 提交完整顺序，`items` 只含条目引用，修订或成员变化返回 `409`。写入沿用当前会话和 CSRF 请求头。两种写入都返回当前完整资料库。
+
+本站歌手列表与搜索结果可以返回 `thumbnailUrl`，表示归属该歌手的可用歌曲或专辑封面，可在卡片缺少 `coverUrl` 时显示。
+
+## 历史接口
+
 本文面向独立客户端开发，描述 FlareTune 宿主实际接线的接口。认证、实例状态、Cookie、CSRF、账号上下文和通用错误先见 [API 总览](../API.md)。本文件依据 `3d0076d` 及本轮本地接口完善后的源码核验；不代表相同版本已部署，也不表示下文列出的所有历史测试在本次重新执行。
 
 范围是实例共享曲库、当前账号的个人音乐数据和宿主统一歌词入口。小爱音箱、YouTube Music、漫游、歌词工作台等插件的专属业务接口不在此展开。宿主路径存在不保证可选歌词源或外部音源已安装、启用、连接和配置。

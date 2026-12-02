@@ -6,8 +6,9 @@ import { disconnectConnection } from '../sources/youtube/admin.js';
 import { unavailableYouTubeTrackState } from '../sources/youtube/extension-store.js';
 import { sealExtensionSecrets } from '../sources/youtube/crypto.js';
 import { BASELINE_STATEMENTS } from './baseline.generated.js';
-import { createAccountPlaylist, readAccountPlaylist, updateAccountPlaylist } from './freshLibrary.js';
+import { createAccountPlaylist, readAccountPlaylist, readAccountPlaylists, updateAccountPlaylist } from './freshLibrary.js';
 import { readPlaybackEvents, recordPlaybackEvents } from './freshPlayEvents.js';
+import { handleFreshPersonalLibrary } from './freshPersonalLibrary.js';
 
 const stamp = '2026-01-01T00:00:00.000Z';
 const localId = 'trk_loc_fixture';
@@ -105,6 +106,32 @@ test('first external favorite and mixed playlist have ordered, account-owned ver
   await assert.rejects(createAccountPlaylist(db, session('another'), { name: 'Cross-user', trackIds: [firstId] }, { sourceContext }),
     { code: 'SOURCE_DISABLED' });
   assert.deepEqual(calls.metadata, [firstId, secondId]);
+});
+
+test('mixed playlist detail, index and owned shelf share the first real track cover', async t => {
+  const { db, sqlite, playlist, session, sourceContext } = fixture(t);
+  const youtubeCover = '/media/covers/youtube?url=https%3A%2F%2Fi.ytimg.com%2Ffixture.webp';
+  const localCoverRef = 'cover/0123456789abcdef.webp';
+  const localCover = '/media/covers/0123456789abcdef.webp';
+  const { id } = (await playlist('Mixed artwork', [localId, firstId, secondId])).playlist;
+  const setCover = sqlite.prepare('UPDATE tracks SET cover_ref = ? WHERE id = ?');
+  setCover.run('/placeholder-album.svg', localId);
+  setCover.run(youtubeCover, firstId);
+  setCover.run(localCoverRef, secondId);
+  const libraryUrl = new URL('https://instance.test/api/account/library');
+  const readShelf = accountId => handleFreshPersonalLibrary(new Request(libraryUrl), libraryUrl,
+    { db, accountId, session: session(accountId) }, sourceContext.youtube, data => data);
+  async function assertCovers(expected) {
+    const list = (await readAccountPlaylists(db, 'listener')).playlists;
+    assert.deepEqual(list.find(entry => entry.id === id)?.previewCovers, [expected]);
+    assert.deepEqual(list.find(entry => entry.kind === 'favorite')?.previewCovers, []);
+    assert.deepEqual((await readAccountPlaylist(db, 'listener', id, sourceContext)).playlist.previewCovers, [expected]);
+    assert.deepEqual((await readShelf('listener')).items.find(entry => entry.id === id)?.previewCovers, [expected]);
+  }
+  await assertCovers(youtubeCover);
+  await updateAccountPlaylist(db, session(), id, 'replace', { trackIds: [secondId, firstId, localId], expectedRevision: 1 }, { sourceContext });
+  await assertCovers(localCover);
+  assert.equal((await readShelf('another')).items.some(entry => entry.id === id), false);
 });
 
 test('unknown/nonpublic IDs and stale source/playlist/session never commit collateral snapshots', async t => {

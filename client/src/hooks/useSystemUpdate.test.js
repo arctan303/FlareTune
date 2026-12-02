@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createBackgroundModuleHarness, createBackgroundScheduler, flushBackgroundAsync } from '../test/fullscreenBackgroundHarness.js';
 
 const session = id => ({ authenticated: true, csrfToken: 'csrf-' + id, user: { accountId: id, role: 'admin' } });
-function subject({ demo = false } = {}) {
+function subject() {
   const requests = [], scheduler = createBackgroundScheduler();
   const service = {
     systemUpdateErrorMessage: error => error.code,
@@ -12,7 +12,7 @@ function subject({ demo = false } = {}) {
   };
   const hook = createBackgroundModuleHarness({ file: new URL('./useSystemUpdate.js', import.meta.url),
     render: (module, props) => module.useSystemUpdate(props.session),
-    modules: { '../services/runtimeFetch.js': { isDemoRuntime: demo }, '../services/systemUpdate.js': service },
+    modules: { '../services/systemUpdate.js': service },
     globals: { AbortController, ...scheduler } });
   return { ...hook, requests, scheduler, service };
 }
@@ -31,13 +31,14 @@ test('system update data is discarded and requests aborted when the account chan
   assert.equal(s.requests.length, 2); s.unmount();
 });
 
-test('Demo never reads or mutates the real update service', async () => {
-  const s = subject({ demo: true });
-  const view = s.render({ session: session('A') });
+test('members never read or mutate the update service', async () => {
+  const s = subject();
+  const owner = session('A');
+  const view = s.render({ session: { ...owner, user: { ...owner.user, role: 'member' } } });
   await view.action('/start', 'POST', { releaseId: 'fixture' });
   await view.verify('fixture-task');
   await view.refresh();
-  assert.equal(view.demo, true); assert.equal(s.requests.length, 0); s.unmount();
+  assert.equal(s.requests.length, 0); s.unmount();
 });
 
 test('writes use the latest confirmed revision and suppress duplicate submissions', async () => {

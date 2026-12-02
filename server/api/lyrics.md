@@ -8,9 +8,31 @@
 
 `POST /api/tracks/{id}/lyrics/translate` 接受播放器的 `resultRef` 或工作台的歌词草稿和版本。真正发起模型请求时以空白心跳保持 JSON 响应。读取客户端仍解析完整 JSON，处理开始后的失败用 `{ "ok": false, "code": 409, "error": "LYRIC_RESULT_CHANGED" }` 这类信封表示最终状态，即使响应头已发出 HTTP 200。启动前的失败使用对应 HTTP 状态。
 
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/lyrics/sources?trackId={id}` | 读取该曲目的可用来源，查询参数可省略以列出通用来源 |
+| GET | `/api/tracks/{id}/lyrics/workspace` | 读取歌词的工作台状态和当前录音版本 |
+| GET | `/api/tracks/{id}/lyrics/candidates` | 按可选的 `source`、`title`、`artist` 搜索候选 |
+| POST | `/api/tracks/{id}/lyrics/candidates/inspect` | 读取指定候选的标准歌词、匹配和译文信息 |
+| POST | `/api/tracks/{id}/lyrics/preview` | 预览当前时间轴草稿 |
+| PUT | `/api/tracks/{id}/lyrics` | 保存工作台草稿，或对已保存歌词整体调时 |
+| GET / PUT | `/api/admin/lyrics/settings` | 管理员读取或修改联网查词、补译与目标语言的实例策略 |
+| GET / PUT | `/api/admin/lyrics/sources` | 管理员读取或按修订号保存自定义歌词源 |
+| POST | `/api/admin/lyrics/sources/test` | 管理员试查草稿来源，返回候选数、阶段、解析结果与耗时 |
+
+请求均使用有效会话。写操作沿用 `Origin`、`X-Requested-With: FlareTune`、`X-CSRF-Token` 与 JSON 正文。客户端可带 `X-FlareTune-Expected-Account` 关联当前会话上下文。来源试查不保存配置或歌词。
+
+候选检查响应含 `targetLanguage`。检查成功的候选返回 `ranking`，包括 `score`（最高 47）、`version`（0、10、20、30 或 40）、`sync`（0、2、4 或 6）、`translation`（0 或 1）、`eligible` 与 `durationDelta`（秒，未知为 `null`）。三项相加就是原生工作台自动比较使用的分数。同分时优先选择时长差更小的候选，未知时长排在已知之后。明确错版、偏差超过 15 秒或没有可用正文时，`eligible` 为 `false`、`score` 为 `null`，仍可预览已返回的内容。检查失败不返回 `ranking`。列表的 `score` 衡量搜索匹配度，手动改写歌名或歌手时，第三方来源的匹配证据来自提交的搜索条件。
+
+如果提交不同于当前曲目的歌名或歌手，第三方检查结果额外返回 `rankingUsesSearch: true`。此时分数用于参考提交的搜索条件，原音源候选仍按当前曲目评分。
+
+`translation.language` 是来源实际提供且可以确认的译文语言。有译文但语言未知时省略该字段。`targetTranslationAvailable` 表示该候选已有完整、符合实例目标语言的译文。
+
+保存工作台草稿时，从工作台响应带回 `expectedRevision` 对应的修订号、`recordingVersion` 和 `etag`。首次保存的 `etag` 显式使用 `null`。已有歌词整体调时使用 `{ "deltaMs": 125, "etag": "<当前歌词 ETag>" }`。
+
 ## 历史接入合同
 
-本文是宿主统一歌词读取、翻译、时间校准与来源排序的详细合同。客户端可直接接入这些接口。认证登录过程见 [API 总览](../API.md)，实例共享音乐数据见 [音乐接口](music.md)。
+以下章节保留旧宿主的统一歌词读取、翻译、时间校准与来源排序合同，供维护旧实例参考。新版接入使用本页上方的原生端点。
 
 核验基线为 `3d0076d` 及本轮本地改动。本文描述当前源码行为，不代表已部署到某个实例。JSON 示例使用合成歌词和文档测试身份，通过当前标准文档/统一来源链代码生成，未访问在线歌词服务；示例引用不可用于真实实例。
 

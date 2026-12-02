@@ -1,9 +1,10 @@
 import React from 'react';
 import { LYRIC_TRANSLATION_TARGETS, MAX_LYRIC_SOURCES } from '../../../shared/lyricSources.js';
 import { translationTargetLabel } from '../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js';
-import { t, useLocale } from '../i18n/index.js';
+import { formatNumber, t, useLocale } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
+import { usePlayerStore } from '../store/usePlayerStore.js';
 import SettingsSection from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
@@ -14,6 +15,22 @@ import { SettingsInput, SettingsTextarea } from './SettingsReadOnly.jsx';
 const policyPath = 'admin/lyrics/settings';
 const sourcePath = 'admin/lyrics/sources';
 const conflictMessage = '配置已更新，请刷新后确认再保存。';
+const probeFormats = { word: '逐字', line: '逐行', none: '纯文本' };
+const probeStages = { search: '搜索', download: '下载', parse: '解析' };
+const probeErrors = {
+  timeout: '请求超时，请稍后重试。',
+  network: '无法连接歌词接口，请检查地址或稍后重试。',
+  rate_limited: '歌词接口请求过于频繁，请稍后重试。',
+  invalid: '接口返回内容不符合歌词协议。',
+  unavailable: '候选没有可用歌词，请换一首歌测试。',
+  aborted: '测试已中断，请重试。',
+};
+
+function songForProbe(song) {
+  const { title, artist, duration } = song ?? {};
+  return { title: title ?? '', artist: artist ?? '',
+    ...(Number.isFinite(duration) && duration > 0 && duration <= 86_400 && { duration }) };
+}
 
 function LoadError({ retry }) {
   return <div role="alert" className="flex items-center gap-3 text-sm">
@@ -217,27 +234,32 @@ function SourceFields({ draft, edit, locked }) {
   </>;
 }
 
-function SourceProbe({ draft, options, disabled, setParentBusy }) {
-  const [song, setSong] = React.useState({ title: '', artist: '' });
+export function SourceProbe({ draft, options, disabled, setParentBusy }) {
+  const currentSong = usePlayerStore(state => state.currentSong);
+  const [song, setSong] = React.useState(() => songForProbe(currentSong));
   const [result, setResult] = React.useState(null);
   const [testing, setTesting] = React.useState(false);
   const request = React.useRef(null);
   React.useEffect(() => () => request.current?.abort(), []);
-  React.useEffect(() => { setResult(null); }, [draft.protocol, draft.searchUrl, draft.downloadUrl, draft.translationLanguage, song.title, song.artist]);
+  React.useEffect(() => { setResult(null); },
+    [draft.protocol, draft.searchUrl, draft.downloadUrl, draft.translationLanguage, song.title, song.artist, song.duration]);
+  const canTest = !disabled && draft.searchUrl.trim() && draft.downloadUrl.trim() && song.title.trim() && song.artist.trim();
   async function run() {
-    if (request.current || disabled) return;
+    if (request.current || !canTest) return;
     const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(16_000)]);
     request.current = controller;
     setTesting(true);
     setParentBusy(true);
     setResult(null);
     const { protocol, searchUrl, downloadUrl, translationLanguage } = draft;
     try {
-      const tested = await instanceRequest(sourcePath + '/test', { ...options, method: 'POST', signal: controller.signal,
-        body: { source: { protocol, searchUrl, downloadUrl, translationLanguage }, song } });
+      const tested = await instanceRequest(sourcePath + '/test', { ...options, method: 'POST', signal,
+        body: { source: { protocol, searchUrl: searchUrl.trim(), downloadUrl: downloadUrl.trim(), translationLanguage },
+          song: { ...song, title: song.title.trim(), artist: song.artist.trim() } } });
       if (!controller.signal.aborted) setResult(tested);
     } catch {
-      if (!controller.signal.aborted) setResult({ status: 'failed' });
+      if (!controller.signal.aborted) setResult({ status: 'failed', kind: signal.aborted ? 'timeout' : null });
     } finally {
       request.current = null;
       if (!controller.signal.aborted) { setTesting(false); setParentBusy(false); }
@@ -245,7 +267,6 @@ function SourceProbe({ draft, options, disabled, setParentBusy }) {
   }
 
   const lock = testing || disabled;
-  const formats = { word: '逐字', line: '逐行', none: '纯文本' };
   return <details className="rounded-xl border border-[var(--line)] p-3">
     <summary className="cursor-pointer text-sm font-medium">{t('快速测试')}</summary>
     <div className="mt-3 space-y-3">
@@ -253,17 +274,39 @@ function SourceProbe({ draft, options, disabled, setParentBusy }) {
         {Object.entries({ title: '测试歌名', artist: '测试歌手' }).map(([field, title]) =>
           <label key={field} className="block"><span className="settings-field-label">{t(title)}</span>
             <SettingsInput className="settings-field" maxLength={300} disabled={lock} value={song[field]}
-              onChange={event => setSong(current => ({ ...current, [field]: event.target.value }))} /></label>)}
+              onChange={event => setSong(({ title, artist }) => ({ title, artist, [field]: event.target.value }))} /></label>)}
       </div>
-      <SettingsButton disabled={lock || !draft.searchUrl || !draft.downloadUrl || !song.title.trim() || !song.artist.trim()}
-        onClick={() => void run()}>{t(testing ? '测试中…' : '开始测试')}</SettingsButton>
+      <div className="flex flex-wrap justify-end gap-2">
+        <SettingsButton disabled={lock || !currentSong?.title || !currentSong?.artist}
+          onClick={() => setSong(songForProbe(currentSong))}>{t('使用当前歌曲')}</SettingsButton>
+        <SettingsButton disabled={testing || !canTest} onClick={() => void run()}>{t(testing ? '测试中…' : '开始测试')}</SettingsButton>
+      </div>
       {disabled && <p className="text-sm text-[var(--muted)]">{t('可在开启联网获取歌词后试查。')}</p>}
-      {result?.status === 'ready' && <p role="status" className="text-sm">{t('测试通过：{count} 个候选，{lines} 行歌词，{type}，{translation}。', {
-        count: result.candidateCount, lines: result.lineCount, type: t(formats[result.syncMode]),
-        translation: t(result.hasTranslation ? '有翻译' : '无翻译'),
-      })}</p>}
-      {result?.status === 'no_matches' && <p role="status" className="text-sm">{t('搜索已完成，未找到候选；下载和解析尚未验证，请换一首歌测试。')}</p>}
-      {result?.status === 'failed' && <p role="alert" className="text-sm text-[var(--danger)]">{t('试查未完成，请检查接口地址或更换测试歌曲。')}</p>}
+      {testing && <p role="status" className="text-sm text-[var(--muted)]">{t('正在搜索、下载并解析歌词…')}</p>}
+      {result && <SourceProbeResult result={result} />}
     </div>
   </details>;
+}
+
+function SourceProbeResult({ result }) {
+  let message;
+  if (result.status === 'ready') {
+    message = t('测试通过：{count} 个候选，{lines} 行歌词，{type}，{translation}。', {
+      count: formatNumber(result.candidateCount), lines: formatNumber(result.lineCount), type: t(probeFormats[result.syncMode]),
+      translation: t(result.hasTranslation ? '有翻译' : '无翻译'),
+    });
+  } else if (result.status === 'no_matches') {
+    message = t('搜索已完成，未找到候选；下载和解析尚未验证，请换一首歌测试。');
+  } else if (probeStages[result.stage]) {
+    message = t('测试失败（{stage}）：{reason}', { stage: t(probeStages[result.stage]),
+      reason: t(probeErrors[result.kind] ?? '歌词接口暂时不可用，请稍后重试。') });
+  } else {
+    message = t(probeErrors[result.kind] ?? '试查未完成，请检查接口地址或更换测试歌曲。');
+  }
+  return <div role={result.status === 'failed' ? 'alert' : 'status'} className="space-y-1 text-sm">
+    <p className={result.status === 'failed' ? 'text-[var(--danger)]' : undefined}>{message}</p>
+    {Number.isFinite(result.elapsedMs) && <p className="text-[var(--muted)]">{t('耗时 {seconds} 秒', {
+      seconds: formatNumber(result.elapsedMs / 1000, { maximumFractionDigits: 1 }),
+    })}</p>}
+  </div>;
 }

@@ -8,7 +8,7 @@ test('plugin availability refreshes only on session/scope changes, not store upd
     refresh: async (session, options) => calls.push([session.user.accountId, options.admin]), setInstalled() {} };
   const store = Object.assign(() => state, { getState: () => state });
   const harness = createBackgroundModuleHarness({ file: new URL('./usePlugins.js', import.meta.url), exportName: 'usePlugins',
-    modules: { '../store/usePluginStore.js': { usePluginStore: store }, '../services/runtimeFetch.js': { isDemoRuntime: false } }, globals: {},
+    modules: { '../store/usePluginStore.js': { usePluginStore: store } }, globals: {},
     render: (module, props) => module.usePlugins(props.session, props.options) });
   const props = { session: { authenticated: true, user: { accountId: 'A', role: 'admin' }, csrfToken: 'csrf-A' }, options: { admin: false } };
   harness.render(props); state.installedIds = ['xiaomi-speaker']; harness.render(props); harness.render({ ...props });
@@ -20,11 +20,11 @@ test('plugin availability refreshes only on session/scope changes, not store upd
   harness.unmount();
 });
 
-test('Demo does not request plugin installation or account availability', () => {
-  const state = { lists: { account: { plugins: [] } }, installedIds: [], refresh: () => assert.fail('Demo cannot request plugin state') };
+test('a signed-out session does not request plugin availability', () => {
+  const state = { lists: { account: { plugins: [] } }, installedIds: [], refresh: () => assert.fail('Signed-out session requested plugin state') };
   const harness = createBackgroundModuleHarness({ file: new URL('./usePlugins.js', import.meta.url), exportName: 'usePlugins',
-    modules: { '../store/usePluginStore.js': { usePluginStore: Object.assign(() => state, { getState: () => state }) },
-      '../services/runtimeFetch.js': { isDemoRuntime: true } }, globals: {},
-    render: module => module.usePlugins({ authenticated: true, user: { accountId: 'A' } }) });
-  assert.equal(harness.render().demo, true); harness.unmount();
+    modules: { '../store/usePluginStore.js': { usePluginStore: Object.assign(() => state, { getState: () => state }) } },
+    globals: {}, render: module => module.usePlugins({ authenticated: false }) });
+  assert.deepEqual(harness.render().plugins, []);
+  harness.unmount();
 });

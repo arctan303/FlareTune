@@ -1,8 +1,8 @@
 import { t } from '../i18n/index.js';
 import React from 'react';
 import { ChevronLeft, ChevronRight, GripVertical } from 'lucide-react';
-import CollectionCard from './catalog/CollectionCard.jsx';
-import PlaylistCover from './PlaylistCover.jsx';
+import CollectionCard, { CollectionCardCover, collectionCardCopy } from './catalog/CollectionCard.jsx';
+import { libraryItemKey } from '../personalLibrary.js';
 
 export default function PlaylistShelfGrid({
     playlists,
@@ -24,19 +24,19 @@ export default function PlaylistShelfGrid({
     return (
         <div ref={gridRef} style={style} className={`record-shelf ${isOrdering ? 'record-shelf--ordering' : ''} ${className}`.trim()}>
             {playlists.map((playlist, index) => {
-                const isOpening = loadState?.playlist?.id === playlist.id && loadState?.status === 'opening';
+                const kind = playlist.libraryRef?.kind ?? 'playlist';
+                const key = playlist.libraryRef ? libraryItemKey(playlist.libraryRef) : `member:${playlist.id}`;
+                const isOpening = kind === 'playlist' && loadState?.playlist?.id === playlist.id && loadState?.status === 'opening';
                 const isDragging = activeDragIndex === index;
 
                 if (isOrdering) {
-                    const isFavorite = playlist.kind === 'favorite';
-                    const title = isFavorite ? t('我的收藏') : playlist.name;
-                    const meta = t("{p0} 首", { p0: (playlist.songCount || 0) });
+                    const { title, meta } = collectionCardCopy(kind, playlist);
 
                     return (
                         <div
-                            key={`member:${playlist.id}`}
+                            key={key}
                             data-playlist-index={index}
-                            data-playlist-key={`member:${playlist.id}`}
+                            data-playlist-key={key}
                             className={`record-card collection-card record-card--editable relative group select-none ${
                                 isDragging ? 'is-dragging-placeholder' : 'hover:border-[var(--line-strong)]'
                             }`}
@@ -85,7 +85,7 @@ export default function PlaylistShelfGrid({
 
                             {/* 卡片封面与信息（编辑态禁用点击打开） */}
                             <div className="record-card__cover mb-3 overflow-hidden rounded-xl pointer-events-none">
-                                <PlaylistCover playlist={playlist} songsMap={songsMap} />
+                                <CollectionCardCover kind={kind} item={playlist} songsMap={songsMap} />
                             </div>
                             <h3 className="record-card__title truncate text-sm font-semibold">{title}</h3>
                             <p className="record-card__meta mt-1 truncate text-xs text-[var(--muted)]">{meta}</p>
@@ -95,8 +95,8 @@ export default function PlaylistShelfGrid({
 
                 return (
                     <CollectionCard
-                        key={`member:${playlist.id}`}
-                        kind="playlist"
+                        key={key}
+                        kind={kind}
                         item={playlist}
                         songsMap={songsMap}
                         onOpen={onOpen}

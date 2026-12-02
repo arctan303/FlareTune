@@ -32,7 +32,7 @@ async function read(path, signal, sourceRevision) {
   return body.data;
 }
 
-export async function readCatalog(type, { query = '', language = '', artist = '', sort = '', cursor, limit = 20, signal } = {}) {
+export async function readCatalog(type, { query = '', language = '', artist = '', sort = '', source, cursor, limit = 20, signal } = {}) {
   const sourceRevision = getMusicSourcesRevision();
   const resource = type === 'songs' ? 'tracks' : type;
   const params = new URLSearchParams({ limit: String(limit) });
@@ -40,6 +40,7 @@ export async function readCatalog(type, { query = '', language = '', artist = ''
   if (searching) {
     params.set('q', query.trim());
     params.set('type', resource);
+    if (source) params.set('source', source);
   }
   if (cursor) params.set('cursor', cursor);
   if (artist.trim()) params.set('artist', artist.trim());
@@ -79,7 +80,8 @@ export async function readAlbum(id, signal) {
 export async function readArtist(id, { cursor, limit = 50, signal } = {}) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
-  const data = await read(`/api/artists/${encodeURIComponent(id)}?${params}`, signal, getMusicSourcesRevision());
+  const canonicalId = id.replace(/^yt:artist:(?=UC[\w-]+$)/u, 'art_youtube_');
+  const data = await read(`/api/artists/${encodeURIComponent(canonicalId)}?${params}`, signal, getMusicSourcesRevision());
   return { ...data, hasMore: Boolean(data.nextCursor), songs: (data.tracks || []).map(trackToSong).filter(isPlayableSong) };
 }
 
@@ -87,4 +89,31 @@ export async function resolveLocalArtist(name, signal) {
   const params = new URLSearchParams({ name });
   const data = await read(`/api/artists/resolve?${params}`, signal, getMusicSourcesRevision());
   return data.artist ?? null;
+}
+
+const comparableArtistName = name => name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+
+export async function resolveArtistByName(name, { source, signal } = {}) {
+  if (source === 'local') return resolveLocalArtist(name, signal);
+  const expected = comparableArtistName(name);
+  if (!expected) return null;
+  const matches = new Map();
+  const cursors = new Set();
+  let cursor;
+  for (let page = 0; page < 3; page++) {
+    const result = await readCatalog('artists', { query: name, source, signal, cursor, limit: 50 });
+    if (result.sourceWarnings.length) throw new Error('Artist lookup did not include all requested sources');
+    for (const item of result.items) {
+      if (!item || typeof item.name !== 'string' || comparableArtistName(item.name) !== expected) continue;
+      const validIdentity = item.source === 'youtube' && /^art_youtube_UC[\w-]+$/u.test(item.id ?? '')
+        || item.source === 'local' && /^art_loc_[\w-]+$/u.test(item.id ?? '');
+      if (validIdentity && (!source || item.source === source)) matches.set(item.id, item);
+    }
+    if (matches.size > 1) return null;
+    if (!result.nextCursor) return matches.values().next().value ?? null;
+    cursor = result.nextCursor;
+    if (cursors.has(cursor)) break;
+    cursors.add(cursor);
+  }
+  return null;
 }

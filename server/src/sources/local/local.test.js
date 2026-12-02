@@ -276,6 +276,21 @@ test('artist and album searches page over all indexed matches including CJK and 
   }
 });
 
+test('artist lists and search offer a representative cover from that artist’s available tracks', async t => {
+  const db = createInstrumentedD1(t);
+  const local = new LocalSourceProvider();
+  const ctx = { db };
+  const coverRef = 'cover/0123456789abcdef.jpg';
+  await local.createTrackIdempotent(ctx, { title: 'Cover source', artist: 'Photo Artist', album: 'Picture', coverRef });
+  await local.createTrackIdempotent(ctx, { title: 'No cover', artist: 'Another Artist', album: 'Blank' });
+  db.sqlite.prepare("UPDATE tracks SET cover_ref = '/placeholder-album.svg' WHERE title = 'Cover source'").run();
+  const listed = (await local.listArtists(ctx)).artists;
+  const searched = (await local.search(ctx, { query: 'Photo Artist', type: 'artists' })).artists;
+  assert.equal(listed.find(artist => artist.name === 'Photo Artist').thumbnailUrl, '/media/covers/0123456789abcdef.jpg');
+  assert.equal(listed.find(artist => artist.name === 'Another Artist').thumbnailUrl, undefined);
+  assert.equal(searched[0]?.thumbnailUrl, '/media/covers/0123456789abcdef.jpg');
+});
+
 test('language browse selects and paginates available songs, artists, and albums by track language', async t => {
   const db = createInstrumentedD1(t);
   const local = new LocalSourceProvider();

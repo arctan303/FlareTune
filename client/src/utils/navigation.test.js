@@ -35,8 +35,6 @@ test('settings sections have direct URLs and round-trip through browser history'
   }
   assert.deepEqual(parsePathname('/settings/admin'), { type: 'page', page: 'settings', section: 'admin-system' });
   assert.deepEqual(parsePathname('/settings/admin/instance'), { type: 'page', page: 'settings', section: 'admin-system' });
-  assert.deepEqual(parsePathname('/settings/admin/ai'), { type: 'page', page: 'settings', section: 'admin-ai' });
-  assert.deepEqual(parsePathname('/settings/admin/extensions'), { type: 'page', page: 'settings', section: 'admin-extensions' });
   assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-lyrics' }), '/settings/features/lyrics');
   assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-ai' }), '/settings/features/ai');
   assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-extensions' }), '/settings/features/sources');
@@ -104,6 +102,13 @@ test('parsePathname resolves artist routes with percent-encoded or plain names',
   assert.deepEqual(parsePathname('/artist/%E5%91%A8%E6%9D%B0%E4%BC%A6'), { type: 'artist', name: '周杰伦', view: 'overview' });
   assert.deepEqual(parsePathname('/artist/周杰伦/songs'), { type: 'artist', name: '周杰伦', view: 'songs' });
   assert.deepEqual(parsePathname('/artist/周杰伦/albums'), { type: 'artist', name: '周杰伦', view: 'albums' });
+});
+
+test('artist URLs preserve source hints until replaced with a stable id', () => {
+  const hint = { type: 'artist', name: 'Jay Chou', source: 'youtube', view: 'albums' };
+  assert.equal(formatPath(hint), '/artist/Jay%20Chou/albums?source=youtube');
+  assert.deepEqual(parseAppLocation({ pathname: '/artist/Jay%20Chou/albums', search: '?source=youtube' }), hint);
+  assert.equal(formatPath({ ...hint, id: 'art_youtube_UCjay' }), '/artist/art_youtube_UCjay/albums');
 });
 
 test('parsePathname resolves playlist routes', () => {
@@ -248,9 +253,9 @@ test('sidebar return goes to the page that opened the workspace after internal s
   globalThis.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
   try {
     for (const [origin, workspace, section] of [
-      ['/home', '/settings/appearance', '/settings/admin/extensions'],
+      ['/home', '/settings/appearance', '/settings/features/sources'],
       ['/search?q=jazz', '/settings/appearance', '/settings/admin/system'],
-      ['/explore/zh', '/settings/appearance', '/settings/admin/extensions'],
+      ['/explore/zh', '/settings/appearance', '/settings/features/sources'],
     ]) {
       const location = { pathname: origin.split('?')[0], search: origin.includes('?') ? `?${origin.split('?')[1]}` : '' };
       const entries = [{ url: origin, state: null }];

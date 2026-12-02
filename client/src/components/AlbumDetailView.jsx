@@ -15,11 +15,14 @@ import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
 import BatchSongBar from './catalog/BatchSongBar.jsx';
 import CollectionDetailPage from './catalog/CollectionDetailPage.jsx';
-import DetailMoreMenu from './catalog/DetailMoreMenu.jsx';
 import PageBackButton from './PageBackButton.jsx';
-import { resolveCoverUrl } from '../utils.js';
+import { isPlayableSong, resolveCoverUrl } from '../utils.js';
+import { libraryEntityReference } from '../personalLibrary.js';
+import CatalogDetailMenu from './ArtistPhotoMenu.jsx';
 
 export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, onPlaySong, onInsertNext, onAddToPlaylist, onToggleLiked, isSongLiked }) {
+  const session = useUIStore(state => state.authSession);
+  const playbackCollectionKey = usePlayerStore(state => state.playbackCollectionKey);
   const sourceRevision = useMusicSourcesRevision();
   const albumRevision = isYouTubeEntity(id) ? sourceRevision : 0;
   const cachedAlbum = peekCachedAlbum(id);
@@ -50,6 +53,11 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
 
   const current = state.id === id && state.sourceRevision === albumRevision ? state : { status: cachedAlbum ? 'ready' : 'loading', album: cachedAlbum, reveal: false };
   const album = current.status === 'ready' ? current.album : null;
+  const canonicalAlbumId = album?.id || id;
+  const collectionKey = `album:${canonicalAlbumId}`;
+  const libraryRef = session?.authenticated && !session.mustChangePassword
+    ? libraryEntityReference('album', { ...album, id: canonicalAlbumId }) : null;
+  const menuKey = `${session?.user?.accountId || ''}:${collectionKey}`;
   const songs = React.useMemo(() => {
     if (!album) return [];
     return (album.songs || []).map((song) => song.cover_url || song.coverUrl
@@ -67,9 +75,15 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
   }, [album, songs]);
 
   if (current.status === 'loading') return <CollectionDetailSkeleton onBack={onBack} />;
-  if (current.status === 'error' || !album) return <div className="app-page state-panel" role="alert"><PageBackButton onClick={onBack} className="mb-4" /><p>{t("专辑暂时无法打开。")}</p><SettingsButton onClick={() => setRetry(value => value + 1)}>{t('重试')}</SettingsButton></div>;
+  if (current.status === 'error' || !album) return <div className="app-page state-panel" role="alert">
+    <div className="detail-page-topbar mb-4"><PageBackButton onClick={onBack} />
+      {libraryRef && <CatalogDetailMenu key={menuKey} session={session} libraryRef={libraryRef} />}</div>
+    <p>{t('专辑暂时无法打开。')}</p><SettingsButton onClick={() => setRetry(value => value + 1)}>{t('重试')}</SettingsButton>
+  </div>;
 
-  const isAlbumActive = Boolean(currentSong && songs.some((song) => String(song.id) === String(currentSong.id)));
+  const firstPlayableSong = songs.find(isPlayableSong);
+  const isAlbumActive = Boolean(currentSong && playbackCollectionKey === collectionKey
+    && songs.some(song => String(song.id) === String(currentSong.id)));
   const isAlbumPlaying = isAlbumActive && isPlaying;
 
   const recordAlbumHistory = () => {
@@ -83,11 +97,12 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
     });
   };
 
-  const handlePlayAll = () => {
-    if (!songs.length) return;
+  const playAlbumSong = (selected, list = songs) => {
     recordAlbumHistory();
-    onPlaySong(songs[0], songs);
+    onPlaySong?.(selected, list, { collectionKey });
   };
+
+  const handlePlayAll = () => { if (firstPlayableSong) playAlbumSong(firstPlayableSong); };
 
   const handlePrimaryPlay = () => {
     if (isAlbumActive) {
@@ -98,9 +113,7 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
   };
 
   const handleShuffle = (event) => {
-    if (!songs.length) return;
-    recordAlbumHistory();
-    playShuffledWithFeedback(songs, event);
+    if (playShuffledWithFeedback(songs, event, { collectionKey })) recordAlbumHistory();
   };
 
   const toggleSelect = (song) => {
@@ -131,10 +144,10 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
       meta={t("{p0} 首歌曲", { p0: songs.length })}
       onBack={onBack}
       topRight={
-        <DetailMoreMenu
-          items={[
-            songs.length > 0 && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
-            songs.length > 0 && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
+        <CatalogDetailMenu key={menuKey} session={session} libraryRef={libraryRef}
+          extraItems={[
+            firstPlayableSong && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
+            firstPlayableSong && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
             songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(songs, e) },
             songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: (e) => onAddToPlaylist(songs, e) },
             songs.length > 0 && {
@@ -148,7 +161,7 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
         />
       }
       cover={<LazyImage src={resolveCoverUrl(album.coverUrl)} fallback="/placeholder-album.svg" alt={t("{p0} 专辑封面", { p0: (album.title) })} className="h-full w-full object-cover" />}
-      actions={songs.length > 0 && (
+      actions={firstPlayableSong && (
         <>
           <button
             type="button"
@@ -195,10 +208,7 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
               hideAlbum
               currentSong={currentSong}
               isPlaying={isPlaying}
-              playSong={(selected, list) => {
-                recordAlbumHistory();
-                onPlaySong(selected, list);
-              }}
+              playSong={playAlbumSong}
               isLiked={isSongLiked(song)}
               onToggleLiked={onToggleLiked}
               onInsertNext={onInsertNext}

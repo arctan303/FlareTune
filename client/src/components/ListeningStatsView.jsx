@@ -27,6 +27,7 @@ export default function ListeningStatsView({
   const ownerSubject = usePlayStatsStore((state) => state.ownerSubject);
   const identityReady = usePlayStatsStore((state) => state.identityReady);
   const topSongs = usePlayStatsStore((state) => state.topSongs);
+  const totalPlays = usePlayStatsStore((state) => state.totalPlays);
   const [loadState, setLoadState] = React.useState({ subject: null, status: 'loading', hasLoaded: false });
   const requestVersion = React.useRef(0);
 
@@ -69,11 +70,6 @@ export default function ListeningStatsView({
   }).filter((song) => song?.title), [songsMap, topSongs]);
 
   const artists = React.useMemo(() => deriveTopArtists(songs).slice(0, 30), [songs]);
-  const totalPlays = React.useMemo(
-    () => songs.reduce((sum, song) => sum + (Number(song.play_count) || 0), 0),
-    [songs],
-  );
-
   const status = identityReady && loadState.subject === ownerSubject ? loadState.status : 'loading';
   const hasLoaded = identityReady && loadState.subject === ownerSubject && loadState.hasLoaded;
 

@@ -41,6 +41,45 @@ export class ExpiringLruMap extends Map {
   get size() { this.prune(); return super.size; }
 }
 
+export function createArtistCardPhotoQueue({ maxActive = 2, cache = new ExpiringLruMap({ maxEntries: 80, ttlMs: 5 * 60 * 1000 }) } = {}) {
+  const pending = new Map();
+  let active = 0;
+  function drain() {
+    for (const [key, job] of pending) {
+      if (active >= maxActive) return;
+      if (job.started) continue;
+      job.started = true;
+      active++;
+      void Promise.resolve().then(job.load).then(url => {
+        cache.set(key, url);
+        for (const listener of job.listeners) listener(url);
+      }).catch(() => {}).finally(() => {
+        pending.delete(key);
+        active--;
+        drain();
+      });
+    }
+  }
+  return (key, load, onResult) => {
+    if (cache.has(key)) {
+      onResult(cache.get(key));
+      return () => {};
+    }
+    let job = pending.get(key);
+    if (!job) {
+      if (pending.size >= 20) return () => {};
+      job = { load, listeners: new Set(), started: false };
+      pending.set(key, job);
+    }
+    job.listeners.add(onResult);
+    queueMicrotask(drain);
+    return () => {
+      job.listeners.delete(onResult);
+      if (!job.started && !job.listeners.size && pending.get(key) === job) pending.delete(key);
+    };
+  };
+}
+
 export function createArtistImagePreloader(readyCache) {
   const pending = new Map();
   const queue = [];

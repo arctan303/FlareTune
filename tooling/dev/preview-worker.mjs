@@ -32,7 +32,7 @@ export async function validatePreviewConfig() {
   assert.match(config, /main\s*=\s*"\.\.\/src\/flaretune\.js"/);
   assert.match(config, /directory\s*=\s*"\.\.\/\.\.\/dist"/);
   assert.match(config, /migrations_dir\s*=\s*"\.\.\/db\/migrations-flaretune"/);
-  assert.equal((config.match(/remote\s*=\s*false/g) || []).length, 2);
+  assert.equal((config.match(/remote\s*=\s*false/g) || []).length, 3);
   assert.doesNotMatch(config, /remote\s*=\s*true|\[\[routes\]\]|custom_domain|dispatch_namespaces|\[\[services\]\]|OAUTH_|CLIENT_SECRET|ADMIN_API_KEY/);
   for (const value of config.matchAll(/https?:\/\/[^"\s,]+/g)) {
     assert.ok(['127.0.0.1', 'localhost'].includes(new URL(value[0]).hostname), `non-loopback preview URL: ${value[0]}`);

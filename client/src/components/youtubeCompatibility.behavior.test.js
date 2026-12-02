@@ -2,6 +2,7 @@ import * as musicSources from '../services/musicSources.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBackgroundModuleHarness, flushBackgroundAsync } from '../test/fullscreenBackgroundHarness.js';
+import { libraryEntityReference } from '../personalLibrary.js';
 
 const nodes=tree=>tree&&typeof tree==='object'?[tree,...(tree.props?.children||[]).flat(Infinity).flatMap(nodes)]:[];
 const text=node=>typeof node==='string'?node:(node?.props?.children||[]).flat(Infinity).map(text).join('');
@@ -39,7 +40,10 @@ test('YouTube song menus allow account library actions while catalog edits remai
 });
 
 function artistFixture() {
-  const requests=[],catalogCalls=[],photos=[],navigations=[];
+  const requests=[],lookups=[],catalogCalls=[],photos=[],navigations=[],replacements=[];
+  const useUIStore = Object.assign(selector => selector({ authSession: { authenticated: true, user: { accountId: 'member-a' } } }), {
+    getState: () => ({ openArtistDrawer: artist => navigations.push({ ...artist }) }),
+  });
   const fixture=createBackgroundModuleHarness({file:new URL('./ArtistDetailView.jsx',import.meta.url),
     modules:{
       '../services/musicSources.js':musicSources,
@@ -50,19 +54,24 @@ function artistFixture() {
       './catalog/CatalogReadState.jsx':'read-state',
       './catalog/BatchSongBar.jsx':'batch-bar','./ArtistPhotoMenu.jsx':'artist-photo-menu',
       './catalog/SectionHeading.jsx':'heading','./PageBackButton.jsx':'back',
+      '../personalLibrary.js': { libraryEntityReference },
       '../utils.js':{hydrateSong:song=>song,isPlayableSong:()=>true},
       '../services/playerActions.js':{enqueueWithFeedback(){},playShuffledWithFeedback(){}},
-      '../hooks/useArtistPhotos.js':{getArtistPhotoApiBase:()=>'',ARTIST_PHOTO_CACHE:new Map(),preloadAndDecodeImage:async()=>{}},
-      '../store/useUIStore.js':{showToast(){},useUIStore:Object.assign(selector=>selector({authSession:{authenticated:true,user:{role:'member'}}}),{getState:()=>({openArtistDrawer:artist=>navigations.push(artist)})})},
-      '../store/usePlayerStore.js':{usePlayerStore:{getState:()=>({appendSongs:songs=>songs.length})}},
+      '../hooks/useArtistPhotos.js':{getArtistPhotoApiBase:()=>'',ARTIST_PHOTO_CACHE:new Map(),preloadAndDecodeImage:async()=>{},publishArtistPhotoUpdate(){}},
+      '../store/useUIStore.js':{showToast(){},useUIStore},
+      '../store/usePlayerStore.js':{usePlayerStore:Object.assign(select=>select({}),{getState:()=>({appendSongs:songs=>songs.length})})},
       '../services/authenticatedFetch.js':{authenticatedFetch:async url=>{photos.push(url);return {json:async()=>({})};}},
-      '../services/catalogRead.js':{readArtist:(key,options)=>new Promise(resolve=>requests.push({key,options,resolve}))},
+      '../services/catalogRead.js':{
+        readArtist:(key,options)=>new Promise(resolve=>requests.push({key,options,resolve})),
+        resolveArtistByName:(name,options)=>new Promise(resolve=>lookups.push({name,options,resolve})),
+      },
       '../hooks/useCatalogPage.js':{useCatalogPage:(type,options)=>{catalogCalls.push({type,options});return {items:[],status:'idle',hasMore:false};}},
       '../hooks/usePrivateMediaSource.js':{usePrivateMediaImage:src=>({url:src,onError(){}})},
-      '../utils/navigation.js':{formatPath:route=>JSON.stringify(route),returnToParentRoute:()=>'',syncBrowserHistory:url=>navigations.push(url)},
+      '../utils/navigation.js':{formatPath:route=>JSON.stringify(route),returnToParentRoute:()=>'',
+        syncBrowserHistory:(url,options)=>replacements.push({route:JSON.parse(url),options:{ ...options }})},
     },globals:{AbortController,window:{addEventListener(){},removeEventListener(){},scrollY:0}},
   });
-  return {...fixture,requests,catalogCalls,photos,navigations};
+  return {...fixture,requests,lookups,catalogCalls,photos,navigations,replacements};
 }
 
 test('YouTube artist deep links load their browse identity and render upstream name, songs and albums', async () => {
@@ -76,8 +85,49 @@ test('YouTube artist deep links load their browse identity and render upstream n
   const view=fixture.render();
   assert.match(text(view),/Actual Artist/);
   assert.equal(nodes(view).find(node=>node.type==='track').props.song.id,ytSong.id);
+  assert.equal(nodes(view).find(node=>node.type==='track').props.preferAlbum,true);
   assert.equal(nodes(view).find(node=>node.type==='albums').props.albums[0].id,'yt:album:MPREb_a');
   assert.deepEqual(fixture.photos,[],'YT avatar does not query a same-name local artist');
+  fixture.unmount();
+});
+
+test('a cold legacy artist URL resolves once and keeps the current tab on the stable route', async () => {
+  const fixture=artistFixture();
+  const resolved={id:'art_youtube_UCjay',name:'Jay Chou',source:'youtube'};
+  fixture.render({artist:{name:'Jay Chou',view:'songs'}});
+  assert.equal(fixture.lookups[0].name,'Jay Chou');
+  assert.equal(fixture.lookups[0].options.source,undefined);
+  assert.equal(fixture.requests.length,0);
+  fixture.lookups[0].resolve(resolved);
+  await flushBackgroundAsync();
+  fixture.render();
+  assert.deepEqual(fixture.navigations,[{...resolved,view:'songs'}]);
+  assert.deepEqual(fixture.replacements,[{route:{type:'artist',...resolved,view:'songs'},options:{replace:true}}]);
+  assert.equal(fixture.requests[0].key,resolved.id);
+  fixture.requests[0].resolve({name:'周杰伦',songs:[ytSong],albums:[],hasMore:false,total:1});
+  await flushBackgroundAsync();
+  const track=nodes(fixture.render()).find(node=>node.type==='track');
+  assert.equal(track.props.song.id,ytSong.id);
+  assert.equal(track.props.preferAlbum,true);
+  fixture.unmount();
+});
+
+test('an unresolved artist shows retry and search without presenting an empty collection', async () => {
+  const fixture=artistFixture();
+  fixture.render({artist:{name:'Same Artist',source:'youtube',view:'albums'}});
+  assert.equal(fixture.lookups[0].options.source,'youtube');
+  fixture.lookups[0].resolve(null);
+  await flushBackgroundAsync();
+  const view=fixture.render();
+  const alert=nodes(view).find(node=>node.props?.role==='alert');
+  const buttons=nodes(alert).filter(node=>node.type==='button');
+  assert.deepEqual(buttons.map(text),['重试','搜索']);
+  assert.doesNotMatch(text(view),/暂无/);
+  buttons[0].props.onClick();
+  fixture.render();
+  assert.equal(fixture.lookups.length,2);
+  assert.equal(fixture.lookups[1].options.source,'youtube');
+  assert.equal(fixture.replacements.length,0);
   fixture.unmount();
 });
 
@@ -97,12 +147,15 @@ test('a late YouTube artist response cannot overwrite the next artist page', asy
 
 test('source disconnect retires the visible YouTube artist data and prevents old responses from restoring it', async () => {
   const fixture=artistFixture();
-  fixture.render({artist:{id:'yt:artist:UCbinding',name:'Artist',source:'youtube'}});
+  fixture.render({artist:{id:'art_youtube_UCbinding',name:'Artist',source:'youtube'}});
   fixture.requests[0].resolve({name:'Bound Artist',songs:[ytSong],albums:[],hasMore:false,total:1});
   await flushBackgroundAsync();assert.equal(nodes(fixture.render()).filter(node=>node.type==='track').length,1);
   musicSources.notifyMusicSourcesChanged();
   const view=fixture.render();
   assert.equal(nodes(view).filter(node=>node.type==='track').length,0);
+  const pinMenu = nodes(view).find(node => node.type === 'artist-photo-menu');
+  assert.deepEqual(pinMenu.props.libraryRef, { kind: 'artist', id: 'art_youtube_UCbinding', source: 'youtube' });
+  assert.equal(pinMenu.props.canManagePhotos, false);
   assert.equal(fixture.requests.length,2);
   fixture.requests[1].resolve({name:'Disconnected',songs:[],albums:[],hasMore:false,total:0});
   await flushBackgroundAsync();assert.equal(nodes(fixture.render()).filter(node=>node.type==='track').length,0);

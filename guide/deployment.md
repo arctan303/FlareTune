@@ -2,7 +2,7 @@
 
 [简体中文](deployment.md) · [English](deployment.en.md)
 
-先在[在线 Demo](https://flaretune.arcinks.com)体验播放器和完整设置，再部署自己的私人曲库。Demo 使用公开授权音乐；自己的实例需要导入音频，数据与[Demo](demo.md)分别保存。
+**1.0.0 从空库安装。** 已有 FlareTune 实例的部署者应在部署前为新版指定新的 Worker 名称，并绑定独立的空 D1、私有 R2 和 YouTube KV。下方旧版系统更新说明仅供维护原有实例查阅。
 
 ## 免费额度与费用
 
@@ -21,9 +21,9 @@ FlareTune 的核心只需 Workers、D1 和私有 R2，无需 VPS。以下为 202
 
 ## 部署方式
 
-公开模板在仓库根目录的 `wrangler.toml` 声明 Worker、静态资源、D1 和 R2；Cloudflare 的部署向导会创建并绑定资源，并依据 `.dev.vars.example` 提示填写 `SETUP_SECRET`。
+公开模板在仓库根目录的 `wrangler.toml` 声明 Worker、静态资源、D1、私有 R2，以及 YouTube Music 使用的 `YTM_KV` 和同 Worker 的 `YTM_MEDIA_RUNTIME`。部署首次应用 `ytm-media-v1` 时，Cloudflare 会为 `YouTubeMediaRuntime` 创建 SQLite Durable Object。自定义部署配置需保留这两个绑定及迁移。根据 `.dev.vars.example` 配置 `SETUP_SECRET`。
 
-[一键部署到 Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)。根 `wrangler.toml` 中的 D1/R2 名称和空数据库 ID 是部署按钮使用的默认值；向导会为部署者创建资源并写入自己的绑定。不要为新安装执行 `wrangler d1 migrations apply`。首次初始化由应用内置迁移事务完成。直接在源码目录运行 `npm run deploy` 是真实远程部署命令，须先把配置绑定到自己已有的 D1/R2。
+[一键部署到 Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)。根 `wrangler.toml` 的默认资源名称及空 ID 供部署者在自己的账号配置。新实例使用空 D1，首次初始化由应用建立数据库结构，无需运行 `wrangler d1 migrations apply`。`npm run deploy` 会远程部署，运行前核对账号、Worker 和各项资源归属。 [Cloudflare 资源配置](https://developers.cloudflare.com/workers/wrangler/configuration/)
 
 ## 首次安装
 
@@ -34,6 +34,8 @@ FlareTune 的核心只需 Workers、D1 和私有 R2，无需 VPS。以下为 202
 `SETUP_SECRET` 不会成为日常登录密码。它还用于已知、阻断登录的数据库升级，以及以不同用途的派生密钥加密 AI 模型密钥、可选 Google Client Secret、用户自愿开启的 Subsonic 密码副本及开发版可选小米授权。轮换后需重新录入模型密钥与 Google Secret、重新连接小米账号，并由用户验证当前密码重新开启 Subsonic；密钥不能用于重置管理员账号。Google 配置见[接入指南](google-login.md)。
 
 ## 已有实例与升级
+
+本节及下方「后台系统更新」记录旧版宿主的升级流程。1.0.0 以「首次安装」为准。
 
 应用版本升级使用下方「系统更新」；运行概况中的基础结构版本和逐项功能迁移属于当前 Worker 的数据库维护，两者不是同一个操作。仅手动执行旧维护流程时，若升级未能在当前管理员请求中完成，或已知旧版需要暂停业务，部署者在维护页验证 `SETUP_SECRET` 后分批继续。后台系统更新自己的维护窗口自动等待并核实，不要求再次输入初始化密钥。未知版本、账本不一致或损坏结构保持关闭，需依据备份在应用外处理。
 

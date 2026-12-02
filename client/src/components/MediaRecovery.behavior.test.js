@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBackgroundModuleHarness, createBackgroundScheduler, flushBackgroundAsync } from '../test/fullscreenBackgroundHarness.js';
+import { libraryEntityReference, libraryShelfEntries } from '../personalLibrary.js';
 
 const flatten = tree => tree && typeof tree === 'object' ? [tree, ...(tree.props?.children || []).flat(Infinity).flatMap(flatten)] : [];
+const playerStore = Object.assign(select => select({}), { getState: () => ({ togglePlay() {}, playSong() {} }) });
 
 test('album background failure retains readable tracks and offers local retry without leaking them into a different album', async () => {
   const requests = [];
@@ -16,10 +18,11 @@ test('album background failure retains readable tracks and offers local retry wi
       '../services/catalogRead.js': { peekCachedAlbum: id => id === 'one' ? album : null,
         readAlbum: id => new Promise((resolve, reject) => requests.push({ id, resolve, reject })) },
       '../services/playerActions.js': { enqueueWithFeedback() {}, playShuffledWithFeedback() {} },
-      '../store/usePlayerStore.js': { usePlayerStore: { getState: () => ({ togglePlay() {}, playSong() {} }) } },
+      '../store/usePlayerStore.js': { usePlayerStore: playerStore },
       '../store/usePlayHistoryStore.js': { usePlayHistoryStore: { getState: () => ({ recordCollectionPlay() {} }) } },
-      '../store/useUIStore.js': { useUIStore: { getState: () => ({ openArtistDrawer() {} }) } },
-      './catalog/BatchSongBar.jsx': 'batch-bar', './catalog/DetailMoreMenu.jsx': 'detail-menu',
+      '../store/useUIStore.js': { useUIStore: Object.assign(select => select({ authSession: null }), { getState: () => ({ openArtistDrawer() {} }) }) },
+      '../personalLibrary.js': { libraryEntityReference }, './ArtistPhotoMenu.jsx': 'detail-menu',
+      './catalog/BatchSongBar.jsx': 'batch-bar',
       './catalog/CollectionDetailSkeleton.jsx': 'skeleton', './SettingsControls.jsx': { SettingsButton: 'button' },
       './LazyImage.jsx': 'image', './TrackRow.jsx': 'track', './catalog/CollectionDetailPage.jsx': 'collection', './PageBackButton.jsx': 'back',
       '../utils.js': { hydrateSong: value => value, isPlayableSong: () => true, resolveCoverUrl: value => value },
@@ -34,6 +37,31 @@ test('album background failure retains readable tracks and offers local retry wi
   requests[1].resolve(album); await flushBackgroundAsync(); tree = harness.render();
   assert.equal(flatten(tree).some(node => node.props?.role === 'alert'), false);
   tree = harness.render({ ...props, id: 'two' }); assert.equal(tree.type, 'skeleton');
+  harness.unmount();
+});
+
+test('unavailable external albums keep the stable reference needed to remove their saved entry', async () => {
+  const harness = createBackgroundModuleHarness({ file: new URL('./AlbumDetailView.jsx', import.meta.url),
+    modules: {
+      '../hooks/useMusicSourcesRevision.js': { useMusicSourcesRevision: () => 0 },
+      '../services/musicSources.js': { getMusicSourcesRevision: () => 0 },
+      '../i18n/index.js': { t: value => value }, 'lucide-react': {},
+      '../services/catalogRead.js': { peekCachedAlbum: () => null, async readAlbum() { throw new Error('unavailable'); } },
+      '../store/usePlayerStore.js': { usePlayerStore: playerStore },
+      '../store/usePlayHistoryStore.js': { usePlayHistoryStore: { getState: () => ({ recordCollectionPlay() {} }) } },
+      './catalog/BatchSongBar.jsx': 'batch-bar',
+      './catalog/CollectionDetailSkeleton.jsx': 'skeleton', './SettingsControls.jsx': { SettingsButton: 'button' },
+      './LazyImage.jsx': 'image', './TrackRow.jsx': 'track', './catalog/CollectionDetailPage.jsx': 'collection', './PageBackButton.jsx': 'back',
+      '../store/useUIStore.js': { useUIStore: select => select({ authSession: { authenticated: true, user: { accountId: 'member' } } }) },
+      '../personalLibrary.js': { libraryEntityReference }, './ArtistPhotoMenu.jsx': 'detail-menu',
+      '../utils.js': { hydrateSong: value => value, isPlayableSong: () => true, resolveCoverUrl: value => value },
+    }, globals: { AbortController } });
+  harness.render({ id: 'alb_youtube_MPREb_sample' });
+  await flushBackgroundAsync();
+  const menu = flatten(harness.render()).find(node => node.type === 'detail-menu');
+  assert.equal(menu.props.libraryRef.id, 'alb_youtube_MPREb_sample');
+  assert.equal(menu.props.libraryRef.source, 'youtube');
+  assert.equal(menu.props.libraryRef.kind, 'album');
   harness.unmount();
 });
 
@@ -94,7 +122,7 @@ test('empty personal playlist routes to search when the optional assistant is un
       './PlaylistDetailSupport.jsx': { cleanPlaylistDescription: value => value, PendingPlaylistDetail: 'pending', PlaylistDescriptionDrawer: 'description' },
       '../accountPlaylists.js': { accountPlaylistsStore: { getState: () => ({ details: {}, playlists: [], removeSongs: async () => {} }) } },
       '../services/playerActions.js': { enqueueWithFeedback() {}, playShuffledWithFeedback() {} },
-      '../store/usePlayerStore.js': { usePlayerStore: { getState: () => ({ togglePlay() {}, playSong() {} }) } },
+      '../store/usePlayerStore.js': { usePlayerStore: playerStore },
       '../store/usePlayHistoryStore.js': { usePlayHistoryStore: { getState: () => ({ recordCollectionPlay() {} }) } },
       '../store/useUIStore.js': { showToast() {} },
       '../utils.js': { isPlayableSong: () => true },
@@ -112,7 +140,8 @@ test('empty personal playlist routes to search when the optional assistant is un
 test('library cold load has structure, and create failures preserve correctly labelled inputs and associated error text', async () => {
   const harness = createBackgroundModuleHarness({ file: new URL('./AllPlaylistsView.jsx', import.meta.url),
     modules: { '../i18n/index.js': { t: value => value }, 'react-dom': { createPortal: tree => tree, flushSync: fn => fn() }, 'lucide-react': {},
-      './PlaylistShelfGrid.jsx': 'shelf', './PlaylistCover.jsx': 'cover', './PageBackButton.jsx': 'back',
+      './PlaylistShelfGrid.jsx': 'shelf', './catalog/CollectionCard.jsx': { CollectionCardCover: 'cover' }, './PageBackButton.jsx': 'back',
+      '../personalLibrary.js': { usePersonalLibrary: () => ({}), libraryShelfEntries },
       '../accountPlaylists.js': { useAccountPlaylists: selector => selector({ playlists: [], shelf: null }),
         accountPlaylistsStore: { getState: () => ({ createPlaylist: async () => { throw new Error('offline'); } }) } },
       '../store/useUIStore.js': { showToast() {}, useUIStore: selector => selector({ authSession: { user: { accountId: 'A' } } }) }, './catalog/CatalogSkeleton.jsx': 'skeleton',
@@ -130,5 +159,57 @@ test('library cold load has structure, and create failures preserve correctly la
   assert.equal(field.props.value, 'My draft'); assert.equal(field.props['aria-invalid'], undefined, 'network failure does not falsely mark a valid name invalid');
   const error = flatten(tree).find(node => node.props?.id === field.props['aria-describedby']);
   assert.equal(error.props.role, 'alert'); assert.equal(error.props.children[0], 'offline');
+  harness.unmount();
+});
+
+test('library sorting and saved custom order retain pinned album and artist identities', async () => {
+  const favorite = { id: 'favorite', kind: 'favorite', name: 'My favorites' };
+  const playlist = { id: 'playlist', kind: 'regular', name: 'Middle playlist' };
+  const session = { user: { accountId: 'member' } };
+  const openedPlaylists = [];
+  const openedPins = [];
+  const saves = [];
+  const library = {
+    subject: 'member', status: 'ready',
+    data: { revision: 6, items: [
+      { kind: 'playlist', id: favorite.id, source: 'local', title: favorite.name, playlistKind: 'favorite' },
+      { kind: 'album', id: 'album', source: 'youtube', title: 'Z Album' },
+      { kind: 'playlist', id: playlist.id, source: 'local', title: playlist.name },
+      { kind: 'artist', id: 'artist', source: 'local', title: 'A Artist' },
+    ] },
+    refresh: async () => {},
+    save: async (order, currentSession) => saves.push([order, currentSession]),
+  };
+  const harness = createBackgroundModuleHarness({ file: new URL('./AllPlaylistsView.jsx', import.meta.url),
+    modules: { '../i18n/index.js': { t: value => value }, 'react-dom': { createPortal: tree => tree, flushSync: fn => fn() }, 'lucide-react': {},
+      './PlaylistShelfGrid.jsx': 'shelf', './catalog/CollectionCard.jsx': { CollectionCardCover: 'cover' }, './PageBackButton.jsx': 'back',
+      '../personalLibrary.js': { usePersonalLibrary: () => library, libraryShelfEntries },
+      '../accountPlaylists.js': { useAccountPlaylists: select => select({ playlists: [favorite, playlist], shelf: null }) },
+      '../store/useUIStore.js': { showToast() {}, useUIStore: select => select({ authSession: session }) },
+      './catalog/CatalogSkeleton.jsx': 'skeleton', '../hooks/useModalFocus.js': { useModalFocus() {} } },
+    globals: { window: { addEventListener() {}, removeEventListener() {} }, clearTimeout } });
+  const props = { playlists: [playlist], session, isAuthenticated: true, standalone: true,
+    onOpen: item => openedPlaylists.push(item.id), onOpenPinned: item => openedPins.push(item.libraryRef) };
+  let tree = harness.render(props);
+  const find = predicate => flatten(tree).find(predicate);
+  const shelf = () => find(node => node.type === 'shelf').props;
+  assert.deepEqual(shelf().playlists.map(item => item.id), ['favorite', 'album', 'playlist', 'artist']);
+  find(node => node.type === 'select').props.onChange({ target: { value: 'name' } });
+  tree = harness.render();
+  const [first, artist, middle, album] = shelf().playlists;
+  assert.deepEqual([first, artist, middle, album].map(item => item.id), ['favorite', 'artist', 'playlist', 'album']);
+  shelf().onOpen(album);
+  shelf().onOpen(middle);
+  assert.deepEqual(openedPins, [{ kind: 'album', source: 'youtube', id: 'album' }]);
+  assert.deepEqual(openedPlaylists, ['playlist']);
+  find(node => node.props?.['aria-label'] === '调整资料库顺序').props.onClick();
+  tree = harness.render();
+  shelf().onMoveBy(3, -1);
+  tree = harness.render();
+  await find(node => node.type === 'button' && flatten(node).some(child => child.props?.children?.includes('完成保存'))).props.onClick();
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0][1], session);
+  assert.equal(saves[0][0].expectedRevision, 6);
+  assert.deepEqual(Array.from(saves[0][0].items), [first.libraryRef, artist.libraryRef, album.libraryRef, middle.libraryRef]);
   harness.unmount();
 });

@@ -88,6 +88,25 @@ function normalizeAvailability(availability) {
   };
 }
 
+function songAlbum(node, fallback) {
+  const parsedId = album(node.album?.id) ? node.album.id : null;
+  const parsedTitle = safeText(node.album?.name);
+  if (parsedId && parsedTitle) return { album: parsedTitle, albumId: albumId(parsedId) };
+  // Artist shelves can put play counts between the artist and album columns.
+  // The SDK only checks the second and third columns for album links.
+  for (const column of node.flex_columns || []) {
+    const run = column.title?.runs?.find(entry => {
+      const id = entry.endpoint?.payload?.browseId;
+      return (parsedId ? parsedId === id : album(id)) && safeText(entry.text);
+    });
+    if (run) return { album: safeText(run.text), albumId: albumId(run.endpoint.payload.browseId) };
+  }
+  return {
+    album: parsedTitle || fallback.album || '',
+    albumId: parsedId ? albumId(parsedId) : fallback.albumId || null,
+  };
+}
+
 export function toUnifiedTrackDTO(raw, availability = DEFAULT_AVAILABILITY) {
   if (!raw) return null;
   const vid = raw.sourceId && video(raw.sourceId)
@@ -160,9 +179,8 @@ export function item(node, fallback = {}, availability = DEFAULT_AVAILABILITY) {
       title,
       artist: author,
       artists,
-      album: node.album?.name || fallback.album || '',
+      ...songAlbum(node, fallback),
       artistId: artists.find(a => a.id)?.id || null,
-      albumId: album(node.album?.id) ? albumId(node.album.id) : fallback.albumId || null,
       trackNumber: null,
       discNumber: null,
       duration,

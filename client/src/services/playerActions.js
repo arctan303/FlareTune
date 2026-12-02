@@ -45,9 +45,9 @@ export function playSingleAsNextWithFeedback(song) {
   return usePlayerStore.getState().playSingleAsNext(song);
 }
 
-export function playShuffledWithFeedback(songs, event) {
+export function playShuffledWithFeedback(songs, event, options) {
   event?.stopPropagation?.();
-  const ok = usePlayerStore.getState().playShuffled(songs);
+  const ok = usePlayerStore.getState().playShuffled(songs, options);
   if (!ok) showToast(t('暂无可播放歌曲'));
   return ok;
 }
