@@ -21,15 +21,19 @@ function LoadError({ retry }) {
   </div>;
 }
 
-export default function LyricWorkbenchSettings({ session }) {
+export default function LyricWorkbenchSettings({ session, policyResource = null }) {
   const accountId = session.user.accountId;
   const options = { expectedAccountId: accountId, csrfToken: session.csrfToken };
-  const load = React.useCallback(signal => instanceRequest(policyPath, { expectedAccountId: accountId, signal }), [accountId]);
+  const hasSharedPolicy = Boolean(policyResource);
+  const load = React.useCallback(signal => (
+    hasSharedPolicy ? null : instanceRequest(policyPath, { expectedAccountId: accountId, signal })
+  ), [accountId, hasSharedPolicy]);
   const loadPlans = React.useCallback(async signal => {
     const { plans } = await instanceRequest('admin/ai/plans', { expectedAccountId: accountId, signal });
     return plans.filter(plan => plan.model);
   }, [accountId]);
-  const { data, setData, loading, error: loadError, refresh } = useSettingsResource(load);
+  const ownResource = useSettingsResource(load);
+  const { data, setData, loading, error: loadError, refresh } = policyResource || ownResource;
   const { data: plans, error: plansError, loading: plansLoading, refresh: refreshPlans } = useSettingsResource(loadPlans);
   const [editor, setEditor] = React.useState(null);
   const [busy, setBusy] = React.useState(false);

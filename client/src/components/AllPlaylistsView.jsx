@@ -6,11 +6,45 @@ import PlaylistShelfGrid from './PlaylistShelfGrid.jsx';
 import PlaylistCover from './PlaylistCover.jsx';
 import PageBackButton from './PageBackButton.jsx';
 import { accountPlaylistsStore, useAccountPlaylists } from '../accountPlaylists.js';
-import { showToast } from '../store/useUIStore.js';
+import { showToast, useUIStore } from '../store/useUIStore.js';
 import { nearestPlaylistSlot } from '../playlistGridDrag.js';
 import { albumColumnsForWidth, albumGridLayout } from './catalog/albumGridLayout.js';
 import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
 import { useModalFocus } from '../hooks/useModalFocus.js';
+
+const LOCAL_SHELF_ORDER_PREFIX = 'flaretune:library-order:v1:';
+
+function readLocalShelfOrder(accountId) {
+    if (!accountId || typeof localStorage === 'undefined') return [];
+    try {
+        const raw = localStorage.getItem(`${LOCAL_SHELF_ORDER_PREFIX}${accountId}`);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+        return [];
+    }
+}
+
+function writeLocalShelfOrder(accountId, ids) {
+    if (!accountId || typeof localStorage === 'undefined') return;
+    try {
+        localStorage.setItem(`${LOCAL_SHELF_ORDER_PREFIX}${accountId}`, JSON.stringify(ids.map(String)));
+    } catch {}
+}
+
+function clearLocalShelfOrder(accountId) {
+    if (!accountId || typeof localStorage === 'undefined') return;
+    try {
+        localStorage.removeItem(`${LOCAL_SHELF_ORDER_PREFIX}${accountId}`);
+    } catch {}
+}
+
+const LIBRARY_SORT_OPTIONS = [
+    { key: 'custom', label: '自定义顺序' },
+    { key: 'updated', label: '最近更新' },
+    { key: 'name', label: '名称' },
+    { key: 'tracks', label: '曲目数' },
+];
 
 export default function AllPlaylistsView({
     playlists,
@@ -28,7 +62,15 @@ export default function AllPlaylistsView({
     standalone = false,
 }) {
     const memberPlaylists = useAccountPlaylists((state) => state.playlists);
+    const serverShelf = useAccountPlaylists((state) => state.shelf);
+    const hasServerShelf = Boolean(serverShelf && Number.isInteger(serverShelf.revision));
+    const accountId = useUIStore((state) => state.authSession?.user?.accountId || null);
     const regularCount = memberPlaylists.filter((p) => p.kind === 'regular').length;
+    const [sortMode, setSortMode] = React.useState('custom');
+    const [localOrderIds, setLocalOrderIds] = React.useState(() => readLocalShelfOrder(accountId));
+    React.useEffect(() => {
+        setLocalOrderIds(hasServerShelf ? [] : readLocalShelfOrder(accountId));
+    }, [accountId, hasServerShelf]);
 
     const [isCreateOpen, setIsCreateOpen] = React.useState(false);
     const [name, setName] = React.useState('');
@@ -41,14 +83,34 @@ export default function AllPlaylistsView({
     useModalFocus({ active: isCreateOpen, modalRef: createModalRef, initialFocusRef: nameInputRef,
         onClose: () => setIsCreateOpen(false), busy: isCreating });
 
-    // 确保当前账号的「我的收藏」歌单必定合并在首位
+    // 确保当前账号的「我的收藏」歌单必定合并在首位，并应用排序
     const favoriteInAccount = memberPlaylists.find((p) => p.kind === 'favorite');
     const combinedPlaylists = React.useMemo(() => {
-        if (!favoriteInAccount) return playlists;
-        const exists = playlists.some((p) => String(p.id) === String(favoriteInAccount.id) || p.kind === 'favorite');
-        if (exists) return playlists;
-        return [{ ...favoriteInAccount, source: 'member' }, ...playlists];
-    }, [playlists, favoriteInAccount]);
+        let base = playlists;
+        if (favoriteInAccount) {
+            const exists = playlists.some((p) => String(p.id) === String(favoriteInAccount.id) || p.kind === 'favorite');
+            if (!exists) base = [{ ...favoriteInAccount, source: 'member' }, ...playlists];
+        }
+        if (sortMode === 'custom') {
+            if (hasServerShelf || !localOrderIds.length) return base;
+            const orderMap = new Map(localOrderIds.map((id, idx) => [String(id), idx]));
+            return [...base].sort((a, b) => {
+                const ai = orderMap.has(String(a.id)) ? orderMap.get(String(a.id)) : Number.MAX_SAFE_INTEGER;
+                const bi = orderMap.has(String(b.id)) ? orderMap.get(String(b.id)) : Number.MAX_SAFE_INTEGER;
+                return ai - bi;
+            });
+        }
+        const pinned = base.filter((p) => p.kind === 'favorite');
+        const rest = base.filter((p) => p.kind !== 'favorite');
+        if (sortMode === 'updated') {
+            rest.sort((a, b) => (Number(b.updatedAt || b.createdAt) || 0) - (Number(a.updatedAt || a.createdAt) || 0));
+        } else if (sortMode === 'name') {
+            rest.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+        } else if (sortMode === 'tracks') {
+            rest.sort((a, b) => (Number(b.songCount) || 0) - (Number(a.songCount) || 0));
+        }
+        return [...pinned, ...rest];
+    }, [playlists, favoriteInAccount, sortMode, hasServerShelf, localOrderIds]);
 
     // 页面内直接排序编辑模式
     const [isOrdering, setIsOrdering] = React.useState(false);
@@ -287,9 +349,14 @@ export default function AllPlaylistsView({
     };
 
     const handleSaveOrder = async () => {
+        const orderedIds = draftPlaylists.map((p) => String(p.id));
         const shelf = accountPlaylistsStore.getState().shelf;
         if (!shelf || !Number.isInteger(shelf.revision)) {
-            showToast(t("唱片架尚未准备就绪，请稍后重试"));
+            writeLocalShelfOrder(accountId, orderedIds);
+            setLocalOrderIds(orderedIds);
+            setSortMode('custom');
+            showToast(t("歌单排序已保存"));
+            setIsOrdering(false);
             return;
         }
 
@@ -297,10 +364,21 @@ export default function AllPlaylistsView({
         try {
             const items = draftPlaylists.map((p) => ({ kind: 'member', id: String(p.id) }));
             await accountPlaylistsStore.getState().updateShelfOrder(items, shelf.revision);
+            clearLocalShelfOrder(accountId);
+            setLocalOrderIds([]);
+            setSortMode('custom');
             showToast(t("歌单排序已保存"));
             setIsOrdering(false);
         } catch (error) {
-            if (error?.status === 409) {
+            if (error?.status === 404) {
+                writeLocalShelfOrder(accountId, orderedIds);
+                setLocalOrderIds(orderedIds);
+                setSortMode('custom');
+                showToast(t("歌单排序已保存"));
+                setIsOrdering(false);
+            } else if (error?.status === 409) {
+                clearLocalShelfOrder(accountId);
+                setLocalOrderIds([]);
                 showToast(t("歌单顺序已在其他位置更新，正在刷新"));
                 await accountPlaylistsStore.getState().refreshShelf().catch(() => {});
             } else {
@@ -391,7 +469,7 @@ export default function AllPlaylistsView({
                     </div>
 
                     {isAuthenticated && (
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
                             {isOrdering ? (
                                 <>
                                     <button
@@ -411,16 +489,41 @@ export default function AllPlaylistsView({
                                     </button>
                                 </>
                             ) : (
-                                <button
-                                    type="button"
-                                    onClick={handleStartOrdering}
-                                    disabled={accountStatus !== 'ready' || !hasPlaylists}
-                                    className="text-button text-button--accent inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-medium rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] hover:bg-[var(--surface)] cursor-pointer transition-all shadow-2xs"
-                                    aria-label={t("调整歌单展示顺序")}
-                                >
-                                    <ArrowUpDown size={14} aria-hidden="true" />
-                                    <span>{t("排序编辑")}</span>
-                                </button>
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsCreateOpen(true)}
+                                        className="primary-button inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-semibold rounded-xl cursor-pointer"
+                                    >
+                                        <Plus size={14} strokeWidth={2.3} aria-hidden="true" />
+                                        <span>{t("新建歌单")}</span>
+                                    </button>
+                                    {hasPlaylists && (
+                                        <label className="inline-flex items-center">
+                                            <span className="sr-only">{t("排序方式")}</span>
+                                            <select
+                                                value={sortMode}
+                                                onChange={(e) => setSortMode(e.target.value)}
+                                                aria-label={t("排序方式")}
+                                                className="library-sort-select"
+                                            >
+                                                {LIBRARY_SORT_OPTIONS.map((opt) => (
+                                                    <option key={opt.key} value={opt.key}>{t(opt.label)}</option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={handleStartOrdering}
+                                        disabled={accountStatus !== 'ready' || !hasPlaylists}
+                                        className="text-button text-button--accent inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-medium rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] hover:bg-[var(--surface)] cursor-pointer transition-all shadow-2xs"
+                                        aria-label={t("调整歌单展示顺序")}
+                                    >
+                                        <ArrowUpDown size={14} aria-hidden="true" />
+                                        <span>{t("排序编辑")}</span>
+                                    </button>
+                                </>
                             )}
                         </div>
                     )}

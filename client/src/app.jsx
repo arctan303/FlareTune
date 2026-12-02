@@ -172,9 +172,10 @@ export default function App({ validatedSession }) {
     }
     const [activePage, setActivePage] = useState(() => {
         const init = initialRouteRef.current;
-        if (init?.type === 'explore') return 'roam';
+        if (init?.type === 'explore') return 'discover';
         if (init?.type === 'playlist' && init?.id === 'daily-recommend') return 'home';
-        if (init?.type === 'top-songs' || init?.type === 'top-artists' || init?.type === 'playlist' || init?.type === 'album') return 'library';
+        if (init?.type === 'top-songs' || init?.type === 'top-artists') return 'stats';
+        if (init?.type === 'playlist' || init?.type === 'album') return 'library';
         return (init && init.type === 'page' && SUPPORTED_PAGES.includes(init.page)) ? init.page : 'home';
     });
     const [activeRoute, setActiveRoute] = useState(() => initialRouteRef.current || { type: 'page', page: 'home' });
@@ -321,8 +322,8 @@ export default function App({ validatedSession }) {
             if (nextRoute.type !== 'playlist' && ui.isViewingPlaylist) ui.closeViewingPlaylist();
             setActiveRoute(nextRoute);
             if (nextRoute.type === 'page') setActivePage(nextRoute.page);
-            else if (nextRoute.type === 'explore') setActivePage('roam');
-            else if (nextRoute.type === 'top-songs' || nextRoute.type === 'top-artists') setActivePage('library');
+            else if (nextRoute.type === 'explore') setActivePage('discover');
+            else if (nextRoute.type === 'top-songs' || nextRoute.type === 'top-artists') setActivePage('stats');
         };
         window.addEventListener('flaretune:navigate', handleNavigation);
         return () => window.removeEventListener('flaretune:navigate', handleNavigation);
@@ -369,8 +370,8 @@ export default function App({ validatedSession }) {
             } else {
                 if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
                 if (route.type !== 'playlist' && ui.isViewingPlaylist) ui.closeViewingPlaylist();
-                if (route.type === 'explore') setActivePage('roam');
-                else if (route.type === 'top-songs' || route.type === 'top-artists') setActivePage('library');
+                if (route.type === 'explore') setActivePage('discover');
+                else if (route.type === 'top-songs' || route.type === 'top-artists') setActivePage('stats');
             }
         };
         window.addEventListener('popstate', handlePopState);

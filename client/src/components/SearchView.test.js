@@ -45,10 +45,9 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
 
   // Batch playlist adding keeps selection in SearchView and delegates the actual
   // target loading/submission to the single global playlist modal.
-  assert.match(source, /批量加入歌单/);
+  assert.match(source, /BatchSongBar/);
   assert.match(source, /toggleSearchBulkSelection/);
   assert.match(source, /resolveSelectedSearchSongs/);
-  assert.match(source, /const addBulkSelectionToPlaylist = \(\) => \{[\s\S]*openAddToPlaylist\(selectedSongs\);\s*closeBulkSelection\(\);/);
   assert.match(row, /aria-pressed=\{isBulkSelected\}/);
   assert.doesNotMatch(source, /selectedTargetIds/);
   assert.doesNotMatch(source, /addSongs\(/);
@@ -66,7 +65,7 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
   assert.match(source, /最近搜索/);
   assert.doesNotMatch(source, /热门探索/);
   assert.doesNotMatch(source, /POPULAR_TAGS/);
-  assert.match(source, /<RecentSearchCard/);
+  assert.match(source, /handleRemoveRecentQuery/);
   assert.match(recentCard, /search-tag-chip/);
 
   // Global shortcuts

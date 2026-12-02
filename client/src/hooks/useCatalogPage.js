@@ -46,16 +46,16 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export function useCatalogPage(type, { query = '', language = '', artist = '', limit = 20, enabled = true, retainWhileDisabled = false, refreshKey = 0, recoverable = false } = {}) {
+export function useCatalogPage(type, { query = '', language = '', artist = '', sort = '', limit = 20, enabled = true, allowAll = false, retainWhileDisabled = false, refreshKey = 0, recoverable = false } = {}) {
   const sourceRevision = useMusicSourcesRevision();
-  const key = JSON.stringify([getApiBaseUrl(), type, query.trim(), language, artist.trim(), limit]);
+  const key = JSON.stringify([getApiBaseUrl(), type, query.trim(), language, artist.trim(), sort, limit]);
   const [state, setState] = React.useState(() => ({ key, sourceRevision, ...(cachedPage(key)?.page || emptyPage('loading')) }));
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [retryVersion, setRetryVersion] = React.useState(0);
   const [requestFailure, setRequestFailure] = React.useState(null);
   const [refreshing, setRefreshing] = React.useState(false);
   const generationRef = React.useRef(0);
-  const canLoad = enabled && (query.trim() || artist.trim() || (language && language !== 'all'));
+  const canLoad = enabled && (allowAll || query.trim() || artist.trim() || (language && language !== 'all'));
   const previous = !canLoad && !retainWhileDisabled ? { key, ...emptyPage('idle') }
     : state.key === key && state.status !== 'idle' ? state
       : { key, sourceRevision, ...(cachedPage(key)?.page || emptyPage('loading')) };
@@ -84,7 +84,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', l
       ? { ...previous, items: previous.items.filter(item => !isYouTubeEntity(item)), hasMore: false, sourceRevision }
       : { key, sourceRevision, ...emptyPage('loading') });
     if (recoverable) setRefreshing(true);
-    readCatalog(type, { query, language, artist, limit, signal: controller.signal })
+    readCatalog(type, { query, language, artist, sort, limit, signal: controller.signal })
       .then((result) => {
         if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
           const page = { ...result, sourceRevision, status: 'ready' };
@@ -104,7 +104,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', l
         }
       });
     return () => controller.abort();
-  }, [type, query, language, artist, limit, canLoad, key, retainWhileDisabled, refreshKey, sourceRevision, recoverable, retryVersion]);
+  }, [type, query, language, artist, sort, limit, canLoad, key, retainWhileDisabled, refreshKey, sourceRevision, recoverable, retryVersion]);
 
   const retry = React.useCallback(() => {
     pageCache.delete(key);
@@ -117,7 +117,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', l
     setLoadingMore(true);
     if (recoverable) setRequestFailure(null);
     try {
-      const result = await readCatalog(type, { query, language, artist, cursor: current.nextCursor, limit });
+      const result = await readCatalog(type, { query, language, artist, sort, cursor: current.nextCursor, limit });
       if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
         const page = { ...result, items: [...current.items, ...result.items], sourceRevision, status: 'ready' };
         rememberPage(key, page);
@@ -131,7 +131,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', l
     } finally {
       if (generation === generationRef.current) setLoadingMore(false);
     }
-  }, [artist, language, limit, loadingMore, refreshing, query, current.hasMore, current.items, current.nextCursor, current.status, type, key, sourceRevision, recoverable]);
+  }, [artist, language, sort, limit, loadingMore, refreshing, query, current.hasMore, current.items, current.nextCursor, current.status, type, key, sourceRevision, recoverable]);
 
   return { ...current, loadingMore, loadMore, retry,
     refreshing: recoverable && refreshing && current.status === 'ready',

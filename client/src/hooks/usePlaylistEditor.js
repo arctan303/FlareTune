@@ -10,6 +10,15 @@ import { showToast } from '../store/useUIStore.js';
 
 const DRAG_SETTLE_MS = 190;
 
+function resolvePlaylistScrollContainer(element) {
+    const splitMain = element?.closest?.('.detail-split-layout__main');
+    if (splitMain && typeof window !== 'undefined') {
+        const overflowY = window.getComputedStyle(splitMain).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll') return splitMain;
+    }
+    return document.querySelector('.collection-scroll');
+}
+
 export default function usePlaylistEditor({ playlist, playlistInfo, playlistSongs, onClose }) {
     const [isEditing, setIsEditing] = React.useState(false);
     const [draftName, setDraftName] = React.useState('');
@@ -135,7 +144,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
                 : rowRect.height + 12;
         }
 
-        const scrollBox = document.querySelector('.collection-scroll');
+        const scrollBox = resolvePlaylistScrollContainer(handleElement);
         const dragInfo = {
             songId: String(songId),
             startIndex: index,
@@ -144,6 +153,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
             startY: event.clientY,
             currentX: event.clientX,
             currentY: event.clientY,
+            scrollBox,
             initialScrollTop: scrollBox ? scrollBox.scrollTop : 0,
             offsetX: 0,
             offsetY: 0,
@@ -185,7 +195,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
 
     const runDragAutoScroll = React.useCallback(() => {
         const drag = dragRef.current;
-        const scrollBox = document.querySelector('.collection-scroll');
+        const scrollBox = drag?.scrollBox || resolvePlaylistScrollContainer(drag?.handleElement);
         if (!drag || !scrollBox || !drag.autoScrollDelta || drag.settling) {
             if (drag) drag.autoScrollFrame = null;
             return;
@@ -212,7 +222,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
         const drag = dragRef.current;
         if (!drag || drag.pointerId !== event.pointerId || drag.settling) return;
 
-        const scrollBox = document.querySelector('.collection-scroll');
+        const scrollBox = drag.scrollBox || resolvePlaylistScrollContainer(drag.handleElement);
         const currentScrollTop = scrollBox ? scrollBox.scrollTop : drag.initialScrollTop;
         drag.currentX = event.clientX;
         drag.currentY = event.clientY;

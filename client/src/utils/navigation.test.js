@@ -10,10 +10,17 @@ test('parsePathname resolves root or empty string to default home page', () => {
 
 test('parsePathname resolves standard primary pages', () => {
   assert.deepEqual(parsePathname('/home'), { type: 'page', page: 'home' });
+  assert.deepEqual(parsePathname('/discover'), { type: 'page', page: 'discover', view: 'overview', language: 'all' });
+  assert.deepEqual(parsePathname('/discover/songs'), { type: 'page', page: 'discover', view: 'songs', language: 'all' });
+  assert.deepEqual(parseAppLocation({ pathname: '/discover/albums', search: '?lang=zh' }), { type: 'page', page: 'discover', view: 'albums', language: 'zh' });
+  assert.equal(formatPath({ type: 'page', page: 'discover', view: 'songs', language: 'ja' }), '/discover/songs?lang=ja');
+  assert.deepEqual(parsePathname('/stats'), { type: 'page', page: 'stats', tab: 'songs' });
+  assert.deepEqual(parseAppLocation({ pathname: '/stats', search: '?tab=artists' }), { type: 'page', page: 'stats', tab: 'artists' });
+  assert.equal(formatPath({ type: 'page', page: 'stats', tab: 'artists' }), '/stats?tab=artists');
   assert.deepEqual(parsePathname('/history'), { type: 'page', page: 'history' });
   assert.deepEqual(parsePathname('/search'), { type: 'page', page: 'search' });
-  assert.deepEqual(parsePathname('/roam'), { type: 'page', page: 'roam' });
-  assert.equal(formatPath({ type: 'page', page: 'roam' }), '/roam');
+  assert.deepEqual(parsePathname('/roam'), { type: 'page', page: 'discover', view: 'overview', language: 'all' });
+  assert.equal(formatPath({ type: 'page', page: 'roam' }), '/discover');
   assert.deepEqual(parsePathname('/library'), { type: 'page', page: 'library' });
   assert.deepEqual(parsePathname('/settings'), { type: 'page', page: 'settings', section: 'appearance' });
   assert.deepEqual(parsePathname('/assistant'), { type: 'page', page: DEFAULT_PAGE });
@@ -21,15 +28,18 @@ test('parsePathname resolves standard primary pages', () => {
 });
 
 test('settings sections have direct URLs and round-trip through browser history', () => {
-  const sections = ['personal', 'appearance', 'admin-catalog', 'admin-add-song', 'admin-accounts', 'admin-system', 'admin-extensions', 'admin-lyrics'];
+  const sections = ['appearance', 'personal', 'connections', 'admin-lyrics', 'admin-ai', 'admin-extensions', 'admin-catalog', 'admin-add-song', 'admin-accounts', 'admin-system'];
   for (const section of sections) {
     const route = { type: 'page', page: 'settings', section };
     assert.deepEqual(parsePathname(formatPath(route)), route);
   }
   assert.deepEqual(parsePathname('/settings/admin'), { type: 'page', page: 'settings', section: 'admin-system' });
   assert.deepEqual(parsePathname('/settings/admin/instance'), { type: 'page', page: 'settings', section: 'admin-system' });
-  assert.deepEqual(parsePathname('/settings/admin/ai'), { type: 'page', page: 'settings', section: 'admin-system' });
+  assert.deepEqual(parsePathname('/settings/admin/ai'), { type: 'page', page: 'settings', section: 'admin-ai' });
+  assert.deepEqual(parsePathname('/settings/admin/extensions'), { type: 'page', page: 'settings', section: 'admin-extensions' });
   assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-lyrics' }), '/settings/features/lyrics');
+  assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-ai' }), '/settings/features/ai');
+  assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-extensions' }), '/settings/features/sources');
   assert.deepEqual(parsePathname('/settings/unknown'), { type: 'page', page: 'settings', section: 'appearance' });
   assert.equal(formatPath({ type: 'page', page: 'settings' }), '/settings/appearance');
 });
@@ -40,7 +50,7 @@ test('retired plugin pages route to built-in extension settings', () => {
     '/settings/plugins', '/settings/admin/plugins', '/settings/plugins/xiaomi-speaker/overview']) {
     const route = parseAppLocation(new URL(path, 'https://flaretune.test'));
     assert.deepEqual(route, { type: 'page', page: 'settings', section: 'admin-extensions' });
-    assert.equal(formatPath(route), '/settings/admin/extensions');
+    assert.equal(formatPath(route), '/settings/features/sources');
   }
   for (const path of ['/plugin', '/assistant/memory', '/xiaoa']) {
     assert.deepEqual(parsePathname(path), { type: 'page', page: DEFAULT_PAGE });
@@ -85,7 +95,7 @@ test('a direct category page returns to host roam without requiring the roam plu
 
 test('parsePathname strips query params and hash correctly', () => {
   assert.deepEqual(parsePathname('/search?q=test#top'), { type: 'page', page: 'search' });
-  assert.deepEqual(parsePathname('/roam?lang=zh'), { type: 'page', page: 'roam' });
+  assert.deepEqual(parsePathname('/roam?lang=zh'), { type: 'page', page: 'discover', view: 'overview', language: 'all' });
 });
 
 test('parsePathname resolves artist routes with percent-encoded or plain names', () => {

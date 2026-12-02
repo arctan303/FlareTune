@@ -7,7 +7,14 @@ import { handlePlayerMenuKeyDown } from '../utils/playerMenuKeyboard.js';
 import ArtistPhotoSettings from './ArtistPhotoSettings.jsx';
 import FloatingTrackMenu from './catalog/FloatingTrackMenu.jsx';
 
-export default function ArtistPhotoMenu({ artist, session, onSaved, onHero }) {
+export default function ArtistPhotoMenu({
+  artist,
+  session,
+  onSaved,
+  onHero,
+  canManagePhotos = true,
+  extraItems = [],
+}) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [running, setRunning] = useState(false);
@@ -24,7 +31,7 @@ export default function ArtistPhotoMenu({ artist, session, onSaved, onHero }) {
 
   async function runAutomatic() {
     closeMenu();
-    if (request.current) return;
+    if (request.current || !canManagePhotos || !artist?.id) return;
     const controller = new AbortController();
     request.current = controller;
     setRunning(true);
@@ -32,8 +39,12 @@ export default function ArtistPhotoMenu({ artist, session, onSaved, onHero }) {
     const options = { signal: controller.signal, expectedAccountId: session.user.accountId };
     try {
       const current = await instanceRequest(path, options);
-      const result = await instanceRequest(`${path}/automatic`, { ...options, csrfToken: session.csrfToken,
-        method: 'POST', body: { expectedRevision: current.revision } });
+      const result = await instanceRequest(`${path}/automatic`, {
+        ...options,
+        csrfToken: session.csrfToken,
+        method: 'POST',
+        body: { expectedRevision: current.revision },
+      });
       if (controller.signal.aborted) return;
       if (result.outcome === 'no_match') showToast('没有找到合适的高清横图。');
       else {
@@ -48,6 +59,10 @@ export default function ArtistPhotoMenu({ artist, session, onSaved, onHero }) {
     }
   }
 
+  const visibleExtras = Array.isArray(extraItems) ? extraItems.filter(Boolean) : [];
+  const hasPhotoItems = Boolean(canManagePhotos && artist?.id && session?.user?.accountId);
+  if (!visibleExtras.length && !hasPhotoItems) return null;
+
   return <>
     <button ref={trigger} type="button" title={label} aria-label={label} aria-haspopup="menu"
       aria-expanded={menuOpen} aria-disabled={running || undefined} aria-busy={running || undefined}
@@ -58,17 +73,51 @@ export default function ArtistPhotoMenu({ artist, session, onSaved, onHero }) {
       className={`pointer-events-auto inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-current ${onHero ? 'text-white/90 hover:text-white drop-shadow-md' : 'text-[var(--muted)] hover:text-[var(--ink)]'}`}>
       {running ? <Loader2 size={20} className="animate-spin" aria-hidden="true" /> : <Ellipsis size={20} className="rotate-90" aria-hidden="true" />}
     </button>
-    {menuOpen && <FloatingTrackMenu anchorRef={trigger} label={label} onDismiss={() => closeMenu()} autoFocusFirstItem
-      onKeyDown={event => {
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); }
-        else handlePlayerMenuKeyDown(event, event.currentTarget);
-      }} onBlur={event => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeMenu(false);
-      }}>
-      <button type="button" role="menuitem" className="track-row__menu-item" onClick={runAutomatic}>{t('自动')}</button>
-      <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setManualOpen(true); }}>{t('手动替换')}</button>
-    </FloatingTrackMenu>}
-    {manualOpen && <ArtistPhotoSettings artist={artist} session={session} onClose={() => setManualOpen(false)}
+    {menuOpen && (visibleExtras.length === 0 ? (
+      <FloatingTrackMenu anchorRef={trigger} label={label} onDismiss={() => closeMenu()} autoFocusFirstItem
+        onKeyDown={event => {
+          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); }
+          else handlePlayerMenuKeyDown(event, event.currentTarget);
+        }} onBlur={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeMenu(false);
+        }}>
+        <button type="button" role="menuitem" className="track-row__menu-item" onClick={runAutomatic}>{t('自动')}</button>
+        <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setManualOpen(true); }}>{t('手动替换')}</button>
+      </FloatingTrackMenu>
+    ) : (
+      <FloatingTrackMenu anchorRef={trigger} label={label} onDismiss={() => closeMenu()} autoFocusFirstItem
+        onKeyDown={event => {
+          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); }
+          else handlePlayerMenuKeyDown(event, event.currentTarget);
+        }} onBlur={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeMenu(false);
+        }}>
+        {visibleExtras.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              className={`track-row__menu-item ${item.danger ? 'text-[var(--danger)]' : ''}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                closeMenu(false);
+                item.onClick?.(event);
+              }}
+            >
+              {Icon && <Icon size={16} aria-hidden="true" />}
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+        {hasPhotoItems && <div role="separator" className="my-1 border-t border-[var(--line)]" />}
+        {hasPhotoItems && <button type="button" role="menuitem" className="track-row__menu-item" onClick={runAutomatic}>{t('自动获取写真')}</button>}
+        {hasPhotoItems && <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setManualOpen(true); }}>{t('手动替换写真')}</button>}
+      </FloatingTrackMenu>
+    ))}
+    {manualOpen && hasPhotoItems && <ArtistPhotoSettings artist={artist} session={session} onClose={() => setManualOpen(false)}
       onSaved={value => { onSaved(value); setManualOpen(false); }} />}
   </>;
 }

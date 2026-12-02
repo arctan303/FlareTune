@@ -3,9 +3,11 @@ import { getMusicSourcesRevision } from '../services/musicSources.js';
 import { artistIdentity, isYouTubeEntity } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Play, Pause, ListPlus } from 'lucide-react';
+import { CheckSquare, FolderPlus, Play, Pause, ListPlus, Shuffle } from 'lucide-react';
 import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
+import BatchSongBar from './catalog/BatchSongBar.jsx';
+import { enqueueWithFeedback, playShuffledWithFeedback } from '../services/playerActions.js';
 import { hydrateSong } from '../utils.js';
 import {
   getArtistPhotoApiBase,
@@ -45,11 +47,18 @@ export default function ArtistDetailView({
   const [scrollTop, setScrollTop] = useState(0);
   const [songScrollOverflow, setSongScrollOverflow] = useState(false);
   const [albumVisibleCount, setAlbumVisibleCount] = useState(0);
+  const [isSelecting, setIsSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
   const session = useUIStore(state => state.authSession);
   const [identifiedArtist, setIdentifiedArtist] = useState(null);
   const artistId = artist?.id || (identifiedArtist?.routeName === artist?.name ? identifiedArtist.id : null);
 
   const currentSubView = artist?.view || 'overview';
+
+  useEffect(() => {
+    setIsSelecting(false);
+    setSelectedIds(new Set());
+  }, [artist?.id, artist?.name, currentSubView]);
 
   const navigateSubView = (targetView) => {
     if (targetView === 'overview') {
@@ -238,13 +247,35 @@ export default function ArtistDetailView({
     }
   };
 
-  // 全部添加至队尾
-  const handleQueueAll = () => {
+  // 随机播放
+  const handleShuffleAll = (event) => {
     if (songs.length > 0) {
-      const player = usePlayerStore.getState();
-      const count = player.appendSongs(songs);
-      showToast(count > 0 ? t('已将 {p0} 首歌曲添加至播放列表', { p0: count }) : t('歌曲已在播放列表中'));
+      playShuffledWithFeedback(songs, event);
     }
+  };
+
+  // 全部添加至队尾
+  const handleQueueAll = (event) => {
+    if (songs.length > 0) {
+      enqueueWithFeedback(songs, event);
+    }
+  };
+
+  // 全部加入歌单
+  const handleAddAllToPlaylist = (event) => {
+    if (songs.length > 0) {
+      onAddToPlaylist?.(songs, event);
+    }
+  };
+
+  const toggleSelectSong = (song) => {
+    const id = String(song.id);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
 
   const isCurrentArtistPlaying = isPlaying && currentSong && (
@@ -278,34 +309,64 @@ export default function ArtistDetailView({
           </div>
 
           {/* 页面主标题与快捷控制栏 */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-8 mb-6 border-b border-[var(--line)]">
-            <div>
-              <h1 className="text-3xl sm:text-4xl font-extrabold text-[var(--ink)] tracking-tight">{t("歌曲")}</h1>
+          <div className="flex items-center justify-between gap-4 pb-6 mb-6 border-b border-[var(--line)]">
+            <div className="flex items-center gap-4 min-w-0">
+              <h1 className="text-3xl sm:text-4xl font-extrabold text-[var(--ink)] tracking-tight truncate">{t("歌曲")}</h1>
+              {songs.length > 0 && (
+                <div className="detail-icon-actions">
+                  <button
+                    type="button"
+                    onClick={isCurrentArtistPlaying ? () => usePlayerStore.getState().togglePlay() : handlePlayAll}
+                    className="detail-circle-btn detail-circle-btn--primary"
+                    title={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+                    aria-label={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+                  >
+                    {isCurrentArtistPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" className="ml-0.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleShuffleAll}
+                    className="detail-circle-btn detail-circle-btn--secondary"
+                    title={t("随机播放")}
+                    aria-label={t("随机播放")}
+                  >
+                    <Shuffle size={17} />
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={isCurrentArtistPlaying ? () => usePlayerStore.getState().togglePlay() : handlePlayAll}
-                disabled={songs.length === 0}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white text-sm font-semibold shadow-sm hover:scale-103 active:scale-95 transition-all cursor-pointer disabled:opacity-40"
-              >
-                {isCurrentArtistPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
-                <span>{isCurrentArtistPlaying ? t("暂停") : t("播放全部")}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleQueueAll}
-                disabled={songs.length === 0}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-[var(--line)] bg-[var(--surface)] hover:bg-[color-mix(in_srgb,var(--ink)_6%,var(--surface))] text-[var(--ink)] text-sm font-semibold transition-all cursor-pointer disabled:opacity-30 active:scale-95"
-                title={t("添加至队尾")}
-              >
-                <ListPlus size={16} />
-                <span>{t("加到队尾")}</span>
-              </button>
-            </div>
+            <ArtistPhotoMenu
+              key={`songs:${currentPhotoOwner || artistKey}`}
+              artist={{ id: artistId, name: artistName }}
+              session={session}
+              canManagePhotos={false}
+              onHero={false}
+              extraItems={[
+                songs.length > 0 && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
+                songs.length > 0 && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffleAll },
+                songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: handleQueueAll },
+                songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: handleAddAllToPlaylist },
+                songs.length > 0 && {
+                  key: 'select',
+                  label: isSelecting ? t('退出多选') : t('多选管理'),
+                  icon: CheckSquare,
+                  onClick: () => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); },
+                },
+              ]}
+            />
           </div>
+
+          {isSelecting && (
+            <BatchSongBar
+              songs={songs}
+              selectedIds={selectedIds}
+              onToggleSelectAll={() => setSelectedIds(new Set(songs.map((s) => String(s.id))))}
+              onClearSelection={() => setSelectedIds(new Set())}
+              onExit={() => { setIsSelecting(false); setSelectedIds(new Set()); }}
+              onAddToPlaylist={onAddToPlaylist}
+            />
+          )}
 
           {/* 全量歌曲列表 */}
           {songs.length > 0 && songFailure}
@@ -318,6 +379,9 @@ export default function ArtistDetailView({
                   songs={songs}
                   currentSong={currentSong}
                   isPlaying={isPlaying}
+                  selectable={isSelecting}
+                  selected={selectedIds.has(String(song.id))}
+                  onToggleSelect={toggleSelectSong}
                   playSong={onPlaySong}
                   isLiked={isSongLiked?.(song)}
                   onToggleLiked={onToggleLiked}
@@ -430,15 +494,27 @@ export default function ArtistDetailView({
               )}
             </button>
           </div>
-          {canManagePhotos && <ArtistPhotoMenu key={currentPhotoOwner}
-            artist={{ id: artistId, name: artistName }} session={session} onHero={!isScrolled} onSaved={value => {
+          <ArtistPhotoMenu
+            key={currentPhotoOwner || artistKey}
+            artist={{ id: artistId, name: artistName }}
+            session={session}
+            canManagePhotos={canManagePhotos}
+            onHero={!isScrolled}
+            extraItems={[
+              songs.length > 0 && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
+              songs.length > 0 && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffleAll },
+              songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: handleQueueAll },
+              songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: handleAddAllToPlaylist },
+            ]}
+            onSaved={value => {
               if (photoOwner.current !== currentPhotoOwner) return;
               const photos = value.photos || [];
               photoReadVersion.current += 1;
               publishArtistPhotoUpdate(artistName, photos, artistId);
               setArtistPhoto(photos[0] || null);
               setIsPhotoLoading(false);
-            }} />}
+            }}
+          />
         </div>
       </header>
 
@@ -488,9 +564,8 @@ export default function ArtistDetailView({
             {artistName}
           </h1>
 
-          {/* Apple Music 标志性操控圆钮组 */}
-          <div className="flex items-center gap-4">
-            {/* 1. 超大纯白主播放圆钮 (首要动作) */}
+          {/* 仅保留高频双圆钮：大播放 + 小随机，其余收进右上角三点菜单 */}
+          <div className="flex items-center gap-3.5">
             <button
               type="button"
               onClick={isCurrentArtistPlaying ? () => usePlayerStore.getState().togglePlay() : handlePlayAll}
@@ -506,16 +581,15 @@ export default function ArtistDetailView({
               )}
             </button>
 
-            {/* 2. 添加至队尾 (次要动作) */}
             <button
               type="button"
-              onClick={handleQueueAll}
+              onClick={handleShuffleAll}
               disabled={songs.length === 0}
               className="w-11 h-11 rounded-full bg-white/20 hover:bg-white/35 text-white backdrop-blur-xl border border-white/25 flex items-center justify-center shadow-lg hover:scale-[1.08] active:scale-95 transition-all cursor-pointer disabled:opacity-30"
-              title={t("添加至队尾")}
-              aria-label={t("添加至队尾")}
+              title={t("随机播放")}
+              aria-label={t("随机播放")}
             >
-              <ListPlus size={18} />
+              <Shuffle size={18} />
             </button>
           </div>
         </div>

@@ -16,8 +16,6 @@ import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsContr
 import AccountRow from './AdminAccountRow.jsx';
 import { Field, inputClass, buttonClass } from './AdminSettingsFields.jsx';
 import { GoogleAdminSettings } from './GoogleLogin.jsx';
-import LyricTranslationLanguageSettings from './LyricTranslationLanguageSettings.jsx';
-import NativeAiSettings from './NativeAiSettings.jsx';
 import { ALL_LANGUAGES, getLanguageLabel } from '../constants/language.js';
 import {
   adminErrorMessage, createManagedAccount, getAdminSettings, getManagedAccounts, parseExactHttpsOrigins,
@@ -411,8 +409,6 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
         </>
       )}
       {isAdmin && showStatus && <div className="space-y-6">
-        <LyricTranslationLanguageSettings key={`lyrics:${accountId}`} session={authSession} />
-        <NativeAiSettings key={`ai:${accountId}`} session={authSession} />
         <GoogleAdminSettings key={`google:${accountId}`} session={authSession} />
         <Section title={t("运行概况")}>
           <dl className="grid gap-4 sm:grid-cols-2">

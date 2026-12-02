@@ -36,7 +36,7 @@ export default function FloatingTrackMenu({ anchorRef, onDismiss, label, childre
   }, [autoFocusFirstItem, position]);
 
   return createPortal(<>
-    <div className="fixed inset-0 z-40" onClick={(event) => { event.stopPropagation(); onDismiss(); }} />
+    <div className="fixed inset-0 z-[110]" onClick={(event) => { event.stopPropagation(); onDismiss(); }} />
     <div ref={menuRef} className="track-row__menu" role="menu" aria-label={label}
       onClick={onClick} onKeyDown={onKeyDown} onBlur={onBlur}
       style={{ position: 'fixed', right: 'auto', left: position?.left ?? 0, top: position?.top ?? 0,

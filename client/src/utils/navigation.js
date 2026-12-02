@@ -5,17 +5,19 @@
 
 import { approvePluginNavigation } from '../plugins/leaveGuard.js';
 import { compiledPluginManifests } from '../../../shared/plugins/catalog.js';
-export const SUPPORTED_PAGES = ['home', 'history', 'search', 'roam', 'library', 'settings', 'lyrics'];
+export const SUPPORTED_PAGES = ['home', 'discover', 'history', 'stats', 'search', 'library', 'settings', 'lyrics'];
 export const DEFAULT_PAGE = 'home';
 const SETTINGS_PATHS = Object.freeze({
-  personal: '/settings/personal',
   appearance: '/settings/appearance',
+  personal: '/settings/personal',
+  connections: '/settings/connections',
+  'admin-lyrics': '/settings/features/lyrics',
+  'admin-ai': '/settings/features/ai',
+  'admin-extensions': '/settings/features/sources',
   'admin-catalog': '/settings/admin/catalog',
   'admin-add-song': '/settings/admin/catalog/new',
   'admin-accounts': '/settings/admin/accounts',
   'admin-system': '/settings/admin/system',
-  'admin-extensions': '/settings/admin/extensions',
-  'admin-lyrics': '/settings/features/lyrics',
 });
 const RESULT_TYPES = new Set(['songs', 'artists', 'albums']);
 const EXPLORE_TYPES = new Set(['songs', 'artists', 'albums']);
@@ -48,7 +50,15 @@ export function parsePathname(pathname = '') {
 
   const [firstSegment, ...rest] = segments;
 
-  if (firstSegment === 'roam' && rest.length === 0) return { type: 'page', page: 'roam' };
+  if (firstSegment === 'roam' && rest.length === 0) return { type: 'page', page: 'discover', view: 'overview', language: 'all' };
+
+  if (firstSegment === 'discover' && rest.length <= 1) {
+    return { type: 'page', page: 'discover', view: EXPLORE_TYPES.has(rest[0]) ? rest[0] : 'overview', language: 'all' };
+  }
+
+  if (firstSegment === 'stats' && rest.length === 0) {
+    return { type: 'page', page: 'stats', tab: 'songs' };
+  }
 
   if (firstSegment === 'plugins') {
     return { type: 'page', page: 'settings', section: 'admin-extensions' };
@@ -62,8 +72,14 @@ export function parsePathname(pathname = '') {
   if (firstSegment === 'settings') {
     if (segments.length === 1) return { type: 'page', page: 'settings', section: 'appearance' };
     if (segments.length === 2 && segments[1] === 'admin') return { type: 'page', page: 'settings', section: 'admin-system' };
-    if (segments.length === 3 && segments[1] === 'admin' && ['instance', 'ai'].includes(segments[2])) {
+    if (segments.length === 3 && segments[1] === 'admin' && segments[2] === 'instance') {
       return { type: 'page', page: 'settings', section: 'admin-system' };
+    }
+    if (segments.length === 3 && segments[1] === 'admin' && segments[2] === 'ai') {
+      return { type: 'page', page: 'settings', section: 'admin-ai' };
+    }
+    if (segments.length === 3 && segments[1] === 'admin' && segments[2] === 'extensions') {
+      return { type: 'page', page: 'settings', section: 'admin-extensions' };
     }
     if (rest[0] === 'plugins' || (rest[0] === 'admin' && rest[1] === 'plugins')) {
       return { type: 'page', page: 'settings', section: 'admin-extensions' };
@@ -137,6 +153,18 @@ function decodeSegment(value) {
 export function parseAppLocation(location = {}) {
   const route = parsePathname(location.pathname || '/');
   const params = new URLSearchParams(location.search || '');
+  if (route.type === 'page' && route.page === 'discover') {
+    return {
+      ...route,
+      language: EXPLORE_LANGUAGES.has(params.get('lang')) ? params.get('lang') : 'all',
+    };
+  }
+  if (route.type === 'page' && route.page === 'stats') {
+    return {
+      ...route,
+      tab: params.get('tab') === 'artists' ? 'artists' : 'songs',
+    };
+  }
   if (route.type !== 'page' || route.page !== 'search') return route;
   return {
     ...route,
@@ -153,8 +181,18 @@ export function parseAppLocation(location = {}) {
  */
 export function formatPath(route) {
   if (!route) return `/${DEFAULT_PAGE}`;
-  if (route.type === 'page' && (route.page === 'roam'
-    || route.page === 'plugin' && route.pluginId === 'roam' && route.pluginPage === 'browse')) return '/roam';
+  if (route.type === 'page' && (route.page === 'discover' || route.page === 'roam'
+    || route.page === 'plugin' && route.pluginId === 'roam' && route.pluginPage === 'browse')) {
+    const base = EXPLORE_TYPES.has(route.view) ? `/discover/${route.view}` : '/discover';
+    const params = new URLSearchParams();
+    if (route.language && route.language !== 'all' && EXPLORE_LANGUAGES.has(route.language)) {
+      params.set('lang', route.language);
+    }
+    return `${base}${params.size ? `?${params.toString()}` : ''}`;
+  }
+  if (route.type === 'page' && route.page === 'stats') {
+    return route.tab === 'artists' ? '/stats?tab=artists' : '/stats';
+  }
 
   if (route.type === 'page' && route.page === 'plugin' && route.pluginId) {
     const params = new URLSearchParams();

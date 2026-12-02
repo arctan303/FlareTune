@@ -140,6 +140,9 @@ export const useUIStore = create(
         if (!get().authSession?.authenticated) return false;
         const update = getDrawerVisibilityUpdate(get().isArtistDrawerOpen, true, 'isArtistDrawerOpen');
         if (update?.isArtistDrawerOpen && get().setIsAccountPlaylistOpen(false) === false) return false;
+        if (artistData?.name) {
+          usePlayHistoryStore.getState().recordArtistVisit(artistData);
+        }
         set({
           ...(update || {}),
           isArtistDrawerOpen: true,

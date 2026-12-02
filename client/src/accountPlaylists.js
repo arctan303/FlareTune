@@ -240,9 +240,13 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase }
         });
       },
       async removeSong(playlistId, songId, expectedRevision) {
+        return get().removeSongs(playlistId, [songId], expectedRevision);
+      },
+      async removeSongs(playlistId, songIds, expectedRevision) {
+        const trackIds = [...new Set((songIds || []).map((id) => String(id)).filter(Boolean))];
         return run(async (current) => {
           const data = await jsonRequest(`/api/account/playlists/${encodeURIComponent(playlistId)}/items`, {
-            method: 'DELETE', body: JSON.stringify({ trackIds: [songId], expectedRevision }),
+            method: 'DELETE', body: JSON.stringify({ trackIds, expectedRevision }),
           });
           applyDetail(withSongs(data.playlist), current);
           applySummary(data.playlist, current);

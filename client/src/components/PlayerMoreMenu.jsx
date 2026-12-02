@@ -1,9 +1,10 @@
-import { canUseLocalSongLibrary, canReferenceAccountSong } from '../utils/musicSource.js';
-import { t } from '../i18n/index.js';
+import { artistFromSong, canUseLocalSongLibrary, canReferenceAccountSong } from '../utils/musicSource.js';
+import { localizeUnknownArtist, localizeUnknownTitle, t } from '../i18n/index.js';
 import React from 'react';
-import { FolderPlus, MoreHorizontal, Pencil, Languages, Puzzle, Speaker } from 'lucide-react';
+import { Copy, Disc3, FolderPlus, MoreVertical, Pencil, Languages, Puzzle, Speaker, UserRound } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
-import { useUIStore } from '../store/useUIStore';
+import { showToast, useUIStore } from '../store/useUIStore';
+import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
 import PlayerModeChoices from './PlayerModeChoices.jsx';
 import { usePlayerMenu } from '../hooks/usePlayerMenu.js';
 import { usePluginMenu } from '../hooks/usePluginMenu.js';
@@ -69,7 +70,7 @@ export default function PlayerMoreMenu({
                 className={`w-7 h-6 inline-flex items-center justify-center text-white/70 hover:text-white transition-colors active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70 cursor-pointer shrink-0 ${isOpen ? 'text-white' : ''}`}
                 title={t("更多操作")}
             >
-                <MoreHorizontal size={20} strokeWidth={2} />
+                <MoreVertical size={20} strokeWidth={2} />
             </button>
 
             {mounted && (
@@ -122,6 +123,82 @@ export default function PlayerMoreMenu({
                                     <FolderPlus size={16} strokeWidth={iconStrokeWidth} />
                                 </div>
                                 <span className="classic-controls__menu-label">{t("加入歌单")}</span>
+                            </button>
+                        )}
+
+                        {currentSong?.artist && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                onClick={() => {
+                                    menu.closeMenu(false);
+                                    const target = artistFromSong(currentSong);
+                                    if (!target?.name) return;
+                                    useUIStore.getState().setIsFullScreen(false);
+                                    useUIStore.getState().openArtistDrawer(target);
+                                }}
+                                className="classic-controls__menu-item flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-all text-gray-300 hover:text-white hover:bg-white/10 text-left focus:outline-none cursor-pointer"
+                            >
+                                <div className="classic-controls__menu-icon shrink-0 text-white/70">
+                                    <UserRound size={16} strokeWidth={iconStrokeWidth} />
+                                </div>
+                                <span className="classic-controls__menu-label">{t("查看歌手")}</span>
+                            </button>
+                        )}
+
+                        {currentSong?.albumId && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                onClick={() => {
+                                    menu.closeMenu(false);
+                                    useUIStore.getState().setIsFullScreen(false);
+                                    syncBrowserHistory(formatPath({ type: 'album', id: currentSong.albumId }));
+                                }}
+                                className="classic-controls__menu-item flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-all text-gray-300 hover:text-white hover:bg-white/10 text-left focus:outline-none cursor-pointer"
+                            >
+                                <div className="classic-controls__menu-icon shrink-0 text-white/70">
+                                    <Disc3 size={16} strokeWidth={iconStrokeWidth} />
+                                </div>
+                                <span className="classic-controls__menu-label">{t("查看专辑")}</span>
+                            </button>
+                        )}
+
+                        {currentSong?.title && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                onClick={async () => {
+                                    menu.closeMenu(false);
+                                    const text = `${localizeUnknownTitle(currentSong.title)} - ${localizeUnknownArtist(currentSong.artist)}`;
+                                    try {
+                                        if (navigator.clipboard?.writeText) {
+                                            await navigator.clipboard.writeText(text);
+                                        } else {
+                                            const textarea = document.createElement('textarea');
+                                            textarea.value = text;
+                                            textarea.setAttribute('readonly', '');
+                                            textarea.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+                                            document.body.appendChild(textarea);
+                                            textarea.select();
+                                            const copied = document.execCommand('copy');
+                                            document.body.removeChild(textarea);
+                                            if (!copied) throw new Error('Clipboard copy unavailable');
+                                        }
+                                        showToast(t("已复制歌曲信息"));
+                                    } catch {
+                                        showToast(t("复制失败，请手动复制"));
+                                    }
+                                }}
+                                className="classic-controls__menu-item flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-all text-gray-300 hover:text-white hover:bg-white/10 text-left focus:outline-none cursor-pointer"
+                            >
+                                <div className="classic-controls__menu-icon shrink-0 text-white/70">
+                                    <Copy size={16} strokeWidth={iconStrokeWidth} />
+                                </div>
+                                <span className="classic-controls__menu-label">{t("复制歌曲信息")}</span>
                             </button>
                         )}
 

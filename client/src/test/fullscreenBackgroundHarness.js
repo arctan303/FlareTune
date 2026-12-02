@@ -91,6 +91,8 @@ export function createBackgroundModuleHarness({ file, exportName = 'default', mo
     useLayoutEffect: effect,
     useCallback: (callback, dependencies) => memo(() => callback, dependencies),
     useMemo: memo,
+    lazy: (loader) => loader,
+    Suspense: ({ children }) => children,
     forwardRef: render => Object.assign((props) => render(props, props?.ref || null), { render }),
     useImperativeHandle: (ref, create, dependencies) => effect(() => {
       if (ref) ref.current = create();

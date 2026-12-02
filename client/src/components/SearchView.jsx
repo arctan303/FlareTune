@@ -3,12 +3,17 @@ import { artistFromSong, artistIdentity, canUseLocalSongLibrary, canReferenceAcc
   canRestartYouTubeSongSearch, continuedSongSearchWarnings, youtubeSearchWarning } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, Play, ListPlus, Loader2, X, FolderPlus, MoreHorizontal, History, Music, Trash2, ChevronRight, Sparkles } from 'lucide-react';
+import { Search, Play, ListPlus, Loader2, X, FolderPlus, CheckSquare, MoreHorizontal, History, Music, Trash2, ChevronRight, Sparkles } from 'lucide-react';
 import { useUIStore, showToast } from '../store/useUIStore';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { useAccountPlaylists } from '../accountPlaylists.js';
 import { useShallow } from 'zustand/react/shallow';
 import { isPlayableSong, trackToSong } from '../utils.js';
 import {
+  loadRecentSearches,
+  saveRecentSearchToStorage,
+  removeRecentSearchFromStorage,
+  clearRecentSearchesFromStorage,
   loadRecentSearchEntities,
   saveRecentSearchEntity,
   removeRecentSearchEntity,
@@ -26,11 +31,14 @@ import ArtistPreviewRow from './catalog/ArtistPreviewRow.jsx';
 import SectionHeading from './catalog/SectionHeading.jsx';
 import SongColumnShelf from './catalog/SongColumnShelf.jsx';
 import AlbumPreviewGrid from './catalog/AlbumPreviewGrid.jsx';
+import CollectionCard from './catalog/CollectionCard.jsx';
+import PlaylistCover from './PlaylistCover.jsx';
+import BatchSongBar from './catalog/BatchSongBar.jsx';
 import CatalogReadState from './catalog/CatalogReadState.jsx';
 import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
 import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
-import { insertNextWithFeedback } from '../services/playerActions.js';
+import { insertNextWithFeedback, playSingleAsNextWithFeedback } from '../services/playerActions.js';
 
 import { HighlightText } from './search/HighlightText.jsx';
 import { SearchTrackRow } from './search/SearchTrackRow.jsx';
@@ -101,6 +109,8 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   const [songSubCategory, setSongSubCategory] = useState(route?.language || 'all');
   const [isFiltering, setIsFiltering] = useState(false);
 
+  const accountPlaylists = useAccountPlaylists((state) => state.playlists);
+  const [recentQueries, setRecentQueries] = useState(() => loadRecentSearches(accountId));
   const [recentEntities, setRecentEntities] = useState(() => loadRecentSearchEntities(accountId));
   const [activeIndex, setActiveIndex] = useState(-1);
   const inputRef = useRef(null);
@@ -136,7 +146,22 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   };
 
   const handleClearRecentEntities = () => {
+    setRecentQueries(clearRecentSearchesFromStorage(accountId));
     setRecentEntities(clearRecentSearchEntities(accountId));
+  };
+
+  const handleSelectRecentQuery = (term) => {
+    const clean = String(term || '').trim();
+    if (!clean) return;
+    setRecentQueries(saveRecentSearchToStorage(clean, accountId));
+    setDraftQuery(clean);
+    setQuery(clean);
+    setSubView('overview');
+  };
+
+  const handleRemoveRecentQuery = (term, e) => {
+    e?.stopPropagation();
+    setRecentQueries(removeRecentSearchFromStorage(term, accountId));
   };
 
   useEffect(() => {
@@ -177,6 +202,9 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   const submitSearch = () => {
     if (composingRef.current) return;
     const nextQuery = draftQuery.trim();
+    if (nextQuery) {
+      setRecentQueries(saveRecentSearchToStorage(nextQuery, accountId));
+    }
     if (nextQuery === query.trim()) {
       if (status === 'loading' || isFiltering) return;
       refreshSearch();
@@ -359,6 +387,16 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   };
 
   const matchedArtists = artistResults.items;
+  const matchedPlaylists = React.useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    if (!keyword) return [];
+    return (accountPlaylists || []).filter((pl) => {
+      const displayName = pl.kind === 'favorite' ? t('我的收藏') : (pl.name || '');
+      return displayName.toLowerCase().includes(keyword)
+        || String(pl.name || '').toLowerCase().includes(keyword)
+        || String(pl.description || '').toLowerCase().includes(keyword);
+    }).slice(0, 12);
+  }, [accountPlaylists, query]);
 
   const subFilterOptions = [
     { key: 'all', label: '全部' },
@@ -600,31 +638,57 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
 
         {status === 'idle' && (
           <div className="w-full">
-            {recentEntities.length > 0 ? (
-              <div className="mb-8">
-                <div className="mb-3.5 flex items-center justify-between">
+            {recentQueries.length > 0 || recentEntities.length > 0 ? (
+              <div className="mb-8 space-y-5">
+                <div className="flex items-center justify-between">
                   <span className="text-base font-bold text-[var(--ink)] tracking-tight select-none">{t("最近搜索")}</span>
                   <button
                     type="button"
                     onClick={handleClearRecentEntities}
-                    className="text-base font-medium text-[var(--muted)] transition-colors hover:text-[var(--danger)] cursor-pointer"
+                    className="text-sm font-medium text-[var(--muted)] transition-colors hover:text-[var(--danger)] cursor-pointer"
                     aria-label={t("清空最近搜索历史")}
                   >{t("清空")}</button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                  {recentEntities.map((item) => (
-                    <RecentSearchCard
-                      key={item.type === 'song' ? `song-${item.id}` : `artist-${artistIdentity(item)}`}
-                      item={item}
-                      onPlaySong={(s) => {
-                        playSong(s, [s]);
-                        showToast(t("已开始播放 {p0}", { p0: (s.title) }));
-                      }}
-                      onOpenArtist={handleOpenArtist}
-                      onRemove={handleRemoveRecentEntity}
-                    />
-                  ))}
-                </div>
+                {recentQueries.length > 0 && (
+                  <div className="recent-search-chips" role="list" aria-label={t("最近搜索词")}>
+                    {recentQueries.map((term) => (
+                      <div key={term} role="listitem" className="recent-search-chip">
+                        <button
+                          type="button"
+                          className="recent-search-chip__term"
+                          onClick={() => handleSelectRecentQuery(term)}
+                        >
+                          <History size={13} aria-hidden="true" className="opacity-65 shrink-0" />
+                          <span className="truncate max-w-[180px]">{term}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="recent-search-chip__remove"
+                          onClick={(e) => handleRemoveRecentQuery(term, e)}
+                          aria-label={t("移除搜索词 {p0}", { p0: term })}
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {recentEntities.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                    {recentEntities.map((item) => (
+                      <RecentSearchCard
+                        key={item.type === 'song' ? `song-${item.id}` : `artist-${artistIdentity(item)}`}
+                        item={item}
+                        onPlaySong={(s) => {
+                          playSingleAsNextWithFeedback(s);
+                          showToast(t("已开始播放 {p0}", { p0: (s.title) }));
+                        }}
+                        onOpenArtist={handleOpenArtist}
+                        onRemove={handleRemoveRecentEntity}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="py-16 text-center select-none">
@@ -637,13 +701,13 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
           </div>
         )}
 
-        {subView === 'overview' && status === 'ready' && !canRetrySongSource && songs.length === 0 && matchedArtists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && songSubCategory === 'all' && (
+        {subView === 'overview' && status === 'ready' && !canRetrySongSource && songs.length === 0 && matchedArtists.length === 0 && matchedPlaylists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && songSubCategory === 'all' && (
           <div className="theme-empty mx-auto max-w-2xl rounded-2xl p-8 text-center text-sm">{t("没有找到与“")}{query.trim()}{t("”匹配的内容。")}</div>
         )}
 
-        {['ready', 'loading', 'error'].includes(status) && (status !== 'ready' || subView !== 'overview' || songs.length > 0 || matchedArtists.length > 0 || albumResults.items.length > 0 || songSubCategory !== 'all' || artistResults.status !== 'ready' || albumResults.status !== 'ready' || artistResults.requestError || albumResults.requestError) && (
+        {['ready', 'loading', 'error'].includes(status) && (status !== 'ready' || subView !== 'overview' || songs.length > 0 || matchedArtists.length > 0 || matchedPlaylists.length > 0 || albumResults.items.length > 0 || songSubCategory !== 'all' || artistResults.status !== 'ready' || albumResults.status !== 'ready' || artistResults.requestError || albumResults.requestError) && (
           <div className="w-full">
-            {subView === 'overview' && status === 'ready' && !canRetrySongSource && filteredSongs.length === 0 && matchedArtists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && (
+            {subView === 'overview' && status === 'ready' && !canRetrySongSource && filteredSongs.length === 0 && matchedArtists.length === 0 && matchedPlaylists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && (
               <div className="theme-empty mx-auto my-6 rounded-2xl p-8 text-center text-sm">
                 <p className="mb-3 text-[var(--muted)]">{t("当前筛选下没有与“")}{query.trim()}{t("”匹配的内容。")}</p>
                 {songSubCategory !== 'all' && (
@@ -676,24 +740,72 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                   </div>
                 )}
 
+                {/* 2. 歌单 (Matched Personal Playlists) */}
+                {matchedPlaylists.length > 0 && (
+                  <div className="mb-8">
+                    <div className="mb-3 px-1">
+                      <SectionHeading title={t("歌单")} />
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                      {matchedPlaylists.map((pl) => (
+                        <CollectionCard
+                          key={pl.id}
+                          title={pl.kind === 'favorite' ? t('我的收藏') : pl.name}
+                          subtitle={t('{p0} 首', { p0: pl.songCount || 0 })}
+                          onClick={() => syncBrowserHistory(formatPath({ type: 'playlist', id: pl.id }))}
+                          cover={<PlaylistCover playlist={pl} songsMap={songsMap} />}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* 3. 单曲紧凑预览 (Songs Preview) */}
                 {(songs.length > 0 || status === 'loading') && (
                   <div className="mb-8">
-                    <div className="mb-3.5 flex items-center justify-between px-1">
+                    <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 px-1">
                       <SectionHeading title={t("单曲")} onViewAll={hasPreviewOverflow({
                         renderedCount: Math.min(filteredSongs.length, 20),
                         visibleCount: Math.min(filteredSongs.length, 20), totalCount: songs.length,
                         hasMore, scrollOverflow: songScrollOverflow,
                       }) ? () => navigateResults('songs') : null} />
-                      <button
-                        type="button"
-                        onClick={handlePlayAll}
-                        disabled={filteredSongs.length === 0}
-                        className="search-action-btn"
-                        title={t("播放当前列表全部歌曲")}
-                      >
-                        <Play size={12} fill="currentColor" />{t("播放全部")}</button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsBulkSelecting((prev) => !prev);
+                            setSelectedSongIds([]);
+                          }}
+                          disabled={filteredSongs.length === 0}
+                          className={`search-action-btn ${isBulkSelecting ? 'is-active' : ''}`}
+                        >
+                          <CheckSquare size={13} aria-hidden="true" />
+                          <span>{isBulkSelecting ? t("退出多选") : t("多选")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handlePlayAll}
+                          disabled={filteredSongs.length === 0}
+                          className="search-action-btn"
+                          title={t("播放当前列表全部歌曲")}
+                        >
+                          <Play size={12} fill="currentColor" />{t("播放全部")}</button>
+                      </div>
                     </div>
+
+                    {isBulkSelecting && (
+                      <BatchSongBar
+                        songs={filteredSongs.slice(0, 20)}
+                        selectedIds={new Set(selectedSongIds)}
+                        onToggleSelectAll={() => setSelectedSongIds(filteredSongs.slice(0, 20).map((s) => String(s.id)))}
+                        onClearSelection={() => setSelectedSongIds([])}
+                        onExit={closeBulkSelection}
+                        onAddToPlaylist={(selectedSongs) => {
+                          openAddToPlaylist(selectedSongs);
+                          closeBulkSelection();
+                        }}
+                      />
+                    )}
 
                     {status === 'loading' ? <CatalogSkeleton type="songs" /> : <SongColumnShelf key={`${query}:${songSubCategory}`} label={t("单曲")}
                       onOverflowChange={setSongScrollOverflow}>
@@ -715,9 +827,9 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                             isPendingLiked={pendingLikedIds.has(String(song.id))}
                             isPopAnimating={animatingLikedIds.has(String(song.id))}
                             isMenuOpen={isMenuOpen}
-                            isBulkSelecting={false}
-                            isBulkSelected={false}
-                            onPlay={(targetSong, songList) => {
+                            isBulkSelecting={isBulkSelecting}
+                            isBulkSelected={selectedSongIds.includes(String(song.id))}
+                            onPlay={(targetSong) => {
                               recordRecentEntity({
                                 type: 'song',
                                 id: targetSong.id,
@@ -726,7 +838,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                                 coverUrl: targetSong.cover_url,
                                 song: targetSong,
                               });
-                              playSong(targetSong, songList);
+                              playSingleAsNextWithFeedback(targetSong);
                             }}
                             onToggleLiked={toggleLiked}
                             onAnimationEnd={clearAddedAnimation}
@@ -734,7 +846,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                               event?.stopPropagation();
                               openAddToPlaylist(selectedSong);
                             }}
-                            onToggleBulkSelection={() => {}}
+                            onToggleBulkSelection={toggleBulkSong}
                             onInsertNext={insertNextWithFeedback}
                             onToggleMenu={(songId) => setOpenMenuSongId((prev) => (prev === songId ? null : songId))}
                             onCloseMenu={() => setOpenMenuSongId(null)}
@@ -778,48 +890,49 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
 
                     {/* 单曲操作栏 */}
                     <div className="flex flex-wrap items-center gap-2">
-                      {isBulkSelecting ? (
-                        <>
-                          <button type="button" onClick={closeBulkSelection} className="search-action-btn">{t("取消")}</button>
-                          <button
-                            type="button"
-                            onClick={addBulkSelectionToPlaylist}
-                            disabled={selectedSongIds.length === 0}
-                            className="search-action-btn"
-                          >
-                            <FolderPlus size={13} />{t("加入歌单")}</button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={handlePlayAll}
-                            disabled={filteredSongs.length === 0}
-                            className="search-action-btn"
-                            title={t("播放当前列表全部歌曲")}
-                          >
-                            <Play size={12} fill="currentColor" />{t("播放全部")}</button>
-                          <button
-                            type="button"
-                            onClick={handleInsertAllNext}
-                            disabled={filteredSongs.length === 0}
-                            className="search-action-btn"
-                            title={t("将当前列表全部歌曲插入下一首")}
-                          >
-                            <ListPlus size={13} />{t("全部加为下一首")}</button>
-                          <button
-                            type="button"
-                            onClick={() => setIsBulkSelecting(true)}
-                            disabled={!filteredSongs.some(canReferenceAccountSong)}
-                            className="search-action-btn"
-                            title={t("选择多首歌曲加入歌单")}
-                          >
-                            <FolderPlus size={13} />{t("批量加入歌单")}</button>
-                        </>
-                      )}
+                      <button
+                        type="button"
+                        onClick={handlePlayAll}
+                        disabled={filteredSongs.length === 0}
+                        className="search-action-btn"
+                        title={t("播放当前列表全部歌曲")}
+                      >
+                        <Play size={12} fill="currentColor" />{t("播放全部")}</button>
+                      <button
+                        type="button"
+                        onClick={handleInsertAllNext}
+                        disabled={filteredSongs.length === 0}
+                        className="search-action-btn"
+                        title={t("将当前列表全部歌曲插入下一首")}
+                      >
+                        <ListPlus size={13} />{t("全部加为下一首")}</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsBulkSelecting((prev) => !prev);
+                          setSelectedSongIds([]);
+                        }}
+                        disabled={filteredSongs.length === 0}
+                        className={`search-action-btn ${isBulkSelecting ? 'is-active' : ''}`}
+                      >
+                        <CheckSquare size={13} />{isBulkSelecting ? t("退出多选") : t("多选")}</button>
                     </div>
                   </div>
                 </div>
+
+                {isBulkSelecting && (
+                  <BatchSongBar
+                    songs={filteredSongs}
+                    selectedIds={new Set(selectedSongIds)}
+                    onToggleSelectAll={() => setSelectedSongIds(filteredSongs.slice(0, MAX_SEARCH_BULK_SELECTION).map((s) => String(s.id)))}
+                    onClearSelection={() => setSelectedSongIds([])}
+                    onExit={closeBulkSelection}
+                    onAddToPlaylist={(selectedSongs) => {
+                      openAddToPlaylist(selectedSongs);
+                      closeBulkSelection();
+                    }}
+                  />
+                )}
 
                 {/* 单曲全量列表 */}
                 {status === 'loading' && <CatalogSkeleton type="songs" overview={false} trackGridClassName="full-song-grid" />}
@@ -844,7 +957,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                         isMenuOpen={isMenuOpen}
                         isBulkSelecting={isBulkSelecting}
                         isBulkSelected={selectedSongIds.includes(String(song.id))}
-                        onPlay={(targetSong, songList) => {
+                        onPlay={(targetSong) => {
                           recordRecentEntity({
                             type: 'song',
                             id: targetSong.id,
@@ -853,7 +966,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                             coverUrl: targetSong.cover_url,
                             song: targetSong,
                           });
-                          playSong(targetSong, songList);
+                          playSingleAsNextWithFeedback(targetSong);
                         }}
                         onToggleLiked={toggleLiked}
                         onAnimationEnd={clearAddedAnimation}

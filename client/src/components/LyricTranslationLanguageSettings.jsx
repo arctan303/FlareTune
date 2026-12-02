@@ -12,12 +12,16 @@ import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 
 const path = 'admin/lyrics/settings';
 
-export default function LyricTranslationLanguageSettings({ session }) {
+export default function LyricTranslationLanguageSettings({ session, policyResource = null }) {
   const locale = useLocale();
   const accountId = session.user.accountId;
   const title = t('歌词译文语言');
-  const load = React.useCallback(signal => instanceRequest(path, { expectedAccountId: accountId, signal }), [accountId]);
-  const { data, setData, loading, error: loadError, refresh } = useSettingsResource(load);
+  const hasSharedPolicy = Boolean(policyResource);
+  const load = React.useCallback(signal => (
+    hasSharedPolicy ? null : instanceRequest(path, { expectedAccountId: accountId, signal })
+  ), [accountId, hasSharedPolicy]);
+  const ownResource = useSettingsResource(load);
+  const { data, setData, loading, error: loadError, refresh } = policyResource || ownResource;
   const [draft, setDraft] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');

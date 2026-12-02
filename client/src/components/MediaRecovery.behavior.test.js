@@ -11,13 +11,18 @@ test('album background failure retains readable tracks and offers local retry wi
     modules: {
       '../hooks/useMusicSourcesRevision.js': { useMusicSourcesRevision: () => 0 },
       '../services/musicSources.js': { getMusicSourcesRevision: () => 0 },
-      '../utils/musicSource.js': { isYouTubeEntity: () => false },
-      '../i18n/index.js': { t: value => value }, 'lucide-react': { Play: 'play' },
+      '../utils/musicSource.js': { artistFromSong: () => null, isYouTubeEntity: () => false },
+      '../i18n/index.js': { t: value => value }, 'lucide-react': { CheckSquare: 'icon', FolderPlus: 'icon', ListPlus: 'icon', Pause: 'icon', Play: 'play', Shuffle: 'icon', UserRound: 'icon' },
       '../services/catalogRead.js': { peekCachedAlbum: id => id === 'one' ? album : null,
         readAlbum: id => new Promise((resolve, reject) => requests.push({ id, resolve, reject })) },
+      '../services/playerActions.js': { enqueueWithFeedback() {}, playShuffledWithFeedback() {} },
+      '../store/usePlayerStore.js': { usePlayerStore: { getState: () => ({ togglePlay() {}, playSong() {} }) } },
+      '../store/usePlayHistoryStore.js': { usePlayHistoryStore: { getState: () => ({ recordCollectionPlay() {} }) } },
+      '../store/useUIStore.js': { useUIStore: { getState: () => ({ openArtistDrawer() {} }) } },
+      './catalog/BatchSongBar.jsx': 'batch-bar', './catalog/DetailMoreMenu.jsx': 'detail-menu',
       './catalog/CollectionDetailSkeleton.jsx': 'skeleton', './SettingsControls.jsx': { SettingsButton: 'button' },
       './LazyImage.jsx': 'image', './TrackRow.jsx': 'track', './catalog/CollectionDetailPage.jsx': 'collection', './PageBackButton.jsx': 'back',
-      '../utils.js': { resolveCoverUrl: value => value },
+      '../utils.js': { hydrateSong: value => value, isPlayableSong: () => true, resolveCoverUrl: value => value },
     }, globals: { AbortController } });
   const props = { id: 'one', isSongLiked: () => false };
   let tree = harness.render(props); assert.equal(tree.type, 'collection'); assert.equal(flatten(tree).some(node => node.type === 'track'), true);
@@ -61,7 +66,10 @@ test('queue exposes keyboard-activatable songs and bounded arrow-key reordering 
   const harness = createBackgroundModuleHarness({ file: new URL('./PlaylistDrawer.jsx', import.meta.url),
     modules: { '../i18n/index.js': { t: (value, vars = {}) => value.replace(/\{(\w+)\}/g, (_all, key) => vars[key] ?? key) },
       'lucide-react': {}, '../store/usePlayerStore': { usePlayerStore },
-      '../store/useUIStore': { useUIStore: selector => selector({ isPlaylistOpen: true, setIsPlaylistOpen() {}, authSession: { authenticated: true } }) },
+      '../store/useUIStore': { useUIStore: selector => selector({ isPlaylistOpen: true, setIsPlaylistOpen() {}, openAddToPlaylist() {}, authSession: { authenticated: true } }) },
+      '../hooks/useFavoriteSongAction.js': { useFavoriteSongAction: () => ({ favoriteSongIds: new Set(), toggleFavorite() {} }) },
+      '../services/playerActions.js': { insertNextWithFeedback() {} },
+      './catalog/SongActionsMenu.jsx': 'song-menu',
       './QualityBadge': 'quality', './LazyImage': 'image', 'zustand/react/shallow': { useShallow: selector => selector },
       '../hooks/useVerticalReorderDrag.js': () => ({ clearDrag() {}, getRowStyle: () => ({}) }),
       './drawers/DrawerFrame': 'drawer', './drawers/useDrawerTransition': { useDrawerTransition: () => ({ mounted: true, visible: true }) },
@@ -82,8 +90,15 @@ test('empty personal playlist routes to search when the optional assistant is un
     modules: { '../i18n/index.js': { t: value => value }, 'lucide-react': {},
       '../hooks/usePlaylistEditor.js': () => ({ isEditing: false }), './LazyImage': 'image', './PlaylistEditableTracks.jsx': 'editor',
       './PageBackButton.jsx': 'back', './PlaylistCover': 'cover', './TrackRow': 'track', './UserImageEditor.jsx': 'image-editor',
+      './catalog/BatchSongBar.jsx': 'batch-bar', './catalog/DetailMoreMenu.jsx': 'detail-menu',
       './PlaylistDetailSupport.jsx': { cleanPlaylistDescription: value => value, PendingPlaylistDetail: 'pending', PlaylistDescriptionDrawer: 'description' },
-      '../accountPlaylists.js': {}, '../constants/roamLanguages.js': { localizeLibraryPlaylist: (playlist, info) => ({ playlist, info }) } }, globals: {} });
+      '../accountPlaylists.js': { accountPlaylistsStore: { getState: () => ({ details: {}, playlists: [], removeSongs: async () => {} }) } },
+      '../services/playerActions.js': { enqueueWithFeedback() {}, playShuffledWithFeedback() {} },
+      '../store/usePlayerStore.js': { usePlayerStore: { getState: () => ({ togglePlay() {}, playSong() {} }) } },
+      '../store/usePlayHistoryStore.js': { usePlayHistoryStore: { getState: () => ({ recordCollectionPlay() {} }) } },
+      '../store/useUIStore.js': { showToast() {} },
+      '../utils.js': { isPlayableSong: () => true },
+      '../constants/roamLanguages.js': { localizeLibraryPlaylist: (playlist, info) => ({ playlist, info }) } }, globals: {} });
   const props = { isViewingPlaylist: true, playlist: { id: 'empty', kind: 'regular', name: 'Empty' }, playlistInfo: {},
     playlistSongs: [], isPersonalPlaylist: true, onOpenSearch: () => searches++, onOpenAssistant: () => assistants++ };
   let tree = harness.render(props);
@@ -98,11 +113,11 @@ test('library cold load has structure, and create failures preserve correctly la
   const harness = createBackgroundModuleHarness({ file: new URL('./AllPlaylistsView.jsx', import.meta.url),
     modules: { '../i18n/index.js': { t: value => value }, 'react-dom': { createPortal: tree => tree, flushSync: fn => fn() }, 'lucide-react': {},
       './PlaylistShelfGrid.jsx': 'shelf', './PlaylistCover.jsx': 'cover', './PageBackButton.jsx': 'back',
-      '../accountPlaylists.js': { useAccountPlaylists: selector => selector({ playlists: [] }),
+      '../accountPlaylists.js': { useAccountPlaylists: selector => selector({ playlists: [], shelf: null }),
         accountPlaylistsStore: { getState: () => ({ createPlaylist: async () => { throw new Error('offline'); } }) } },
-      '../store/useUIStore.js': { showToast() {} }, './catalog/CatalogSkeleton.jsx': 'skeleton',
+      '../store/useUIStore.js': { showToast() {}, useUIStore: selector => selector({ authSession: { user: { accountId: 'A' } } }) }, './catalog/CatalogSkeleton.jsx': 'skeleton',
       '../hooks/useModalFocus.js': { useModalFocus() {} } },
-    globals: { document: { body: {} }, window: { addEventListener() {}, removeEventListener() {} }, clearTimeout } });
+    globals: { crypto, document: { body: {} }, window: { addEventListener() {}, removeEventListener() {} }, clearTimeout } });
   const props = { playlists: [], isAuthenticated: true, accountStatus: 'loading' };
   let tree = harness.render(props); assert.equal(flatten(tree).some(node => node.type === 'skeleton'), true);
   tree = harness.render({ ...props, accountStatus: 'ready' });

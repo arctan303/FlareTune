@@ -12,8 +12,11 @@ test('YouTube song menus allow account library actions while catalog edits remai
   const fixture=createBackgroundModuleHarness({file:new URL('./catalog/SongActionsMenu.jsx',import.meta.url),
     modules:{
       '../../i18n/index.js':{t:value=>value},
-      'lucide-react':{FolderPlus:'icon',ListPlus:'icon',Pencil:'icon',Puzzle:'icon',Star:'icon',Trash2:'icon'},
-      '../../store/useUIStore.js':{useUIStore:selector=>selector({authSession:{user:{role:'admin'}},openQuickSongEdit:()=>calls.push('edit')})},
+      'lucide-react':{Copy:'icon',Disc3:'icon',FolderPlus:'icon',ListEnd:'icon',ListPlus:'icon',Pencil:'icon',Puzzle:'icon',Star:'icon',Trash2:'icon',UserRound:'icon'},
+      '../../store/useUIStore.js':{useUIStore:Object.assign(selector=>selector({authSession:{user:{role:'admin'}},openQuickSongEdit:()=>calls.push('edit')}),{getState:()=>({openArtistDrawer(){}})}),showToast(){}},
+      '../../services/playerActions.js':{enqueueWithFeedback:()=>calls.push('enqueue')},
+      '../../utils/navigation.js':{formatPath:()=>'/album/a',syncBrowserHistory(){}},
+      '../../utils.js':{isPlayableSong:()=>true,localizeUnknownArtist:v=>v||'',localizeUnknownTitle:v=>v||''},
       './FloatingTrackMenu.jsx':'menu',
       '../../hooks/usePluginMenu.js':{usePluginMenu:()=>({entries:[],selection:null})},
       '../PluginActionDialog.jsx':'dialog',
@@ -23,13 +26,13 @@ test('YouTube song menus allow account library actions while catalog edits remai
     onInsertNext:()=>calls.push('next'),onAddToPlaylist:()=>calls.push('playlist')};
   let menu=fixture.render(props);
   const buttons=nodes(menu).filter(node=>node.type==='button');
-  assert.deepEqual(buttons.map(text),['加入我的收藏','插播到下一首','加入歌单']);
+  assert.deepEqual(buttons.map(text),['加入收藏','插播到下一首','加入播放队列','加入歌单','查看歌手','复制歌曲信息']);
   assert.equal(buttons.map(text).includes('编辑歌曲信息'),false);
   buttons[1].props.onClick({stopPropagation(){}});
   assert.deepEqual(calls,['next']);
   menu=fixture.render({...props,song:{id:'local',title:'Same'}});
   const labels=nodes(menu).filter(node=>node.type==='button').map(text);
-  assert.equal(labels.includes('加入我的收藏'),true);
+  assert.equal(labels.includes('加入收藏'),true);
   assert.equal(labels.includes('加入歌单'),true);
   assert.equal(labels.includes('编辑歌曲信息'),true);
   fixture.unmount();
@@ -41,14 +44,16 @@ function artistFixture() {
     modules:{
       '../services/musicSources.js':musicSources,
       '../i18n/index.js':{t:value=>value},
-      'lucide-react':{Play:'icon',Pause:'icon',ListPlus:'icon'},
+      'lucide-react':{CheckSquare:'icon',FolderPlus:'icon',Play:'icon',Pause:'icon',ListPlus:'icon',Shuffle:'icon'},
       './LazyImage.jsx':'image','./TrackRow.jsx':'track','./catalog/SongColumnShelf.jsx':'shelf',
       './catalog/AlbumPreviewGrid.jsx':'albums','./catalog/CatalogSkeleton.jsx':'skeleton',
       './catalog/CatalogReadState.jsx':'read-state',
+      './catalog/BatchSongBar.jsx':'batch-bar','./ArtistPhotoMenu.jsx':'artist-photo-menu',
       './catalog/SectionHeading.jsx':'heading','./PageBackButton.jsx':'back',
-      '../utils.js':{hydrateSong:song=>song},
+      '../utils.js':{hydrateSong:song=>song,isPlayableSong:()=>true},
+      '../services/playerActions.js':{enqueueWithFeedback(){},playShuffledWithFeedback(){}},
       '../hooks/useArtistPhotos.js':{getArtistPhotoApiBase:()=>'',ARTIST_PHOTO_CACHE:new Map(),preloadAndDecodeImage:async()=>{}},
-      '../store/useUIStore.js':{showToast(){},useUIStore:{getState:()=>({openArtistDrawer:artist=>navigations.push(artist)})}},
+      '../store/useUIStore.js':{showToast(){},useUIStore:Object.assign(selector=>selector({authSession:{authenticated:true,user:{role:'member'}}}),{getState:()=>({openArtistDrawer:artist=>navigations.push(artist)})})},
       '../store/usePlayerStore.js':{usePlayerStore:{getState:()=>({appendSongs:songs=>songs.length})}},
       '../services/authenticatedFetch.js':{authenticatedFetch:async url=>{photos.push(url);return {json:async()=>({})};}},
       '../services/catalogRead.js':{readArtist:(key,options)=>new Promise(resolve=>requests.push({key,options,resolve}))},

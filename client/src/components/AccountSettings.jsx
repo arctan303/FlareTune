@@ -1,7 +1,7 @@
 import { SettingsInput } from './SettingsReadOnly.jsx';
 import React from 'react';
 import { useUIStore, showToast } from '../store/useUIStore.js';
-import { changePassword, logout, messageForError, updateOwnProfile, updateOwnUiLanguage } from '../instance/api.js';
+import { changePassword, logout, messageForError, updateOwnProfile } from '../instance/api.js';
 import { validLocalPassword } from '../instance/state.js';
 import { AUTH_SESSION_INVALIDATED_EVENT } from '../authNavigation.js';
 import SettingsSection from './SettingsSection.jsx';
@@ -9,23 +9,16 @@ import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import AccountAvatar from './AccountAvatar.jsx';
 import UserImageEditor from './UserImageEditor.jsx';
-import SubsonicSettings from './SubsonicSettings.jsx';
 import { GoogleAccountSettings } from './GoogleLogin.jsx';
-import SpeakerSettings from './SpeakerSettings.jsx';
-import { useNativeSpeakerHost } from '../instance/speakerHost.js';
-import { setUiLanguage, t, useLocale } from '../i18n/index.js';
+import { t, useLocale } from '../i18n/index.js';
 import { Edit3, KeyRound, LogOut } from 'lucide-react';
-import LanguagePicker from './LanguagePicker.jsx';
 
 export default function AccountSettings() {
   useLocale();
   const authSession = useUIStore((state) => state.authSession);
-  const speakerHost = useNativeSpeakerHost();
   const setAuthSession = useUIStore((state) => state.setAuthSession);
   const [nickname, setNickname] = React.useState(authSession.user?.displayName || '');
   const [nicknameBusy, setNicknameBusy] = React.useState(false);
-  const [languageBusy, setLanguageBusy] = React.useState(false);
-  const [languageError, setLanguageError] = React.useState('');
   const [nicknameError, setNicknameError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -41,21 +34,6 @@ export default function AccountSettings() {
   const passwordInputClassName = 'mt-1.5 block min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] px-3.5 text-sm text-[var(--ink)]';
 
   React.useEffect(() => { setNickname(user?.displayName || ''); }, [user?.accountId, user?.displayName]);
-
-  const saveLanguage = async (nextLanguage) => {
-    if (languageBusy || (nextLanguage === (user?.uiLanguage || 'auto') && !languageError)) return;
-    setLanguageBusy(true);
-    setLanguageError('');
-    try {
-      await updateOwnUiLanguage(nextLanguage, authSession.csrfToken, user.accountId);
-      if (useUIStore.getState().authSession?.user?.accountId !== user.accountId) return;
-      setAuthSession((current) => current.user?.accountId === user.accountId
-        ? { ...current, user: { ...current.user, uiLanguage: nextLanguage } } : current);
-      if (!await setUiLanguage(nextLanguage)) setLanguageError('语言资源加载失败，请重试。');
-    } catch {
-      setLanguageError('界面语言保存失败，请重试。');
-    } finally { setLanguageBusy(false); }
-  };
 
   const saveNickname = async (event) => {
     event.preventDefault();
@@ -136,7 +114,7 @@ export default function AccountSettings() {
   return (
     <div className="space-y-6 sm:space-y-7 animate-[fade-in_0.2s_ease-out]">
       <header className="border-b border-[var(--line)] pb-4">
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">{t('个人设置')}</h1>
+        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">{t('账号与安全')}</h1>
       </header>
 
       <SettingsSection title={t('账号信息')}>
@@ -190,18 +168,7 @@ export default function AccountSettings() {
         {error && errorContext === 'logout' && <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">{t(error)}</p>}
       </SettingsSection>
 
-      {user?.accountId && <SubsonicSettings key={user.accountId} session={authSession} />}
       {user?.accountId && <GoogleAccountSettings key={`google-${user.accountId}`} session={authSession} />}
-      {speakerHost && <SpeakerSettings key={`xiaomi-${user.accountId}`} host={speakerHost} />}
-
-      <SettingsSection
-        title={t('界面语言')}
-        action={
-          <LanguagePicker showLabel={false} disabled={languageBusy} onChange={saveLanguage} />
-        }
-      >
-        {languageError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t(languageError)}</p>}
-      </SettingsSection>
 
       {isPasswordDialogOpen && (
         <SettingsEditDialog title={t('修改密码')} onClose={closePasswordDialog} busy={busy} size="small" closeOnBackdrop>

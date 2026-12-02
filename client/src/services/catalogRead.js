@@ -32,7 +32,7 @@ async function read(path, signal, sourceRevision) {
   return body.data;
 }
 
-export async function readCatalog(type, { query = '', language = '', artist = '', cursor, limit = 20, signal } = {}) {
+export async function readCatalog(type, { query = '', language = '', artist = '', sort = '', cursor, limit = 20, signal } = {}) {
   const sourceRevision = getMusicSourcesRevision();
   const resource = type === 'songs' ? 'tracks' : type;
   const params = new URLSearchParams({ limit: String(limit) });
@@ -44,6 +44,7 @@ export async function readCatalog(type, { query = '', language = '', artist = ''
   if (cursor) params.set('cursor', cursor);
   if (artist.trim()) params.set('artist', artist.trim());
   if (language && language !== 'all') params.set('language', language);
+  if (!searching && sort) params.set('sort', sort);
   const data = await read(`/api/${searching ? 'tracks/search' : resource}?${params}`, signal, sourceRevision);
   const rows = data[resource] || [];
   const items = resource === 'tracks' ? rows.map(trackToSong).filter(isPlayableSong) : rows;

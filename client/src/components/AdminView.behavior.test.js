@@ -31,14 +31,12 @@ test('instance settings show independent cards immediately and can recover a tim
       './PageBackButton.jsx': 'back', './SettingsSection.jsx': 'section', './SettingsEditDialog.jsx': 'dialog',
       './SettingsSkeleton.jsx': 'skeleton', './SettingsControls.jsx': { SettingsButton: 'button' }, './AdminAccountRow.jsx': 'account',
       './GoogleLogin.jsx': { GoogleAdminSettings: 'google' },
-      './LyricTranslationLanguageSettings.jsx': 'language', './NativeAiSettings.jsx': 'ai',
     },
   });
   const render = () => descendants(harness.render({ embeddedTab: 'system' }));
   let view = render();
-  assert.equal(view.filter(node => node.type === 'language').length, 1);
-  assert.deepEqual(['language', 'ai', 'google'].map(type => view.find(node => node.type === type).props.key),
-    ['lyrics:owner', 'ai:owner', 'google:owner']);
+  assert.equal(view.filter(node => node.type === 'google').length, 1);
+  assert.equal(view.find(node => node.type === 'google').props.key, 'google:owner');
   assert.equal(view.filter(node => node.type === 'skeleton').length, 1);
   timeouts[0].abort(new Error('fixture deadline'));
   await flushBackgroundAsync();
@@ -53,6 +51,6 @@ test('instance settings show independent cards immediately and can recover a tim
   view = render();
   assert.ok(view.some(node => node.props.title === '实例与网络配置'));
   assert.equal(view.filter(node => node.type === 'skeleton').length, 0);
-  assert.equal(view.filter(node => node.type === 'language').length, 1);
+  assert.equal(view.filter(node => node.type === 'google').length, 1);
   harness.unmount();
 });
