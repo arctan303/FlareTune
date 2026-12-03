@@ -1,6 +1,23 @@
 import { DEFAULT_LYRIC_SOURCES, normalizeLyricChannels } from '../../../shared/lyricSources.js';
-import { createLyricSourceLoader, LyricSourceError } from './lyricSourceLoader.js';
+import { createLyricSourceLoader, LyricSearchShapeError, LyricSourceError } from './lyricSourceLoader.js';
+import { createLyricRequestBudget } from './lyricRequestBudget.js';
 import { createLyricDocument } from '../utils/lyricDocument.js';
+
+function adapterConfig(source) {
+  if (source.id === 'lrclib') return DEFAULT_LYRIC_SOURCES;
+  const { enabled, searchUrl, downloadUrl, translationLanguage } = source;
+  const config = { enabled, searchUrl, downloadUrl, translationLanguage };
+  return source.protocol === 'auto' ? { custom_krc: config, custom_lrc: config } : { [source.protocol]: config };
+}
+
+// These known HTTPS routes accept the legacy query directly and return an
+// ambiguous parameter error for the token-based query.
+function defaultProtocol(source) {
+  if (source.protocol !== 'auto') return source.protocol;
+  const url = new URL(source.searchUrl);
+  return url.origin === 'https://music.163.com' && ['/api/search/get', '/api/search/get/web'].includes(url.pathname)
+    ? 'custom_lrc' : 'auto';
+}
 
 // Each configured source owns an adapter (including its circuit state).
 // Protocol IDs stay inside the adapter; callers and persisted documents use
@@ -10,11 +27,8 @@ export function createNamedLyricSourceLoader({ channels, ...options }) {
   const entries = [...config.sources, { id: 'lrclib', name: 'LRCLIB', protocol: 'lrclib', enabled: true }];
   const adapters = new Map(entries.filter(source => source.enabled).map(source => [source.id, {
     source,
-    loader: createLyricSourceLoader({ ...options, sources: source.id === 'lrclib'
-      ? DEFAULT_LYRIC_SOURCES : { [source.protocol]: {
-        enabled: true, searchUrl: source.searchUrl, downloadUrl: source.downloadUrl,
-        translationLanguage: source.translationLanguage,
-      } } }),
+    protocol: defaultProtocol(source),
+    loader: createLyricSourceLoader({ ...options, sources: adapterConfig(source) }),
   }]));
   const enabledSources = [...adapters.keys()];
   const sourceDetails = [...adapters.values()].map(({ source }) => ({ id: source.id, name: source.name }));
@@ -28,10 +42,19 @@ export function createNamedLyricSourceLoader({ channels, ...options }) {
       throw error;
     }
   }
-  async function call(id, method, song, options) {
+  async function call(id, method, song, options = {}) {
     const entry = adapters.get(id);
     if (!entry) throw new LyricSourceError('unavailable', id, 'config', 'Lyric source is disabled or removed');
-    return sourceRequest(id, () => entry.loader[method](entry.source.protocol, song, options));
+    const { loader, protocol } = entry;
+    return sourceRequest(id, async () => {
+      if (protocol !== 'auto') return loader[method](protocol, song, options);
+      const scoped = { ...options, requestBudget: options.requestBudget ?? createLyricRequestBudget() };
+      try { return await loader[method]('custom_krc', song, scoped); }
+      catch (error) {
+        if (!(error instanceof LyricSearchShapeError) || scoped.signal?.aborted) throw error;
+        return loader[method]('custom_lrc', song, scoped);
+      }
+    });
   }
   const fetchSourceDocument = async (id, song, options = {}) => documentFor(id,
     await call(id, 'fetchSourceDocument', song, { ...options,

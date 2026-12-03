@@ -18,8 +18,6 @@ import { useUIStore, showToast } from './store/useUIStore';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerContext } from './hooks/usePlayerContext';
 import { useAudioEngine } from './hooks/useAudioEngine';
-import { usePluginRuntime } from './hooks/usePluginRuntime.js';
-import { usePlugins } from './hooks/usePlugins.js';
 import { usePlaybackVolume } from './hooks/usePlaybackVolume.js';
 import { getShellThemeStyle } from './constants/shellThemes';
 import { useCoverAccent } from './hooks/useCoverAccent';
@@ -35,6 +33,8 @@ import { parsePathname, parseAppLocation, formatPath, syncBrowserHistory, ensure
 import DrawerErrorBoundary from './components/drawers/DrawerErrorBoundary.jsx';
 import DrawerFallbackSurface from './components/drawers/DrawerFallbackSurface.jsx';
 import { musicOverviewNeedsBootstrap } from './utils/musicPageState.js';
+import { useNativeSpeakerHost } from './instance/speakerHost.js';
+import { mountSpeakerOutput } from '../../shared/extensions/web/xiaomi-speaker/client/useSpeakerOutput.js';
 
 const retryDynamicImport = (importer, retries = 2, delayMs = 600) => async () => {
     try {
@@ -156,6 +156,10 @@ export default function App({ validatedSession }) {
     const hasOpenedAccountPlaylistDrawer = useOpenedOnce(isAccountPlaylistOpen);
 
     const audioRef = useRef(null);
+    const speakerHost = useNativeSpeakerHost(audioRef);
+    useEffect(() => {
+        if (speakerHost?.isCurrent() && audioRef.current) return mountSpeakerOutput(speakerHost);
+    }, [speakerHost]);
     const playbackVolume = usePlaybackVolume({ volume, setVolume, audioRef });
     const { outputEnabled: speakerOutputEnabled, outputError: speakerOutputError } = playbackVolume;
     useEffect(() => {
@@ -168,9 +172,10 @@ export default function App({ validatedSession }) {
     }
     const [activePage, setActivePage] = useState(() => {
         const init = initialRouteRef.current;
-        if (init?.type === 'explore') return 'roam';
+        if (init?.type === 'explore') return 'discover';
         if (init?.type === 'playlist' && init?.id === 'daily-recommend') return 'home';
-        if (init?.type === 'top-songs' || init?.type === 'top-artists' || init?.type === 'playlist' || init?.type === 'album') return 'library';
+        if (init?.type === 'top-songs' || init?.type === 'top-artists') return 'stats';
+        if (init?.type === 'playlist' || init?.type === 'album') return 'library';
         return (init && init.type === 'page' && SUPPORTED_PAGES.includes(init.page)) ? init.page : 'home';
     });
     const [activeRoute, setActiveRoute] = useState(() => initialRouteRef.current || { type: 'page', page: 'home' });
@@ -202,9 +207,7 @@ export default function App({ validatedSession }) {
         persistSeekPosition,
         restorePosition,
     });
-    usePluginRuntime({ audioRef });
-    const pluginSession = useUIStore((state) => state.authSession);
-    usePlugins(pluginSession);
+    const csrfToken = useUIStore((state) => state.authSession.csrfToken);
 
     useEffect(() => {
         if (toastMessage) lastToastRef.current = toastMessage;
@@ -231,7 +234,7 @@ export default function App({ validatedSession }) {
     useLayoutEffect(() => {
         usePlayerStore.getState().setQueueContextReady(isPlayerContextReady);
         return () => usePlayerStore.getState().setQueueContextReady(false);
-    }, [isPlayerContextReady, accountId, pluginSession.csrfToken]);
+    }, [isPlayerContextReady, accountId, csrfToken]);
 
     useLayoutEffect(() => {
         if (authInitialized && authenticated) setPlaybackSessionReady(true);
@@ -280,11 +283,6 @@ export default function App({ validatedSession }) {
         if (!init) return;
         if (window.location.pathname === '/' || window.location.pathname === '') {
             syncBrowserHistory('/home', { replace: true });
-        } else if (init.type === 'page' && init.page === 'roam' && window.location.pathname === '/plugins/roam/browse') {
-            syncBrowserHistory('/roam', { replace: true });
-        } else if (init.type === 'page' && init.page === 'plugin'
-            && (['/settings/', '/assistant', '/xiaoa', '/lyrics/'].some(prefix => window.location.pathname.startsWith(prefix)) || ['/roam', '/plugins/_/install', '/plugins/_/sources'].includes(window.location.pathname))) {
-            syncBrowserHistory(formatPath(init), { replace: true });
         } else if (init.type === 'artist' && init.name) {
             useUIStore.getState().openArtistDrawer({ ...init, view: init.view || 'overview' });
         }
@@ -297,16 +295,17 @@ export default function App({ validatedSession }) {
                 type: 'artist',
                 name: activeArtistData.name,
                 id: activeArtistData.id,
+                source: activeArtistData.source,
                 view: activeArtistData.view || 'overview',
             });
             syncBrowserHistory(targetUrl);
-        } else if (!isArtistDrawerOpen && !isViewingPlaylist) {
+        } else if (!isArtistDrawerOpen && !isViewingPlaylist && !useUIStore.getState().isArtistDrawerOpen) {
             const currentRoute = parsePathname(window.location.pathname);
             if (currentRoute.type === 'artist') {
                 syncBrowserHistory(`/${activePage}`);
             }
         }
-    }, [isArtistDrawerOpen, activeArtistData?.name, activeArtistData?.id, activeArtistData?.view, activePage, isViewingPlaylist]);
+    }, [isArtistDrawerOpen, activeArtistData?.name, activeArtistData?.id, activeArtistData?.source, activeArtistData?.view, activePage, isViewingPlaylist]);
 
     // 当前 URL 是内容页的唯一来源；替换搜索词不增加历史条目。
     useEffect(() => {
@@ -324,8 +323,8 @@ export default function App({ validatedSession }) {
             if (nextRoute.type !== 'playlist' && ui.isViewingPlaylist) ui.closeViewingPlaylist();
             setActiveRoute(nextRoute);
             if (nextRoute.type === 'page') setActivePage(nextRoute.page);
-            else if (nextRoute.type === 'explore') setActivePage('roam');
-            else if (nextRoute.type === 'top-songs' || nextRoute.type === 'top-artists') setActivePage('library');
+            else if (nextRoute.type === 'explore') setActivePage('discover');
+            else if (nextRoute.type === 'top-songs' || nextRoute.type === 'top-artists') setActivePage('stats');
         };
         window.addEventListener('flaretune:navigate', handleNavigation);
         return () => window.removeEventListener('flaretune:navigate', handleNavigation);
@@ -358,7 +357,7 @@ export default function App({ validatedSession }) {
                 if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
                 const currentData = ui.activeArtistData;
                 const isSameArtist = route.id ? currentData?.id === route.id
-                    : !currentData?.id && currentData?.name?.toLowerCase() === route.name.toLowerCase();
+                    : !currentData?.id && currentData?.source === route.source && currentData?.name?.toLowerCase() === route.name.toLowerCase();
                 ui.openArtistDrawer(
                     isSameArtist
                         ? { ...currentData, view: route.view || 'overview' }
@@ -372,8 +371,8 @@ export default function App({ validatedSession }) {
             } else {
                 if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
                 if (route.type !== 'playlist' && ui.isViewingPlaylist) ui.closeViewingPlaylist();
-                if (route.type === 'explore') setActivePage('roam');
-                else if (route.type === 'top-songs' || route.type === 'top-artists') setActivePage('library');
+                if (route.type === 'explore') setActivePage('discover');
+                else if (route.type === 'top-songs' || route.type === 'top-artists') setActivePage('stats');
             }
         };
         window.addEventListener('popstate', handlePopState);

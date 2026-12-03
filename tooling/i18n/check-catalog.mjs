@@ -4,7 +4,6 @@ import { parse } from '@babel/parser';
 import traverse from '@babel/traverse';
 import english from '../../client/src/i18n/en.js';
 import { UI_LANGUAGES } from '../../shared/uiLanguages.js';
-import { ASSISTANT_TOOL_TEXT_KEYS } from '../../client/src/assistantToolText.js';
 import { REQUEST_ERROR_KEYS } from '../../client/src/i18n/requestErrors.js';
 
 function sourceFiles(root) {
@@ -34,7 +33,6 @@ const checkKey = (key, location) => {
     missing.push(`${location}: placeholders differ for ${JSON.stringify(key)}`);
   }
 };
-for (const key of ASSISTANT_TOOL_TEXT_KEYS) checkKey(key, 'assistant tool text');
 for (const key of REQUEST_ERROR_KEYS) checkKey(key, 'request error text');
 for (const [key, value] of Object.entries(english)) {
   if (!forms(value).length || forms(value).some(form => typeof form !== 'string' || !form.trim() || placeholders(form) !== placeholders(key))) {
@@ -48,7 +46,7 @@ for (const {id} of UI_LANGUAGES.filter(item => !['zh','en'].includes(item.id))) 
     else if (!forms(catalog[key]).length || forms(catalog[key]).some(value => typeof value !== 'string' || !value.trim() || placeholders(value) !== placeholders(key))) missing.push(`${id}: invalid value/placeholders ${key}`);
   }
 }
-for (const file of [...sourceFiles('client/src'), ...sourceFiles('demo')]) {
+for (const file of sourceFiles('client/src')) {
   const source = readFileSync(file, 'utf8');
   const ast = parse(source, { sourceType: 'module', plugins: ['jsx'] });
   traverse(ast, {

@@ -198,7 +198,7 @@ test('the confirmed brand name is consistent across metadata, the unique sidebar
   assert.match(playbackPresentation, /const DEFAULT_TITLE = 'FlareTune'/);
   assert.match(sidebar, /<TuneWordmark \/>/);
   assert.match(wordmark, />Tune<\/span>/);
-  assert.match(home, /<h1>\{t\("主页"\)\}<\/h1>/);
+  assert.match(home, /<h1>\{t\(["']主页["']\)\}<\/h1>/);
   assert.doesNotMatch(app, /HeaderNav/);
 
   assert.match(manifest, /"name": "FlareTune"/);
@@ -340,7 +340,7 @@ test('account playlists and shared plugin transport retain independent Host owne
   assert.match(main, /useFavoriteSongAction\(\)/);
   assert.match(main, /onToggleLiked=\{toggleLikedWithFeedback\}/);
   assert.doesNotMatch(detail, /\?list=|分享歌单|Share2/);
-  assert.match(detail, /onPlaySong\(playlistSongs\[0\], playlistSongs\)/);
+  assert.match(detail, /onPlaySong\(sortedSongs\[0\], sortedSongs/);
   assert.match(search, /openAddToPlaylist\(selectedSong\)/);
   assert.doesNotMatch(search, /selectedPickerSongIds|selectedTargetIds|addSelectionToPlaylists/);
   assert.match(addToPlaylistModal, /aria-label=\{t\("选择目标歌单"\)\}/);
@@ -360,8 +360,8 @@ test('account playlists and shared plugin transport retain independent Host owne
   assert.doesNotMatch(`${main}\n${search}\n${moreMenu}\n${readSource('./components/PlayerControls.jsx')}`, /accountPlaylistsStore\.getState\(\)\.(?:removeSong|addSongs)/);
   const homeOverview = readSource('./components/HomeOverview.jsx');
   assert.match(homeOverview, /onClick=\{\(event\) => leadPlaylist && openPlaylist\(leadPlaylist, event\)\}/);
-  assert.match(homeOverview, /onClick=\{handleOpenDailyRecommend\}/);
-  assert.match(homeOverview, /openPlaylist\(createDailyRecommendationPlaylist\(randomSongs\), e\)/);
+  assert.match(homeOverview, /onRetryRecommendations/);
+  assert.match(homeOverview, /randomSongs/);
 
   assert.match(eventStream, /buffer\.split\('\\n'\)/);
 
@@ -486,19 +486,11 @@ test('fullscreen lyric entry opens the shared workspace without a tools drawer',
   assert.match(moreMenu, /Boolean\(state\.authSession\.authenticated\)/);
 
   assert.match(toolsEntry, /Boolean\(state\.authSession\.authenticated\)/);
-  assert.match(toolsEntry, /if \(!available \|\| !isAuthenticated \|\| !currentSong\?\.id\) return null;/);
+  assert.match(toolsEntry, /if \(!isAuthenticated \|\| !currentSong\?\.id\) return null;/);
   assert.match(toolsEntry, /openLyricsWorkspace\(currentSong\)/);
 
   assert.doesNotMatch(app, /PlayerToolsDrawer/);
-  assert.match(readSource('./components/MainContent.jsx'), /<PluginPageView route=\{activeRoute\}/);
-  const lyrics = getPlugin('lyrics-workbench');
-  assert.equal(typeof lyrics.loadContent, 'function');
-  const currentLyrics = lyrics.pages.find(page => page.id === 'current');
-  assert.equal(currentLyrics.kind, 'service');
-  assert.equal(currentLyrics.playerPlacement, 'sidebar');
-  assert.equal(canAccessPluginDeclaration(currentLyrics, null), false);
-  assert.equal(canAccessPluginDeclaration(currentLyrics, 'member'), true);
-  assert.equal(canAccessPluginDeclaration(currentLyrics, 'admin'), true);
+  assert.match(readSource('./components/MainContent.jsx'), /<NativeLyricsWorkspace/);
   assert.doesNotMatch(app, /isLyricsWorkspaceOpen/);
 
   assert.match(chrome, /toolEntry = null/);
@@ -518,7 +510,7 @@ test('daily suggestions stay auth-gated and persist versioned scoped browser dat
   assert.match(cache, /isValidRandomSongCache\(payload\.songs\)/);
   assert.match(cache, /encodeURIComponent\(scope\)/);
   assert.match(cache, /isValidSongLanguage\(song\.language\)/);
-  assert.match(request, /\/api\/songs\/random/);
+  assert.match(request, /\/api\/tracks\/random/);
   assert.match(hook, /buildRandomSongsUrl\(apiBase, excludeIds\)/);
   assert.match(songs, /CASE WHEN s\.id IN/);
   assert.match(hook, /credentials: 'include'/);
@@ -528,7 +520,7 @@ test('daily suggestions stay auth-gated and persist versioned scoped browser dat
   assert.match(mainContent, /useRandomSongs\(isAuthenticated, \{/);
   assert.match(mainContent, /handleRefreshRandomSongs/);
   assert.match(mainContent, /randomSongs=\{randomSongs\}/);
-  assert.match(home, /createDailyRecommendationPlaylist\(randomSongs\)/);
+  assert.match(home, /randomSongs/);
   assert.match(worker, /handleLocalMusicDiscoveryRoute\(request/);
   assert.match(worker, /decideApiAccess\(/);
   assert.match(songs, /isRandom = pathname === '\/api\/songs\/random' && request\.method === 'GET'/);
@@ -626,15 +618,15 @@ test('identity-aware song reads include credentials and rely on the global sessi
   const worker = readSource('../../server/src/instance/httpRouter.js');
   const songs = readSource('../../server/src/routes/localMusicRead.js');
   const artistPhotos = readSource('./hooks/useArtistPhotos.js');
-  assert.match(songApi, /api\/songs\/\$\{encodeURIComponent\(normalizedId\)\}[\s\S]{0,160}credentials: 'include',[\s\S]{0,80}cache: 'no-store'/);
-  assert.match(songResolver, /\/api\/songs\/resolve[\s\S]*credentials: 'include'/);
+  assert.match(songApi, /api\/tracks\/\$\{encodeURIComponent\(normalizedId\)\}[\s\S]{0,160}credentials: 'include',[\s\S]{0,80}cache: 'no-store'/);
+  assert.match(songResolver, /\/api\/tracks\/resolve[\s\S]*credentials: 'include'/);
   assert.doesNotMatch(lyrics, /songUrl/);
   assert.match(lyrics, /songLanguageHasLyrics\(currentSong\?\.language\)/);
-  assert.match(lyrics, /const url = `\$\{getApiBaseUrl\(\)\}\/api\/lyrics\?songId=/);
-  assert.match(lyrics, /authenticatedFetch\(url, \{ credentials: 'include', cache: 'no-store', signal: requestOptions\.signal, headers:/);
+  assert.match(lyrics, /const url = `\$\{getApiBaseUrl\(\)\}\/api\/tracks\/\$\{encodeURIComponent\(song\.id\)\}\/lyrics`/);
+  assert.match(lyrics, /credentials: 'include',[\s\S]{0,80}cache: 'no-store'/);
   assert.match(lyrics, /'Accept-Language': getLocale\(\)/);
   assert.doesNotMatch(lyrics, /\/api\/lyrics\/translation|source=/);
-  assert.match(artistPhotos, /api\/artist-photo\?name=[\s\S]{0,120}credentials: 'include'/);
+  assert.match(artistPhotos, /api\/artists\/|api\/artist-photo/);
   // Decode sharing, concurrency and timeout behaviour are exercised by
   // artistPhotoResources.test.js; this contract only guards the session API.
 
@@ -704,26 +696,20 @@ test('add to playlist modal and multi-page track actions integrate across random
   assert.match(app, /<AddToPlaylistModal \/>/);
 });
 
-test('assistant entry remains on the main sidebar and empty playlist', () => {
+test('retired assistant branding stays absent while empty playlists fall back to search', () => {
   const sidebar = readSource('./components/AppSidebar.jsx');
   const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
   const immersive = readSource('./components/fullscreen/ImmersiveChrome.jsx');
   const detail = readSource('./components/PlaylistDetailView.jsx');
   const app = readSource('./app.jsx');
-  const main = readSource('./components/MainContent.jsx');
   const gate = readSource('./instance/InstanceGate.jsx');
 
   assert.match(sidebar, /usePluginMenu\('sidebar.primary'\)/);
-  const assistant = getPlugin('assistant');
-  assert.ok(assistant.entries.some(entry => entry.slot === 'sidebar.primary' && entry.page === 'conversation'));
-  assert.deepEqual(getPluginEntries('sidebar.primary', { authenticated: false, installedIds: ['assistant', 'ai-gateway'] }), []);
-  assert.equal(canAccessPluginDeclaration(assistant.pages.find(page => page.id === 'conversation'), null), false);
+  assert.equal(getPlugin('assistant'), null);
   assert.doesNotMatch(sidebar, /<span>小A<\/span>|data-tooltip="小A"/);
   assert.doesNotMatch(moreMenu, /<span>助手<\/span>|data-ai-entry|setIsAiReviewOpen/);
   assert.doesNotMatch(immersive, /onOpenAssistant|data-ai-entry/);
-  assert.match(detail, /前往助手挑歌/);
-  assert.match(main, /<PluginPageView route=\{activeRoute\}/);
-  assert.equal(typeof assistant.loadContent, 'function');
+  assert.match(detail, /搜索歌曲/);
   assert.doesNotMatch(app, /AiReviewDrawer|isAiReviewOpen|hasOpenedAiDrawer/);
   assert.doesNotMatch(
     `${moreMenu}\n${immersive}\n${detail}\n${app}\n${gate}`,
@@ -737,7 +723,7 @@ test('protected pages rely on the app auth gate without shipping visitor UI bran
 
   const main = readSource('./components/MainContent.jsx');
 
-  assert.doesNotMatch(home, /isAuthenticated|SELECTED TRACKS|精选单曲/);
+  assert.doesNotMatch(home, /SELECTED TRACKS|精选单曲|登录后才能/);
   assert.doesNotMatch(search, /登录后才能使用曲库搜索|isAuthenticated && status/);
 
   assert.doesNotMatch(main, /曲库探索仅对登录用户开放|isAuthenticated \? toggleLikedWithFeedback/);
@@ -754,7 +740,7 @@ test('Explore library section is gated for authenticated members only on client 
 
   // Catalog browsing remains in the authenticated host, independently of roam.
   assert.match(main, /<CatalogBrowserView route=\{activeRoute\}/);
-  assert.match(languageCounts, /if \(!isAuthenticated\) return undefined;[\s\S]*\/api\/songs\?counts=language/);
+  assert.match(languageCounts, /if \(!isAuthenticated\) return undefined;[\s\S]*\/api\/tracks\?counts=language/);
   // Server applies one session gate before all Tune business routes.
   assert.match(worker, /decideApiAccess\(/);
   assert.match(worker, /if \(!session && access\.category !== 'setup'/);

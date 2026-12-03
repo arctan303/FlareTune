@@ -115,6 +115,12 @@ export default function AddToPlaylistModal() {
         setIsLoading(true);
         try {
             const data = await accountPlaylistsStore.getState().addSongs(targets, songIds);
+            if (data.results?.some(item => item.error === 'EXTERNAL_TRACK_BATCH_LIMIT')) {
+                const failed = new Set(data.results.filter(item => item.outcome === 'failed').map(item => item.playlistId));
+                setSelectedTargetIds(current => current.filter(id => failed.has(id)));
+                showToast(t('每次最多添加 6 首尚未保存的外部歌曲。'));
+                return;
+            }
             if (data.outcome === 'partial') showToast(t("部分歌单已更新，冲突或达到上限的目标未修改"));
             else if (data.refreshFailed) showToast(t("歌曲已加入，列表刷新失败"));
             else if (data.outcome === 'noop') showToast(t("所选歌曲已在目标歌单中"));
@@ -124,6 +130,10 @@ export default function AddToPlaylistModal() {
             closeAddToPlaylist();
         } catch (error) {
             if (isAccountPlaylistStaleError(error)) return;
+            if (error?.code === 'EXTERNAL_TRACK_BATCH_LIMIT' || error?.data?.results?.some(item => item.error === 'EXTERNAL_TRACK_BATCH_LIMIT')) {
+                showToast(t('每次最多添加 6 首尚未保存的外部歌曲。'));
+                return;
+            }
             showToast(error?.status === 409 ? '歌单已更新，请重试' : '加入歌单失败');
         } finally {
             setIsLoading(false);

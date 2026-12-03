@@ -3,14 +3,42 @@ import React from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { ArrowUpDown, GripVertical, Loader2, Plus, X } from 'lucide-react';
 import PlaylistShelfGrid from './PlaylistShelfGrid.jsx';
-import PlaylistCover from './PlaylistCover.jsx';
+import { CollectionCardCover, collectionCardCopy } from './catalog/CollectionCard.jsx';
 import PageBackButton from './PageBackButton.jsx';
 import { accountPlaylistsStore, useAccountPlaylists } from '../accountPlaylists.js';
-import { showToast } from '../store/useUIStore.js';
+import { showToast, useUIStore } from '../store/useUIStore.js';
 import { nearestPlaylistSlot } from '../playlistGridDrag.js';
 import { albumColumnsForWidth, albumGridLayout } from './catalog/albumGridLayout.js';
 import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
 import { useModalFocus } from '../hooks/useModalFocus.js';
+import { libraryShelfEntries, usePersonalLibrary } from '../personalLibrary.js';
+
+const LOCAL_SHELF_ORDER_PREFIX = 'flaretune:library-order:v1:';
+
+function readLocalShelfOrder(accountId) {
+    if (!accountId || typeof localStorage === 'undefined') return [];
+    try {
+        const raw = localStorage.getItem(`${LOCAL_SHELF_ORDER_PREFIX}${accountId}`);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+        return [];
+    }
+}
+
+function writeLocalShelfOrder(accountId, ids) {
+    if (!accountId || typeof localStorage === 'undefined') return;
+    try {
+        localStorage.setItem(`${LOCAL_SHELF_ORDER_PREFIX}${accountId}`, JSON.stringify(ids.map(String)));
+    } catch {}
+}
+
+function clearLocalShelfOrder(accountId) {
+    if (!accountId || typeof localStorage === 'undefined') return;
+    try {
+        localStorage.removeItem(`${LOCAL_SHELF_ORDER_PREFIX}${accountId}`);
+    } catch {}
+}
 
 export default function AllPlaylistsView({
     playlists,
@@ -20,15 +48,24 @@ export default function AllPlaylistsView({
     accountError,
     onRetryAccount,
     onOpen,
+    onOpenPinned,
     onPrefetch,
     onBack,
     onManageShelf,
     isAuthenticated,
     isLeaving = false,
     standalone = false,
+    session,
 }) {
     const memberPlaylists = useAccountPlaylists((state) => state.playlists);
+    const serverShelf = useAccountPlaylists((state) => state.shelf);
+    const hasServerShelf = Boolean(serverShelf && Number.isInteger(serverShelf.revision));
+    const accountId = useUIStore((state) => state.authSession?.user?.accountId || null);
     const regularCount = memberPlaylists.filter((p) => p.kind === 'regular').length;
+    const [localOrderIds, setLocalOrderIds] = React.useState(() => readLocalShelfOrder(accountId));
+    React.useEffect(() => {
+        setLocalOrderIds(hasServerShelf ? [] : readLocalShelfOrder(accountId));
+    }, [accountId, hasServerShelf]);
 
     const [isCreateOpen, setIsCreateOpen] = React.useState(false);
     const [name, setName] = React.useState('');
@@ -37,21 +74,44 @@ export default function AllPlaylistsView({
     const [errorMsg, setErrorMsg] = React.useState('');
     const nameInputRef = React.useRef(null);
     const createModalRef = React.useRef(null);
+    const createAttemptRef = React.useRef(null);
     useModalFocus({ active: isCreateOpen, modalRef: createModalRef, initialFocusRef: nameInputRef,
         onClose: () => setIsCreateOpen(false), busy: isCreating });
 
-    // 确保当前账号的「我的收藏」歌单必定合并在首位
+    // 确保当前账号的「我的收藏」歌单必定合并在首位，并应用排序
     const favoriteInAccount = memberPlaylists.find((p) => p.kind === 'favorite');
     const combinedPlaylists = React.useMemo(() => {
-        if (!favoriteInAccount) return playlists;
-        const exists = playlists.some((p) => String(p.id) === String(favoriteInAccount.id) || p.kind === 'favorite');
-        if (exists) return playlists;
-        return [{ ...favoriteInAccount, source: 'member' }, ...playlists];
-    }, [playlists, favoriteInAccount]);
+        let base = playlists;
+        if (favoriteInAccount) {
+            const exists = playlists.some((p) => String(p.id) === String(favoriteInAccount.id) || p.kind === 'favorite');
+            if (!exists) base = [{ ...favoriteInAccount, source: 'member' }, ...playlists];
+        }
+        if (hasServerShelf || !localOrderIds.length) return base;
+        const orderMap = new Map(localOrderIds.map((id, idx) => [String(id), idx]));
+        const orderOf = item => orderMap.get(String(item.id)) ?? Number.MAX_SAFE_INTEGER;
+        return [...base].sort((a, b) => orderOf(a) - orderOf(b));
+    }, [playlists, favoriteInAccount, hasServerShelf, localOrderIds]);
+
+    const library = usePersonalLibrary(standalone ? session?.user?.accountId : null);
+    const libraryEntries = React.useMemo(
+        () => libraryShelfEntries(library.data, combinedPlaylists),
+        [library.data, combinedPlaylists],
+    );
+    const libraryPlaylistIds = JSON.stringify(combinedPlaylists.map(playlist => playlist.id).sort());
+    const refreshLibrary = library.refresh;
+    const observedMembers = React.useRef(null);
+    React.useEffect(() => {
+        const previous = observedMembers.current;
+        observedMembers.current = { subject: library.subject, ids: libraryPlaylistIds };
+        if (refreshLibrary) void refreshLibrary({
+            fresh: previous?.subject === library.subject && previous.ids !== libraryPlaylistIds,
+        }).catch(() => {});
+    }, [refreshLibrary, library.subject, libraryPlaylistIds]);
 
     // 页面内直接排序编辑模式
     const [isOrdering, setIsOrdering] = React.useState(false);
-    const [draftPlaylists, setDraftPlaylists] = React.useState(combinedPlaylists);
+    const [draftPlaylists, setDraftPlaylists] = React.useState(libraryEntries);
+    const mixedOrderRevision = React.useRef(null);
     const [isSavingOrder, setIsSavingOrder] = React.useState(false);
     const [activeDragIndex, setActiveDragIndex] = React.useState(null);
     const [floatingDrag, setFloatingDrag] = React.useState(null);
@@ -86,11 +146,12 @@ export default function AllPlaylistsView({
 
     React.useEffect(() => {
         if (!isOrdering) {
-            setDraftPlaylists(combinedPlaylists);
+            setDraftPlaylists(libraryEntries);
         }
-    }, [combinedPlaylists, isOrdering]);
+    }, [libraryEntries, isOrdering]);
 
     React.useEffect(() => {
+        createAttemptRef.current = null;
         if (isCreateOpen) {
             setName('');
             setDescription('');
@@ -99,12 +160,13 @@ export default function AllPlaylistsView({
     }, [isCreateOpen]);
 
     const handleStartOrdering = () => {
-        setDraftPlaylists([...combinedPlaylists]);
+        mixedOrderRevision.current = library.data?.revision ?? null;
+        setDraftPlaylists([...libraryEntries]);
         setIsOrdering(true);
     };
 
     const handleCancelOrdering = () => {
-        setDraftPlaylists([...combinedPlaylists]);
+        setDraftPlaylists([...libraryEntries]);
         setIsOrdering(false);
         setActiveDragIndex(null);
         dragIndexRef.current = null;
@@ -285,9 +347,32 @@ export default function AllPlaylistsView({
     };
 
     const handleSaveOrder = async () => {
+        const mixedRevision = mixedOrderRevision.current;
+        if (mixedRevision !== null) {
+            setIsSavingOrder(true);
+            try {
+                await library.save({ items: draftPlaylists.map(item => item.libraryRef), expectedRevision: mixedRevision }, session);
+                showToast(t('唱片架调整已保存'));
+                handleCancelOrdering();
+            } catch (error) {
+                if (error?.name === 'AbortError') return;
+                if (error?.status === 409) {
+                    showToast(t('资料库顺序已在其他位置更新，正在刷新'));
+                    await refreshLibrary().catch(() => {});
+                    handleCancelOrdering();
+                } else showToast(t('操作未完成，请重试。'));
+            } finally {
+                setIsSavingOrder(false);
+            }
+            return;
+        }
+        const orderedIds = draftPlaylists.map((p) => String(p.id));
         const shelf = accountPlaylistsStore.getState().shelf;
         if (!shelf || !Number.isInteger(shelf.revision)) {
-            showToast(t("唱片架尚未准备就绪，请稍后重试"));
+            writeLocalShelfOrder(accountId, orderedIds);
+            setLocalOrderIds(orderedIds);
+            showToast(t("歌单排序已保存"));
+            setIsOrdering(false);
             return;
         }
 
@@ -295,10 +380,19 @@ export default function AllPlaylistsView({
         try {
             const items = draftPlaylists.map((p) => ({ kind: 'member', id: String(p.id) }));
             await accountPlaylistsStore.getState().updateShelfOrder(items, shelf.revision);
+            clearLocalShelfOrder(accountId);
+            setLocalOrderIds([]);
             showToast(t("歌单排序已保存"));
             setIsOrdering(false);
         } catch (error) {
-            if (error?.status === 409) {
+            if (error?.status === 404) {
+                writeLocalShelfOrder(accountId, orderedIds);
+                setLocalOrderIds(orderedIds);
+                showToast(t("歌单排序已保存"));
+                setIsOrdering(false);
+            } else if (error?.status === 409) {
+                clearLocalShelfOrder(accountId);
+                setLocalOrderIds([]);
                 showToast(t("歌单顺序已在其他位置更新，正在刷新"));
                 await accountPlaylistsStore.getState().refreshShelf().catch(() => {});
             } else {
@@ -312,15 +406,17 @@ export default function AllPlaylistsView({
     const handleCreate = async (event) => {
         event?.preventDefault();
         const trimmedName = name.trim();
+        const cleanDescription = description.trim();
         if (!trimmedName || Array.from(trimmedName).length > 40) {
             setErrorMsg('歌单名称需为 1 到 40 个字符。');
             return;
         }
-        if (Array.from(description.trim()).length > 300) {
+        if (Array.from(cleanDescription).length > 300) {
             setErrorMsg('歌单简介不能超过 300 个字符。');
             return;
         }
-        if (regularCount >= 50) {
+        const requestInput = JSON.stringify([trimmedName, cleanDescription]);
+        if (regularCount >= 50 && createAttemptRef.current?.input !== requestInput) {
             setErrorMsg('已达 50 个歌单上限。');
             return;
         }
@@ -328,9 +424,13 @@ export default function AllPlaylistsView({
         setIsCreating(true);
         setErrorMsg('');
         try {
+            if (createAttemptRef.current?.input !== requestInput) {
+                createAttemptRef.current = { input: requestInput, key: crypto.randomUUID() };
+            }
             const result = await accountPlaylistsStore.getState().createPlaylist({
                 name: trimmedName,
-                description: description.trim(),
+                description: cleanDescription,
+                idempotencyKey: createAttemptRef.current.key,
             });
             showToast(t("已创建歌单《{p0}》", { p0: (result.playlist?.name || trimmedName) }));
             setIsCreateOpen(false);
@@ -349,20 +449,21 @@ export default function AllPlaylistsView({
             className="record-card record-card--create group cursor-pointer text-center"
             aria-label={t("新建个人歌单")}
         >
-            <div className="record-card__cover mb-3 flex flex-col items-center justify-center border-2 border-dashed border-[var(--line)] rounded-xl aspect-square w-full transition-all duration-200 group-hover:border-[var(--accent)] group-hover:bg-[var(--surface-raised)]">
-                <div className="flex items-center justify-center w-11 h-11 rounded-full bg-[var(--surface-raised)] text-[var(--accent-strong)] mb-2 group-hover:scale-110 transition-transform">
-                    <Plus size={22} strokeWidth={2.2} />
+            <div className="record-card__cover mb-3 flex items-center justify-center border-2 border-dashed border-[var(--line)] rounded-xl aspect-square w-full transition-all duration-200 group-hover:border-[var(--accent)] group-hover:bg-[var(--surface-raised)]">
+                <div className="flex items-center justify-center w-12 h-12 rounded-full bg-[var(--surface-raised)] text-[var(--accent-strong)] group-hover:scale-110 transition-transform">
+                    <Plus size={24} strokeWidth={2.2} />
                 </div>
-                <span className="text-xs font-semibold text-[var(--ink)]">{t("新建歌单")}</span>
             </div>
-            <h4 className="record-card__title truncate text-sm font-semibold text-[var(--ink)] group-hover:text-[var(--accent-strong)]">{t("＋ 新建歌单")}</h4>
+            <h4 className="record-card__title truncate text-sm font-semibold text-[var(--ink)] group-hover:text-[var(--accent-strong)]">{t("新建歌单")}</h4>
         </button>
     ) : null;
 
-    const displayPlaylists = isOrdering ? draftPlaylists : combinedPlaylists;
-    const hasPlaylists = combinedPlaylists.length > 0;
-    const isLoading = accountStatus === 'idle' || accountStatus === 'loading';
-    const failed = accountStatus === 'error';
+    const displayPlaylists = isOrdering ? draftPlaylists : libraryEntries;
+    const hasPlaylists = libraryEntries.length > 0;
+    const isLoading = !library.data && (accountStatus === 'idle' || accountStatus === 'loading');
+    const failed = !library.data && accountStatus === 'error';
+    const floatingKind = floatingDrag?.playlist.libraryRef?.kind ?? 'playlist';
+    const floatingCopy = floatingDrag && collectionCardCopy(floatingKind, floatingDrag.playlist);
     const gridLayout = albumGridLayout(availableColumns, displayPlaylists.length + (createSkeletonCard ? 1 : 0), Infinity);
 
     return (
@@ -376,29 +477,29 @@ export default function AllPlaylistsView({
                     <div>
                         <h2 className="all-playlists-title text-2xl sm:text-3xl font-semibold tracking-tight">{standalone ? t("资料库") : t("全部歌单")}</h2>
                         <p className="all-playlists-meta text-xs sm:text-sm text-[var(--muted)] mt-1">
-                            {hasPlaylists || (!isLoading && !failed)
+                            {library.data ? t('共 {p0} 项', { p0: libraryEntries.length }) : hasPlaylists || (!isLoading && !failed)
                                 ? t("共 {p0} 个歌单", { p0: combinedPlaylists.length })
                                 : isLoading ? t("正在加载歌单…") : t("歌单加载失败，请重试。")}
                         </p>
                     </div>
 
                     {isAuthenticated && (
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
                             {isOrdering ? (
                                 <>
                                     <button
                                         type="button"
                                         disabled={isSavingOrder}
                                         onClick={handleCancelOrdering}
-                                        className="secondary-button px-3.5 py-1.5 text-xs font-medium rounded-xl cursor-pointer"
+                                        className="settings-button settings-button--quiet"
                                     >{t("取消")}</button>
                                     <button
                                         type="button"
                                         disabled={isSavingOrder}
                                         onClick={handleSaveOrder}
-                                        className="primary-button inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-xl cursor-pointer shadow-sm"
+                                        className="settings-button settings-button--primary primary-button"
                                     >
-                                        {isSavingOrder ? <Loader2 size={13} className="animate-spin" /> : null}
+                                        {isSavingOrder ? <Loader2 size={14} className="animate-spin" /> : null}
                                         <span>{t("完成保存")}</span>
                                     </button>
                                 </>
@@ -406,9 +507,9 @@ export default function AllPlaylistsView({
                                 <button
                                     type="button"
                                     onClick={handleStartOrdering}
-                                    disabled={accountStatus !== 'ready' || !hasPlaylists}
-                                    className="text-button text-button--accent inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-medium rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] hover:bg-[var(--surface)] cursor-pointer transition-all shadow-2xs"
-                                    aria-label={t("调整歌单展示顺序")}
+                                    disabled={(standalone ? !library.data : accountStatus !== 'ready') || !hasPlaylists}
+                                    className="library-toolbar-btn"
+                                    aria-label={t(standalone ? '调整资料库顺序' : '调整歌单展示顺序')}
                                 >
                                     <ArrowUpDown size={14} aria-hidden="true" />
                                     <span>{t("排序编辑")}</span>
@@ -419,7 +520,11 @@ export default function AllPlaylistsView({
                 </div>
             </header>
 
-            <section ref={contentRef} className="all-playlists-content" aria-label={t("全量歌单列表")} aria-busy={isLoading}>
+            <section ref={contentRef} className="all-playlists-content" aria-label={t(standalone ? '资料库' : '全量歌单列表')} aria-busy={isLoading}>
+                {standalone && library.status === 'error' && <div className="app-inline-notice" role="alert">
+                    <span>{t('资料库暂时无法加载。')}</span>
+                    <button type="button" className="app-section-link" onClick={() => void refreshLibrary().catch(() => {})}>{t('重试')}</button>
+                </div>}
                 {failed && (
                     <div className="app-inline-notice" role="alert">
                         <span>{t("个人歌单暂时不可用。")}{accountError?.status > 0 ? ` (HTTP ${accountError.status})` : ''}</span>
@@ -435,8 +540,11 @@ export default function AllPlaylistsView({
                     playlists={displayPlaylists}
                     songsMap={songsMap}
                     loadState={loadState}
-                    onOpen={isOrdering ? undefined : onOpen}
-                    onPrefetch={isOrdering ? undefined : onPrefetch}
+                    onOpen={isOrdering ? undefined : (item, event) => item.libraryRef && item.libraryRef.kind !== 'playlist'
+                        ? onOpenPinned?.(item) : onOpen?.(item, event)}
+                    onPrefetch={isOrdering || !onPrefetch ? undefined : item => {
+                        if (!item.libraryRef || item.libraryRef.kind === 'playlist') onPrefetch(item);
+                    }}
                     appendChild={createSkeletonCard}
                     isOrdering={isOrdering}
                     activeDragIndex={activeDragIndex}
@@ -461,22 +569,22 @@ export default function AllPlaylistsView({
                         className="fixed inset-0 bg-black/45 backdrop-blur-sm transition-opacity"
                         onClick={() => !isCreating && setIsCreateOpen(false)}
                     />
-                    <div className="playlist-modal-dialog relative z-10 animate-[fade-in_0.2s_ease-out]">
-                        <div className="flex items-center justify-between mb-4">
-                            <h3 id="create-playlist-title" className="text-lg font-semibold text-[var(--ink)]">{t("新建个人歌单")}</h3>
+                    <div className="playlist-modal-dialog relative z-10 animate-[fade-in_0.16s_ease-out]">
+                        <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-6 py-4">
+                            <h3 id="create-playlist-title" className="min-w-0 break-words text-[17px] font-semibold tracking-tight text-[var(--ink)]">{t("新建个人歌单")}</h3>
                             <button
                                 type="button"
                                 disabled={isCreating}
                                 onClick={() => setIsCreateOpen(false)}
-                                className="text-[var(--muted)] hover:text-[var(--ink)] p-1 rounded-md cursor-pointer"
+                                className="settings-dialog-close shrink-0"
                                 aria-label={t("关闭对话框")}
                             >
-                                <X size={18} />
+                                <X size={17} />
                             </button>
                         </div>
-                        <form onSubmit={handleCreate} className="space-y-4">
+                        <form onSubmit={handleCreate} className="space-y-4 px-6 py-5">
                             <div>
-                                <label htmlFor="create-playlist-name" className="block text-xs font-medium text-[var(--muted)] mb-1">{t("歌单名称")}{' '}<span className="text-red-500" aria-hidden="true">*</span></label>
+                                <label htmlFor="create-playlist-name" className="settings-field-label">{t("歌单名称")}{' '}<span className="text-[var(--danger)]" aria-hidden="true">*</span></label>
                                 <input
                                     id="create-playlist-name"
                                     ref={nameInputRef}
@@ -488,11 +596,11 @@ export default function AllPlaylistsView({
                                     maxLength={40}
                                     onChange={(e) => setName(e.target.value)}
                                     placeholder={t("输入歌单名称 (1~40字)")}
-                                    className="playlist-modal-input"
+                                    className="settings-field"
                                 />
                             </div>
                             <div>
-                                <label htmlFor="create-playlist-description" className="block text-xs font-medium text-[var(--muted)] mb-1">{t("歌单简介")}</label>
+                                <label htmlFor="create-playlist-description" className="settings-field-label">{t("歌单简介")}</label>
                                 <textarea
                                     id="create-playlist-description"
                                     aria-invalid={errorMsg === '歌单简介不能超过 300 个字符。' || undefined}
@@ -502,23 +610,23 @@ export default function AllPlaylistsView({
                                     rows={3}
                                     onChange={(e) => setDescription(e.target.value)}
                                     placeholder={t("输入歌单简介 (选填，最多300字)")}
-                                    className="playlist-modal-input resize-none"
+                                    className="settings-field resize-none"
                                 />
                             </div>
-                            {errorMsg && <p id="create-playlist-error" role="alert" className="text-xs text-red-500">{t(errorMsg)}</p>}
-                            <div className="flex items-center justify-end gap-3 pt-2">
+                            {errorMsg && <p id="create-playlist-error" role="alert" className="text-sm text-[var(--danger)]">{t(errorMsg)}</p>}
+                            <div className="settings-actions settings-actions--footer">
                                 <button
                                     type="button"
                                     disabled={isCreating}
                                     onClick={() => setIsCreateOpen(false)}
-                                    className="secondary-button px-4 py-2 text-sm font-medium rounded-xl cursor-pointer"
+                                    className="settings-button settings-button--quiet"
                                 >{t("取消")}</button>
                                 <button
                                     type="submit"
                                     disabled={isCreating}
-                                    className="primary-button inline-flex items-center gap-1.5 px-5 py-2 text-sm font-semibold rounded-xl cursor-pointer"
+                                    className="settings-button settings-button--primary primary-button"
                                 >
-                                    {isCreating ? <Loader2 size={16} className="animate-spin" /> : null}
+                                    {isCreating ? <Loader2 size={15} className="animate-spin" /> : null}
                                     <span>{t("创建歌单")}</span>
                                 </button>
                             </div>
@@ -549,13 +657,13 @@ export default function AllPlaylistsView({
                             </div>
                         </div>
                         <div className="record-card__cover mb-3 overflow-hidden rounded-xl flex-1 pointer-events-none">
-                            <PlaylistCover playlist={floatingDrag.playlist} songsMap={songsMap} />
+                            <CollectionCardCover kind={floatingKind} item={floatingDrag.playlist} songsMap={songsMap} />
                         </div>
                         <h3 className="record-card__title truncate text-sm font-semibold">
-                            {floatingDrag.playlist?.kind === 'favorite' ? t('我的收藏') : floatingDrag.playlist?.name}
+                            {floatingCopy.title}
                         </h3>
                         <p className="record-card__meta mt-1 truncate text-xs text-[var(--muted)]">
-                            {t("{p0} 首", { p0: (floatingDrag.playlist?.songCount || 0) })}
+                            {floatingCopy.meta}
                         </p>
                     </div>
                 </div>,

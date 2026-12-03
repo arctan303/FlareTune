@@ -18,6 +18,7 @@ import { songLanguageHasLyrics } from '../../constants/language';
 import { useFullscreenTransition } from '../../hooks/useFullscreenTransition.js';
 import { usePlayerAutoHide } from '../../hooks/usePlayerAutoHide.js';
 import { requestLyricsTranslationCompletion } from '../../hooks/useLyricsFetcher.js';
+import ArtistPhotoCredit from '../ArtistPhotoCredit.jsx';
 import './classic-player.css';
 import './classic-mobile.css';
 import './classic-desktop.css';
@@ -30,7 +31,7 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
         translationEnabled, translationAvailable, translationSupported, translationError, translationState, toggleTranslation,
         setTranslationEnabled,
         isLyricsLoading,
-        lyricSyncMode,
+        lyricSyncMode, lyricInterludes,
         volume, setVolume,
     } = usePlayerStore(useShallow((state) => ({
         currentSong: state.currentSong,
@@ -53,6 +54,7 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
         setTranslationEnabled: state.setTranslationEnabled,
         isLyricsLoading: state.isLyricsLoading,
         lyricSyncMode: state.lyricSyncMode,
+        lyricInterludes: state.lyricInterludes,
         volume: state.volume,
         setVolume: state.setVolume,
     })));
@@ -154,8 +156,11 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
     const {
         photoLayers,
         showPhotos,
+        activePhoto,
     } = useArtistPhotos({
         artistName: currentSong?.artist || '',
+        artistId: currentSong?.artistId,
+        artistSource: currentSong?.source,
         enabled: isMobile && isArtistMode && Boolean(currentSong?.artist?.trim()),
         isPlaying,
         isBuffering,
@@ -320,6 +325,7 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
         isFullScreen,
         currentSong,
         lyricSyncMode,
+        interludes: lyricInterludes,
     };
     const playerControlsProps = {
         currentSong,
@@ -430,6 +436,8 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
                     desktopLyricsSurfaceVisible={desktopLyricsSurfaceVisible}
                 />
             )}
+            {showMobilePhotos && controlsVisible && <ArtistPhotoCredit photo={activePhoto}
+                className="absolute right-3 top-16 z-[35] max-w-[60%] rounded bg-black/65 px-2 py-1 text-right text-xs text-white/90" />}
         </div>
     );
 }

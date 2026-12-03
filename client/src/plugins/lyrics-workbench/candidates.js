@@ -1,2 +1,2 @@
 // Compatibility bridge to the selected immutable plugin artifact.
-export * from "../../../../shared/plugins/.bridges/lyrics-workbench/client/candidates.js";
+export * from "../../../../shared/extensions/web/lyrics-workbench/client/candidates.js";

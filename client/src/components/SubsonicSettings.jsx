@@ -19,7 +19,7 @@ export default function SubsonicSettings({ session }) {
   const mounted = React.useRef(false);
   const accountId = session.user.accountId;
   const current = () => mounted.current && useUIStore.getState().authSession?.user?.accountId === accountId;
-  const load = React.useCallback(() => instanceRequest('account/subsonic'), [accountId]);
+  const load = React.useCallback(signal => instanceRequest('account/subsonic', { expectedAccountId: accountId, signal }), [accountId]);
   const { data: status, setData: setStatus, loading, error: loadError, refresh } = useSettingsResource(load);
   React.useEffect(() => {
     mounted.current = true;
@@ -58,15 +58,15 @@ export default function SubsonicSettings({ session }) {
         setError(''); void refresh().catch(() => {});
       }}>{t('重试')}</SettingsButton></div>}
     {open && <SettingsEditDialog title={t('开启客户端连接')} onClose={close} busy={busy} size="small">
-      <form onSubmit={(event) => { event.preventDefault(); save(true); }}>
-        <p className="mt-3 text-sm text-[var(--muted)]">{t('为兼容客户端登录，将加密保存密码副本；关闭此功能或修改密码时删除。')}</p>
-        <label className="mt-4 block text-sm">{t('当前密码')}
+      <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save(true); }}>
+        <p className="text-sm leading-relaxed text-[var(--muted)]">{t('为兼容客户端登录，将加密保存密码副本；关闭此功能或修改密码时删除。')}</p>
+        <label className="block"><span className="settings-field-label">{t('当前密码')}</span>
           <SettingsInput type="password" autoComplete="current-password" autoFocus required value={password} disabled={busy}
             onChange={(event) => setPassword(event.target.value)}
-            className="mt-2 min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3" />
+            className="settings-field" />
         </label>
-        {error && <p role="alert" className="mt-3 text-sm text-red-600">{t(error)}</p>}
-        <SettingsActions className="mt-5">
+        {error && <p role="alert" className="text-sm text-[var(--danger)]">{t(error)}</p>}
+        <SettingsActions className="settings-actions--footer">
           <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
           <SettingsButton type="submit" variant="primary" disabled={busy || !password}>{t(busy ? '正在验证…' : '验证并开启')}</SettingsButton>
         </SettingsActions>

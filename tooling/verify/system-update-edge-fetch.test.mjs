@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import * as esbuild from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { bundleWorkerModules } from '../dev/bundle-worker-modules.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const latestUrl = 'https://api.github.com/repos/arctan303/FlareTune/releases/latest';
@@ -24,10 +26,15 @@ const release = { tag_name: '1.3.0', draft: false, prerelease: false, assets: [
 // Authentication and DB readiness are isolated fixture concerns; fetch remains
 // workerd's real native fetch, including its RequestInit validation/redirects.
 let bundle;
-function workerScript() {
-  bundle ||= build({ stdin: { resolveDir: root, contents: `
-    import { createSystemUpdate } from './server/src/systemUpdate/service.js';
-    import { discoverRelease } from './server/src/systemUpdate/releases.js';
+async function buildWorker() {
+  const temporaryRoot = resolve(root, '.tmp');
+  await mkdir(temporaryRoot, { recursive: true });
+  const directory = await mkdtemp(resolve(temporaryRoot, 'system-update-edge-fetch-'));
+  const entryPoint = resolve(directory, 'worker.mjs');
+  try {
+    await writeFile(entryPoint, `
+    import { createSystemUpdate } from '../../server/src/systemUpdate/service.js';
+    import { discoverRelease } from '../../server/src/systemUpdate/releases.js';
     const nativeFetch = globalThis.fetch;
     const redirectModes = [];
     globalThis.fetch = (input, init) => { redirectModes.push(init?.redirect); return nativeFetch(input, init); };
@@ -53,16 +60,20 @@ function workerScript() {
         const started = await update.start(env, null, { revision: checked.revision, releaseId: checked.latest.id });
         return Response.json({ job: started.job, redirectModes });
       } catch (error) { return Response.json({ error: error.code || error.name, redirectModes }, { status: error.status || 503 }); }
-    } };` }, bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent' })
-    .then(result => result.outputFiles[0].text);
-  return bundle;
+    } };`);
+    return await bundleWorkerModules({ esbuild, entryPoint, buildOptions: { logLevel: 'silent' } });
+  } finally {
+    assert.equal(dirname(directory), temporaryRoot);
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 async function fixture(run, { redirectAt } = {}) {
   const requests = [];
   let secondDestinationRequests = 0;
+  const bundled = await (bundle ||= buildWorker());
   const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: 'system-update-edge-fetch',
-    modules: true, script: await workerScript(), compatibilityDate: '2026-09-23', d1Databases: ['DB'],
+    ...bundled, compatibilityDate: '2026-09-23', d1Databases: ['DB'],
     bindings: { SETUP_SECRET: 'synthetic_setup_secret_for_real_workerd_1234567890' },
     async outboundService(request) {
       if (new URL(request.url).hostname === 'forbidden-second-destination.test') {

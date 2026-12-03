@@ -26,6 +26,27 @@ test('boundary scheduling visits interlude entry, every dot stage and exit witho
     assert.equal(getNextInterludeBoundary({ ...params, isUserScrolling: true }), null);
 });
 
+test('explicit source windows replace estimates in their gap and preserve fallback in other gaps', () => {
+    const lyrics = [{ time: 2.75, endTime: 6.59, text: 'First' }, { time: 11.52, endTime: 13, text: 'Second' },
+        { time: 33, endTime: 35, text: 'Third' }];
+    const params = { lyrics, interludes: [{ time: 0, endTime: 2.75 }, { time: 6.59, endTime: 11.52 }],
+        currentLyricIndex: 0, lineIndex: 0, syncMode: 'line' };
+    assert.equal(getInterludeState({ ...params, currentTime: 0 }).isInterlude, true);
+    assert.equal(getInterludeState({ ...params, currentTime: 2.75 }).isInterlude, false);
+    assert.equal(getNextInterludeBoundary({ ...params, currentTime: 6.58 }), 6.59);
+    assert.equal(getInterludeState({ ...params, currentTime: 6.59 }).stage, 0);
+    assert.equal(getInterludeState({ ...params, currentTime: 11.51 }).isInterlude, true);
+    assert.equal(getInterludeState({ ...params, currentTime: 11.52 }).isInterlude, false);
+    assert.equal(resolveInterludeWindow({ ...params, lineIndex: 1, currentLyricIndex: 1, currentTime: 14 }).basis, 'exact');
+    const shortMarker = { ...params, lineIndex: 1, currentLyricIndex: 1, interludes: [{ time: 15, endTime: 17 }] };
+    assert.equal(getInterludeState({ ...shortMarker, currentTime: 14 }).isInterlude, false);
+    assert.equal(getInterludeState({ ...shortMarker, currentTime: 18 }).isInterlude, false);
+    const overlappingLyrics = [{ time: 4, endTime: 7, text: 'First' }, { time: 10, text: 'Second' }];
+    assert.equal(getInterludeState({ ...params, lyrics: overlappingLyrics, currentTime: 6.6 }).isInterlude, true);
+    assert.equal(getInterludeState({ ...params, lyrics: overlappingLyrics, lineIndex: 1, currentLyricIndex: 1,
+        currentTime: 10.5 }).isInterlude, true);
+});
+
 test('getLyricSingDuration: scales proportionally with character count', () => {
     const shortDur = getLyricSingDuration('你好', 12);
     const longDur = getLyricSingDuration('这是一句非常长而且有很多字数的经典歌词', 12);

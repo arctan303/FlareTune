@@ -18,15 +18,19 @@ const findRole = (element, role) => {
 test('player menu opens speaker output without a current song and restores focus when it closes', () => {
   const scheduler = createBackgroundScheduler();
   let focused = 0;
-  const icons = Object.fromEntries(['FolderPlus', 'MoreHorizontal', 'Pencil', 'Languages', 'Puzzle'].map(name => [name, name]));
+  const icons = Object.fromEntries(['Copy', 'Disc3', 'FolderPlus', 'Languages', 'MoreVertical', 'Pencil', 'Puzzle', 'UserRound'].map(name => [name, name]));
   const pluginMenu = { entries: [{ pluginId: 'fixture', id: 'output', label: '音箱输出' }], selection: null,
     open(entry) { this.selection = { entry, context: { slot: 'menu.player' } }; }, close() { this.selection = null; } };
   const harness = createBackgroundModuleHarness({
     file: new URL('./PlayerMoreMenu.jsx', import.meta.url),
     modules: {
       '../i18n/index.js': { t: text => text }, 'lucide-react': icons,
-      '../store/useUIStore': { useUIStore: selector => selector({ authSession: owner }) },
+      '../store/useUIStore': { useUIStore: Object.assign(selector => selector({ authSession: owner }), { getState: () => ({ openArtistDrawer: noop }) }), showToast: noop },
       '../store/usePlayerStore': { usePlayerStore: selector => selector({ currentSong: null }) },
+      '../utils/navigation.js': { formatPath: () => '/album/a', syncBrowserHistory: noop },
+      '../utils.js': { localizeUnknownArtist: v => v || '', localizeUnknownTitle: v => v || '' },
+      '../utils/musicSource.js': { artistFromSong: () => null, isYouTubeEntity: () => false },
+      '../instance/speakerHost.js': { useNativeSpeakerHost: () => null },
       '../hooks/usePluginMenu.js': { usePluginMenu: () => pluginMenu },
       '../hooks/usePluginAvailable.js': { usePluginAvailable: () => false },
       './PlayerModeChoices.jsx': 'modes', './PluginActionDialog.jsx': 'output-dialog',

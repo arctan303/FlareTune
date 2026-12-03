@@ -10,7 +10,7 @@ test('random refresh URL carries up to twenty unique normalized current song ids
   assert.equal(normalized[1], 'b');
 
   const url = new URL(buildRandomSongsUrl('https://music-api.example/', ids));
-  assert.equal(url.pathname, '/api/songs/random');
+  assert.equal(url.pathname, '/api/tracks/random');
   assert.equal(url.searchParams.get('limit'), '20');
   assert.equal(url.searchParams.get('exclude'), normalized.join(','));
 });
@@ -18,18 +18,18 @@ test('random refresh URL carries up to twenty unique normalized current song ids
 test('initial random request requests 20 songs without exclusions', () => {
   assert.equal(
     buildRandomSongsUrl('https://music-api.example', []),
-    'https://music-api.example/api/songs/random?limit=20',
+    'https://music-api.example/api/tracks/random?limit=20',
   );
 });
 
 test('supports same-origin relative base when apiBase is empty', () => {
   assert.equal(
     buildRandomSongsUrl('', ['a', 'b']),
-    '/api/songs/random?exclude=a%2Cb&limit=20',
+    '/api/tracks/random?exclude=a%2Cb&limit=20',
   );
   assert.equal(
     buildRandomSongsUrl('', []),
-    '/api/songs/random?limit=20',
+    '/api/tracks/random?limit=20',
   );
 });
 

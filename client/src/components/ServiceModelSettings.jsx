@@ -83,7 +83,7 @@ export default function ServiceModelSettings({ host }) {
       <SettingsButton disabled={readOnly || busy} onClick={() => void initialize()}>{labels.initialize}</SettingsButton></div>
       : data && <div className="space-y-2 text-sm"><p>{selection ? `${selectedProvider?.name || (selection.providerId ? labels.missing : t('原有部署配置'))} · ${selection.model}` : labels.unconfigured}</p>
         {selection && <p>{t(selection.supportsImages ? '支持视觉' : '仅文本')}</p>}</div>}
-    {draft && <SettingsEditDialog title={labels.title} busy={busy} message={error} onClose={close}>
+    {draft && <SettingsEditDialog title={labels.title} size="medium" busy={busy} message={error} onClose={close}>
       <form className="space-y-4" onSubmit={save}>
         <label className="block"><span className="settings-field-label">{t('供应商')}</span>
           <SelectControl className="settings-field" aria-label={t('供应商')} value={draft.providerId} disabled={readOnly || busy}
@@ -92,27 +92,31 @@ export default function ServiceModelSettings({ host }) {
               ? <option value="">{t('原有部署配置')}</option> : <option disabled value="">{t('未设置')}</option>}
             {data.providers.map(item => <option key={item.id} value={item.id}>{item.name || item.source}{!item.hasKey ? ` · ${t('密钥需重新录入')}` : ''}</option>)}
           </SelectControl></label>
-        <div className="flex items-center justify-between gap-3"><label className="settings-field-label mb-0" htmlFor="service-model-id">{t('模型')}</label>
-          <SettingsButton disabled={readOnly || busy || loadingModels || !provider?.hasKey} onClick={() => void readModels()}>
-            {t(loadingModels ? '正在获取模型…' : '获取模型')}</SettingsButton></div>
-        <div ref={modelFieldRef} className="model-input"><SettingsInput className={`settings-field ${models.length ? 'pr-12' : ''}`} id="service-model-id" aria-label={t('模型 ID')}
-          required maxLength={160} value={draft.model} disabled={readOnly || busy} placeholder={t('获取模型后选择，或手动填写模型 ID')}
-          onChange={event => change('model', event.target.value)} />
-          {models.length > 0 && <SelectControl aria-label={t('选择模型')} className="model-input__choices" menuAnchorRef={modelFieldRef}
-            disabled={readOnly || busy} value={models.includes(draft.model) ? draft.model : ''}
-            onChange={event => setDraft(previous => changeServiceModel(previous, 'model', event.target.value))}>
-            <option disabled value="">{t('选择模型')}</option>{models.map(model => <option key={model} value={model}>{model}</option>)}
-          </SelectControl>}</div>
-        {listMessage && <p role="status" className="text-sm">{listMessage}</p>}
-        <SettingsToggle label={t('此模型支持视觉')} checked={draft.supportsImages} disabled={readOnly || busy || !draft.model.trim()}
-          onChange={event => setDraft(previous => ({ ...previous, supportsImages: event.target.checked }))} />
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3"><label className="settings-field-label mb-0" htmlFor="service-model-id">{t('模型')}</label>
+            <SettingsButton disabled={readOnly || busy || loadingModels || !provider?.hasKey} onClick={() => void readModels()}>
+              {t(loadingModels ? '正在获取模型…' : '获取模型')}</SettingsButton></div>
+          <div ref={modelFieldRef} className="model-input"><SettingsInput className={`settings-field ${models.length ? 'pr-11' : ''}`} id="service-model-id" aria-label={t('模型 ID')}
+            required maxLength={160} value={draft.model} disabled={readOnly || busy} placeholder={t('获取模型后选择，或手动填写模型 ID')}
+            onChange={event => change('model', event.target.value)} />
+            {models.length > 0 && <SelectControl aria-label={t('选择模型')} className="model-input__choices" menuAnchorRef={modelFieldRef}
+              disabled={readOnly || busy} value={models.includes(draft.model) ? draft.model : ''}
+              onChange={event => setDraft(previous => changeServiceModel(previous, 'model', event.target.value))}>
+              <option disabled value="">{t('选择模型')}</option>{models.map(model => <option key={model} value={model}>{model}</option>)}
+            </SelectControl>}</div>
+          {listMessage && <p role="status" className="text-xs text-[var(--muted)]">{listMessage}</p>}
+        </div>
+        <div className="settings-form-group">
+          <SettingsToggle label={t('此模型支持视觉')} checked={draft.supportsImages} disabled={readOnly || busy || !draft.model.trim()}
+            onChange={event => setDraft(previous => ({ ...previous, supportsImages: event.target.checked }))} />
+        </div>
         <label className="block"><span className="settings-field-label">{labels.temperature}</span><SettingsInput className="settings-field" type="number" min="0" max="2" step="0.1"
           value={draft.generationOptions.temperature ?? ''} disabled={readOnly || busy}
           onChange={event => { const value = event.target.value; setDraft(previous => {
             const generationOptions = { ...previous.generationOptions };
             if (value === '') delete generationOptions.temperature; else generationOptions.temperature = Number(value);
             return { ...previous, generationOptions }; }); }} /></label>
-        <SettingsActions><SettingsButton disabled={busy} onClick={close}>{t('取消')}</SettingsButton>
+        <SettingsActions className="settings-actions--footer"><SettingsButton variant="quiet" disabled={busy} onClick={close}>{t('取消')}</SettingsButton>
           <SettingsButton variant="primary" type="submit" disabled={readOnly || busy}>{t(busy ? '正在保存…' : '保存')}</SettingsButton></SettingsActions>
       </form></SettingsEditDialog>}
   </SettingsSection>;

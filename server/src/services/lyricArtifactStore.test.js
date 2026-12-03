@@ -58,6 +58,22 @@ const readyArtifact = (overrides = {}) => ({
   ...overrides,
 });
 
+test('range-aware artifacts round-trip and old YouTube note rows remain readable without mutation', async () => {
+  const original = { source: 'youtube', format: 'lrc', syncMode: 'line', lines: [{ text: 'First', time: 1, endTime: 2 },
+    { text: 'Second', time: 4, endTime: 5 }] };
+  const translation = { source: 'youtube', originalTextHash: HASH_A, lines: ['第一行', '第二行'], updatedAt: NOW };
+  const stored = readyArtifact({ original: { ...original, interludes: [{ time: 2, endTime: 4 }] }, translation });
+  const bucket = new MemoryR2Bucket();
+  const store = createLyricArtifactStore({ MEDIA_BUCKET: bucket });
+  await store.createIfAbsent('song-1', stored);
+  assert.deepEqual((await store.get('song-1')).artifact, stored);
+  const legacy = readyArtifact({ original: { ...original, lines: [original.lines[0], { text: '♪', time: 2, endTime: 4 }, original.lines[1]] },
+    translation: { ...translation, lines: ['第一行', '', '第二行'] } });
+  assert.deepEqual(validateLyricArtifact(legacy).artifact, legacy);
+  const invalidRanges = [{ time: 2, endTime: 4 }, { time: 1, endTime: 2 }];
+  assert.equal(validateLyricArtifact({ ...stored, original: { ...original, interludes: invalidRanges } }).valid, false);
+});
+
 const notFoundArtifact = (songId = 'song-1') => ({
   schemaVersion: LYRIC_ARTIFACT_SCHEMA_VERSION,
   songId,

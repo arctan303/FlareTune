@@ -6,12 +6,14 @@ import { setUiLanguage } from '../i18n/index.js';
 await setUiLanguage('zh');
 
 const jsonResponse = (data, status = 200) => new Response(JSON.stringify({
-  code: status === 200 ? 200 : status,
+  ok: status === 200,
   data,
 }), {
   status,
   headers: { 'Content-Type': 'application/json' },
 });
+
+const track = (id) => ({ id, mediaUrl: `/media/tracks/${id}`, availability: { status: 'available' } });
 
 const createLoader = (overrides = {}) => createPlaylistPayloadLoader({
   getApiBaseUrl: () => 'https://music-api.example',
@@ -72,9 +74,8 @@ test('library and lang playlists keep the login gate, request shape, hydration, 
     fetchImpl: async (url, init) => {
       requests.push({ url, init });
       return jsonResponse({
-        songs: [{ id: 'song-1', cover_url: 'cover/one.jpg' }, null],
-        total: 12,
-        hasMore: true,
+        tracks: [{ ...track('song-1'), coverUrl: '/media/covers/one.jpg' }, null],
+        nextCursor: 'cursor-2',
       });
     },
   });
@@ -84,6 +85,8 @@ test('library and lang playlists keep the login gate, request shape, hydration, 
     type: 'library',
     langKey: 'zh Hans',
     page: 2,
+    cursor: 'cursor-1',
+    songCount: 12,
     limit: 15,
     sort: 'asc',
     cover_url: 'cover/fallback.jpg',
@@ -98,23 +101,25 @@ test('library and lang playlists keep the login gate, request shape, hydration, 
   authenticated = true;
   const payload = await loadPlaylistPayload(playlist, null);
   assert.deepEqual(requests, [{
-    url: 'https://music-api.example/api/songs?language=zh%20Hans&page=2&limit=15&sort=asc',
+    url: 'https://music-api.example/api/tracks?language=zh+Hans&limit=15&sort=asc&cursor=cursor-1',
     init: { credentials: 'include', cache: 'no-store' },
   }]);
-  assert.deepEqual(payload.songs, [{ id: 'song-1', cover_url: 'cover/one.jpg', hydrated: true }]);
+  assert.deepEqual(payload.songs, [{ ...track('song-1'), coverUrl: '/media/covers/one.jpg',
+    cover_url: '/media/covers/one.jpg', audio_url: '/media/tracks/song-1' }]);
   assert.deepEqual(payload.playlist, {
     ...playlist,
     id: 'lang-zh Hans',
     name: 'zh Hans歌曲',
     type: 'library',
     langKey: 'zh Hans',
-    cover_url: 'cover/one.jpg',
-    previewCovers: ['cover/one.jpg'],
+    cover_url: '/media/covers/one.jpg',
+    previewCovers: ['/media/covers/one.jpg'],
     pagination: {
       total: 12,
       page: 2,
       pageSize: 15,
       hasMore: true,
+      nextCursor: 'cursor-2',
       sort: 'asc',
       langKey: 'zh Hans',
     },
@@ -126,7 +131,7 @@ test('library and lang playlists keep the login gate, request shape, hydration, 
   });
 
   const languagePayload = await loadPlaylistPayload({ id: 'lang-en' }, null);
-  assert.equal(requests[1].url, 'https://music-api.example/api/songs?language=en&page=1&limit=30&sort=desc');
+  assert.equal(requests[1].url, 'https://music-api.example/api/tracks?language=en&limit=30&sort=desc');
   assert.deepEqual(requests[1].init, { credentials: 'include', cache: 'no-store' });
   assert.equal(languagePayload.playlist.id, 'lang-en');
   assert.equal(languagePayload.playlist.name, '英语歌曲');
@@ -144,7 +149,7 @@ test('opening a fresh language playlist does not revalidate; expiry and account 
     getAccountId: () => accountId,
     fetchImpl: async () => {
       requests += 1;
-      return jsonResponse({ songs: [{ id: `song-${requests}` }], total: 1, hasMore: false });
+      return jsonResponse({ tracks: [track(`song-${requests}`)], nextCursor: null });
     },
   });
   const open = () => loadPlaylistPayload({ id: 'lang-en' }, null,
@@ -169,7 +174,7 @@ test('identity revalidation bypasses a fresh language playlist cache', async () 
     getAccountId: () => 'account-a',
     fetchImpl: async () => {
       requests += 1;
-      return jsonResponse({ songs: [{ id: `song-${requests}` }], total: 1, hasMore: false });
+      return jsonResponse({ tracks: [track(`song-${requests}`)], nextCursor: null });
     },
   });
   assert.equal((await loadPlaylistPayload({ id: 'lang-en' }, null)).songs[0].id, 'song-1');

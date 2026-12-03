@@ -1,6 +1,7 @@
 import { runtimeFetch } from './runtimeFetch.js';
 import { getApiBaseUrl } from './apiBase.js';
 import { requestAccountJson } from './accountApiRequest.js';
+import { trackToSong } from '../utils.js';
 
 export class AccountPlayStatsRequestError extends Error {
   constructor(message, { status = 0, code = 'REQUEST_FAILED', data } = {}) {
@@ -20,10 +21,10 @@ export async function fetchAccountPlayStats({
   apiBase,
 } = {}) {
   const base = typeof apiBase === 'string' ? apiBase.replace(/\/$/, '') : getApiBaseUrl();
-  return requestAccountJson({
+  const data = await requestAccountJson({
     fetchImpl,
     base,
-    path: `/api/account/play-stats?limit=${encodeURIComponent(limit)}${summaryOnly ? '&view=summary' : ''}`,
+    path: `/api/account/play-events?limit=${encodeURIComponent(limit)}${summaryOnly ? '&view=summary' : ''}`,
     init: {
       method: 'GET',
       headers: expectedSubject ? { 'X-FlareTune-Expected-Account': expectedSubject } : {},
@@ -31,6 +32,9 @@ export async function fetchAccountPlayStats({
     ErrorType: AccountPlayStatsRequestError,
     errorLabel: '获取播放统计失败',
   });
+  return { ...data, songs: data.tracks.map(track => ({
+    ...trackToSong(track), play_count: track.playCount, last_played_at: track.lastPlayedAt,
+  })) };
 }
 
 export async function submitAccountPlayStats(events, {
@@ -44,10 +48,12 @@ export async function submitAccountPlayStats(events, {
   return requestAccountJson({
     fetchImpl,
     base,
-    path: '/api/account/play-stats',
+    path: '/api/account/play-events',
     init: {
       method: 'POST',
-      body: JSON.stringify({ events }),
+      body: JSON.stringify({ events: events.map(event => ({
+        eventId: event.event_id, trackId: event.song_id, playedAt: event.played_at,
+      })) }),
       keepalive,
       headers: expectedSubject ? { 'X-FlareTune-Expected-Account': expectedSubject } : {},
     },

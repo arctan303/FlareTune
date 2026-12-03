@@ -132,9 +132,24 @@ async function searchSongs(db, url, headers) {
 
 async function readSongCollection(db, url, headers) {
   if (url.searchParams.get('counts') === 'language') {
+    const includeUntaggedParam = (url.searchParams.get('includeUntagged') || '').trim().toLowerCase();
+    const includeUntagged = includeUntaggedParam === '1' || includeUntaggedParam === 'true';
     const counts = rows(await db.prepare(`SELECT language, COUNT(*) AS count FROM Songs
       WHERE audio_url IS NOT NULL AND TRIM(audio_url) <> '' GROUP BY language`).all());
-    return success(Object.fromEntries(counts.filter((row) => row.language).map((row) => [row.language, row.count])), headers);
+    const result = {};
+    let untaggedCount = 0;
+    for (const row of counts) {
+      const normalized = typeof row.language === 'string' ? row.language.trim() : '';
+      if (normalized) {
+        result[normalized] = (result[normalized] || 0) + row.count;
+      } else if (includeUntagged) {
+        untaggedCount += row.count;
+      }
+    }
+    if (includeUntagged && untaggedCount > 0) {
+      result.untagged = untaggedCount;
+    }
+    return success(result, headers);
   }
   const language = (url.searchParams.get('language') || '').trim();
   const filter = buildSongLanguageFilter(language);

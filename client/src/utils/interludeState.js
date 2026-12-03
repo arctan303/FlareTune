@@ -138,6 +138,14 @@ function resolveBetweenLinesWindow(currentLine, nextLine, syncMode) {
     return activeWindow('between-lines', 'legacy-estimate', start, end);
 }
 
+function resolveSourceWindow(interludes, kind, currentTime, lower, upper) {
+    if (!Array.isArray(interludes) || lower === null) return null;
+    const windows = interludes.filter(range => range.time < upper && range.endTime > lower && range.endTime > range.time);
+    if (!windows.length) return null;
+    const range = windows.find(item => !Number.isFinite(currentTime) || currentTime < item.endTime);
+    return range ? activeWindow(kind, 'source', range.time, range.endTime) : noWindow(kind, 'source-window-ended');
+}
+
 /**
  * Resolve the one canonical window used by visibility, progress stages and dot
  * seek targets. `currentTime` disambiguates intro from line-0 interlude.
@@ -145,6 +153,7 @@ function resolveBetweenLinesWindow(currentLine, nextLine, syncMode) {
 export function resolveInterludeWindow({
     currentTime,
     lyrics,
+    interludes,
     currentLyricIndex,
     lineIndex,
     syncMode = 'line',
@@ -167,11 +176,16 @@ export function resolveInterludeWindow({
         && currentTime < introBoundary;
 
     if (isBeforeFirstVocal) {
-        return resolveIntroWindow(firstLine, normalizedSyncMode);
+        return resolveSourceWindow(interludes, 'intro', currentTime, 0, introBoundary)
+            ?? resolveIntroWindow(firstLine, normalizedSyncMode);
     }
 
     if (lineIndex === currentLyricIndex) {
+        const currentLine = lyrics[lineIndex];
         const nextLine = lyrics[lineIndex + 1];
+        const source = resolveSourceWindow(interludes, 'between-lines', currentTime, firstVocalStart(currentLine),
+            nextLine ? firstVocalStart(nextLine) ?? -1 : Infinity);
+        if (source) return source;
         if (nextLine) {
             const between = resolveBetweenLinesWindow(
                 lyrics[lineIndex],
@@ -227,6 +241,7 @@ export function getInterludeDotProgress(currentTime, window) {
 export function getInterludeState({
     currentTime,
     lyrics,
+    interludes,
     currentLyricIndex,
     lineIndex,
     isUserScrolling = false,
@@ -238,6 +253,7 @@ export function getInterludeState({
     const window = resolveInterludeWindow({
         currentTime: validCurrentTime,
         lyrics,
+        interludes,
         currentLyricIndex,
         lineIndex,
         syncMode,
@@ -263,6 +279,7 @@ export function isInterludeActive(params) {
 
 export function getInterludeDotTimes({
     lyrics,
+    interludes,
     currentLyricIndex,
     lineIndex,
     currentTime,
@@ -271,16 +288,18 @@ export function getInterludeDotTimes({
     const window = resolveInterludeWindow({
         currentTime,
         lyrics,
+        interludes,
         currentLyricIndex,
         lineIndex,
         syncMode,
     });
     if (window.basis === 'none') return null;
     const [first, second, third] = getStageTimes(window);
+    const seekPadding = window.basis === 'source' ? Math.min(0.05, window.duration / 8) : 0.05;
     return {
-        t1: first + 0.05,
-        t2: second + 0.05,
-        t3: third + 0.05,
+        t1: first + seekPadding,
+        t2: second + seekPadding,
+        t3: third + seekPadding,
     };
 }
 

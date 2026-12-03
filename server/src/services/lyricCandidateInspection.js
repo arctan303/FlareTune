@@ -30,7 +30,7 @@ const fail = (code, message) => {
 
 const byteLength = (value) => new TextEncoder().encode(value).byteLength;
 
-function normalizeCandidates(candidates) {
+function normalizeCandidates(candidates, isCandidateSource) {
   if (!Array.isArray(candidates)) fail('invalid_candidates', 'candidates must be an array');
   if (candidates.length > LYRIC_CANDIDATE_INSPECTION_LIMITS.maxCandidates) {
     fail('too_many_candidates', 'at most 12 candidates may be inspected');
@@ -46,7 +46,7 @@ function normalizeCandidates(candidates) {
     }
     const source = candidate.source;
     const providerLyricId = candidate.providerLyricId;
-    if (!isLyricSourceId(source) || typeof providerLyricId !== 'string'
+    if (!isCandidateSource(source) || typeof providerLyricId !== 'string'
       || !PROVIDER_ID_PATTERN.test(providerLyricId)) {
       fail('invalid_candidate', 'candidate source or providerLyricId is invalid');
     }
@@ -133,7 +133,7 @@ const copyOriginalLine = (line) => {
   return result;
 };
 
-function projectDocument(candidate, rawDocument) {
+async function projectDocument(candidate, rawDocument, projectDetails) {
   const document = createLyricDocument(rawDocument);
   const actualId = document.providerMeta?.providerLyricId;
   if (document.source !== candidate.source || actualId !== candidate.providerLyricId) {
@@ -150,6 +150,8 @@ function projectDocument(candidate, rawDocument) {
   if (document.providerMeta?.versionMismatch === true || rawDocument?.providerMeta?.versionMismatch === true) {
     warnings.push('version_mismatch');
   }
+  const details = await projectDetails?.(document);
+  if (details?.ranking?.versionEvidence === 'drift') warnings.push('version_mismatch');
   return {
     ...candidate,
     state: 'ready',
@@ -163,10 +165,12 @@ function projectDocument(candidate, rawDocument) {
       format: document.format,
       syncMode: document.syncMode,
       lines: document.lines.map(copyOriginalLine),
+      ...(document.interludes ? { interludes: document.interludes } : {}),
     },
     translation: translationAvailable ? { lines: translationLines,
       ...(document.providerMeta?.translationLanguage ? { language: document.providerMeta.translationLanguage } : {}),
     } : null,
+    ...details,
   };
 }
 
@@ -201,7 +205,8 @@ function enforceResponseLimit(items, maximumBytes) {
 /**
  * Inspect provider candidates without persistence. createProviderSnapshot must
  * perform one fresh search and retain any private download credentials inside
- * its loadDocument closure; this service never accepts or returns those fields.
+ * its loadDocument closure. projectDetails may add safe fields from the
+ * normalized document; those fields count toward the response size limit.
  */
 export async function inspectLyricCandidates(song, candidates, {
   createProviderSnapshot,
@@ -212,8 +217,10 @@ export async function inspectLyricCandidates(song, candidates, {
   batchTimeoutMs = LYRIC_CANDIDATE_INSPECTION_LIMITS.batchTimeoutMs,
   maxResponseBytes = LYRIC_CANDIDATE_INSPECTION_LIMITS.maxResponseBytes,
   requestBudget = createLyricRequestBudget(),
+  isCandidateSource = isLyricSourceId,
+  projectDetails,
 } = {}) {
-  const normalized = normalizeCandidates(candidates);
+  const normalized = normalizeCandidates(candidates, isCandidateSource);
   if (typeof createProviderSnapshot !== 'function') {
     fail('missing_snapshot_loader', 'createProviderSnapshot is required');
   }
@@ -284,14 +291,12 @@ export async function inspectLyricCandidates(song, candidates, {
         }
         const timeoutMs = operationTimeout();
         try {
-          const document = await runTimed(
-            (operationSignal) => sourceSnapshot.snapshot.loadDocument(
-              candidate.providerLyricId,
-              { signal: operationSignal, requestBudget, executionContext },
-            ),
+          items[index] = await runTimed(
+            async (operationSignal) => projectDocument(candidate, await sourceSnapshot.snapshot.loadDocument(
+              candidate.providerLyricId, { signal: operationSignal, requestBudget, executionContext },
+            ), projectDetails),
             { signal: batchController.signal, timeoutMs },
           );
-          items[index] = projectDocument(candidate, document);
         } catch (error) {
           items[index] = errorItem(candidate, safeErrorCode(
             error,

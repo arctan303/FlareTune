@@ -137,8 +137,7 @@ export default function PluginSettingsView({ route, session }) {
       <h1 className="text-xl font-bold tracking-tight text-[var(--ink)] sm:text-2xl">{title}</h1>
       {resource.loaded && <SettingsButton disabled={resource.loading || resource.busy || delivery.busy} onClick={() => { void resource.refresh().catch(() => {}); if (isAdmin) void delivery.refresh(); }}>{t('刷新')}</SettingsButton>}
     </header>
-    {resource.demo ? <p role="status">{t('演示模式无法安装或管理插件。')}</p>
-      : !resource.loaded && resource.loading ? <SettingsSkeleton cards={1} rows={2} />
+    {!resource.loaded && resource.loading ? <SettingsSkeleton cards={1} rows={2} />
         : !resource.loaded ? <div className="space-y-3"><p role="alert">{t(resource.error || '插件列表加载失败，请重试。')}</p>
           <SettingsButton onClick={() => { void resource.refresh().catch(() => {}); }}>{t('重试')}</SettingsButton></div>
           : !route.pluginId && isAdmin && section !== 'missing' ? !delivery.data

@@ -1,2 +1,2 @@
 // Compatibility bridge to the selected immutable plugin artifact.
-export * from "../../../shared/plugins/.bridges/xiaomi-speaker/client/useSpeakers.js";
+export * from "../../../shared/extensions/web/xiaomi-speaker/client/useSpeakers.js";

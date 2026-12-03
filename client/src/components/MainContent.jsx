@@ -19,16 +19,14 @@ import AllPlaylistsView from './AllPlaylistsView.jsx';
 import HomeOverview from './HomeOverview.jsx';
 import RetainedPage from './RetainedPage.jsx';
 import PlayHistoryView from './PlayHistoryView.jsx';
-import PlayStatsDetailView from './PlayStatsDetailView.jsx';
+import ListeningStatsView from './ListeningStatsView.jsx';
+import DiscoverView from './DiscoverView.jsx';
 import SettingsView from './SettingsView.jsx';
 const AdminSongCreatePage = React.lazy(() => import('./AdminSongCreatePage.jsx'));
-const PluginPageView = React.lazy(() => import('./PluginPageView.jsx'));
+const NativeLyricsWorkspace = React.lazy(() => import('./NativeLyricsWorkspace.jsx'));
 import ArtistDetailView from './ArtistDetailView.jsx';
 import AlbumDetailView from './AlbumDetailView.jsx';
 import CatalogBrowserView from './CatalogBrowserView.jsx';
-import RoamBrowseView from './RoamBrowseView.jsx';
-import ArtistCard from './catalog/ArtistCard.jsx';
-import PageBackButton from './PageBackButton.jsx';
 import { formatPath, returnToOriginRoute, syncBrowserHistory } from '../utils/navigation.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import { insertNextWithFeedback } from '../services/playerActions.js';
@@ -77,7 +75,6 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
     const setIsAccountPlaylistOpen = useUIStore(s => s.setIsAccountPlaylistOpen);
     const openAddToPlaylist = useUIStore((s) => s.openAddToPlaylist);
     const authUser = useUIStore((state) => state.authSession.user || null);
-    const pluginSession = useUIStore((state) => state.authSession);
     const isAuthenticated = useUIStore((state) => Boolean(state.authSession.authenticated));
     const topSongs = usePlayStatsStore((state) => state.listeningPreview);
     const resolvedTopSongs = React.useMemo(() => (topSongs || []).map((song) => {
@@ -149,6 +146,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                 langKey: pagination.langKey || activePlaylist.langKey || activePlaylist.id.replace('lang-', ''),
                 sort: pagination.sort || 'desc',
                 page: nextPage,
+                cursor: pagination.nextCursor,
                 limit: pagination.pageSize || 30,
             }, authUser, { revalidate: true });
             const currentSongs = useUIStore.getState().playlistSongs;
@@ -313,8 +311,8 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                 ? '/library'
                 : originPageRef.current === 'search'
                     ? '/search'
-                    : originPageRef.current === 'roam'
-                        ? '/roam'
+                    : originPageRef.current === 'discover'
+                        ? '/discover'
                         : '/home';
             backToContent(fallbackRoute);
         }
@@ -420,6 +418,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
             randomSongs={randomSongs}
             recommendationLoading={isRandomLoading}
             recommendationRefreshing={isRandomRefreshing}
+            recommendationCoolingDown={isRandomCoolingDown}
             recommendationError={randomError}
             onRetryRecommendations={handleRefreshRandomSongs}
             resolvedTopSongs={resolvedTopSongs}
@@ -428,12 +427,10 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
             playSong={playSong}
             openPlaylist={openPlaylist}
             onOpenHistory={() => syncBrowserHistory('/history')}
-            onNavigateRoam={() => syncBrowserHistory('/roam')}
-            onOpenTopSongs={() => syncBrowserHistory('/library/top-songs')}
-            onOpenTopArtists={() => syncBrowserHistory('/library/top-artists')}
+            onOpenStats={() => syncBrowserHistory('/stats')}
+            onOpenQueue={() => useUIStore.getState().setIsPlaylistOpen(true)}
+            onOpenAllSongs={() => syncBrowserHistory('/discover/songs')}
             onOpenArtist={(artist) => useUIStore.getState().openArtistDrawer(artist)}
-            onToggleRoam={randomRoam.available ? handleStartRandomRoam : undefined}
-            randomRoam={randomRoam}
             likedSongIdSet={likedSongIdSet}
             toggleLikedWithFeedback={toggleLikedWithFeedback}
             insertNextWithFeedback={insertNextWithFeedback}
@@ -447,7 +444,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
 
     const renderLibrary = () => (
         <div className="app-page library-page">
-            <AllPlaylistsView
+            <AllPlaylistsView key={viewerKey}
                 playlists={shelfPlaylists}
                 songsMap={songsMap}
                 loadState={playlistLoadState}
@@ -455,20 +452,26 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                 accountError={accountError}
                 onRetryAccount={retryAccountPlaylists}
                 onOpen={openPlaylist}
+                onOpenPinned={item => {
+                    const { kind, id, source } = item.libraryRef;
+                    if (kind === 'album') syncBrowserHistory(formatPath({ type: 'album', id }));
+                    else useUIStore.getState().openArtistDrawer({ id, source, name: item.title, coverUrl: item.coverUrl });
+                }}
                 onBack={() => onNavigate('home')}
                 onManageShelf={() => setIsAccountPlaylistOpen(true)}
                 isAuthenticated
                 standalone
+                session={useUIStore.getState().authSession}
             />
         </div>
     );
 
     const isAssistantActive = activeRoute?.pluginId === 'assistant' && ['conversation', 'memory'].includes(activeRoute.pluginPage) && !isViewingAdmin;
-    const isLyricsCurrentActive = activeRoute?.pluginId === 'lyrics-workbench'
-        && activeRoute.pluginPage === 'current'
+    const isLyricsCurrentActive = activePage === 'lyrics'
+        && activeRoute?.section === 'current'
         && !isViewingPlaylist && !isArtistDrawerOpen && !isViewingAdmin;
-    const isLyricsCandidatesActive = activeRoute?.pluginId === 'lyrics-workbench'
-        && activeRoute.pluginPage === 'candidates'
+    const isLyricsCandidatesActive = activePage === 'lyrics'
+        && activeRoute?.section === 'candidates'
         && !isViewingPlaylist && !isArtistDrawerOpen && !isViewingAdmin;
     const isHomeActive = activePage === 'home' && (!activeRoute || activeRoute.type === 'page')
         && !isArtistDrawerOpen && !isViewingAdmin;
@@ -553,26 +556,23 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                         onInsertNext={insertNextWithFeedback} onAddToPlaylist={(song, event) => { event?.stopPropagation(); openAddToPlaylist(song); }}
                         onToggleLiked={toggleLikedWithFeedback} isSongLiked={(song) => likedSongIdSet.has(String(song.id))} />
                 ) : activeRoute?.type === 'explore' ? (
-                    <CatalogBrowserView route={activeRoute} onBack={() => backToContent('/roam')}
+                    <CatalogBrowserView route={activeRoute} onBack={() => backToContent('/discover')}
                         currentSong={currentSong} isPlaying={isPlaying} onPlaySong={playSong}
                         onInsertNext={insertNextWithFeedback} onAddToPlaylist={(song, event) => { event?.stopPropagation(); openAddToPlaylist(song); }}
                         onToggleLiked={toggleLikedWithFeedback} isSongLiked={(song) => likedSongIdSet.has(String(song.id))} />
-                ) : activeRoute?.type === 'top-songs' ? (
-                    <PlayStatsDetailView onBack={() => backToContent('/home')} songsMap={songsMap}
-                        currentSong={currentSong} isPlaying={isPlaying} playSong={playSong}
-                        likedSongIdSet={likedSongIdSet} onToggleLiked={toggleLikedWithFeedback}
-                        onInsertNext={insertNextWithFeedback} onAddToPlaylist={openAddToPlaylist} />
-                ) : activeRoute?.type === 'top-artists' ? (
-                    <div className="app-page pb-24">
-                        <PageBackButton className="mb-5" onClick={() => backToContent('/home')} />
-                        <h1 className="text-3xl font-bold mb-8">{t("常听歌手")}</h1>
-                        {topArtists.length > 0
-                            ? <div className="artist-full-grid">
-                                {topArtists.map((artist) => <ArtistCard key={artist.id || artist.name} artist={artist}
-                                    onOpen={(selectedArtist) => useUIStore.getState().openArtistDrawer(selectedArtist)} />)}
-                              </div>
-                            : <p className="text-sm text-[var(--muted)]">{t("还没有常听歌手")}</p>}
-                    </div>
+                ) : activeRoute?.type === 'top-songs' || activeRoute?.type === 'top-artists' || activePage === 'stats' ? (
+                    <ListeningStatsView
+                        initialTab={activeRoute?.type === 'top-artists' || activeRoute?.tab === 'artists' ? 'artists' : 'songs'}
+                        onBack={() => backToContent('/home')}
+                        songsMap={songsMap}
+                        currentSong={currentSong}
+                        isPlaying={isPlaying}
+                        playSong={playSong}
+                        likedSongIdSet={likedSongIdSet}
+                        onToggleLiked={toggleLikedWithFeedback}
+                        onInsertNext={insertNextWithFeedback}
+                        onAddToPlaylist={openAddToPlaylist}
+                    />
                 ) : isViewingAdmin ? (
                     <div className="collection-admin animate-[fade-in_0.3s_ease-out]" hidden={isHomeConcealed}>
                         <React.Suspense fallback={<div className="state-panel p-6 text-sm text-[var(--muted)]">{t("正在加载管理控制台…")}</div>}>
@@ -581,14 +581,19 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                     </div>
                 ) : activePage === 'history' ? <PlayHistoryView onBack={() => backToContent('/home')}
                     likedSongIdSet={likedSongIdSet} onToggleLiked={toggleLikedWithFeedback}
-                    onInsertNext={insertNextWithFeedback} onAddToPlaylist={openAddToPlaylist} />
+                    onInsertNext={insertNextWithFeedback} onAddToPlaylist={openAddToPlaylist}
+                    onOpenPlaylist={openPlaylist} />
+                    : activePage === 'discover' ? <DiscoverView route={activeRoute}
+                        currentSong={currentSong} isPlaying={isPlaying} onPlaySong={playSong}
+                        onInsertNext={insertNextWithFeedback} onAddToPlaylist={(song, event) => { event?.stopPropagation(); openAddToPlaylist(song); }}
+                        onToggleLiked={toggleLikedWithFeedback} isSongLiked={(song) => likedSongIdSet.has(String(song.id))} />
                     : activePage === 'search' ? <SearchView key={`${viewerKey}:${sessionToken}`} cache={searchCache} route={activeRoute} onBack={() => onNavigate('home')} songsMap={songsMap} />
                         : activePage === 'library' ? renderLibrary()
-                        : activePage === 'roam' ? <RoamBrowseView />
                             : activePage === 'settings' ? (isIngestActive ? null : <SettingsView route={activeRoute} section={activeRoute?.section} themePreference={themePreference} selectTheme={selectTheme} />)
-                                : activePage === 'plugin' ? <React.Suspense fallback={<div className="app-page" role="status">{t('正在加载…')}</div>}>
-                                    <PluginPageView route={activeRoute} session={pluginSession} />
-                                  </React.Suspense>
+                                : activePage === 'lyrics' ? <React.Suspense fallback={<p role="status">{t('正在打开歌词工作台…')}</p>}>
+                                    <NativeLyricsWorkspace key={viewerKey} session={useUIStore.getState().authSession}
+                                        songId={activeRoute?.songId} section={activeRoute?.section} />
+                                </React.Suspense>
                                 : null
             )}
         </div>

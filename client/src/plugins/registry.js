@@ -2,12 +2,10 @@ import { Speaker, Info, Link2, Play, Puzzle, Settings, Activity, Library, ListMu
 import { compiledPluginManifests } from '../../../shared/plugins/catalog.js';
 import { validatePluginManifests, resolvePluginAvailability, canAccessPluginDeclaration, isPluginVisibleToRole } from '../../../shared/plugins/manifest.js';
 export { canAccessPluginDeclaration, isPluginVisibleToRole } from '../../../shared/plugins/manifest.js';
-import { pluginBuilds } from '../../../shared/plugins/build.generated.js';
-import { deliveryPluginBindings } from './delivery.generated.js';
+import { pluginBindings } from './compiled.js';
 
 const hostIcons = Object.freeze({ speaker: Speaker, info: Info, link: Link2, play: Play, puzzle: Puzzle,
   settings: Settings, activity: Activity, library: Library, list: ListMusic, music: Music, shuffle: Shuffle, message: MessageCircle, lyrics: Languages, trash: Trash2 });
-const modules = deliveryPluginBindings;
 const roleFor = ({ isAdmin = false, authenticated = true, role } = {}) => authenticated ? role || (isAdmin ? 'admin' : 'member') : null;
 const canAccess = (declaration, options) => canAccessPluginDeclaration(declaration, roleFor(options));
 const overview = Object.freeze({ id: 'overview', label: '概览', icon: Info, kind: 'settings', access: 'authenticated',
@@ -82,8 +80,7 @@ export function createPluginRegistry(manifests, bindings = {}, icons = hostIcons
     getPluginSections: getPluginPages, getPluginAvailability, getPluginEntries });
 }
 
-const registry = createPluginRegistry(compiledPluginManifests, Object.fromEntries(compiledPluginManifests.map(plugin => [plugin.id,
-  { ...modules[plugin.id], buildDigest: pluginBuilds.find(build => build.id === plugin.id)?.sourceDigest }])));
+const registry = createPluginRegistry(compiledPluginManifests, pluginBindings);
 export const { getPlugins, getPlugin, getPluginPages, getPluginPage, getPluginSections,
   getPluginAvailability, getPluginEntries } = registry;
 export const getPluginEntryRoute = entry => entry?.page ? {

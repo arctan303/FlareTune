@@ -14,7 +14,7 @@ async function withWorker(outboundService, run) {
   await mkdir(temporaryRoot, { recursive: true });
   const directory = await mkdtemp(resolve(temporaryRoot, 'youtube-upstream-worker-'));
   const entryPoint = resolve(directory, 'worker.mjs');
-  const upstream = relative(directory, resolve(root, 'server/src/plugins/youtube/upstream.mjs')).split(sep).join('/');
+  const upstream = relative(directory, resolve(root, 'server/src/sources/youtube/upstream.js')).split(sep).join('/');
   let mf;
   try {
     await writeFile(entryPoint, `import {createSessionManager,upstreamFetch} from ${JSON.stringify(upstream)};
@@ -71,11 +71,11 @@ test('real workerd refuses OAuth and direct upstream redirects without reaching 
     const oauth = await mf.dispatchFetch('https://upstream-worker.test/refresh');
     const oauthBody = await oauth.json();
     assert.equal(oauth.status, 503);
-    assert.equal(oauthBody.error, 'YOUTUBE_UPSTREAM_REDIRECT');
+    assert.equal(oauthBody.error, 'YOUTUBE_OAUTH_REFRESH_HTTP_503');
     assert.deepEqual(oauthBody.redirectModes, ['manual']);
     const direct = await mf.dispatchFetch('https://upstream-worker.test/direct');
     assert.equal(direct.status, 503);
-    assert.deepEqual(await direct.json(), { error: 'YOUTUBE_UPSTREAM_REDIRECT', redirectModes: ['manual', 'manual'] });
+    assert.deepEqual(await direct.json(), { error: 'SOURCE_UNAVAILABLE', redirectModes: ['manual', 'manual'] });
     assert.equal(requests, 2); assert.equal(secondDestinationRequests, 0);
   });
 });

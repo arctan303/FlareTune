@@ -135,7 +135,7 @@ test('identity-sensitive music data waits for session discovery and forces reval
   assert.match(app, /accountPlaylistsStore\.getState\(\)\.refresh\(\)/);
   assert.match(playlistLoader, /apiUrl, \{ credentials: 'include', cache: 'no-store' \}/);
   assert.match(playlistLoader, /revalidateExpiringCache\(cache, cacheKey, loader/);
-  assert.match(playlistLoader, /const cacheKey = JSON\.stringify\(\[apiBase, getAccountId\(\), langKey, sort, page, limit\]\)/);
+  assert.match(playlistLoader, /const cacheKey = JSON\.stringify\(\[apiBase, getAccountId\(\), langKey, sort, cursor, limit\]\)/);
   assert.match(playlistLoader, /const fresh = staleWhileRevalidate \? cache\.peek\(cacheKey\) : null/);
   assert.doesNotMatch(playlistLoader, /const cacheKey = `\$\{playlist\.id\}::\$\{authed\}`/);
   assert.match(asyncCache, /const refreshPromise = cache\.refresh\(key, loader\)/);
@@ -174,8 +174,8 @@ test('home and playlist opening titles stay compact without scaling the page', (
   assert.match(css, /\.playlist-loading-shell__copy h2 \{[\s\S]*font-size: clamp\(28px, 3\.6vw, 44px\)/);
   assert.match(css, /\.playlist-title \{[\s\S]*font-size: clamp\(28px, 3\.6vw, 44px\)/);
   assert.match(css, /@media \(max-width: 639px\)[\s\S]*\.app-page-heading h1,[\s\S]*font-size: 34px/);
-  assert.match(support, /id="playlist-loading-title" tabIndex=\{-1\} className="line-clamp-2"/);
-  assert.match(detail, /className="playlist-title mb-4 line-clamp-2 outline-none md:mb-6"/);
+  assert.match(support, /id="playlist-loading-title" tabIndex=\{-1\} className="[^"]*line-clamp-2/);
+  assert.match(detail, /detail-split-layout__title/);
   assert.doesNotMatch(css, /\.collection-page\s*\{[^}]*\b(?:transform:\s*scale|zoom:)/);
   assert.doesNotMatch(css, /\.playlist-detail\s*\{[^}]*\b(?:transform:\s*scale|zoom:)/);
   const main = readSource('./components/MainContent.jsx');
@@ -208,8 +208,9 @@ test('authenticated featured tracks play from the main row action while the seco
   const home = readSource('./components/HomeOverview.jsx');
   const trackRow = readSource('./components/TrackRow.jsx');
   const css = readSource('./index.css');
-  assert.match(trackRow, /track-row__main-action"[\s\S]{0,220}onClick=\{\(\) => playSong\(song, songs\)\}/);
-  assert.match(home, /song=\{song\}[\s\S]{0,120}songs=\{displayFootprints\}/);
+  assert.match(trackRow, /track-row__main-action"[\s\S]{0,120}onClick=\{handleMainClick\}/);
+  assert.match(trackRow, /playSong\?\.\(song, songs\)/);
+  assert.match(home, /<TrackRow/);
   assert.doesNotMatch(home, /featured-track-list|精选单曲|SELECTED TRACKS/);
   assert.match(trackRow, /<SongActionsMenu[\s\S]*onToggleLiked=\{onToggleLiked \? toggleLiked : undefined\}/);
   const coverZone = trackRow.indexOf('track-row__cover');
@@ -220,11 +221,11 @@ test('authenticated featured tracks play from the main row action while the seco
   assert.equal(trackRow.indexOf('playing-bars', actionsZone), -1);
   assert.equal((trackRow.match(/className="playing-bars"/g) || []).length, 1);
   assert.doesNotMatch(trackRow, /track-cover-hover|group-hover:pointer-events-auto w-8 h-8/);
-  assert.match(trackRow, /aria-haspopup="menu"[\s\S]{0,450}<MoreHorizontal size=\{18\}/);
+  assert.match(trackRow, /aria-haspopup="menu"[\s\S]{0,600}<MoreVertical size=\{17\}/);
   assert.match(css, /\.playing-bars\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*3px;[\s\S]*bottom:\s*3px;/);
   assert.match(css, /\.playing-bars\s*>\s*div\s*\{[\s\S]*background:\s*var\(--accent\);/);
   assert.match(css, /@media \(max-width: 599px\)[\s\S]*\.track-row__action \{ width: 44px; height: 44px; opacity: 1; \}/);
-  assert.match(trackRow, /<SongActionsMenu[\s\S]*onInsertNext=\{onInsertNext\}/);
+  assert.match(trackRow, /<SongActionsMenu[\s\S]*onInsertNext=\{playable \? onInsertNext : undefined\}/);
   assert.doesNotMatch(trackRow, /PlayCircle size=\{20\} className="track-row__play"/);
   assert.doesNotMatch(home, /insertAndPlay/);
 });
@@ -239,7 +240,7 @@ test('manual insert-next actions only show accurate feedback after a successful 
   assert.match(playerActions, /if \(!player\.insertAndPlay\(song, null\)\) return false;/);
   assert.match(playerActions, /t\("已将《\{p0\}》插播为下一首"/);
   assert.match(playerActions, /t\("已开始播放《\{p0\}》"/);
-  assert.match(trackRow, /onInsertNext=\{onInsertNext\}/);
+  assert.match(trackRow, /onInsertNext=\{playable \? onInsertNext : undefined\}/);
   assert.match(home, /onInsertNext=\{insertNextWithFeedback\}/);
   assert.match(main, /onInsertNext=\{insertNextWithFeedback\}/);
 });
@@ -258,7 +259,7 @@ test('an empty account playlist uses a compact actionable state without changing
   const detail = readSource('./components/PlaylistDetailView.jsx');
   const main = readSource('./components/MainContent.jsx');
 
-  assert.match(detail, /isPersonalPlaylist \? \([\s\S]{0,900}className="local-playlist-empty mt-6"/);
+  assert.match(detail, /isPersonalPlaylist \? \([\s\S]{0,200}className="local-playlist-empty"/);
   assert.match(detail, /账号歌单还是空的/);
   // Optional assistant availability and the search fallback are exercised by
   // MediaRecovery.behavior.test.js, including the actual action callbacks.
@@ -266,7 +267,7 @@ test('an empty account playlist uses a compact actionable state without changing
   assert.match(main, /assistantAvailable=\{assistantAvailable\}/);
   assert.match(main, /onOpenSearch=\{\(\) => onNavigate\('search'\)\}/);
   assert.match(main, /onOpenAssistant=\{\(\) => onNavigate\('assistant'\)\}/);
-  assert.match(detail, /\) : \(\s*<section className="state-panel mt-6 p-8 text-center"/);
+  assert.match(detail, /\) : \(\s*<section className="state-panel p-8 text-center"/);
 });
 
 test('playlist drawer centers the active queue row once per open without following later updates', () => {

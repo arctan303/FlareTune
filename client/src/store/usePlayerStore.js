@@ -4,7 +4,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useUIStore, showToast } from './useUIStore.js';
 import { isPlayableSong } from '../utils.js';
-import { planInsertNext, reorderQueue, sanitizePlayableQueue } from './playerQueue.js';
+import { planInsertNext, planQueueEdit, reorderQueue, sanitizePlayableQueue } from './playerQueue.js';
+import { usePlayHistoryStore } from './usePlayHistoryStore.js';
 import { isPlaybackMode, PLAYBACK_MODE_NAMES, PLAYBACK_MODES } from '../constants/playbackModes.js';
 import { throttledLocalStorage } from './throttledStorage.js';
 import { createPlayerPersistenceStorage } from './playerPersistence.js';
@@ -43,6 +44,7 @@ export const usePlayerStore = create(
                   lyricFormat: 'none',
                   lyricSyncMode: 'none',
                   lyricOffsetMs: 0,
+                  lyricInterludes: [],
               };
 
           let computedDirection = extraState.switchDirection;
@@ -103,6 +105,7 @@ export const usePlayerStore = create(
       // Runtime-only ownership. A restored/new playback may reuse the same
       // cached song and audio URL; retired plugin cleanup must distinguish it.
       playbackOwnershipGeneration: 0,
+      playbackCollectionKey: null,
       queueContextReady: false,
       queueContextOwner: null,
       setQueueContextReady: value => {
@@ -111,6 +114,7 @@ export const usePlayerStore = create(
           if (!ready) continuation.consumed();
           if (get().queueContextReady !== ready || get().queueContextOwner !== owner) snapshotRevision++;
           set({ queueContextReady: ready, queueContextOwner: owner,
+              ...(!ready || get().queueContextOwner !== owner ? { playbackCollectionKey: null } : {}),
               ...(ready && (!get().queueContextReady || get().queueContextOwner !== owner)
                   ? { playbackOwnershipGeneration: get().playbackOwnershipGeneration + 1 } : {}) });
       },
@@ -127,7 +131,7 @@ export const usePlayerStore = create(
           const playlist = sanitizePlayableQueue(songs);
           if (!playlist.length) return false;
           continuation.prepare();
-          return selectSongForPlayback(playlist[0], { playlist, playMode: 'sequence' });
+          return selectSongForPlayback(playlist[0], { playlist, playMode: 'sequence', playbackCollectionKey: null });
       },
       appendQueueContinuation: (songs, options = {}) => {
           const snapshot = queueSnapshot();
@@ -182,6 +186,7 @@ export const usePlayerStore = create(
                   lyricFormat: 'none',
                   lyricSyncMode: 'none',
                   lyricOffsetMs: 0,
+                  lyricInterludes: [],
               });
           } else {
               set({ currentSong: song });
@@ -201,7 +206,7 @@ export const usePlayerStore = create(
       playlist: [],
       setPlaylist: (value) => {
           const nextPlaylist = sanitizePlayableQueue(typeof value === 'function' ? value(get().playlist) : value);
-          set({ playlist: nextPlaylist });
+          set({ playlist: nextPlaylist, playbackCollectionKey: null });
           notify(nextPlaylist.length ? 'onExplicitPlay' : 'onQueueCleared');
       },
       reorderPlaylist: (fromIndex, toIndex) => {
@@ -219,6 +224,7 @@ export const usePlayerStore = create(
           }
           set({
               playlist: [],
+              playbackCollectionKey: null,
               currentSong: null,
               isPlaying: false,
               progress: 0,
@@ -237,6 +243,7 @@ export const usePlayerStore = create(
               lyricFormat: 'none',
               lyricSyncMode: 'none',
               lyricOffsetMs: 0,
+              lyricInterludes: [],
           });
           notify('onQueueCleared');
       },
@@ -255,7 +262,7 @@ export const usePlayerStore = create(
           const removedSong = playlist[index];
           const nextPlaylist = playlist.filter((_, itemIndex) => itemIndex !== index);
           if (nextPlaylist.length === 0) {
-              set({ playlist: [], currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
+              set({ playlist: [], playbackCollectionKey: null, currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
               notify('onQueueCleared');
               return true;
           }
@@ -314,8 +321,11 @@ export const usePlayerStore = create(
 
       lyricOffsetMs: 0,
       setLyricOffsetMs: makeSetter('lyricOffsetMs'),
+      lyricInterludes: [],
+      setLyricInterludes: makeSetter('lyricInterludes'),
       setLyricsDocumentSnapshot: (snapshot) => set({
           lyrics: Array.isArray(snapshot.lyrics) ? snapshot.lyrics : [],
+          lyricInterludes: snapshot.interludes || [],
           lyricsStatus: snapshot.status,
           resolvedLyricSource: snapshot.source,
           lyricFormat: snapshot.format,
@@ -476,11 +486,73 @@ export const usePlayerStore = create(
           set({ translationEnabled: !get().translationEnabled });
       },
 
-      playSong: (song, list) => {
+      playSong: (song, list, options = {}) => {
           if (!isPlayableSong(song)) return false;
           const playableList = Array.isArray(list) ? sanitizePlayableQueue(list) : null;
+          if (playableList && playableList.length > 0) {
+              const { playlist: previousQueue, currentSong: previousSong } = get();
+              const prevIds = previousQueue.map((item) => String(item.id)).join(',');
+              const nextIds = playableList.map((item) => String(item.id)).join(',');
+              if (previousQueue.length > 0 && prevIds !== nextIds && !options.skipHistorySnapshot) {
+                  usePlayHistoryStore.getState().recordPastQueue({
+                      songs: previousQueue,
+                      currentSong: previousSong,
+                      label: options.previousQueueLabel || '',
+                  });
+              }
+          }
           notify('onExplicitPlay');
-          return selectSongForPlayback(song, playableList ? { playlist: playableList } : {});
+          return selectSongForPlayback(song, {
+              ...(playableList ? { playlist: playableList } : {}),
+              playbackCollectionKey: playableList?.length ? options.collectionKey || null : null,
+          });
+      },
+
+      playSingleAsNext: (song) => {
+          if (!isPlayableSong(song)) return false;
+          const { playlist, currentSong } = get();
+          if (!currentSong || !playlist.length) {
+              return get().playSong(song, [song]);
+          }
+          if (String(currentSong.id) === String(song.id)) {
+              notify('onExplicitPlay');
+              return selectSongForPlayback(song, {});
+          }
+          const insertion = planInsertNext(playlist, currentSong, song);
+          const nextQueue = insertion.action === 'queue' || insertion.action === 'play'
+              ? insertion.playlist
+              : [song, ...playlist.filter((item) => String(item.id) !== String(song.id))];
+          notify('onExplicitPlay');
+          return selectSongForPlayback(song, { playlist: nextQueue, playbackCollectionKey: null });
+      },
+
+      enqueueSongs: (songsOrSong) => {
+          const list = Array.isArray(songsOrSong) ? songsOrSong : (songsOrSong ? [songsOrSong] : []);
+          const playable = sanitizePlayableQueue(list);
+          if (!playable.length) return { action: 'reject', count: 0 };
+          const { playlist, currentSong } = get();
+          if (!currentSong && playlist.length === 0) {
+              notify('onExplicitPlay');
+              selectSongForPlayback(playable[0], { playlist: playable, playbackCollectionKey: null });
+              return { action: 'play', count: playable.length };
+          }
+          const result = planQueueEdit(playlist, currentSong, playable, 'append');
+          if (result.action === 'update') {
+              set({ playlist: result.playlist });
+              return { action: 'append', count: result.affectedSongIds.length || playable.length };
+          }
+          return { action: result.action, count: 0 };
+      },
+
+      playShuffled: (list, options) => {
+          const playable = sanitizePlayableQueue(list);
+          if (!playable.length) return false;
+          const shuffled = [...playable];
+          for (let index = shuffled.length - 1; index > 0; index -= 1) {
+              const swapIndex = Math.floor(Math.random() * (index + 1));
+              [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+          }
+          return get().playSong(shuffled[0], shuffled, options);
       },
 
       insertAndPlay: (song, e = null) => {

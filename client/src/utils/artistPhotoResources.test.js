@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ExpiringLruMap } from './artistPhotoResources.js';
+import { createArtistCardPhotoQueue, ExpiringLruMap } from './artistPhotoResources.js';
 import { createArtistPhotoHarness, flushBackgroundAsync } from '../test/fullscreenBackgroundHarness.js';
 
 test('photo caches retain Map API with LRU capacity and expiring entries', () => {
@@ -39,6 +39,33 @@ test('shared preload deduplicates URLs and limits concurrent load/decode jobs to
   assert.equal(fixture.images.has('third.jpg'), true);
   await fixture.succeed('second.jpg'); await fixture.succeed('third.jpg');
   assert.equal(await second, true); assert.equal(await third, true);
+});
+
+test('visible artist cards share an identity lookup and detach queued work when unmounted', async () => {
+  const request = createArtistCardPhotoQueue();
+  const started = [], results = [];
+  const jobs = new Map();
+  const load = key => () => {
+    started.push(key);
+    return new Promise(resolve => jobs.set(key, resolve));
+  };
+  request('a', load('a'), url => results.push(['a', url]));
+  request('a', load('duplicate'), url => results.push(['shared', url]));
+  request('b', load('b'), () => {});
+  const cancel = request('removed', load('removed'), () => {});
+  request('c', load('c'), () => {});
+  cancel();
+  await flushBackgroundAsync();
+  assert.deepEqual(started, ['a', 'b']);
+  jobs.get('a')('/media/photo-a.jpg');
+  await flushBackgroundAsync();
+  assert.deepEqual(started, ['a', 'b', 'c']);
+  assert.deepEqual(results, [['a', '/media/photo-a.jpg'], ['shared', '/media/photo-a.jpg']]);
+  request('a', load('cached'), url => results.push(['cache', url]));
+  assert.deepEqual(results.at(-1), ['cache', '/media/photo-a.jpg']);
+  jobs.get('b')(null);
+  jobs.get('c')(null);
+  await flushBackgroundAsync();
 });
 
 test('visible current requests take priority and stale queued prefetches never start', async () => {

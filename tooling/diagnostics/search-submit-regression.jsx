@@ -9,11 +9,29 @@ async function until(check, message) { for (let i = 0; i < 150; i++) { if (check
 function assert(ok, message) { if (!ok) throw Error(message); }
 const calls = [];
 let fail = false;
+let restoreContinuation = false;
+let restoreFallback = false;
+const initialTrack = { id: 'yt:abcdefghijk', title: 'Partial first song', artist: 'Fixture', audio_url: '/audio', source: 'youtube' };
+const continuedTrack = { ...initialTrack, id: 'yt:ABCDEFGHIJK', title: 'Recovered next song' };
+const warning = reason => [{ source: 'youtube', code: 'unavailable', reason }];
 globalThis.fetch = async input => {
   const url = new URL(input, location.origin);
   if (['/api/songs/search', '/api/artists', '/api/albums'].includes(url.pathname)) {
-    calls.push({ path: url.pathname, q: url.searchParams.get('q'), language: url.searchParams.get('language') });
+    const q = url.searchParams.get('q');
+    const offset = url.searchParams.get('offset');
+    calls.push({ path: url.pathname, q, offset, language: url.searchParams.get('language') });
     if (fail) return Response.json({ code: 503 }, { status: 503 });
+    if (url.pathname === '/api/songs/search' && q === 'Partial') {
+      if (offset === '0') return Response.json({ code: 200, data: { songs: [initialTrack], hasMore: true,
+        nextOffset: 7, sourceWarnings: warning('YOUTUBE_SEARCH_CONTINUATION_PARTIAL') } });
+      if (offset !== '7' || !restoreContinuation) return Response.json({ code: 502 }, { status: 502 });
+      return Response.json({ code: 200, data: { songs: [continuedTrack], hasMore: false, nextOffset: null } });
+    }
+    if (url.pathname === '/api/songs/search' && q === 'Source fallback') {
+      return Response.json({ code: 200, data: restoreFallback
+        ? { songs: [continuedTrack], hasMore: false, nextOffset: null }
+        : { songs: [], hasMore: false, nextOffset: null, sourceWarnings: warning('YOUTUBE_SEARCH_CONTINUATION_UNAVAILABLE') } });
+    }
     const songs = Array.from({ length: 3 }, (_, i) => ({ id: `${url.searchParams.get('q')}-${i}`, title: `${url.searchParams.get('q')} ${i}`, artist: 'Fixture', audio_url: '/audio', language: 'en' }));
     return Response.json({ code: 200, data: { songs, artists: [], albums: [], total: 0, hasMore: false } });
   }
@@ -32,6 +50,8 @@ function draft(value) {
 }
 function enter(input, composing = false) { flushSync(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: composing }))); }
 function submit() { document.querySelector('button[type="submit"]').click(); }
+const buttonByText = text => [...document.querySelectorAll('button')].find(button => button.textContent === text);
+const songCalls = q => calls.filter(call => call.path === '/api/songs/search' && call.q === q).map(call => call.offset);
 document.getElementById('run').onclick = async () => {
   document.getElementById('run').disabled = true;
   const report = document.getElementById('report'); const results = [];
@@ -68,6 +88,37 @@ document.getElementById('run').onclick = async () => {
     const before = calls.length; enter(document.querySelector('input')); await wait(60);
     assert(calls.length === before && !location.search.includes('Failure'), 'clearing or empty Enter fetched');
     pass('clear resets submitted state; empty Enter does not query');
-    report.textContent += '\nALL 8 SCENARIOS PASSED';
+
+    draft('Partial'); submit();
+    await until(() => document.body.textContent.includes('搜索结果不完整') && document.querySelector('.track-row')?.textContent.includes(initialTrack.title),
+      'partial source should display the available song and an accurate warning');
+    assert(!buttonByText('重试'), 'a partial page incorrectly offers to restart the search');
+    document.querySelector('[aria-label="查看单曲完整列表"]').click();
+    await until(() => buttonByText('加载更多'), 'partial response lost its load-more action');
+    buttonByText('加载更多').click();
+    await until(() => useUIStore.getState().toastMessage.includes('加载更多失败') && !!buttonByText('加载更多'),
+      'failed continuation lost its feedback or load-more action');
+    assert(document.querySelector('.full-song-grid')?.textContent.includes(initialTrack.title), 'failed continuation erased prior result');
+    restoreContinuation = true;
+    buttonByText('加载更多').click();
+    await until(() => document.querySelector('.full-song-grid')?.textContent.includes(continuedTrack.title), 'continued song unavailable after retry');
+    assert(songCalls('Partial').join(',') === '0,7,7', 'continuation did not use the retryable server offset');
+    assert(document.querySelector('.full-song-grid')?.textContent.includes(initialTrack.title), 'recovery discarded prior result');
+    assert(!document.body.textContent.includes('搜索结果不完整') && !buttonByText('加载更多'), 'completed continuation kept warning or load-more action');
+    pass('partial songs remain visible and a failed continuation retries the server offset');
+
+    draft('Source fallback'); submit();
+    await until(() => document.body.textContent.includes('暂时不可用') && !!buttonByText('重试'), 'source fallback has no visible retry');
+    await wait(100);
+    assert(!document.body.textContent.includes('没有找到与'), 'source failure falsely reports no matches');
+    route = { ...route, query: 'Source fallback' }; render(false); render();
+    await until(() => buttonByText('重试'), 'cached fallback lost retry action');
+    assert(songCalls('Source fallback').join(',') === '0', 'navigation did not reuse the search cache');
+    restoreFallback = true;
+    buttonByText('重试').click();
+    await until(() => document.querySelector('.track-row')?.textContent.includes(continuedTrack.title), 'fallback retry did not recover search');
+    assert(songCalls('Source fallback').join(',') === '0,0', 'fallback retry did not restart from offset zero');
+    pass('cached source fallback reports the outage and retries from the first page');
+    report.textContent += '\nALL 10 SCENARIOS PASSED';
   } catch (error) { report.textContent += '\nFAIL ' + error.stack; }
 };

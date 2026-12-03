@@ -1,44 +1,15 @@
-import { mediaPrefix } from '../services/adminMusicMedia.js';
+import { resolveMediaObjectKey } from '../utils/mediaObjectKey.js';
 import { resolveInstanceState } from '../instance/state.js';
 import { getSessionAfterReadyCheck, tokenFromCookie } from '../auth/local/index.js';
 import { deliveryPluginModules } from '../plugins/delivery.generated.js';
+
+export { resolveMediaObjectKey } from '../utils/mediaObjectKey.js';
 
 const baseHeaders = () => new Headers({
   'Accept-Ranges': 'bytes',
   'Cache-Control': 'private, no-store',
   'X-Content-Type-Options': 'nosniff',
 });
-
-export function resolveMediaObjectKey(pathname, env) {
-  if (!pathname.startsWith('/media/')) return null;
-  const prefix = mediaPrefix(env);
-  if (!prefix) return null;
-  const rawSegments = pathname.slice('/media/'.length).split('/');
-  if (rawSegments.length === 0 || rawSegments.some((segment) => !segment)) return null;
-
-  const segments = [];
-  try {
-    for (const rawSegment of rawSegments) {
-      const segment = decodeURIComponent(rawSegment);
-      if (
-        !segment
-        || segment === '.'
-        || segment === '..'
-        || segment.includes('/')
-        || segment.includes('\\')
-        || /[\u0000-\u001f\u007f]/.test(segment)
-      ) return null;
-      segments.push(segment);
-    }
-  } catch {
-    return null;
-  }
-  // Device mailboxes are read only through the administrator/agent APIs.
-  // This resolver is also shared with Subsonic media reads.
-  if (segments[0] === 'ingest-devices') return null;
-  const key = `${prefix}/${segments.join('/')}`;
-  return key.startsWith('users/') ? null : key;
-}
 
 function applyObjectHeaders(object, headers, { partialRequested = false } = {}) {
   object.writeHttpMetadata?.(headers);
@@ -74,6 +45,10 @@ export async function handleMediaRoute(request, pathname, env, executionContext)
     session = await getSessionAfterReadyCheck({ db: env.DB, token });
     if (!session) return denied(401);
     if (session.mode !== 'normal' || !['admin', 'member'].includes(session.account?.role)) return denied(403);
+    const expectedAccount = request.headers.get('X-FlareTune-Expected-Account');
+    if (expectedAccount && expectedAccount !== session.account.accountId) {
+      return denied(409, { 'X-FlareTune-Session-State': 'account_changed' });
+    }
   } catch {
     return denied(503);
   }
@@ -91,11 +66,19 @@ export async function serveMediaObject(request, pathname, env) {
   const key = resolveMediaObjectKey(pathname, env);
   if (!key) return denied(404);
 
+  const match = request.headers.get('If-Match');
   const object = request.method === 'HEAD'
     ? await env.MEDIA_BUCKET.head(key)
-    : await env.MEDIA_BUCKET.get(key, { range: request.headers });
+    : await env.MEDIA_BUCKET.get(key, {
+      range: request.headers, ...(match ? { onlyIf: new Headers({ 'If-Match': match }) } : {}),
+    });
   if (!object) return denied(404);
 
+  if (match && ((request.method === 'GET' && !object.body)
+    || (match.trim() !== '*' && !match.split(',').some(tag => tag.trim() === object.httpEtag)))) {
+    if (request.method === 'GET') await object.body?.cancel?.().catch(() => {});
+    return denied(412);
+  }
   const headers = baseHeaders();
   const status = applyObjectHeaders(object, headers, {
     partialRequested: request.method === 'GET' && request.headers.has('Range'),

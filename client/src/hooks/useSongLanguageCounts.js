@@ -46,14 +46,14 @@ export function useSongLanguageCounts(isAuthenticated) {
     const controller = new AbortController();
     const loadCounts = async () => {
       try {
-        const response = await authenticatedFetch(`${getApiBaseUrl()}/api/songs?counts=language`, {
+        const response = await authenticatedFetch(`${getApiBaseUrl()}/api/tracks?counts=language`, {
           credentials: 'include',
           cache: 'no-store',
           signal: controller.signal,
         });
         if (!response.ok) return;
         const payload = await response.json();
-        if (payload?.code !== 200) return;
+        if (payload?.ok !== true) return;
         const nextCounts = normalizeSongLanguageCounts(payload.data);
         if (nextCounts) setCounts(nextCounts);
       } catch (error) {

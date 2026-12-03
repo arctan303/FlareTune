@@ -6,7 +6,9 @@ const readSource = (relativePath) => readFileSync(new URL(relativePath, import.m
 
 test('SearchView source keeps current category filters, batch actions, keyboard nav, and stable layout', () => {
   const source = readSource('./SearchView.jsx');
+  const songsHeader = readSource('./search/SearchSongsHeader.jsx');
   const row = readSource('./search/SearchTrackRow.jsx');
+  const recentCard = readSource('./search/RecentSearchCard.jsx');
   const globalPlaylistModal = readSource('./AddToPlaylistModal.jsx');
   const keyboard = readSource('../hooks/useKeyboard.js');
   const css = readSource('../styles/components.css');
@@ -38,16 +40,15 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
 
   // Batch playback & queueing
   assert.match(source, /播放全部/);
-  assert.match(source, /全部加为下一首/);
+  assert.match(songsHeader, /全部加为下一首/);
   assert.match(source, /handlePlayAll/);
   assert.match(source, /handleInsertAllNext/);
 
   // Batch playlist adding keeps selection in SearchView and delegates the actual
   // target loading/submission to the single global playlist modal.
-  assert.match(source, /批量加入歌单/);
+  assert.match(source, /BatchSongBar/);
   assert.match(source, /toggleSearchBulkSelection/);
   assert.match(source, /resolveSelectedSearchSongs/);
-  assert.match(source, /const addBulkSelectionToPlaylist = \(\) => \{[\s\S]*openAddToPlaylist\(selectedSongs\);\s*closeBulkSelection\(\);/);
   assert.match(row, /aria-pressed=\{isBulkSelected\}/);
   assert.doesNotMatch(source, /selectedTargetIds/);
   assert.doesNotMatch(source, /addSongs\(/);
@@ -65,7 +66,8 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
   assert.match(source, /最近搜索/);
   assert.doesNotMatch(source, /热门探索/);
   assert.doesNotMatch(source, /POPULAR_TAGS/);
-  assert.match(source, /search-tag-chip/);
+  assert.match(source, /handleRemoveRecentQuery/);
+  assert.match(recentCard, /search-tag-chip/);
 
   // Global shortcuts
   assert.match(keyboard, /Ctrl\+K \/ Cmd\+K/);

@@ -20,6 +20,9 @@ import {
 import { resolveInstanceState } from '../../instance/state.js';
 import { KNOWN_MIGRATIONS } from '../../instance/schemaManifest.js';
 import { getOwnUiLanguage, updateOwnUiLanguage } from './profile.js';
+import { offlineDeviceSession } from './offlineDevice.js';
+import { MIGRATION_BUNDLE } from '../../instance/migrationBundle.generated.js';
+import { invalidateSchemaInventory } from '../../instance/schemaInventory.js';
 
 const baseline = readFileSync(new URL('../../../db/migrations-flaretune/0001_baseline.sql', import.meta.url), 'utf8');
 const secondMigration = readFileSync(new URL('../../../db/migrations-flaretune/0002_expand_playlist_count.sql', import.meta.url), 'utf8');
@@ -78,6 +81,42 @@ function fixture() {
 const claim = (db, overrides = {}) => claimInstance({
   db, setupSecret: secret, suppliedSecret: secret, username: 'Owner', password, now,
   ...overrides,
+});
+
+test('offline device proof is scoped to its original origin and account and can prove disabled/deleted after logout', async t => {
+  const f = fixture();
+  t.after(f.close);
+  const { accountId } = await claim(f.db);
+  const signed = await login({ db: f.db, username: 'Owner', password, now });
+  const session = await getSession({ db: f.db, token: signed.token, now });
+  const check = (proof, expected = accountId, user, origin = 'https://tune.example') =>
+    offlineDeviceSession(f.db, new Request(origin + '/api/auth/session', {
+      headers: { 'X-FlareTune-Expected-Account': expected, 'X-FlareTune-Offline-Device': proof },
+    }), user, user && signed.token, now);
+  assert.deepEqual(await check('1', accountId, session), {});
+  for (const migration of MIGRATION_BUNDLE.slice(8)) {
+    for (const statement of migration.statements) f.sqlite.exec(statement);
+  }
+  invalidateSchemaInventory(f.db);
+  assert.deepEqual(await check('1'), {});
+  assert.deepEqual(await check('1', 'wrong-account', session), {});
+  assert.deepEqual(await check('1', accountId, { ...session, mode: 'must_change_password' }), {});
+  const { offlineDeviceToken: token } = await check('1', accountId, session);
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.notEqual(token, signed.token);
+  assert.notEqual(f.sqlite.prepare('SELECT proof_hash FROM offline_device_proofs').get().proof_hash, token);
+  assert.deepEqual(await check(token, accountId, session), { offlineDeviceToken: token });
+  await logout({ db: f.db, token: signed.token, now });
+  assert.deepEqual(await check(token), { offlineAccountState: { accountId, state: 'reauthenticate' } });
+  f.sqlite.prepare("UPDATE accounts SET status = 'disabled' WHERE account_id = ?").run(accountId);
+  assert.deepEqual(await check(token), { offlineAccountState: { accountId, state: 'disabled' } });
+  assert.deepEqual(await check('a'.repeat(64)), {});
+  assert.deepEqual(await check(token, 'wrong-account'), {});
+  assert.deepEqual(await check(token, accountId, undefined, 'https://other.example'), {});
+  f.sqlite.prepare('DELETE FROM accounts WHERE account_id = ?').run(accountId);
+  assert.deepEqual(await check(token), { offlineAccountState: { accountId, state: 'deleted' } });
+  f.sqlite.prepare("INSERT INTO accounts(account_id,username,role,created_at,updated_at) VALUES (?, 'same-id', 'member', 1, 1)").run(accountId);
+  assert.deepEqual(await check(token), { offlineAccountState: { accountId, state: 'deleted' } });
 });
 
 test('password format uses supported PBKDF2 material and enforces length without composition rule', async () => {

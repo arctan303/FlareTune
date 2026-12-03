@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { insertLyricRow, parseLyricTime, serializeLyricEditorRows, validateLyricRows } from './LyricsManagementWorkspace.editor.js';
+import { projectInterludeShift } from '../../../shared/extensions/web/lyrics-workbench/client/timelineShift.js';
 
 const row = (key, time, text = '歌词', originalTime = time) => ({
   key, time, originalTime, text, originalText: text, translation: '',
@@ -17,6 +18,19 @@ test('imported word timing keeps sub-millisecond precision until the final save'
   assert.equal(shifted.time, 1.051);
   assert.equal(shifted.words[0].startTime, 1.051);
   assert.equal(shifted.tlyric, '你好');
+});
+
+test('imported line timing preserves a valid end time through manual save and offset', () => {
+  const imported = { ...row('line', '00:06.590', 'Hello'), originalTimeValue: 6.59, endTime: 11.52,
+    translation: '你好' };
+  assert.deepEqual(serializeLyricEditorRows([imported]), [{ time: 6.59, endTime: 11.52, text: 'Hello', tlyric: '你好' }]);
+  assert.deepEqual(serializeLyricEditorRows([imported], 50), [{ time: 6.64, endTime: 11.57, text: 'Hello', tlyric: '你好' }]);
+  assert.equal(serializeLyricEditorRows([{ ...imported, time: '00:12.000' }])[0].endTime, undefined);
+});
+
+test('manual time shift clips interludes at zero and removes ones fully before the song', () => {
+  assert.deepEqual(projectInterludeShift([{ time: 0, endTime: 2 }, { time: 2.5, endTime: 6 }], -3000),
+    [{ time: 0, endTime: 3 }]);
 });
 
 test('inline editor inserts an empty row directly after the active lyric', () => {

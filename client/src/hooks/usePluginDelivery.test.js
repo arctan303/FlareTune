@@ -7,7 +7,7 @@ test('delivery resources abort and discard late reads after an account changes; 
   const requests = [], scheduler = createBackgroundScheduler();
   const hook = createBackgroundModuleHarness({ file: new URL('./usePluginDelivery.js', import.meta.url),
     render: (module, props) => module.usePluginDelivery(props.session),
-    modules: { '../services/runtimeFetch.js': { isDemoRuntime: false }, '../services/pluginDelivery.js': {
+    modules: { '../services/pluginDelivery.js': {
       deliveryErrorMessage: error => error.code, pluginDeliveryRequest: (owner, path, options) => new Promise(resolve => requests.push({ owner, path, options, resolve })),
     } }, globals: { AbortController, ...scheduler },
   });
@@ -28,7 +28,7 @@ test('actions carry the current revision and duplicate submissions are suppresse
   const requests = [], scheduler = createBackgroundScheduler();
   const hook = createBackgroundModuleHarness({ file: new URL('./usePluginDelivery.js', import.meta.url),
     render: (module, props) => module.usePluginDelivery(props.session),
-    modules: { '../services/runtimeFetch.js': { isDemoRuntime: false }, '../services/pluginDelivery.js': {
+    modules: { '../services/pluginDelivery.js': {
       deliveryErrorMessage: error => error.code, pluginDeliveryRequest: (owner, path, options) => new Promise(resolve => requests.push({ owner, path, options, resolve })),
     } }, globals: { AbortController, ...scheduler },
   });

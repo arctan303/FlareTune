@@ -3,8 +3,9 @@ import test, { mock } from 'node:test';
 import { memoryStore, resetStats, usePlayStatsStore, useUIStore, resetSyncBackoff } from './playStatsTestSupport.js';
 
 const statsResponse = (data) => Response.json({ ok: true, data });
+const rankedTrack = (id, title, playCount = 0) => ({ id, title, playCount });
 
-test('preview refresh preserves the complete ledger and pending events, including with an older full-response server', async () => {
+test('preview refresh preserves the complete ledger and pending events even when counts are present', async () => {
   resetStats({ ownerSubject: 'account-a', identityReady: true,
     playCounts: { low: 4 }, totalPlays: 4, totalUniqueSongs: 1 });
   const store = usePlayStatsStore.getState();
@@ -12,7 +13,7 @@ test('preview refresh preserves the complete ledger and pending events, includin
   const before = usePlayStatsStore.getState();
   globalThis.fetch = async (url) => {
     assert.ok(url.includes('view=summary'));
-    return statsResponse({ songs: [{ id: 'top', title: 'Top', artist: 'Artist', play_count: 80 }],
+    return statsResponse({ tracks: [{ ...rankedTrack('top', 'Top', 80), artist: 'Artist' }],
       playCounts: { top: 80 }, totalPlays: 80, totalUniqueSongs: 1 });
   };
   assert.equal((await store.synchronizeListeningPreview()).ok, true);
@@ -24,7 +25,7 @@ test('preview refresh preserves the complete ledger and pending events, includin
   assert.equal(after.listeningPreview[0].play_count, 80);
   store.recordQualifiedPlay({ id: 'low', title: 'Low' });
   assert.deepEqual(usePlayStatsStore.getState().listeningPreview, after.listeningPreview);
-  globalThis.fetch = async () => statsResponse({ songs: [{ id: 'top', title: 'Top', play_count: 80 }],
+  globalThis.fetch = async () => statsResponse({ tracks: [rankedTrack('top', 'Top', 80)],
     playCounts: { top: 80, low: 4 }, totalPlays: 84, totalUniqueSongs: 2 });
   await store.refreshRemoteStats(50);
   assert.equal(usePlayStatsStore.getState().getPlayCount('low'), 6);
@@ -42,14 +43,14 @@ test('detail waits for a preview then requests complete counts; leaving before i
     globalThis.fetch = async (url) => {
       urls.push(url);
       if (url.includes('view=summary')) return new Promise((resolve) => { resolvePreview = resolve; });
-      return statsResponse({ songs: [], playCounts: { outside: 9 }, totalPlays: 9, totalUniqueSongs: 1 });
+      return statsResponse({ tracks: [], playCounts: { outside: 9 }, totalPlays: 9, totalUniqueSongs: 1 });
     };
     const preview = store.synchronizeListeningPreview();
     store.setDetailViewActive(true);
     const detail = store.refreshRemoteStats(50, { requireDetailView: true });
     assert.equal(urls.length, 1);
     if (leave) store.setDetailViewActive(false);
-    resolvePreview(statsResponse({ songs: [] }));
+    resolvePreview(statsResponse({ tracks: [] }));
     await preview;
     assert.equal((await detail).ok, !leave);
     assert.equal(urls.length, leave ? 1 : 2);
@@ -64,7 +65,7 @@ test('hourly reads use summary outside the detail view, full while open, and sum
   const urls = [];
   globalThis.fetch = async (url) => {
     urls.push(url);
-    return statsResponse({ songs: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0 });
+    return statsResponse({ tracks: [], playCounts: {}, totalPlays: 0, totalUniqueSongs: 0 });
   };
   try {
     const store = usePlayStatsStore.getState();
@@ -100,7 +101,7 @@ test('an old account preview cannot publish into a new account or clear its pend
   const pending = store.synchronizeListeningPreview();
   store.setSubject('account-b');
   store.recordQualifiedPlay({ id: 'new', title: 'New' });
-  resolvePreview(statsResponse({ songs: [{ id: 'old', title: 'Old' }] }));
+  resolvePreview(statsResponse({ tracks: [rankedTrack('old', 'Old')] }));
   assert.equal((await pending).reason, 'identity-changed');
   assert.deepEqual(usePlayStatsStore.getState().listeningPreview, []);
   assert.equal(usePlayStatsStore.getState().getPlayCount('new'), 1);
@@ -116,10 +117,10 @@ test('leaving detail while its hourly read waits for upload keeps future preview
   globalThis.fetch = async (url, init) => {
     if (init.method === 'POST') return new Promise((resolve) => {
       const { events } = JSON.parse(init.body);
-      finishUpload = () => resolve(statsResponse({ acceptedEventIds: events.map((event) => event.event_id) }));
+      finishUpload = () => resolve(statsResponse({ acceptedEventIds: events.map((event) => event.eventId) }));
     });
     reads.push(url);
-    return statsResponse({ songs: [] });
+    return statsResponse({ tracks: [] });
   };
   try {
     const store = usePlayStatsStore.getState();

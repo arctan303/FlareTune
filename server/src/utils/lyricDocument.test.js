@@ -4,16 +4,37 @@ import {
   createLyricDocument,
   isLeadingProviderMetadata,
   isSingableLineText,
+  normalizeLyricInterludes,
   parseLrcDocument,
   projectCanonicalLrc,
+  splitYouTubeLyricInterludes,
   validateLyricDocument,
 } from './lyricDocument.js';
+import { applyLyricOffset } from './lyricOffset.js';
 
 test('singable-line classification excludes credits and punctuation but keeps real multilingual lyrics', () => {
   assert.equal(isSingableLineText('作词：某人'), false);
   assert.equal(isSingableLineText('♪ —— ···'), false);
   assert.equal(isSingableLineText('僕らは今'), true);
   assert.equal(isSingableLineText('Ah 1, 2, 3'), true);
+});
+
+test('whole-note intervals normalize and shift without changing the original lyric index mapping', () => {
+  const original = [{ text: '♫ ♪', time: 0.25, endTime: 1.5 }, { text: 'Here ♪', time: 1.5, endTime: 2.25 },
+    { text: '♬', time: 2.25 }, { text: 'More', time: 3.5, endTime: 4 }];
+  const { lines, interludes, vocalIndices } = splitYouTubeLyricInterludes(original, [{ time: 4, endTime: 5 }]);
+  assert.deepEqual(vocalIndices, [1, 2, 3]);
+  assert.equal(lines[0], original[1]);
+  assert.equal(lines[1], original[2]);
+  assert.deepEqual(interludes, [{ time: 0.25, endTime: 1.5 }, { time: 4, endTime: 5 }]);
+  const document = createLyricDocument({ source: 'youtube', format: 'lrc', lines, interludes });
+  assert.deepEqual(applyLyricOffset(document, 0).interludes, interludes);
+  assert.deepEqual(applyLyricOffset(document, -500).interludes, [{ time: 0, endTime: 1 }, { time: 3.5, endTime: 4.5 }]);
+  assert.deepEqual(applyLyricOffset(document, -2000).interludes, [{ time: 2, endTime: 3 }]);
+  assert.deepEqual(applyLyricOffset(document, 500).interludes, [{ time: 0.75, endTime: 2 }, { time: 4.5, endTime: 5.5 }]);
+  assert.deepEqual(normalizeLyricInterludes([interludes[1], interludes[0], interludes[0]]), interludes);
+  for (const range of [{ time: 1, endTime: 1 }, { time: 0, endTime: 86401 }, { time: '1', endTime: 2 },
+    { time: 1, endTime: 2, extra: 'rejected' }]) assert.throws(() => normalizeLyricInterludes([range]), RangeError);
 });
 
 test('timed credits, title metadata, separators, and punctuation do not downgrade an otherwise complete word timeline', () => {

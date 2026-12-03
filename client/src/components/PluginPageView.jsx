@@ -34,8 +34,7 @@ export default function PluginPageView({ route, session }) {
       <h1 className="text-xl font-bold tracking-tight text-[var(--ink)] sm:text-2xl">{pageTitle}</h1>
       {pluginName && pluginName !== pageTitle && <span className="text-xs font-medium text-[var(--muted)]">{pluginName}</span>}
     </header>
-    {resource.demo ? <p role="status">{t('演示模式无法安装或管理插件。')}</p>
-      : denied === 'loading' ? resource.error ? <div className="space-y-3"><p role="alert">{t(resource.error)}</p>
+    {denied === 'loading' ? resource.error ? <div className="space-y-3"><p role="alert">{t(resource.error)}</p>
         <SettingsButton onClick={() => { void resource.refresh().catch(() => {}); }}>{t('重试')}</SettingsButton></div>
         : <SettingsSkeleton cards={1} rows={2} />
         : denied ? <p role="alert" className="text-sm text-[var(--muted)]">{t(denied === 'authentication' ? '请先登录后使用插件。'

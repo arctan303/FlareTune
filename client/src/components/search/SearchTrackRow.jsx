@@ -1,7 +1,8 @@
 import { isYouTubeEntity, canReferenceAccountSong } from '../../utils/musicSource.js';
+import { formatDuration } from '../../utils.js';
 import { t } from '../../i18n/index.js';
 import React, { useRef, useState, useEffect } from 'react';
-import { MoreHorizontal, Check } from 'lucide-react';
+import { MoreVertical, Check } from 'lucide-react';
 import LazyImage from '../LazyImage';
 import SongActionsMenu from '../catalog/SongActionsMenu.jsx';
 import { HighlightText } from './HighlightText';
@@ -131,7 +132,12 @@ export function SearchTrackRow({
             {isYouTubeEntity(song) && <span> · YouTube Music</span>}
           </p>
         </div>
-        <div className="track-row__actions relative z-10 flex items-center justify-end gap-1">
+        <div className="track-row__actions relative z-10 flex items-center justify-end gap-2">
+          {Number(song.duration) > 0 && (
+            <span className="track-row__duration shrink-0 font-mono text-xs text-[var(--muted)] tabular-nums">
+              {formatDuration(song.duration)}
+            </span>
+          )}
           {selecting && (
             <button
               type="button"
@@ -157,7 +163,7 @@ export function SearchTrackRow({
               aria-haspopup="menu"
               aria-expanded={isMenuOpen}
             >
-              <MoreHorizontal size={18} />
+              <MoreVertical size={17} />
             </button>
             {isMenuOpen && (
               <SongActionsMenu song={song} anchorRef={moreButtonRef} onClose={onCloseMenu}

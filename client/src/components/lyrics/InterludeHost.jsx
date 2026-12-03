@@ -18,6 +18,7 @@ const snapshotTime = (snapshot) => (
 export default function InterludeHost({
     audioRef,
     lyrics,
+    interludes,
     currentLyricIndex,
     lineIndex,
     isActive,
@@ -39,6 +40,7 @@ export default function InterludeHost({
             ? getInterludeState({
                 currentTime: renderTime,
                 lyrics,
+                interludes,
                 currentLyricIndex,
                 lineIndex,
                 isUserScrolling,
@@ -63,6 +65,7 @@ export default function InterludeHost({
             const next = getInterludeState({
                 currentTime,
                 lyrics,
+                interludes,
                 currentLyricIndex,
                 lineIndex,
                 isUserScrolling,
@@ -82,17 +85,18 @@ export default function InterludeHost({
 
         const unsubscribe = lyricPlaybackClock.subscribe(updateFromClock, {
             getNextBoundary: (snapshot) => getNextInterludeBoundary({
-                currentTime: snapshotTime(snapshot), lyrics, currentLyricIndex,
+                currentTime: snapshotTime(snapshot), lyrics, interludes, currentLyricIndex,
                 lineIndex, isUserScrolling, syncMode,
             }),
         });
         return typeof unsubscribe === 'function' ? unsubscribe : undefined;
-    }, [isCandidate, lyrics, currentLyricIndex, lineIndex, isUserScrolling, syncMode]);
+    }, [isCandidate, lyrics, interludes, currentLyricIndex, lineIndex, isUserScrolling, syncMode]);
 
     const renderInterludeState = isCandidate
         ? getInterludeState({
             currentTime: renderTime,
             lyrics,
+            interludes,
             currentLyricIndex,
             lineIndex,
             isUserScrolling,
@@ -104,6 +108,7 @@ export default function InterludeHost({
         if (!isCandidate) return null;
         return getInterludeDotTimes({
             lyrics,
+            interludes,
             currentLyricIndex,
             lineIndex,
             currentTime: renderTime,
@@ -112,6 +117,7 @@ export default function InterludeHost({
     }, [
         isCandidate,
         lyrics,
+        interludes,
         currentLyricIndex,
         lineIndex,
         renderTime,
@@ -140,7 +146,7 @@ export default function InterludeHost({
         : lastActiveStageRef.current;
     const animDuration = isInterlude ? '500ms' : '1000ms';
     const interludeWindow = isInterlude ? resolveInterludeWindow({
-        currentTime: renderTime, lyrics, currentLyricIndex, lineIndex, syncMode,
+        currentTime: renderTime, lyrics, interludes, currentLyricIndex, lineIndex, syncMode,
     }) : null;
 
     return (

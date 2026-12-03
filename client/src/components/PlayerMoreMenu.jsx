@@ -1,14 +1,16 @@
-import { canUseLocalSongLibrary, canReferenceAccountSong } from '../utils/musicSource.js';
-import { t } from '../i18n/index.js';
-import { usePluginAvailable } from '../hooks/usePluginAvailable.js';
+import { artistFromSong, canUseLocalSongLibrary, canReferenceAccountSong } from '../utils/musicSource.js';
+import { localizeUnknownArtist, localizeUnknownTitle, t } from '../i18n/index.js';
 import React from 'react';
-import { FolderPlus, MoreHorizontal, Pencil, Languages, Puzzle } from 'lucide-react';
+import { Copy, Disc3, FolderPlus, MoreVertical, Pencil, Languages, Puzzle, Speaker, UserRound } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
-import { useUIStore } from '../store/useUIStore';
+import { showToast, useUIStore } from '../store/useUIStore';
+import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
 import PlayerModeChoices from './PlayerModeChoices.jsx';
 import { usePlayerMenu } from '../hooks/usePlayerMenu.js';
 import { usePluginMenu } from '../hooks/usePluginMenu.js';
 import PluginActionDialog from './PluginActionDialog.jsx';
+import { useNativeSpeakerHost } from '../instance/speakerHost.js';
+const SpeakerOutputSettings = React.lazy(() => import('./SpeakerOutputSettings.jsx'));
 
 /**
  * 播放器统一二级更多操作菜单 (支持向上下两个方向展开)
@@ -20,6 +22,8 @@ export default function PlayerMoreMenu({
 }) {
     const [isOpen, setIsOpen] = React.useState(false);
     const pluginMenu = usePluginMenu('menu.player');
+    const speakerHost = useNativeSpeakerHost();
+    const [speakerOpen, setSpeakerOpen] = React.useState(false);
     const [mounted, setMounted] = React.useState(false);
     const [visible, setVisible] = React.useState(false);
     const moreButtonRef = React.useRef(null);
@@ -50,7 +54,6 @@ export default function PlayerMoreMenu({
     const openAddToPlaylist = useUIStore((state) => state.openAddToPlaylist);
     const openQuickSongEdit = useUIStore((state) => state.openQuickSongEdit);
     const openLyricsWorkspace = useUIStore((state) => state.openLyricsWorkspace);
-    const lyricsAvailable = usePluginAvailable('lyrics-workbench');
     const playerMode = useUIStore((state) => state.playerMode);
     const setPlayerMode = useUIStore((state) => state.setPlayerMode);
 
@@ -67,7 +70,7 @@ export default function PlayerMoreMenu({
                 className={`w-7 h-6 inline-flex items-center justify-center text-white/70 hover:text-white transition-colors active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70 cursor-pointer shrink-0 ${isOpen ? 'text-white' : ''}`}
                 title={t("更多操作")}
             >
-                <MoreHorizontal size={20} strokeWidth={2} />
+                <MoreVertical size={20} strokeWidth={2} />
             </button>
 
             {mounted && (
@@ -123,6 +126,82 @@ export default function PlayerMoreMenu({
                             </button>
                         )}
 
+                        {currentSong?.artist && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                onClick={() => {
+                                    menu.closeMenu(false);
+                                    const target = artistFromSong(currentSong);
+                                    if (!target?.name) return;
+                                    useUIStore.getState().setIsFullScreen(false);
+                                    useUIStore.getState().openArtistDrawer(target);
+                                }}
+                                className="classic-controls__menu-item flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-all text-gray-300 hover:text-white hover:bg-white/10 text-left focus:outline-none cursor-pointer"
+                            >
+                                <div className="classic-controls__menu-icon shrink-0 text-white/70">
+                                    <UserRound size={16} strokeWidth={iconStrokeWidth} />
+                                </div>
+                                <span className="classic-controls__menu-label">{t("查看歌手")}</span>
+                            </button>
+                        )}
+
+                        {currentSong?.albumId && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                onClick={() => {
+                                    menu.closeMenu(false);
+                                    useUIStore.getState().setIsFullScreen(false);
+                                    syncBrowserHistory(formatPath({ type: 'album', id: currentSong.albumId }));
+                                }}
+                                className="classic-controls__menu-item flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-all text-gray-300 hover:text-white hover:bg-white/10 text-left focus:outline-none cursor-pointer"
+                            >
+                                <div className="classic-controls__menu-icon shrink-0 text-white/70">
+                                    <Disc3 size={16} strokeWidth={iconStrokeWidth} />
+                                </div>
+                                <span className="classic-controls__menu-label">{t("查看专辑")}</span>
+                            </button>
+                        )}
+
+                        {currentSong?.title && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                onClick={async () => {
+                                    menu.closeMenu(false);
+                                    const text = `${localizeUnknownTitle(currentSong.title)} - ${localizeUnknownArtist(currentSong.artist)}`;
+                                    try {
+                                        if (navigator.clipboard?.writeText) {
+                                            await navigator.clipboard.writeText(text);
+                                        } else {
+                                            const textarea = document.createElement('textarea');
+                                            textarea.value = text;
+                                            textarea.setAttribute('readonly', '');
+                                            textarea.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+                                            document.body.appendChild(textarea);
+                                            textarea.select();
+                                            const copied = document.execCommand('copy');
+                                            document.body.removeChild(textarea);
+                                            if (!copied) throw new Error('Clipboard copy unavailable');
+                                        }
+                                        showToast(t("已复制歌曲信息"));
+                                    } catch {
+                                        showToast(t("复制失败，请手动复制"));
+                                    }
+                                }}
+                                className="classic-controls__menu-item flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-all text-gray-300 hover:text-white hover:bg-white/10 text-left focus:outline-none cursor-pointer"
+                            >
+                                <div className="classic-controls__menu-icon shrink-0 text-white/70">
+                                    <Copy size={16} strokeWidth={iconStrokeWidth} />
+                                </div>
+                                <span className="classic-controls__menu-label">{t("复制歌曲信息")}</span>
+                            </button>
+                        )}
+
                         {isAdmin && currentSong?.id && canUseLocalSongLibrary(currentSong) && (
                             <button
                                 type="button"
@@ -154,7 +233,7 @@ export default function PlayerMoreMenu({
                           );
                         })}
 
-                        {lyricsAvailable && isAuthenticated && currentSong?.id && (
+                        {isAuthenticated && currentSong?.id && (
                             <button
                                 type="button"
                                 role="menuitem"
@@ -172,10 +251,18 @@ export default function PlayerMoreMenu({
                                 <span className="classic-controls__menu-label">{t("歌词工作台")}</span>
                             </button>
                         )}
+                        {speakerHost && <button type="button" role="menuitem" tabIndex={-1}
+                          onClick={() => { menu.closeMenu(false); setSpeakerOpen(true); }}
+                          className="classic-controls__menu-item flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-all text-gray-300 hover:text-white hover:bg-white/10 text-left focus:outline-none cursor-pointer">
+                          <div className="classic-controls__menu-icon shrink-0 text-white/70"><Speaker size={16} strokeWidth={iconStrokeWidth} /></div>
+                          <span className="classic-controls__menu-label">{t('音箱输出')}</span>
+                        </button>}
                     </div>
                 </>
             )}
             {pluginMenu.selection && <PluginActionDialog selection={pluginMenu.selection} onClose={() => { pluginMenu.close(); moreButtonRef.current?.focus(); }} />}
+            {speakerOpen && speakerHost && <React.Suspense fallback={null}><SpeakerOutputSettings host={speakerHost}
+              onClose={() => { setSpeakerOpen(false); moreButtonRef.current?.focus(); }} /></React.Suspense>}
         </div>
     );
 }

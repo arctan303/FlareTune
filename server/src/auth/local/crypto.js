@@ -30,6 +30,10 @@ const constantTimeBytesEqual = (left, right) => {
   return difference === 0;
 };
 
+export function samePasswordInput(left, right) {
+  return constantTimeBytesEqual(encoder.encode(left), encoder.encode(right));
+}
+
 export function validatePassword(password) {
   if (typeof password !== 'string') return false;
   const bytes = encoder.encode(password);

@@ -102,13 +102,13 @@ test('public translation state is source-agnostic and defensive across all five 
   assert.equal(pending.translationStartedAt, startedAt);
   assert.equal(createLyricsResultFromResponse(canonicalPayload()).translationState, 'ready');
   assert.equal(
-    createLyricsResultFromResponse({ code: 200, data: { status: 'not_needed' } }).translationState,
+    createLyricsResultFromResponse({ ok: true, data: { status: 'not_needed' } }).translationState,
     'unavailable',
   );
 });
 
 test('not-found asset becomes a stable unavailable result', () => {
-  const result = createLyricsResultFromResponse({ code: 200, data: { status: 'not_found' } });
+  const result = createLyricsResultFromResponse({ ok: true, data: { status: 'not_found' } });
   assert.equal(result.status, 'unavailable');
   assert.equal(result.translationAvailable, false);
   assert.equal(result.lyrics[0].text, '暂无歌词');
@@ -142,7 +142,7 @@ test('normal playback performs a fresh songId-only GET on each later visit', asy
     globalThis.fetch = originalFetch;
   }
   assert.equal(calls.length, 2);
-  assert.match(calls[0].url, /\/api\/lyrics\?songId=single-get-asset$/);
+  assert.match(calls[0].url, /\/api\/tracks\/single-get-asset\/lyrics$/);
   assert.doesNotMatch(calls[0].url, /source|translation/);
   assert.equal(calls[0].init.credentials, 'include');
 });
@@ -761,7 +761,7 @@ test('a confirmed lyric miss does not retry', async () => {
 test('the normal lyric hook stays source-agnostic while polling only an explicit pending state', () => {
   const source = readFileSync(new URL('./useLyricsFetcher.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /\blyricSource\b|translationStatus|requestAiTranslation|\/api\/lyrics\/translation|source=/);
-  assert.match(source, /\/api\/lyrics\?songId=/);
+  assert.match(source, /\/api\/tracks\//);
   assert.match(source, /state\.translationState === 'pending'/);
   assert.match(source, /preserveExisting: true/);
   assert.match(source, /documentTarget\?\.addEventListener\?\.\('visibilitychange'/);
@@ -770,7 +770,7 @@ test('the normal lyric hook stays source-agnostic while polling only an explicit
 
 test('canonical native YouTube text is accepted without inventing synchronization or changing the original lines', () => {
   const lines = [{ text: 'Oops!... I did it again' }, { text: 'I played with your heart' }];
-  const result = createLyricsResultFromResponse({ code: 200, data: {
+  const result = createLyricsResultFromResponse({ ok: true, data: {
     version: 2, source: 'youtube', format: 'plain', syncMode: 'none', lines, translationState: 'unavailable',
   } });
   assert.equal(result.source, 'youtube');

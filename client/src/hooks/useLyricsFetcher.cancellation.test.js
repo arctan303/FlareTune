@@ -57,8 +57,8 @@ function createHarness({ failFirst = false, ignoreAbort = false, completeTransla
     '../i18n/index.js': { getLocale: () => 'en' },
     '../utils/lyricTimeline.js': { getLyricVocalStart },
     '../services/localLyricsWorkspaceApi.js': { lyricsWorkspaceApi: {} },
-    '../services/lyricsApi.js': { requestLyricTranslation: async ref => {
-      translationRequests.push(ref);
+    '../services/lyricsApi.js': { requestLyricTranslation: async (songId, ref) => {
+      translationRequests.push({ songId, ref });
       if (completeTranslation) return completeTranslation(ref);
       return { data: { status: 'started', translationStartedAt: new Date().toISOString() } };
     } },
@@ -85,12 +85,12 @@ function createHarness({ failFirst = false, ignoreAbort = false, completeTransla
   };
 }
 
-const response = (text) => ({ status: 200, json: async () => ({ code: 200, data: {
+const response = (text) => ({ status: 200, json: async () => ({ ok: true, data: {
   version: 2, source: 'manual', format: 'lrc', syncMode: 'line',
   lines: [{ time: 0, text }], translationState: 'unavailable',
 } }) });
 
-const sourcePayload = (text, resultRef, state = 'pending') => ({ code: 200, data: {
+const sourcePayload = (text, resultRef, state = 'pending') => ({ ok: true, data: {
   version: 2, source: 'plugin:example', sourceId: 'example', resultRef,
   format: 'lrc', syncMode: 'line', lines: [{ time: 0, text }],
   translation: { supported: true, state, lines: state === 'ready' ? ['Current translation'] : [] },
@@ -146,12 +146,12 @@ test('playback ownership changes retrigger a retained translation preference wit
   h.state.translationEnabled = true;
   h.render(); h.requests[0].resolve(answer(sourcePayload('Old original', 'old-preference-source', 'idle')));
   await flush(); h.render(); await flush();
-  assert.deepEqual(h.translationRequests, ['old-preference-source']);
+  assert.deepEqual(h.translationRequests, [{ songId: 'first', ref: 'old-preference-source' }]);
   h.state.playbackOwnershipGeneration++; h.render();
   assert.equal(h.requests.length, 2);
   h.requests[1].resolve(answer(sourcePayload('New original', 'new-preference-source', 'idle')));
   await flush(); h.render(); await flush();
-  assert.deepEqual(h.translationRequests, ['old-preference-source', 'new-preference-source']);
+  assert.deepEqual(h.translationRequests, [{ songId: 'first', ref: 'old-preference-source' }, { songId: 'first', ref: 'new-preference-source' }]);
   completions.get('old-preference-source')({ data: { status: 'not_needed' } }); await flush();
   assert.equal(h.state.lyricsResultRef, 'new-preference-source');
   assert.equal(h.state.translationState, 'pending');
@@ -162,11 +162,30 @@ test('playback ownership changes retrigger a retained translation preference wit
   h.unmount(); assert.equal(clock.timers.size, 0);
 });
 
+test('an active translation submission uses its response without polling the saved lyrics', async () => {
+  const clock = createFakeTimerClock(Date.now());
+  let complete;
+  const h = createHarness({ clock, completeTranslation: () => new Promise(resolve => { complete = resolve; }) });
+  h.state.translationEnabled = true;
+  h.render();
+  h.requests[0].resolve({ status: 200, json: async () => sourcePayload('Original', 'native-translation', 'idle') });
+  await flush(); h.render(); h.render();
+  assert.equal(h.state.translationState, 'pending');
+  await clock.advance(6000); await flush();
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(h.translationRequests, [{ songId: 'first', ref: 'native-translation' }]);
+  complete(sourcePayload('Original', 'native-translation', 'ready'));
+  await flush();
+  assert.equal(h.state.translationState, 'ready');
+  assert.equal(h.state.lyrics[0].translation, 'Current translation');
+  h.unmount(); assert.equal(clock.timers.size, 0);
+});
+
 test('a retained show-translation preference requests the selected source through its signed result', async () => {
   const harness = createHarness();
   harness.state.translationEnabled = true;
   harness.render();
-  harness.requests[0].resolve({ status: 200, json: async () => ({ code: 200, data: {
+  harness.requests[0].resolve({ status: 200, json: async () => ({ ok: true, data: {
     version: 2, source: 'plugin:example', sourceId: 'example', resultRef: 'opaque-source-result',
     format: 'lrc', syncMode: 'line', lines: [{ time: 0, text: 'Original lyrics' }],
     translation: { supported: true, state: 'idle', lines: [] }, translationAvailable: false,
@@ -174,7 +193,7 @@ test('a retained show-translation preference requests the selected source throug
   await flush();
   harness.render();
   await flush();
-  assert.deepEqual(harness.translationRequests, ['opaque-source-result']);
+  assert.deepEqual(harness.translationRequests, [{ songId: 'first', ref: 'opaque-source-result' }]);
   assert.equal(harness.state.translationState, 'pending');
   harness.render();
   assert.equal(harness.translationRequests.length, 1);
@@ -185,7 +204,7 @@ test('showing translation does not request a source that declares no capability'
   const harness = createHarness();
   harness.state.translationEnabled = true;
   harness.render();
-  harness.requests[0].resolve({ status: 200, json: async () => ({ code: 200, data: {
+  harness.requests[0].resolve({ status: 200, json: async () => ({ ok: true, data: {
     version: 2, source: 'manual', resultRef: 'no-capability', format: 'lrc', syncMode: 'line',
     lines: [{ time: 0, text: 'Original', translation: 'Existing text' }],
     translation: { supported: false, state: 'idle', lines: [] }, translationAvailable: true,
@@ -257,9 +276,9 @@ test('YT unknown-language playback requests canonical lyrics and displays untime
   harness.state.currentSong = { id: 'yt:QBtVFL0Qefs', source: 'youtube', language: null, has_lyrics: 0 };
   harness.render();
   assert.equal(harness.requests.length, 1, 'unknown metadata must not short-circuit as instrumental');
-  assert.equal(harness.requests[0].url, '/api/lyrics?songId=yt%3AQBtVFL0Qefs');
+  assert.equal(harness.requests[0].url, '/api/tracks/yt%3AQBtVFL0Qefs/lyrics');
   const lines = [{ text: 'Oops!... I did it again' }, { text: 'I played with your heart' }];
-  harness.requests[0].resolve({ status: 200, json: async () => ({ code: 200, data: {
+  harness.requests[0].resolve({ status: 200, json: async () => ({ ok: true, data: {
     version: 2, source: 'youtube', format: 'plain', syncMode: 'none', lines, translationState: 'unavailable',
   } }) });
   await flush();
@@ -275,7 +294,7 @@ test('YT unknown-language lyrics not found remains unavailable, rather than labe
   harness.state.currentSong = { id: 'yt:QBtVFL0Qefs', source: 'youtube', language: null };
   harness.render();
   assert.equal(harness.requests.length, 1);
-  harness.requests[0].resolve({ status: 200, json: async () => ({ code: 200, data: { status: 'not_found' } }) });
+  harness.requests[0].resolve({ status: 200, json: async () => ({ ok: true, data: { status: 'not_found' } }) });
   await flush();
   assert.equal(harness.state.lyricsStatus, 'unavailable');
   assert.equal(harness.state.lyrics[0].text, '暂无歌词');

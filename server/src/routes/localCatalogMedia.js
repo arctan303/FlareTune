@@ -1,6 +1,8 @@
 // Authenticated catalog media ingestion. The enclosing Worker checks instance
 // state, Origin and CSRF; this route independently checks the admin role.
 import { mediaPrefix } from '../services/adminMusicMedia.js';
+import { listeningConcurrencyReady } from '../instance/listeningSchema.js';
+import { inspectAudioObject } from '../services/songAudioProperties.js';
 
 const PREFIX = '/api/admin/catalog/media/';
 const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
@@ -187,11 +189,15 @@ export async function handleLocalCatalogMediaRoute(request, url, db, headers = {
     || object.size !== contentLength || object.size !== validated.byteCount()) {
     return error('MEDIA_SIZE_UNVERIFIED', '无法确认媒体上传大小。', 502, headers);
   }
+  if (kind === 'audio' && env.MEDIA_BUCKET.head) {
+    try {
+      if (await listeningConcurrencyReady(db)) await inspectAudioObject(db, env.MEDIA_BUCKET, objectKey);
+    } catch { /* Durable bytes can still be registered by catalog backfill. */ }
+  }
   return reply({ ok: true, data: {
     path: relativePath,
-    url: `/media/${relativePath}`,
-    objectKey,
+    ...(kind === 'cover' ? { url: `/media/covers/${id}.${extension}` } : {}),
     size: object.size,
-    etag: object.etag || object.httpEtag || '',
+    etag: object.httpEtag || '',
   } }, 201, headers);
 }

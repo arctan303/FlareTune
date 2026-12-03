@@ -127,8 +127,19 @@ test('real local D1 Worker serves setup, login, settings and CSRF', async () => 
     const uploaded = await upload({ Cookie: cookie, 'X-CSRF-Token': csrfToken });
     assert.equal(uploaded.status, 201, JSON.stringify(await uploaded.clone().json()));
     assert.equal((await uploaded.json()).data.url, '/media/audio/0123456789abcdef.mp3');
-    assert.equal((await upload({ Cookie: cookie, 'X-CSRF-Token': csrfToken })).status, 409);
+    const uploadConflict = await upload({ Cookie: cookie, 'X-CSRF-Token': csrfToken });
+    assert.equal(uploadConflict.status, 409);
+    assert.equal(uploadConflict.headers.get('X-FlareTune-Session-State'), null);
     assert.equal((await api('/media/audio/0123456789abcdef.mp3')).status, 401);
+    for (const method of ['GET', 'HEAD']) {
+      const wrongAccount = await api('/media/audio/0123456789abcdef.mp3', {
+        method, headers: { Cookie: cookie, 'X-FlareTune-Expected-Account': 'other-account' },
+      });
+      assert.equal(wrongAccount.status, 409);
+      assert.equal(wrongAccount.headers.get('X-FlareTune-Session-State'), 'account_changed');
+      assert.equal(wrongAccount.headers.get('Cache-Control'), 'private, no-store');
+      assert.equal(await wrongAccount.text(), '');
+    }
     const mediaRead = await api('/media/audio/0123456789abcdef.mp3', { headers: { Cookie: cookie } });
     assert.equal(mediaRead.status, 200);
     assert.equal(mediaRead.headers.get('Cache-Control'), 'private, no-store');
@@ -142,6 +153,22 @@ test('real local D1 Worker serves setup, login, settings and CSRF', async () => 
     });
     assert.equal(mediaRange.status, 206);
     assert.deepEqual(new Uint8Array(await mediaRange.arrayBuffer()), mediaBytes.subarray(0, 3));
+    const analysisPath = '/api/admin/catalog/audio-analysis';
+    const analysisAuth = { Cookie: cookie, 'X-CSRF-Token': csrfToken };
+    assert.equal((await post(analysisPath + '/pending', {}, { Cookie: cookie })).status, 403);
+    const leases = await Promise.all([post(analysisPath + '/pending', {}, analysisAuth), post(analysisPath + '/pending', {}, analysisAuth)]);
+    assert.ok(leases.every(result => result.status === 200));
+    const pending = (await Promise.all(leases.map(result => result.json()))).map(result => result.data.item).filter(Boolean);
+    assert.equal(pending.length, 1);
+    const { path: analysisMedia, audioVersion, audioSizeBytes, leaseToken } = pending[0];
+    assert.equal(analysisMedia, '/media/audio/0123456789abcdef.mp3');
+    assert.equal(audioVersion, mediaHead.headers.get('etag'));
+    assert.equal(audioSizeBytes, mediaBytes.length);
+    assert.ok(leaseToken);
+    const analyzed = await post(analysisPath, { path: analysisMedia, audioVersion, audioSizeBytes, leaseToken,
+      trackGainDb: 4, trackPeak: 1 }, analysisAuth, 'PUT');
+    assert.equal(analyzed.status, 200, await analyzed.clone().text());
+    assert.equal((await analyzed.json()).data.item.trackGainDb, 4);
     assert.equal((await post('/api/admin/catalog/songs', {
       id: 'local-instrumental', title: 'Local instrumental', language: 'instrumental',
       audio_url: 'https://media.example/local-instrumental.mp3',

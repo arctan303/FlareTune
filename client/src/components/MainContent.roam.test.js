@@ -36,10 +36,9 @@ function mainContent(available) {
     '../plugins/contributions.js': { usePluginContribution: (_id, _slot, fallback) => available ? { available: true, actions: {} } : fallback },
     '../hooks/usePluginAvailable.js': { usePluginAvailable: () => false },
     './RetainedPage.jsx': ({ active, children }) => active ? children : null,
-    ...Object.fromEntries(['SearchView', 'PlaylistDetailView', 'AllPlaylistsView', 'HomeOverview', 'PlayHistoryView', 'PlayStatsDetailView',
-      'SettingsView', 'ArtistDetailView', 'AlbumDetailView', 'CatalogBrowserView', 'RoamBrowseView', 'PageBackButton']
+    ...Object.fromEntries(['SearchView', 'PlaylistDetailView', 'AllPlaylistsView', 'HomeOverview', 'PlayHistoryView', 'ListeningStatsView',
+      'DiscoverView', 'SettingsView', 'ArtistDetailView', 'AlbumDetailView', 'CatalogBrowserView']
       .map(name => [`./${name}.jsx`, capture(name)])),
-    './catalog/ArtistCard.jsx': capture('ArtistCard'),
   };
   const code = transformSync(readFileSync(new URL('./MainContent.jsx', import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
   const module = { exports: {} };
@@ -50,24 +49,24 @@ function mainContent(available) {
   return { seen, returns, navigations, render(route) {
     for (const key of Object.keys(seen)) delete seen[key];
     return renderToStaticMarkup(React.createElement(module.exports.default, { myPlaylists: [], likedSongs: [], songsMap: new Map(),
-      activePage: route.page || 'roam', activeRoute: route, onNavigate() {}, scrollContainerRef: { current: null } }));
+      activePage: route.page || 'discover', activeRoute: route, onNavigate() {}, scrollContainerRef: { current: null } }));
   } };
 }
 
-test('both roam URLs render the normal Host browse view without a plugin workspace regardless of installation', () => {
-  for (const available of [false, true]) for (const path of ['/roam', '/plugins/roam/browse']) {
+test('roam and discover URLs render the native DiscoverView without a plugin workspace regardless of installation', () => {
+  for (const available of [false, true]) for (const path of ['/roam', '/discover']) {
     const view = mainContent(available), html = view.render(parsePathname(path));
-    assert.match(html, /data-view="RoamBrowseView"/);
+    assert.match(html, /data-view="DiscoverView"/);
     assert.equal(view.seen['lazy-plugin-or-admin'], undefined);
   }
 });
 
-test('classification back and the home browse link always reach roam even when the plugin is absent', () => {
+test('classification back returns to discover even when the roam plugin is absent', () => {
   for (const available of [false, true]) {
     const view = mainContent(available);
     view.render({ type: 'explore', language: 'zh', view: 'overview' });
-    view.seen.CatalogBrowserView.onBack(); assert.deepEqual(view.returns, ['/roam']);
+    view.seen.CatalogBrowserView.onBack(); assert.deepEqual(view.returns, ['/discover']);
     view.render({ type: 'page', page: 'home' });
-    view.seen.HomeOverview.onNavigateRoam(); assert.deepEqual(view.navigations, ['/roam']);
+    assert.ok(view.seen.HomeOverview);
   }
 });

@@ -3,12 +3,17 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { handleLocalAccountMusicRoute } from './localAccountMusic.js';
+import { encodeAlbumId } from './localAlbumRead.js';
 
 class Statement {
   constructor(owner, sql, values = []) { this.owner = owner; this.sql = sql; this.values = values; }
   bind(...values) { return new Statement(this.owner, this.sql, values); }
   async first() { return this.owner.database.prepare(this.sql).get(...this.values) || null; }
-  async all() { return { results: this.owner.database.prepare(this.sql).all(...this.values) }; }
+  async all() {
+    const results = this.owner.database.prepare(this.sql).all(...this.values);
+    await this.owner.afterSelect?.(this.sql);
+    return { results };
+  }
   async run() {
     if (this.owner.failSql?.test(this.sql)) throw new Error('injected write failure');
     if (/^DELETE FROM Member_Playlists\b/.test(this.sql)) this.owner.beforePlaylistDelete?.();
@@ -59,15 +64,179 @@ function createDb({ hotpaths = true } = {}) {
   };
 }
 
-async function call(db, path, { method = 'GET', body, session = { accountId: 'account-a', mode: 'normal' }, headers = {} } = {}) {
+async function call(db, path, { method = 'GET', body, session = { accountId: 'account-a', mode: 'normal' }, headers = {}, deps } = {}) {
   const request = new Request(`https://flaretune.test${path}`, {
     method,
     headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const response = await handleLocalAccountMusicRoute(request, new URL(request.url), db, {}, session);
+  const response = await handleLocalAccountMusicRoute(request, new URL(request.url), db, {}, session, deps);
   return { response, body: response ? await response.json() : null };
 }
+
+const libraryPath = '/api/account/library';
+const ownAlbum = { kind: 'album', source: 'local', id: encodeAlbumId('Taylor, Ensemble', 'Recording') };
+const ownArtist = { kind: 'artist', source: 'local', id: 'Taylor' };
+const itemRefs = data => data.items.map(({ kind, source, id }) => ({ kind, source, id }));
+const otherSession = { accountId: 'account-b', mode: 'normal' };
+function setupLibrary(db) {
+  db.database.exec(readFileSync(new URL('../../db/migrations-flaretune/0018_mixed_account_library.sql', import.meta.url), 'utf8'));
+  db.database.exec(`UPDATE Songs SET artist='Taylor, Ensemble', album='Recording', audio_url='/media/audio/one'
+    WHERE id='song-1'`);
+}
+
+test('a mixed read cannot repair away a newer saved order after playlist membership changes', async () => {
+  const db = createDb();
+  setupLibrary(db);
+  const create = async name => (await call(db, '/api/account/playlists', {
+    method: 'POST', body: { name },
+  })).body.data.playlist;
+  try {
+    const first = await create('First');
+    const original = itemRefs((await call(db, libraryPath)).body.data);
+    const [favorite] = original;
+    let expected;
+    db.afterSelect = async sql => {
+      if (!sql.startsWith('SELECT id, kind FROM Member_Playlists')) return;
+      db.afterSelect = null;
+      const second = await create('Second');
+      const latest = (await call(db, libraryPath)).body.data;
+      const newest = itemRefs(latest).find(item => item.id === second.id);
+      expected = [newest, favorite, { kind: 'playlist', source: 'local', id: first.id }];
+      const { response } = await call(db, `${libraryPath}/order`, {
+        method: 'PUT', body: { expectedRevision: latest.revision, items: expected },
+      });
+      assert.equal(response.status, 200);
+    };
+    assert.deepEqual(itemRefs((await call(db, libraryPath)).body.data), expected);
+    assert.deepEqual(itemRefs((await call(db, libraryPath)).body.data), expected);
+  } finally { db.database.close(); }
+});
+
+test('mixed library preserves old order across add, mixed and legacy sorts, playlist create/delete, and account isolation', async () => {
+  const db = createDb();
+  const get = async opts => (await call(db, libraryPath, opts)).body.data;
+  const getOld = async () => (await call(db, '/api/account/playlist-shelf')).body.data.shelf;
+  const create = async name => (await call(db, '/api/account/playlists', { method: 'POST', body: { name } })).body.data.playlist;
+  const mutate = (method, body, options = {}) => call(db, `${libraryPath}/items`, { method, body, ...options });
+  const order = (data, items) => call(db, `${libraryPath}/order`, { method: 'PUT', body: { expectedRevision: data.revision, items } });
+  try {
+    const first = await create('First');
+    const second = await create('Second');
+    const original = await getOld();
+    assert.equal((await call(db, libraryPath)).body.error, 'LIBRARY_MIGRATION_REQUIRED');
+    setupLibrary(db);
+    assert.deepEqual((await get()).items.map(item => item.id), original.items.map(item => item.id));
+    const albumSaved = await mutate('POST', ownAlbum);
+    assert.equal(albumSaved.response.status, 200);
+    assert.equal(albumSaved.body.data.items.at(-1).title, 'Recording');
+    assert.equal((await mutate('POST', ownArtist)).response.status, 200);
+    assert.deepEqual(await getOld(), original);
+    const current = await get();
+    const [favorite, entry1, entry2] = itemRefs(current);
+    assert.deepEqual(itemRefs((await mutate('POST', { ...ownArtist, id: 'taylor' })).body.data), itemRefs(current));
+    assert.equal((await mutate('POST', { ...ownAlbum, accountId: 'account-b' })).response.status, 400);
+    assert.equal((await mutate('POST', { ...ownArtist, id: 'Unknown' })).response.status, 404);
+    assert.equal((await call(db, libraryPath, { session: null })).response.status, 401);
+    assert.equal((await call(db, libraryPath, { headers: { 'X-FlareTune-Expected-Account': 'account-b' } })).response.status, 409);
+    assert.ok((await get({ session: otherSession })).items.every(item => item.kind === 'playlist'));
+    const mixed = [entry2, ownArtist, favorite, ownAlbum, entry1];
+    assert.equal((await order(current, mixed)).response.status, 200);
+    assert.deepEqual(itemRefs(await get()), mixed);
+    const afterMixed = await get();
+    assert.equal((await order(afterMixed, mixed.slice(0, -1))).response.status, 400);
+    const old = await getOld();
+    assert.deepEqual(old.items.map(item => item.id), [second.id, favorite.id, first.id]);
+    const legacyOrder = [...old.items].reverse();
+    const reordered = await call(db, '/api/account/playlist-shelf', { method: 'PUT', body: { expectedRevision: old.revision, items: legacyOrder } });
+    assert.equal(reordered.response.status, 200);
+    assert.equal((await order(afterMixed, mixed)).response.status, 409);
+    assert.deepEqual(itemRefs(await get()), [entry1, ownArtist, favorite, ownAlbum, entry2]);
+    const third = await create('Third');
+    assert.equal((await get()).items.at(-1).id, third.id);
+    const deleted = await call(db, `/api/account/playlists/${first.id}`, { method: 'DELETE', body: { expectedRevision: first.revision } });
+    assert.equal(deleted.response.status, 200);
+    assert.deepEqual((await get()).items.map(item => item.id), [ownArtist.id, favorite.id, ownAlbum.id, entry2.id, third.id]);
+    assert.equal((await mutate('DELETE', { ...ownArtist, id: 'TAYLOR' })).response.status, 200);
+    const last = await get();
+    assert.deepEqual(itemRefs((await mutate('DELETE', ownArtist)).body.data), itemRefs(last));
+    assert.ok(last.items.some(item => item.id === ownAlbum.id));
+    assert.ok(last.items.every(item => item.id !== ownArtist.id));
+  } finally { db.database.close(); }
+});
+
+test('saves only validated YouTube metadata and can remove a retained reference while the source is unavailable', async () => {
+  const db = createDb();
+  setupLibrary(db);
+  const videoAlbum = { kind: 'album', source: 'youtube', id: 'yt:album:MPREb_abc' };
+  const videoArtist = { kind: 'artist', source: 'youtube', id: 'yt:artist:UCabc' };
+  const image = '/media/youtube/image?url=' + encodeURIComponent('https://i.ytimg.com/cover');
+  const details = { ...videoAlbum, title: 'Publisher album', artist: 'Upstream Artist', coverUrl: image, songs: [{ id: 'secret' }] };
+  let current = true;
+  const deps = { async resolveExternalLibraryItem(ref) {
+    assert.deepEqual(ref, videoAlbum);
+    return Response.json({ code: 200, data: details });
+  }, async assertExternalCurrent() { if (!current) throw new Error('access revoked'); } };
+  const mutate = (method, body, opts = {}) => call(db, `${libraryPath}/items`, { method, body, ...opts });
+  try {
+    assert.equal((await mutate('POST', videoAlbum)).body.error, 'EXTERNAL_SOURCE_UNAVAILABLE');
+    assert.equal((await mutate('POST', { ...videoAlbum, title: 'Forged' }, { deps })).response.status, 400);
+    current = false;
+    assert.equal((await mutate('POST', videoAlbum, { deps })).body.error, 'EXTERNAL_SOURCE_UNAVAILABLE');
+    current = true;
+    const result = await mutate('POST', videoAlbum, { deps });
+    assert.equal(result.response.status, 200);
+    const { addedAt, ...item } = result.body.data.items.at(-1);
+    assert.ok(addedAt > 0);
+    assert.deepEqual(item, { ...videoAlbum, title: 'Publisher album', subtitle: 'Upstream Artist', coverUrl: image });
+    const artist = await mutate('POST', videoArtist, { deps: { ...deps, resolveExternalLibraryItem: async () => Response.json({
+      data: { ...videoArtist, name: 'Artist', photoUrl: 'https://outside.test/path?key=sensitive' },
+    }) } });
+    assert.equal(artist.response.status, 200);
+    assert.equal(artist.body.data.items.at(-1).coverUrl, undefined);
+    assert.deepEqual((await mutate('POST', videoAlbum)).body.data, artist.body.data);
+    assert.equal((await mutate('DELETE', videoAlbum, { session: otherSession })).response.status, 200);
+    assert.ok((await call(db, libraryPath)).body.data.items.some(item => item.id === videoAlbum.id));
+    assert.ok((await mutate('DELETE', videoAlbum)).body.data.items.every(item => item.id !== videoAlbum.id));
+  } finally { db.database.close(); }
+});
+
+test('simultaneous library adds merge and a reorder cannot drop a concurrently created playlist', async () => {
+  const db = createDb();
+  setupLibrary(db);
+  try {
+    const save = body => call(db, `${libraryPath}/items`, { method: 'POST', body });
+    const results = await Promise.all([save(ownAlbum), save(ownArtist)]);
+    assert.deepEqual(results.map(result => result.response.status), [200, 200]);
+    const current = (await call(db, libraryPath)).body.data;
+    assert.deepEqual(new Set(current.items.map(item => item.kind)), new Set(['playlist', 'album', 'artist']));
+    const originalPrepare = db.prepare;
+    let injected = false;
+    db.prepare = function (sql) {
+      const statement = originalPrepare.call(this, sql);
+      if (!sql.includes('library_items_json = ?')) return statement;
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...values) => {
+        const bound = bind(...values);
+        const run = bound.run.bind(bound);
+        bound.run = () => {
+          if (!injected) {
+            injected = true;
+            db.database.exec(`INSERT INTO Member_Playlists(id,account_id,kind,name,created_at,updated_at)
+              VALUES ('concurrent','account-a','regular','Concurrent',1,1)`);
+          }
+          return run();
+        };
+        return bound;
+      };
+      return statement;
+    };
+    const order = await call(db, `${libraryPath}/order`, { method: 'PUT',
+      body: { expectedRevision: current.revision, items: itemRefs(current).reverse() } });
+    assert.equal(order.response.status, 409);
+    assert.deepEqual(order.body.data.items.map(item => item.id), [...current.items.map(item => item.id), 'concurrent']);
+  } finally { db.database.close(); }
+});
 
 test('account music route accepts only router-supplied normal account identity', async () => {
   const db = createDb();

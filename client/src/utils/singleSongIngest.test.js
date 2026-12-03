@@ -12,7 +12,7 @@ test('single song save retries metadata failure without uploading media twice', 
   const options = {
     audioFile, coverFile,
     draft: { id: 'song_1', title: 'Song', artist: 'Artist', album: '', duration: '120', language: 'en' },
-    uploadMedia: async (kind, file) => { uploads.push([kind, file]); return { url: `/media/${kind}/1` }; },
+    uploadMedia: async (kind, file) => { uploads.push([kind, file]); return { path: `${kind}/1` }; },
     createSong: async (song) => {
       savedSongs.push(song);
       if (failSave) throw new Error('temporary failure');
@@ -28,7 +28,7 @@ test('single song save retries metadata failure without uploading media twice', 
   assert.equal(savedSongs.length, 2);
   assert.deepEqual(savedSongs[1], {
     id: 'song_1', title: 'Song', artist: 'Artist', album: null,
-    duration: 120, language: 'en', audio_url: '/media/audio/1', cover_url: '/media/cover/1',
+    duration: 120, language: 'en', audio_url: 'audio/1', cover_url: 'cover/1',
   });
 });
 
@@ -37,8 +37,8 @@ test('replacement keeps target ID and old cover while swapping audio through ver
   const updates = [];
   await saveSingleSong({ audioFile, coverFile: null,
     draft: { id: 'new-id', title: 'New title', artist: 'Artist', duration: '121', language: 'en' },
-    uploaded: {}, replaceTarget: { id: 'existing-id', version: 'a'.repeat(64), cover_url: '/media/cover/old.jpg' },
-    uploadMedia: async () => ({ url: '/media/audio/new.mp3' }),
+    uploaded: {}, replaceTarget: { id: 'existing-id', version: 'a'.repeat(64), cover_url: '/media/covers/old.jpg' },
+    uploadMedia: async () => ({ path: 'audio/new.mp3' }),
     createSong: async () => { throw new Error('must update, not create'); },
     updateSong: async (...args) => { updates.push(args); },
     onUploaded: () => {}, onStage: () => {},
@@ -46,6 +46,6 @@ test('replacement keeps target ID and old cover while swapping audio through ver
   assert.equal(updates.length, 1);
   assert.deepEqual(updates[0], ['existing-id', {
     title: 'New title', artist: 'Artist', album: null, duration: 121, language: 'en',
-    cover_url: '/media/cover/old.jpg', audio_url: '/media/audio/new.mp3', expectedVersion: 'a'.repeat(64),
+    cover_url: '/media/covers/old.jpg', audio_url: 'audio/new.mp3', expectedVersion: 'a'.repeat(64),
   }]);
 });

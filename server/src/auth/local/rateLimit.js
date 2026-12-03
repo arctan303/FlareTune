@@ -64,7 +64,8 @@ export async function consumeAuthAttempt({ db, request, kind, username, now = Da
     ? await sha256(`FlareTune auth limiter v1\0login\0username\0${canonical}`) : null;
   const ipLimit = ip ? policy.perIp : Math.min(3, policy.perIp);
   const accountLimit = usernameBucket ? policy.perUsername : Number.MAX_SAFE_INTEGER;
-  const cutoff = now - WINDOW_MS;
+  const cutoff = new Date(now - WINDOW_MS).toISOString();
+  const timestamp = new Date(now).toISOString();
 
   try {
     // D1 batch is one transaction. A conditional insert caps stored attempts
@@ -74,13 +75,13 @@ export async function consumeAuthAttempt({ db, request, kind, username, now = Da
         WHERE action IN (?, ?) AND created_at <= ?`)
         .bind(...AUTH_ATTEMPT_ACTIONS, cutoff),
       db.prepare(`INSERT INTO audit_events
-        (id, actor_account_id, action, target_type, target_id, result, detail_code, created_at)
-        SELECT ?, NULL, ?, 'auth_rate_bucket', ?, 'success', ?, ?
+        (action, target_type, target_id, detail_json, created_at)
+        SELECT ?, 'auth_rate_bucket', ?, ?, ?
         WHERE (SELECT COUNT(*) FROM audit_events
           WHERE action = ? AND target_id = ? AND created_at > ?) < ?
           AND (SELECT COUNT(*) FROM audit_events
-            WHERE action = ? AND detail_code = ? AND created_at > ?) < ?`)
-        .bind(crypto.randomUUID(), action, ipBucket, usernameBucket, now,
+            WHERE action = ? AND json_extract(detail_json, '$.usernameBucket') = ? AND created_at > ?) < ?`)
+        .bind(action, ipBucket, JSON.stringify({ usernameBucket }), timestamp,
           action, ipBucket, cutoff, ipLimit,
           action, usernameBucket, cutoff, accountLimit),
       db.prepare(`SELECT
@@ -89,9 +90,9 @@ export async function consumeAuthAttempt({ db, request, kind, username, now = Da
           (SELECT COUNT(*) FROM audit_events
             WHERE action = ? AND target_id = ? AND created_at > ?) AS ip_count,
           (SELECT MIN(created_at) FROM audit_events
-            WHERE action = ? AND detail_code = ? AND created_at > ?) AS username_first,
+            WHERE action = ? AND json_extract(detail_json, '$.usernameBucket') = ? AND created_at > ?) AS username_first,
           (SELECT COUNT(*) FROM audit_events
-            WHERE action = ? AND detail_code = ? AND created_at > ?) AS username_count`)
+            WHERE action = ? AND json_extract(detail_json, '$.usernameBucket') = ? AND created_at > ?) AS username_count`)
         .bind(action, ipBucket, cutoff, action, ipBucket, cutoff,
           action, usernameBucket, cutoff, action, usernameBucket, cutoff),
     ]);
@@ -100,10 +101,12 @@ export async function consumeAuthAttempt({ db, request, kind, username, now = Da
       || !firstRow(results[2])) throw new RateLimitError();
     if (results[1].meta.changes === 1) return { allowed: true, status: 200, retryAfterSeconds: 0 };
     const counts = firstRow(results[2]);
+    const ipFirst = Date.parse(counts.ip_first);
+    const usernameFirst = Date.parse(counts.username_first);
     const blockedUntil = Math.max(
-      counts.ip_count >= ipLimit && Number.isSafeInteger(counts.ip_first) ? counts.ip_first + WINDOW_MS : now,
-      usernameBucket && counts.username_count >= accountLimit && Number.isSafeInteger(counts.username_first)
-        ? counts.username_first + WINDOW_MS : now,
+      counts.ip_count >= ipLimit && Number.isFinite(ipFirst) ? ipFirst + WINDOW_MS : now,
+      usernameBucket && counts.username_count >= accountLimit && Number.isFinite(usernameFirst)
+        ? usernameFirst + WINDOW_MS : now,
     );
     return { allowed: false, status: 429,
       retryAfterSeconds: Math.max(1, Math.min(Math.ceil((blockedUntil - now) / 1000), WINDOW_MS / 1000)) };

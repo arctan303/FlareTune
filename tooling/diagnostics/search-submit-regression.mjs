@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { createServer } from 'node:http';
 const bundle = await build({ entryPoints: ['tooling/diagnostics/search-submit-regression.jsx'], bundle: true,
-  write: false, format: 'esm', loader: { '.jpg': 'dataurl' }, define: { 'process.env.NODE_ENV': '"development"' } });
+  write: false, format: 'esm', loader: { '.jpg': 'dataurl', '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"development"' } });
 createServer((req, res) => {
   if (req.url === '/fixture.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles[0].contents); }
   else if (req.url === '/placeholder-album.svg') { res.setHeader('Content-Type', 'image/svg+xml'); res.end('<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>'); }

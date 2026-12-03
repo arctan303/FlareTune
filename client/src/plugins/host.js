@@ -2,7 +2,7 @@ import { useUIStore, showToast } from '../store/useUIStore.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { usePluginStore } from '../store/usePluginStore.js';
 import { instanceRequest } from '../instance/api.js';
-import { runtimeFetch, isDemoRuntime } from '../services/runtimeFetch.js';
+import { runtimeFetch } from '../services/runtimeFetch.js';
 import { fetchSongById } from '../services/songApi.js';
 import { repairSongLanguages, songHasValidLanguage } from '../resolveSongs.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
@@ -93,7 +93,7 @@ export function createPluginHost(plugin, options = {}) {
       subscribe: callback => sessionStore.subscribe(() => callback(current() ? publicSession : null)),
       expire() { if (current()) sessionStore.getState().setAuthSession({ initialized: true, authenticated: false, user: null }); } }),
     isCurrent: current, assertCurrent,
-    environment: Object.freeze({ demo: isDemoRuntime === true }),
+    environment: Object.freeze({ demo: false }),
     outputTargets: createOutputCapability({ pluginId: plugin.id, playerStore, audioRef: options.audioRef, isCurrent: current, assertCurrent }),
     contributions: Object.freeze({ register(slot, contribution) {
       assertCurrent();

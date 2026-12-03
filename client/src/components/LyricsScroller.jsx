@@ -13,7 +13,7 @@ import { usePlaybackVolume } from '../hooks/usePlaybackVolume.js';
 const LYRIC_STATUS_LINES = new Set(['纯音乐，请欣赏', '暂无歌词', '歌词加载失败']);
 
 export default function LyricsScroller({
-    lyrics, currentLyricIndex, audioRef, 
+    lyrics, interludes, currentLyricIndex, audioRef,
     isLyricsLoading, translationEnabled, canTranslate, translationState, toggleTranslation,
     volume, setVolume, isFullScreen, currentSong,
     controlsBottomOffset,
@@ -402,6 +402,7 @@ export default function LyricsScroller({
                                         <InterludeHost
                                             audioRef={audioRef}
                                             lyrics={lyrics}
+                                            interludes={interludes}
                                             currentLyricIndex={displayedLyricIndex}
                                             lineIndex={index}
                                             isActive={isActive}

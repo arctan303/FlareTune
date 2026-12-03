@@ -15,25 +15,24 @@ test('song resolver preserves ids and hydrates trusted song data', async () => {
     apiBase: 'https://api.example.test',
     hydrateSong: (song) => ({ ...song, audio_url: `hydrated:${song.audio_url}` }),
     fetchImpl: async (url, options) => {
-      assert.equal(url, 'https://api.example.test/api/songs/resolve');
+      assert.equal(url, 'https://api.example.test/api/tracks/resolve');
       assert.equal(options.credentials, 'include');
       assert.equal(options.headers['X-Requested-With'], 'FlareTune');
       assert.equal(options.headers['X-CSRF-Token'], 'resolver-csrf');
       receivedBody = JSON.parse(options.body);
       return new Response(JSON.stringify({
-        code: 200,
+        ok: true,
         data: {
-          songs: [
+          tracks: [
             { id: 'two', title: 'Two', audio_url: 'two.mp3', language: 'en' },
             { id: 'one', title: 'One', audio_url: 'one.mp3', language: 'zh' },
           ],
-          missing_ids: ['missing'],
         },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
 
-  assert.deepEqual(receivedBody, { song_ids: ['two', 'one', 'missing'] });
+  assert.deepEqual(receivedBody, { trackIds: ['two', 'one', 'missing'] });
   assert.deepEqual(result.songs.map((song) => song.id), ['two', 'one']);
   assert.ok(result.songs.every((song) => song.audio_url.startsWith('hydrated:')));
   assert.deepEqual(result.missingSongIds, ['missing']);
@@ -57,15 +56,14 @@ test('language repair merges authoritative metadata without changing queue order
   const result = await repairSongLanguages(source, {
     hydrateSong: (song) => song,
     fetchImpl: async (_url, options) => {
-      requestedIds = JSON.parse(options.body).song_ids;
+      requestedIds = JSON.parse(options.body).trackIds;
       return new Response(JSON.stringify({
-        code: 200,
+        ok: true,
         data: {
-          songs: [
+          tracks: [
             { id: 'one', title: 'One', audio_url: 'one.mp3', language: 'zh' },
             { id: 'two', title: 'Two', audio_url: 'two.mp3', language: 'en' },
           ],
-          missing_ids: ['gone'],
         },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },

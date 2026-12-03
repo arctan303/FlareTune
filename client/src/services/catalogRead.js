@@ -1,9 +1,9 @@
 import { getMusicSourcesRevision, assertMusicSourcesRevision, subscribeMusicSources } from './musicSources.js';
-import { isYouTubeEntity } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import { authenticatedFetch } from './authenticatedFetch.js';
 import { getApiBaseUrl } from './apiBase.js';
-import { hydratePlayableSong } from '../utils.js';
+import { isPlayableSong, trackToSong } from '../utils.js';
+import { isYouTubeEntity } from '../utils/musicSource.js';
 import { AUTH_SESSION_INVALIDATED_EVENT, AUTH_SESSION_UPDATED_EVENT } from '../authNavigation.js';
 
 const ALBUM_DETAIL_TTL_MS = 5 * 60_000;
@@ -24,35 +24,34 @@ if (typeof window !== 'undefined') {
   });
 }
 
-async function read(path, signal, sourceRevision) {
-  const response = await authenticatedFetch(`${getApiBaseUrl()}${path}`, { credentials: 'include', signal });
-  if (!response.ok) throw new Error(t("曲库请求失败（{p0}）", { p0: (response.status) }));
+async function read(path, signal, sourceRevision, headers) {
+  const response = await authenticatedFetch(`${getApiBaseUrl()}${path}`, { credentials: 'include', signal, headers });
+  if (!response.ok) throw Object.assign(new Error(t("曲库请求失败（{p0}）", { p0: (response.status) })), { status: response.status });
   const body = await response.json();
   if (sourceRevision !== undefined) assertMusicSourcesRevision(sourceRevision);
-  return body?.data || {};
+  if (body?.ok !== true || !body.data) throw new Error('Invalid catalog response');
+  return body.data;
 }
 
-export async function readCatalog(type, { query = '', language = '', artist = '', offset = 0, limit = 20, signal } = {}) {
+export async function readCatalog(type, { query = '', language = '', artist = '', sort = '', source, cursor, limit = 20, signal } = {}) {
   const sourceRevision = getMusicSourcesRevision();
-  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  if (query.trim()) params.set('q', query.trim());
+  const resource = type === 'songs' ? 'tracks' : type;
+  const params = new URLSearchParams({ limit: String(limit) });
+  const searching = Boolean(query.trim());
+  if (searching) {
+    params.set('q', query.trim());
+    params.set('type', resource);
+    if (source) params.set('source', source);
+  }
+  if (cursor) params.set('cursor', cursor);
   if (artist.trim()) params.set('artist', artist.trim());
   if (language && language !== 'all') params.set('language', language);
-  if (type === 'songs') {
-    if (!query.trim() && language && language !== 'all') {
-      const page = Math.floor(offset / limit) + 1;
-      const data = await read(`/api/songs?language=${encodeURIComponent(language)}&page=${page}&limit=${limit}`, signal);
-      return { items: (data.songs || []).map(hydratePlayableSong).filter(Boolean), hasMore: Boolean(data.hasMore), total: data.total, nextOffset: data.nextOffset ?? offset + limit };
-    }
-    const data = await read(`/api/songs/search?${params}`, signal, sourceRevision);
-    const items = (data.songs || []).map(hydratePlayableSong).filter(Boolean);
-    return { items, hasMore: data.hasMore ?? items.length === limit, total: data.total ?? null,
-      sourceWarnings: data.sourceWarnings || [], nextOffset: data.nextOffset ?? offset + limit };
-  }
-  const endpoint = type === 'artists' ? 'artists' : 'albums';
-  const data = await read(`/api/${endpoint}?${params}`, signal, sourceRevision);
-  return { items: data[endpoint] || [], hasMore: Boolean(data.hasMore), total: data.total,
-    sourceWarnings: data.sourceWarnings || [], nextOffset: data.nextOffset ?? offset + limit };
+  if (!searching && sort) params.set('sort', sort);
+  const data = await read(`/api/${searching ? 'tracks/search' : resource}?${params}`, signal, sourceRevision);
+  const rows = data[resource] || [];
+  const items = resource === 'tracks' ? rows.map(trackToSong).filter(isPlayableSong) : rows;
+  return { items, hasMore: Boolean(data.nextCursor), total: data.total ?? null,
+    sourceWarnings: data.sourceWarnings || [], nextCursor: data.nextCursor ?? null };
 }
 
 export function peekCachedAlbum(id) {
@@ -71,7 +70,7 @@ export async function readAlbum(id, signal) {
   albumDetailCache.delete(key);
   const sourceRevision = isYouTubeEntity(id) ? getMusicSourcesRevision() : undefined;
   const data = await read(`/api/albums/${encodeURIComponent(id)}`, signal, sourceRevision);
-  const album = { ...data, songs: (data.songs || []).map(hydratePlayableSong).filter(Boolean) };
+  const album = { ...data, songs: (data.tracks || []).map(trackToSong).filter(isPlayableSong) };
   albumDetailCache.set(key, { album, savedAt: Date.now() });
   if (albumDetailCache.size > ALBUM_DETAIL_CACHE_LIMIT) {
     albumDetailCache.delete(albumDetailCache.keys().next().value);
@@ -79,9 +78,47 @@ export async function readAlbum(id, signal) {
   return album;
 }
 
-export async function readArtist(name, { offset = 0, limit = 50, signal } = {}) {
-  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
-  const sourceRevision = isYouTubeEntity(name) ? getMusicSourcesRevision() : undefined;
-  const data = await read(`/api/artists/${encodeURIComponent(name)}?${params}`, signal, sourceRevision);
-  return { ...data, songs: (data.songs || []).map(hydratePlayableSong).filter(Boolean) };
+export async function readArtist(id, { cursor, limit = 50, signal, visit = false } = {}) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set('cursor', cursor);
+  const canonicalId = id.replace(/^yt:artist:(?=UC[\w-]+$)/u, 'art_youtube_');
+  if (visit && !cursor && /^(?:art_loc_[\w-]{1,120}|art_youtube_UC[\w-]{1,126})$/u.test(canonicalId)) {
+    params.set('visit', '1');
+  }
+  const headers = params.has('visit') ? { 'X-Requested-With': 'FlareTune' } : undefined;
+  const data = await read(`/api/artists/${encodeURIComponent(canonicalId)}?${params}`, signal, getMusicSourcesRevision(), headers);
+  return { ...data, hasMore: Boolean(data.nextCursor), songs: (data.tracks || []).map(trackToSong).filter(isPlayableSong) };
+}
+
+export async function resolveLocalArtist(name, signal) {
+  const params = new URLSearchParams({ name });
+  const data = await read(`/api/artists/resolve?${params}`, signal, getMusicSourcesRevision());
+  return data.artist ?? null;
+}
+
+const comparableArtistName = name => name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+
+export async function resolveArtistByName(name, { source, signal } = {}) {
+  if (source === 'local') return resolveLocalArtist(name, signal);
+  const expected = comparableArtistName(name);
+  if (!expected) return null;
+  const matches = new Map();
+  const cursors = new Set();
+  let cursor;
+  for (let page = 0; page < 3; page++) {
+    const result = await readCatalog('artists', { query: name, source, signal, cursor, limit: 50 });
+    if (result.sourceWarnings.length) throw new Error('Artist lookup did not include all requested sources');
+    for (const item of result.items) {
+      if (!item || typeof item.name !== 'string' || comparableArtistName(item.name) !== expected) continue;
+      const validIdentity = item.source === 'youtube' && /^art_youtube_UC[\w-]+$/u.test(item.id ?? '')
+        || item.source === 'local' && /^art_loc_[\w-]+$/u.test(item.id ?? '');
+      if (validIdentity && (!source || item.source === source)) matches.set(item.id, item);
+    }
+    if (matches.size > 1) return null;
+    if (!result.nextCursor) return matches.values().next().value ?? null;
+    cursor = result.nextCursor;
+    if (cursors.has(cursor)) break;
+    cursors.add(cursor);
+  }
+  return null;
 }

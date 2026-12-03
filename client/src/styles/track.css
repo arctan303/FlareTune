@@ -3,39 +3,10 @@
    ========================================================================== */
 
 .track-list--detail {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 28px;
-  row-gap: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   border-top: none;
-}
-
-@media (min-width: 1440px) {
-  .track-list--detail {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    column-gap: 32px;
-  }
-}
-
-@media (max-width: 720px) {
-  .track-list--detail {
-    grid-template-columns: 1fr;
-    column-gap: 0;
-  }
-}
-
-@container (min-width: 1140px) {
-  .track-list--detail {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    column-gap: 32px;
-  }
-}
-
-@container (max-width: 680px) {
-  .track-list--detail {
-    grid-template-columns: 1fr;
-    column-gap: 0;
-  }
 }
 
 .track-list--detail > div {
@@ -296,7 +267,7 @@ html.dark .track-row.is-drag-active {
   position: absolute;
   right: 0;
   top: calc(100% + 4px);
-  z-index: 50;
+  z-index: 120;
   display: flex;
   min-width: 144px;
   flex-direction: column;
@@ -615,8 +586,7 @@ html[data-page-hidden='true'] .lazy-image:not([data-image-state='ready'])::after
 }
 
 .playlist-detail {
-  container-type: inline-size;
-  padding-top: 48px;
+  padding-top: 0;
 }
 
 .playlist-detail-enter {

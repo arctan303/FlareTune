@@ -22,7 +22,7 @@ test('ordinary instances retain editable settings and enabled save actions',()=>
   for(const Component of [SettingsInput,SettingsWriteButton,SettingsToggle]) assert.doesNotMatch(html(Component,{},false),/disabled=""/);
   assert.doesNotMatch(html(SettingsButton,{type:'submit'},false),/disabled=""/);
 });
-test('demo policy disables configuration writes while preserving inspection and local preferences',()=>{
+test('read-only policy disables configuration writes while preserving inspection and explicit exceptions',()=>{
   for(const Component of [SettingsInput,SettingsWriteButton,SettingsToggle]) assert.match(html(Component,{},true),/disabled=""/);
   assert.match(html(SettingsButton,{type:'submit'},true),/disabled=""/);
   assert.match(html(SettingsButton,{variant:'danger'},true),/disabled=""/);

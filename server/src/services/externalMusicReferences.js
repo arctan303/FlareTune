@@ -10,19 +10,23 @@ function storedCoverTarget(value) {
     !['lh3.googleusercontent.com', 'i.ytimg.com', 'yt3.ggpht.com', 'yt3.googleusercontent.com'].includes(url.hostname)) throw new TypeError('INVALID_STORED_COVER');
   return url.href;
 }
-export function externalSongDto(value, expectedId) {
-  if (!isExternalSongId(expectedId) || value?.id !== expectedId || value?.source !== 'youtube' || value.sourceId !== expectedId.slice(3)
-    || typeof value.title !== 'string' || !value.title.trim()) throw new ExternalMusicError('EXTERNAL_SONG_INVALID', 502);
-  let cover = null;
+export function externalMusicCover(value) {
   try {
-    const raw = new URL(value.cover_url || value.coverUrl, 'https://external-reference.internal');
+    const raw = new URL(value, 'https://external-reference.internal');
     if (raw.origin === 'https://external-reference.internal' && raw.pathname === '/media/youtube/image') {
       const target = storedCoverTarget(raw.searchParams.get('url'));
       const params = new URLSearchParams({ url: target });
       if (raw.searchParams.get('size') === '1200') params.set('size', '1200');
-      cover = '/media/youtube/image?' + params;
+      return '/media/youtube/image?' + params;
     }
   } catch { /* Missing/unsupported art is not a signed media reference. */ }
+  return null;
+}
+
+export function externalSongDto(value, expectedId) {
+  if (!isExternalSongId(expectedId) || value?.id !== expectedId || value?.source !== 'youtube' || value.sourceId !== expectedId.slice(3)
+    || typeof value.title !== 'string' || !value.title.trim()) throw new ExternalMusicError('EXTERNAL_SONG_INVALID', 502);
+  const cover = externalMusicCover(value.cover_url || value.coverUrl);
   const artists = (Array.isArray(value.artists) ? value.artists : []).slice(0, 30).map(artist => ({
     name: cleanText(artist?.name, 500),
     id: /^yt:artist:UC[A-Za-z0-9_-]{1,126}$/.test(artist?.id || '') ? artist.id : null,

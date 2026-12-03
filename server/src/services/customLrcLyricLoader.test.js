@@ -108,6 +108,15 @@ test('parseCustomLrcLyricDocument handles untranslated lyrics or missing tlyric 
   assert.equal(document.lines[0].tlyric, undefined);
 });
 
+test('word timing may be supplied without regular LRC; damaged word timing falls back to the intact LRC', () => {
+  const timed = '[1000,1000](1000,400,0)First (1400,600,0)line';
+  assert.equal(parseCustomLrcLyricDocument({ klyric: { lyric: timed } }).syncMode, 'word');
+  const mismatched = '[1000,1000](1000,400,0)First (-1400,600,0)line';
+  const fallback = parseCustomLrcLyricDocument({ yrc: { lyric: mismatched }, lrc: { lyric: '[00:01]First line' } });
+  assert.equal(fallback.syncMode, 'line');
+  assert.equal(fallback.lines[0].text, 'First line');
+});
+
 test('parseCustomLrcLyricDocument rejects empty, nolyric, or uncollected responses', () => {
   assert.throws(
     () => parseCustomLrcLyricDocument({ code: 200, lrc: { lyric: '' } }),

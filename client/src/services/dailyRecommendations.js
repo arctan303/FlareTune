@@ -17,9 +17,9 @@ export function createDailyRecommendationPlaylist(songs = []) {
     return { id: 'daily-recommend', name: '今日精选', cover_url: songs[0]?.cover_url, preloadedSongs: songs };
 }
 
-const requestError = (error) => error?.name === 'AbortError' ? '每日推荐请求超时，请重试'
+const requestError = (error) => error?.name === 'AbortError' ? '随机推荐请求超时，请稍后重试'
     : error?.status === 401 ? '登录状态已失效，请重新登录后再试'
-        : error?.status === 429 ? '刷新过于频繁，请稍后再试' : '每日推荐加载失败，请重试';
+        : error?.status === 429 ? '刷新过于频繁，请稍后再试' : '随机推荐加载失败，请稍后重试';
 
 // Shared daily behaviour; a Demo can inject a local sampler instead of HTTP.
 export function createDailyRecommendations({ scope, request, today = localRecommendationDate,

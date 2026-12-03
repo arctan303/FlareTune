@@ -26,11 +26,30 @@ import { DEFAULT_LYRIC_SOURCES, normalizeLyricSources, isLyricSourceId } from '.
 import {
   AUTOMATIC_LYRIC_CANDIDATE_LIMIT, documentQuality, isBestPossibleAutomaticDocument,
   preferredAutomaticDocument, reliableAutomaticMatch, reliableAutomaticMetadata, resolutionQuality,
+  WORKBENCH_LYRIC_MAX_DURATION_SECONDS,
 } from './lyricAutomaticSelection.js';
 
 export { LyricSourceError } from './lyricSourceError.js';
 export { parseLyricsfile } from './lyricPlainParsers.js';
 export { buildCustomKrcDurationMsCandidates, buildCustomKrcSearchKeyword, buildCustomKrcSearchKeywords, rankLyricCandidates, scoreLyricCandidate } from './lyricSourceMatching.js';
+
+export class LyricSearchShapeError extends LyricSourceError {
+  constructor() {
+    super('invalid', 'custom_krc', 'search', 'Search response omitted candidates');
+  }
+}
+
+const missingSearchParameter = [
+  /^missing (?:required )?(?:(?:query|search) )?(?:parameter\s*:?\s*["']?(?:s|keywords?)["']?|keywords?(?: parameter)?)[.!]?$/iu,
+  /^(?:search )?keywords?(?: parameter)? (?:(?:is|are) )?(?:required|missing|empty)[.!]?$/iu,
+  /^(?:(?:缺少|缺失)(?:搜索)?(?:关键词|关键字)|(?:搜索)?(?:关键词|关键字)(?:参数)?(?:不能为空|为必填项|缺失))[!。]?$/u,
+];
+function isAlternateSearchShape(data) {
+  if (data?.code === 200) return Array.isArray(data.result?.songs);
+  if (![400, 422].includes(data?.code)) return false;
+  return [data.msg, data.message].some(message => typeof message === 'string' && message.length <= 160
+    && missingSearchParameter.some(pattern => pattern.test(message.trim())));
+}
 
 const DEFAULT_TIMEOUT_MS = 5_000;
 const MAX_KRC_COMPRESSED_BYTES = 2_000_000;
@@ -470,6 +489,9 @@ export const createLyricSourceLoader = ({
             { provider: 'custom_krc', stage: 'search', timeoutMs, signal, requestBudget },
           );
           if (!Array.isArray(searchData?.candidates)) {
+            // The alternate protocol can answer with its own result envelope or reject
+            // this query's parameter shape. A successful empty candidate array is a miss.
+            if (isAlternateSearchShape(searchData)) throw new LyricSearchShapeError();
             throw new LyricSourceError('invalid', 'custom_krc', 'search', 'Search response omitted candidates');
           }
           const selections = rankLyricCandidates(searchData?.candidates, song, rankingOptions)
@@ -533,7 +555,7 @@ export const createLyricSourceLoader = ({
   };
 
   const getCustomKrcDocument = (song, { signal, providerLyricId = null, onAutomaticCandidate,
-    requestBudget = createLyricRequestBudget() } = {}) => withCircuit('custom_krc', async () => {
+    targetLanguage, reference, requestBudget = createLyricRequestBudget() } = {}) => withCircuit('custom_krc', async () => {
     const selections = await searchCustomKrcSelections(song, signal, requestBudget);
     if (providerLyricId !== null && providerLyricId !== undefined) {
       const selection = selections.find(({ candidate }) => String(candidate.id) === String(providerLyricId));
@@ -552,7 +574,7 @@ export const createLyricSourceLoader = ({
     }
     return loadBestAutomaticSelection(selections,
       (selection) => loadCustomKrcSelection(selection, signal, requestBudget), 'custom_krc',
-      automaticProgressReporter(onAutomaticCandidate, signal));
+      automaticProgressReporter(onAutomaticCandidate, signal), { song, targetLanguage, reference });
   });
 
   const searchLrclibSelections = async (song, signal, {
@@ -655,20 +677,22 @@ export const createLyricSourceLoader = ({
     return null;
   };
 
-  const loadBestAutomaticSelection = async (selections, load, provider, reportCandidate = () => {}) => {
+  const loadBestAutomaticSelection = async (selections, load, provider, reportCandidate = () => {}, ranking) => {
     let best = null;
     const errors = [];
-    const reliableSelections = selections.filter(reliableAutomaticMetadata)
+    const maxDuration = ranking?.targetLanguage ? WORKBENCH_LYRIC_MAX_DURATION_SECONDS : undefined;
+    const reliableSelections = selections.filter(selection => reliableAutomaticMetadata(selection, maxDuration))
       .slice(0, AUTOMATIC_LYRIC_CANDIDATE_LIMIT);
     for (const selection of reliableSelections) {
       try {
         const document = await load(selection);
-        if (!document || !reliableAutomaticMatch(document)) continue;
-        if (preferredAutomaticDocument(document, best)) {
+        if (!document || !reliableAutomaticMetadata(document.providerMeta, maxDuration)) continue;
+        if (ranking?.reference) ranking = { ...ranking, reference: await ranking.reference };
+        if (preferredAutomaticDocument(document, best, ranking)) {
           best = document;
           reportCandidate(document);
         }
-        if (isBestPossibleAutomaticDocument(document)) return document;
+        if (isBestPossibleAutomaticDocument(document, ranking)) return document;
       } catch (error) {
         const sourceError = asSourceError(error, provider, 'lyrics');
         if (sourceError.kind === 'aborted') throw sourceError;
@@ -696,17 +720,18 @@ export const createLyricSourceLoader = ({
   };
 
   const getLrclibDocument = (song, { signal, providerLyricId = null, onAutomaticCandidate, executionContext,
-    requestBudget = createLyricRequestBudget() } = {}) => withCircuit('lrclib', async () => {
+    targetLanguage, reference, requestBudget = createLyricRequestBudget() } = {}) => withCircuit('lrclib', async () => {
     const automatic = providerLyricId === null || providerLyricId === undefined;
     if (automatic) {
       const reportCandidate = automaticProgressReporter(onAutomaticCandidate, signal);
       const exact = await searchLrclibSelections(song, signal, { preferExact: true, requestBudget, executionContext });
+      const ranking = { song, targetLanguage, reference: await reference };
       let exactDocument = null;
       let exactError = null;
       if (exact.selections.length) {
         try {
           const loaded = loadLrclibSelection(exact.selections[0]);
-          if (loaded && reliableAutomaticMatch(loaded)) {
+          if (preferredAutomaticDocument(loaded, null, ranking)) {
             exactDocument = loaded;
             reportCandidate(loaded);
           }
@@ -715,14 +740,14 @@ export const createLyricSourceLoader = ({
           if (exactError.kind === 'aborted') throw exactError;
           // A malformed exact response can still have a usable search result.
         }
-        if (exactDocument && isBestPossibleAutomaticDocument(exactDocument)) return exactDocument;
+        if (exactDocument && isBestPossibleAutomaticDocument(exactDocument, ranking)) return exactDocument;
       }
       try {
         const searchedSelections = exact.exactSelection
           ? (await searchLrclibSelections(song, signal, { requestBudget, executionContext })).selections
           : exact.selections;
-        const bestSearch = await loadBestAutomaticSelection(searchedSelections, loadLrclibSelection, 'lrclib', reportCandidate);
-        return preferredAutomaticDocument(bestSearch, exactDocument) ? bestSearch : exactDocument;
+        const bestSearch = await loadBestAutomaticSelection(searchedSelections, loadLrclibSelection, 'lrclib', reportCandidate, ranking);
+        return preferredAutomaticDocument(bestSearch, exactDocument, ranking) ? bestSearch : exactDocument;
       } catch (error) {
         if (error?.kind === 'aborted') throw error;
         if (exactDocument) return exactDocument;
@@ -746,13 +771,13 @@ export const createLyricSourceLoader = ({
   });
 
   const getCustomLrcDocument = (song, { signal, providerLyricId = null, onAutomaticCandidate,
-    requestBudget = createLyricRequestBudget() } = {}) => withCircuit('custom_lrc', async () => {
+    targetLanguage, reference, requestBudget = createLyricRequestBudget() } = {}) => withCircuit('custom_lrc', async () => {
     const options = { ...lrcOptions, requestBudget };
     const selections = await searchCustomLrcSelections(song, signal, options);
     if (providerLyricId === null || providerLyricId === undefined) {
       return loadBestAutomaticSelection(selections,
         (selection) => loadCustomLrcSelection(selection, signal, options), 'custom_lrc',
-        automaticProgressReporter(onAutomaticCandidate, signal));
+        automaticProgressReporter(onAutomaticCandidate, signal), { song, targetLanguage, reference });
     }
     const selection = selections.find(({ candidate }) => String(candidate.id) === String(providerLyricId));
     if (!selection) {

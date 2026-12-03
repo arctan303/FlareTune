@@ -5,6 +5,7 @@ import { useUIStore } from '../store/useUIStore.js';
 import PageBackButton from './PageBackButton.jsx';
 import { localizeLibraryPlaylist } from '../constants/roamLanguages.js';
 import { useModalFocus } from '../hooks/useModalFocus.js';
+import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
 
 export const cleanPlaylistDescription = (value) => value
     ? value.replace(/\\r\\n|\\n|\\r/g, '\n')
@@ -57,39 +58,49 @@ export function PlaylistDescriptionDrawer({ playlist, info, isOpen, onClose }) {
 
 export function PendingPlaylistDetail({ loadState, onClose, onRetry, headingRef }) {
     if (!['skeleton', 'error'].includes(loadState.status)) return null;
-    return (
-        <div className="playlist-detail playlist-detail--pending w-full animate-[fade-in_0.2s_ease-out]">
-            <div className="mb-10">
-                <PageBackButton onClick={onClose} className="mb-6" />
-                {loadState.status === 'error' ? (
-                    <section className="playlist-load-error state-panel state-panel--error" aria-labelledby="playlist-load-error-title">
-                        <h2 ref={headingRef} id="playlist-load-error-title" tabIndex={-1}>{t("歌单暂时无法打开")}</h2>
-                        <p className="state-panel__copy">{t(loadState.error?.message || '请求没有完成，请稍后重试。')}</p>
-                        <button type="button" className="primary-button mt-5 inline-flex min-h-11 items-center gap-2 px-5" onClick={() => onRetry(loadState.playlist)}>
-                            <RefreshCw size={17} aria-hidden="true" />{t("重新加载")}</button>
-                    </section>
-                ) : (
-                    <section className="playlist-loading-shell" aria-labelledby="playlist-loading-title" aria-busy="true">
-                        <div className="playlist-loading-shell__masthead">
-                            <div className="image-loading-placeholder playlist-loading-shell__cover" aria-hidden="true" />
-                            <div className="playlist-loading-shell__copy">
-                                <p className="playlist-eyebrow">{t("正在打开")}</p>
-                                <h2 ref={headingRef} id="playlist-loading-title" tabIndex={-1} className="line-clamp-2">{loadState.playlist?.kind === 'favorite' ? t("我的收藏") : (localizeLibraryPlaylist(loadState.playlist).playlist?.name || t("歌单"))}</h2>
-                                <div className="loading-line w-3/4" aria-hidden="true" />
-                                <div className="loading-line w-1/2" aria-hidden="true" />
-                            </div>
-                        </div>
-                        <div className="playlist-loading-shell__tracks" aria-hidden="true">
-                            {Array.from({ length: 6 }, (_, index) => (
-                                <div key={index} className="playlist-loading-row">
-                                    <span className="loading-block" /><span className="loading-line" /><span className="loading-line loading-line--short" />
-                                </div>
-                            ))}
-                        </div>
-                        <span className="sr-only" role="status">{t("正在加载歌单详情")}</span>
-                    </section>
-                )}
+    if (loadState.status === 'error') {
+        return (
+            <div className="app-page playlist-detail playlist-detail--pending detail-page-shell w-full">
+                <div className="detail-page-topbar">
+                    <PageBackButton onClick={onClose} />
+                </div>
+                <section className="playlist-load-error state-panel state-panel--error" aria-labelledby="playlist-load-error-title">
+                    <h2 ref={headingRef} id="playlist-load-error-title" tabIndex={-1}>{t("歌单暂时无法打开")}</h2>
+                    <p className="state-panel__copy">{t(loadState.error?.message || '请求没有完成，请稍后重试。')}</p>
+                    <button type="button" className="primary-button mt-5 inline-flex min-h-11 items-center gap-2 px-5" onClick={() => onRetry(loadState.playlist)}>
+                        <RefreshCw size={17} aria-hidden="true" />{t("重新加载")}</button>
+                </section>
             </div>
+        );
+    }
+
+    const title = loadState.playlist?.kind === 'favorite'
+        ? t("我的收藏")
+        : (localizeLibraryPlaylist(loadState.playlist).playlist?.name || t("歌单"));
+
+    return (
+        <div className="app-page playlist-detail playlist-detail--pending detail-page-shell w-full" aria-labelledby="playlist-loading-title" aria-busy="true">
+            <div className="detail-page-topbar">
+                <PageBackButton onClick={onClose} />
+            </div>
+            <div className="detail-split-layout">
+                <aside className="detail-split-layout__aside">
+                    <div className="detail-split-layout__cover catalog-skeleton__block rounded-2xl" aria-hidden="true" />
+                    <div className="detail-split-layout__copy flex flex-col items-center">
+                        <p className="text-xs font-medium tracking-wide text-[var(--muted)]">{t("正在打开")}</p>
+                        <h2 ref={headingRef} id="playlist-loading-title" tabIndex={-1} className="detail-split-layout__title mt-1.5 font-bold text-[var(--ink)] line-clamp-2 outline-none">{title}</h2>
+                        <div className="catalog-skeleton__block h-3.5 w-32 mt-3" aria-hidden="true" />
+                        <div className="detail-icon-actions mt-5 justify-center" aria-hidden="true">
+                            <span className="catalog-skeleton__block rounded-full w-14 h-14" />
+                            <span className="catalog-skeleton__block rounded-full w-11 h-11" />
+                        </div>
+                    </div>
+                </aside>
+                <div className="detail-split-layout__main custom-scrollbar" aria-hidden="true">
+                    <CatalogSkeleton type="songs" overview={false} trackGridClassName="track-list track-list--detail" />
+                </div>
+            </div>
+            <span className="sr-only" role="status">{t("正在加载歌单详情")}</span>
         </div>
     );
 }

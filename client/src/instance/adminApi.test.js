@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  adminErrorMessage, createManagedAccount, getAdminOverview, parseExactHttpsOrigins,
+  adminErrorMessage, createManagedAccount, getAdminSettings, getManagedAccounts, parseExactHttpsOrigins,
   patchManagedAccount, putAdminSetting, resetManagedPassword,
 } from './adminApi.js';
 
@@ -10,7 +10,7 @@ const respond = (body, status = 200) => ({ ok: status >= 200 && status < 300, st
 
 test('management mutations use local Cookie/CSRF API and never put credentials in URL', async () => {
   const calls = [];
-  const fetchImpl = async (...args) => { calls.push(args); return respond({ ok: true }); };
+  const fetchImpl = async (...args) => { calls.push(args); return respond({ ok: true, data: {} }); };
   await putAdminSetting('instance.name', 'My Tune', 2, 'csrf', fetchImpl);
   await createManagedAccount({ username: 'member', temporaryPassword: 'secret-password' }, 'csrf', fetchImpl);
   await patchManagedAccount('account_1', { status: 'disabled', expectedUpdatedAt: 123 }, 'csrf', fetchImpl);
@@ -29,16 +29,22 @@ test('management mutations use local Cookie/CSRF API and never put credentials i
   assert.deepEqual(JSON.parse(calls[0][1].body), { key: 'instance.name', value: 'My Tune', expectedRevision: 2 });
 });
 
-test('overview reads settings and accounts concurrently with no key value field', async () => {
+test('instance settings and account management load only their own read endpoint', async () => {
   const urls = [];
-  const result = await getAdminOverview('csrf', async (url) => {
+  const fetchImpl = async (url) => {
     urls.push(url);
-    return respond(url.endsWith('settings') ? { settings: { 'instance.name': { value: 'Core site', revision: 1 }, 'cors.allowed_origins': { value: [], revision: 0 } } } : { accounts: [] });
-  });
-  assert.deepEqual(urls.sort(), ['/api/admin/accounts', '/api/admin/settings']);
+    const data = url.endsWith('settings')
+      ? { settings: { 'instance.name': { value: 'Core site', revision: 1 }, 'cors.allowed_origins': { value: [], revision: 1 } } }
+      : { accounts: [] };
+    return respond({ ok: true, data });
+  };
+  const result = await getAdminSettings({ fetchImpl });
+  assert.deepEqual(urls, ['/api/admin/settings']);
   assert.equal(result.settings['instance.name'].value, 'Core site');
   assert.equal(result.assistant, undefined);
-  assert.deepEqual(result.accounts, []);
+  const accounts = await getManagedAccounts({ fetchImpl });
+  assert.deepEqual(accounts.accounts, []);
+  assert.deepEqual(urls, ['/api/admin/settings', '/api/admin/accounts']);
 });
 
 test('additional origins accept exact HTTPS only', () => {

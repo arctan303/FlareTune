@@ -1,5 +1,6 @@
 import { readBoundedJson, RequestBodyError } from '../instance/httpSecurity.js';
 import { handleDelete, handleDeletePreview } from '../services/adminMusicDeletion.js';
+import { queueOwnedSongAudio } from '../services/songAudioProperties.js';
 
 // The caller performs instance-state, session and mutation-origin/CSRF checks.
 // This route still enforces the role itself so it is not accidentally exposed
@@ -158,7 +159,7 @@ async function listSongs(db, url) {
     .bind(...bindings, limit, (page - 1) * limit).all());
   return { total: Number(total?.total || 0), page, limit, songs: await Promise.all(list.map(songOutput)) };
 }
-async function createSong(db, body) {
+async function createSong(db, body, env) {
   const value = songInput(body);
   try {
     await db.prepare(`INSERT INTO Songs (${SONG_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -167,9 +168,10 @@ async function createSong(db, body) {
     if (await song(db, value.id)) fail('SONG_EXISTS', '歌曲 ID 已存在。', 409);
     throw cause;
   }
+  await queueOwnedSongAudio(db, env, value.audio_url);
   return songOutput(await song(db, value.id));
 }
-async function updateSong(db, id, body) {
+async function updateSong(db, id, body, env) {
   const before = await song(db, id);
   await checkSongVersion(before, body);
   if (has(body, 'id')) fail('INVALID_BODY', '歌曲 ID 不可修改。');
@@ -180,6 +182,7 @@ async function updateSong(db, id, body) {
   const results = await guarded(db, songGuard(db, before), [update],
     async () => { const latest = await song(db, id); return latest && songOutput(latest); }, body.expectedVersion);
   if (changed(results[0]) !== 1) fail('VERSION_CONFLICT', '歌曲已被其他操作修改。', 409);
+  if (value.audio_url !== before.audio_url) await queueOwnedSongAudio(db, env, value.audio_url);
   return songOutput(await song(db, id));
 }
 async function deleteSong(db, id, body) {
@@ -222,7 +225,7 @@ export async function handleLocalCatalogAdminRoute(request, url, db, headers = {
     }
     if (path === `${PREFIX}songs`) {
       if (request.method === 'GET') return ok(await listSongs(db, url), 200, headers);
-      if (request.method === 'POST') return ok({ song: await createSong(db, await bodyOf(request)) }, 201, headers);
+      if (request.method === 'POST') return ok({ song: await createSong(db, await bodyOf(request), env) }, 201, headers);
     }
     const songMatch = /^\/api\/admin\/catalog\/songs\/([^/]+)$/.exec(path);
     if (songMatch) {
@@ -232,7 +235,7 @@ export async function handleLocalCatalogAdminRoute(request, url, db, headers = {
         if (!row) fail('SONG_NOT_FOUND', '歌曲不存在。', 404);
         return ok({ song: await songOutput(row) }, 200, headers);
       }
-      if (request.method === 'PUT') return ok({ song: await updateSong(db, id, await bodyOf(request)) }, 200, headers);
+      if (request.method === 'PUT') return ok({ song: await updateSong(db, id, await bodyOf(request), env) }, 200, headers);
       if (request.method === 'DELETE') return ok(await deleteSong(db, id, await bodyOf(request)), 200, headers);
     }
     return error('NOT_FOUND', '曲库管理接口不存在。', 404, headers);

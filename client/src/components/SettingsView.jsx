@@ -1,4 +1,4 @@
-import { t } from '../i18n/index.js';
+import { setUiLanguage, t, useLocale } from '../i18n/index.js';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sun,
@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
 import { useUIStore, showToast } from '../store/useUIStore.js';
+import { instanceRequest, updateOwnUiLanguage } from '../instance/api.js';
+import { useSettingsResource } from '../hooks/useSettingsResource.js';
 import { useWallpaperStore } from '../store/useWallpaperStore.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import {
@@ -24,14 +26,34 @@ import {
 import { AVAILABLE_PLAYER_MODES, PLAYER_MODE_META } from '../constants/playerModes.js';
 import { resolveCoverUrl } from '../utils.js';
 import AccountSettings from './AccountSettings.jsx';
+import ConnectionsSettings from './ConnectionsSettings.jsx';
+import LanguagePicker from './LanguagePicker.jsx';
 import PrivateCoverImage from './PrivateCoverImage.jsx';
 import SettingsSection from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
+import AdminView from './AdminView.jsx';
+import ExtensionSettings from './ExtensionSettings.jsx';
+import LyricTranslationLanguageSettings from './LyricTranslationLanguageSettings.jsx';
+import LyricWorkbenchSettings from './LyricWorkbenchSettings.jsx';
+import NativeAiSettings from './NativeAiSettings.jsx';
 
-const AdminView = React.lazy(() => import('./AdminView.jsx'));
-const PluginSettingsView = React.lazy(() => import('./PluginSettingsView.jsx'));
+function LyricsFeatureSettings({ session }) {
+  const accountId = session.user.accountId;
+  const loadPolicy = React.useCallback(
+    (signal) => instanceRequest('admin/lyrics/settings', { expectedAccountId: accountId, signal }),
+    [accountId],
+  );
+  const policyResource = useSettingsResource(loadPolicy);
+
+  return (
+    <>
+      <LyricTranslationLanguageSettings session={session} policyResource={policyResource} />
+      <LyricWorkbenchSettings session={session} policyResource={policyResource} />
+    </>
+  );
+}
 
 /**
  * 播放器形态微缩沙盘模型
@@ -114,12 +136,26 @@ function PlayerModeMockup({ mode, coverUrl }) {
 }
 
 export default function SettingsView({ route, section, themePreference = 'system', selectTheme }) {
+  useLocale();
   const playerMode = useUIStore((state) => state.playerMode);
   const setPlayerMode = useUIStore((state) => state.setPlayerMode);
   const authSession = useUIStore((state) => state.authSession);
+  const setAuthSession = useUIStore((state) => state.setAuthSession);
+  const user = authSession?.user;
 
-  const isAdmin = authSession?.authenticated && authSession?.user?.role === 'admin';
-  const validSections = ['personal', 'appearance', 'plugins', 'admin-plugins', 'admin-catalog', 'admin-add-song', 'admin-accounts', 'admin-system'];
+  const isAdmin = authSession?.authenticated && user?.role === 'admin';
+  const validSections = [
+    'appearance',
+    'personal',
+    'connections',
+    'admin-lyrics',
+    'admin-ai',
+    'admin-extensions',
+    'admin-catalog',
+    'admin-add-song',
+    'admin-accounts',
+    'admin-system',
+  ];
   const requestedSection = section || 'appearance';
   const activeSection = validSections.includes(requestedSection)
     && (isAdmin || !requestedSection.startsWith('admin'))
@@ -170,11 +206,30 @@ export default function SettingsView({ route, section, themePreference = 'system
   const coverUrl = resolveCoverUrl(currentSong?.cover_url || '');
 
   // 本地组件状态
+  const [languageBusy, setLanguageBusy] = useState(false);
+  const [languageError, setLanguageError] = useState('');
   const [wallpaperEditorOpen, setWallpaperEditorOpen] = useState(false);
   const [wallpaperTab, setWallpaperTab] = useState('preset'); // 'preset' | 'custom' | 'upload'
   const [customInput, setCustomInput] = useState(customUrl || '');
   const [isProcessingFile, setIsProcessingFile] = useState(false);
   const fileInputRef = useRef(null);
+
+  const saveLanguage = async (nextLanguage) => {
+    if (languageBusy || !user?.accountId || (nextLanguage === (user?.uiLanguage || 'auto') && !languageError)) return;
+    setLanguageBusy(true);
+    setLanguageError('');
+    try {
+      await updateOwnUiLanguage(nextLanguage, authSession.csrfToken, user.accountId);
+      if (useUIStore.getState().authSession?.user?.accountId !== user.accountId) return;
+      setAuthSession((current) => current.user?.accountId === user.accountId
+        ? { ...current, user: { ...current.user, uiLanguage: nextLanguage } } : current);
+      if (!await setUiLanguage(nextLanguage)) setLanguageError('语言资源加载失败，请重试。');
+    } catch {
+      setLanguageError('界面语言保存失败，请重试。');
+    } finally {
+      setLanguageBusy(false);
+    }
+  };
 
   useEffect(() => {
     setCustomInput(customUrl || '');
@@ -233,9 +288,9 @@ export default function SettingsView({ route, section, themePreference = 'system
       setIsProcessingFile(true);
       const result = await setLocalImage(file);
       if (!result?.ok) throw result?.error || new Error('Wallpaper could not be applied');
-      showToast(result.durable
+      showToast(t(result.durable
         ? '本地图片已保存，正在加载背景'
-        : '本地图片已载入，正在加载背景（仅本次会话有效）');
+        : '本地图片已载入，正在加载背景（仅本次会话有效）'));
     } catch (err) {
       showToast(t("本地壁纸加载失败，请重试"));
     } finally {
@@ -246,7 +301,7 @@ export default function SettingsView({ route, section, themePreference = 'system
 
   const handleRemoveLocalImage = async () => {
     const result = await removeLocalImage();
-    showToast(result?.ok ? '已清除本地壁纸' : '清除失败，请重试');
+    showToast(t(result?.ok ? '已清除本地壁纸' : '清除失败，请重试'));
   };
 
   const cleanSliderLabel = (text) => text.replace(/\s*\([^)]+\)$/u, '');
@@ -254,12 +309,22 @@ export default function SettingsView({ route, section, themePreference = 'system
   return (
     <div className="app-page settings-page pb-28">
       <div className="settings-main-pane mx-auto w-full max-w-4xl">
-          {/* 分支 1：外观与播放 */}
+          {/* 分支 1：常规与外观 */}
           {activeSection === 'appearance' && (
             <div className="space-y-6 sm:space-y-7 animate-[fade-in_0.2s_ease-out]">
               <header className="border-b border-[var(--line)] pb-4">
-                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">{t("外观与播放")}</h1>
+                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">{t("常规与外观")}</h1>
               </header>
+
+              {/* 模块 0：界面语言 */}
+              <SettingsSection
+                title={t('界面语言')}
+                action={
+                  <LanguagePicker showLabel={false} disabled={languageBusy} onChange={saveLanguage} />
+                }
+              >
+                {languageError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t(languageError)}</p>}
+              </SettingsSection>
 
               {/* 模块 1：外观与色彩模式 */}
               <section aria-labelledby="settings-theme-title" className="space-y-2.5">
@@ -375,15 +440,15 @@ export default function SettingsView({ route, section, themePreference = 'system
 
                 {/* 壁纸配置面板 */}
                 {wallpaperEditorOpen && (
-                  <SettingsEditDialog title={t("配置壁纸")} busy={isProcessingFile}
+                  <SettingsEditDialog title={t("配置壁纸")} size="large" busy={isProcessingFile}
                     onClose={() => { setCustomInput(customUrl || ''); setWallpaperEditorOpen(false); }}>
                   <div className="space-y-4">
                     {/* 来源切换 Tabs */}
-                    <div className="flex items-center gap-1 p-0.5 rounded-xl bg-current/5 border border-[var(--line)] max-w-xs">
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-1 p-0.5 rounded-xl bg-current/5 border border-[var(--line)] w-full max-w-lg">
                       <button
                         type="button"
                         onClick={() => setWallpaperTab('preset')}
-                        className={`flex-1 py-1 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        className={`flex-1 min-w-0 py-1.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer truncate ${
                           wallpaperTab === 'preset'
                             ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs'
                             : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -392,7 +457,7 @@ export default function SettingsView({ route, section, themePreference = 'system
                       <button
                         type="button"
                         onClick={() => setWallpaperTab('custom')}
-                        className={`flex-1 py-1 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        className={`flex-1 min-w-0 py-1.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer truncate ${
                           wallpaperTab === 'custom'
                             ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs'
                             : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -401,7 +466,7 @@ export default function SettingsView({ route, section, themePreference = 'system
                       <button
                         type="button"
                         onClick={() => setWallpaperTab('upload')}
-                        className={`flex-1 py-1 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        className={`flex-1 min-w-0 py-1.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer truncate ${
                           wallpaperTab === 'upload'
                             ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs'
                             : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -428,7 +493,7 @@ export default function SettingsView({ route, section, themePreference = 'system
                               >
                                 <img
                                   src={preset.thumbnailUrl}
-                                  alt={preset.name}
+                                  alt={t(preset.name)}
                                   referrerPolicy="no-referrer"
                                   className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                   loading="lazy"
@@ -436,7 +501,7 @@ export default function SettingsView({ route, section, themePreference = 'system
                                 <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
                                 <div className="relative mt-auto p-1.5 z-10 flex items-center justify-between w-full">
                                   <span className="text-[11px] font-semibold text-white drop-shadow-sm truncate pr-1">
-                                    {preset.name}
+                                    {t(preset.name)}
                                   </span>
                                   {isSelected && (
                                     <div className="w-3.5 h-3.5 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
@@ -679,25 +744,32 @@ export default function SettingsView({ route, section, themePreference = 'system
 
           {activeSection === 'personal' && <AccountSettings />}
 
-          {['plugins', 'admin-plugins'].includes(activeSection) && (
-            <React.Suspense fallback={<SettingsSkeleton cards={2} rows={2} />}>
-              <PluginSettingsView route={{ ...route, section: activeSection }} session={authSession} />
-            </React.Suspense>
-          )}
+          {activeSection === 'connections' && <ConnectionsSettings />}
 
-          {/* 分支 3：系统管理各个子页面 */}
+          {/* 分支 3：功能设置与站点管理子页面 */}
 
-          {activeSection.startsWith('admin-') && !['admin-add-song', 'admin-plugins'].includes(activeSection) && isAdmin && (
+          {activeSection.startsWith('admin-') && activeSection !== 'admin-add-song' && isAdmin && (
             <div className="space-y-6 sm:space-y-7 animate-[fade-in_0.2s_ease-out]">
               <header className="border-b border-[var(--line)] pb-4">
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">
-                  {{ 'admin-catalog': t("曲库管理"), 'admin-accounts': t("账号管理"), 'admin-system': t("实例设置") }[activeSection] || t("站点管理")}
+                  {{
+                    'admin-lyrics': t('歌词设置'),
+                    'admin-ai': t('AI 设置'),
+                    'admin-extensions': t('外部音源'),
+                    'admin-catalog': t('曲库管理'),
+                    'admin-accounts': t('账号管理'),
+                    'admin-system': t('系统设置'),
+                  }[activeSection] || t("站点管理")}
                 </h1>
               </header>
               <React.Suspense fallback={<SettingsSkeleton cards={3} rows={2} label="正在打开站点管理…" />}>
-                <AdminView
-                  embeddedTab={activeSection.replace('admin-', '')}
-                />
+                {activeSection === 'admin-extensions'
+                  ? <ExtensionSettings key={authSession.user.accountId} session={authSession} />
+                  : activeSection === 'admin-lyrics'
+                    ? <LyricsFeatureSettings key={authSession.user.accountId} session={authSession} />
+                    : activeSection === 'admin-ai'
+                      ? <NativeAiSettings key={`ai:${authSession.user.accountId}`} session={authSession} />
+                      : <AdminView key={`${authSession.user.accountId}:${activeSection}`} embeddedTab={activeSection.replace('admin-', '')} />}
               </React.Suspense>
             </div>
           )}

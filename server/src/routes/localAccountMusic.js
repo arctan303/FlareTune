@@ -4,7 +4,9 @@
 import { readBoundedJson, RequestBodyError } from '../instance/httpSecurity.js';
 import { imageUrl, userImagesReady } from '../services/userImages.js';
 import { hotpathSchemaReady } from '../instance/hotpathSchema.js';
+import { listeningConcurrencyReady, listeningSchemaReady } from '../instance/listeningSchema.js';
 import { readAccountPlayWindow } from '../services/accountPlayWindow.js';
+import { handleAccountLibrary, LibraryError, saveLegacyLibraryOrder, shelfMembershipMatches } from './accountLibrary.js';
 import { ExternalMusicError, isExternalSongId, externalMusicSchemaReady, loadExternalSongs,
   prepareExternalSongs, externalSongDto } from '../services/externalMusicReferences.js';
 
@@ -250,21 +252,25 @@ const canonicalShelf = (items, sources) => {
 const mapShelf = (row, items) => ({ revision: Number(row?.revision || 0), updatedAt: Number(row?.updated_at || 0), items });
 const getShelf = async (db, accountId, now) => {
   await ensureFavorite(db, accountId, now);
-  const sources = await shelfSources(db, accountId);
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    let row = await db.prepare('SELECT * FROM Member_Playlist_Shelf WHERE account_id = ?').bind(accountId).first();
+    const row = await db.prepare('SELECT items_json, revision, updated_at FROM Member_Playlist_Shelf WHERE account_id = ?').bind(accountId).first();
+    const sources = await shelfSources(db, accountId);
     if (!row) {
-      await db.prepare(`INSERT OR IGNORE INTO Member_Playlist_Shelf
-        (account_id, items_json, revision, updated_at) VALUES (?, ?, 0, ?)`)
-        .bind(accountId, JSON.stringify(canonicalShelf([], sources)), now).run();
-      row = await db.prepare('SELECT * FROM Member_Playlist_Shelf WHERE account_id = ?').bind(accountId).first();
+      const items = canonicalShelf([], sources);
+      const packed = JSON.stringify(items);
+      const result = await db.prepare(`INSERT OR IGNORE INTO Member_Playlist_Shelf
+        (account_id, items_json, revision, updated_at) SELECT ?, ?, 0, ? WHERE ${shelfMembershipMatches}`)
+        .bind(accountId, packed, now, accountId, items.length, accountId, packed).run();
+      if (changed(result) === 1) return mapShelf({ revision: 0, updated_at: now }, items);
+      continue;
     }
     const parsed = parsedArray(row.items_json);
     const items = canonicalShelf(parsed, sources);
     if (JSON.stringify(parsed) === JSON.stringify(items)) return mapShelf(row, items);
+    const packed = JSON.stringify(items);
     const result = await db.prepare(`UPDATE Member_Playlist_Shelf SET items_json = ?, revision = revision + 1,
-      updated_at = ? WHERE account_id = ? AND revision = ?`)
-      .bind(JSON.stringify(items), now, accountId, Number(row.revision)).run();
+      updated_at = ? WHERE account_id = ? AND revision = ? AND ${shelfMembershipMatches}`)
+      .bind(packed, now, accountId, Number(row.revision), accountId, items.length, accountId, packed).run();
     if (changed(result) === 1) return mapShelf({ revision: Number(row.revision) + 1, updated_at: now }, items);
   }
   fail('REVISION_CONFLICT', '唱片架已在其他页面更新。', 409);
@@ -288,9 +294,13 @@ const updateShelf = async (db, accountId, input, now) => {
     fail('INVALID_BODY', 'items 必须与当前唱片架项目一致。');
   }
   if (JSON.stringify(items) === JSON.stringify(current.items)) return { outcome: 'noop', shelf: current };
+  const mixedWrite = await saveLegacyLibraryOrder(db, accountId, current, items, now);
+  if (mixedWrite === true) return { outcome: 'applied', shelf: mapShelf({ revision: revision + 1, updated_at: now }, items) };
+  if (mixedWrite === false) fail('REVISION_CONFLICT', '唱片架已在其他页面更新。', 409, { shelf: await getShelf(db, accountId, now) });
+  const packed = JSON.stringify(items);
   const result = await db.prepare(`UPDATE Member_Playlist_Shelf SET items_json = ?, revision = revision + 1,
-    updated_at = ? WHERE account_id = ? AND revision = ?`)
-    .bind(JSON.stringify(items), now, accountId, revision).run();
+    updated_at = ? WHERE account_id = ? AND revision = ? AND ${shelfMembershipMatches}`)
+    .bind(packed, now, accountId, revision, accountId, items.length, accountId, packed).run();
   if (changed(result) !== 1) fail('REVISION_CONFLICT', '唱片架已在其他页面更新。', 409, { shelf: await getShelf(db, accountId, now) });
   return { outcome: 'applied', shelf: mapShelf({ revision: revision + 1, updated_at: now }, items) };
 };
@@ -551,22 +561,40 @@ const cleanEvents = (events) => {
       || !songId || songId.length > 256 || !Number.isSafeInteger(playedAt) || playedAt <= 0) {
       fail('INVALID_BODY', '播放事件格式无效。');
     }
-    if (!unique.has(eventId)) unique.set(eventId, { eventId, songId, playedAt });
+    const streamMatch = /^offline_v2_([0-9a-f]{32})_([1-9][0-9]{0,15})$/.exec(eventId);
+    const sequence = Number(streamMatch?.[2]);
+    const stream = Number.isSafeInteger(sequence) ? streamMatch[1] : null;
+    if (!unique.has(eventId)) unique.set(eventId, { eventId, songId, playedAt, stream, sequence: stream ? sequence : null });
   }
   return [...unique.values()];
 };
 const recordMixedPlays = async (db, accountId, events, now, deps) => {
   const cachedReceipts = await hotpathSchemaReady(db);
+  const useOfflineKeys = events.some(event => event.eventId.startsWith('offline_')) && await listeningSchemaReady(db);
+  const useRanges = useOfflineKeys && events.some(event => event.stream) && await listeningConcurrencyReady(db);
+  const offlineKey = useOfflineKeys ? `OR (substr(i.event_id, 1, 8) = 'offline_' AND EXISTS (
+    SELECT 1 FROM Member_Offline_Play_Keys k WHERE k.account_id = r.account_id AND k.event_id = i.event_id))` : '';
+  const rangeKey = useRanges ? `OR i.sequence <= COALESCE((
+    SELECT last_sequence FROM Member_Android_Play_Ranges
+    WHERE account_id = r.account_id AND stream_id = i.stream_id AND first_sequence <= i.sequence
+    ORDER BY first_sequence DESC LIMIT 1), 0)` : '';
+  const incoming = `WITH incoming(event_id,song_id,stream_id,sequence) AS (
+    SELECT json_extract(value,'$.eventId'), json_extract(value,'$.songId'),
+      json_extract(value,'$.stream'), json_extract(value,'$.sequence') FROM json_each(?)
+  )`;
+  const incomingEvents = JSON.stringify(events);
   await db.prepare(`INSERT INTO Member_Play_Receipt_Counts(account_id,receipt_count)
     SELECT ?,(SELECT COUNT(*) FROM Member_All_Play_Events WHERE account_id=?)
     WHERE NOT EXISTS(SELECT 1 FROM Member_Play_Receipt_Counts WHERE account_id=?)`).bind(accountId, accountId, accountId).run();
   await db.batch(['Member_Play_Events', 'Member_External_Play_Events'].map(table => db.prepare(`DELETE FROM ${table} WHERE account_id=? AND received_at<?`)
     .bind(accountId, now - RECEIPT_RETENTION_MS)));
-  const inventory = rows(await db.prepare(`WITH incoming(event_id,song_id) AS (VALUES ${events.map(() => '(?,?)').join(',')})
-    SELECT i.event_id,EXISTS(SELECT 1 FROM Member_All_Play_Events WHERE account_id=? AND event_id=i.event_id) AS received,
+  const inventory = rows(await db.prepare(`${incoming}
+    SELECT i.event_id,EXISTS(SELECT 1 FROM Member_All_Play_Events WHERE account_id=r.account_id AND event_id=i.event_id)
+      ${offlineKey} ${rangeKey} AS received,
       EXISTS(SELECT 1 FROM Songs WHERE id=i.song_id) AS local_exists,
-      EXISTS(SELECT 1 FROM Member_External_Songs WHERE account_id=? AND song_id=i.song_id) AS external_exists FROM incoming i`)
-    .bind(...events.flatMap(event => [event.eventId, event.songId]), accountId, accountId).all());
+      EXISTS(SELECT 1 FROM Member_External_Songs WHERE account_id=r.account_id AND song_id=i.song_id) AS external_exists
+      FROM incoming i CROSS JOIN (SELECT ? AS account_id) r`)
+    .bind(incomingEvents, accountId).all());
   const byEvent = new Map(inventory.map(row => [row.event_id, row]));
   const missing = [...new Set(events.filter(event => isExternalSongId(event.songId) && !byEvent.get(event.eventId)?.received && !byEvent.get(event.eventId)?.external_exists).map(event => event.songId))];
   let prepared;
@@ -598,26 +626,38 @@ const recordMixedPlays = async (db, accountId, events, now, deps) => {
     SELECT account_id,receipt_count FROM Member_Play_Receipt_Counts WHERE account_id=? AND ${cachedReceipts ? 'receipt_count' : '(SELECT COUNT(*) FROM Member_All_Play_Events WHERE account_id=Member_Play_Receipt_Counts.account_id)'}+?>?`)
     .bind(accountId, fresh.length, MAX_PLAY_EVENT_RECEIPTS);
   const references = prepared?.statements || [];
+  // A deleted local song is acknowledged without counting. Persist that final
+  // decision for sequenced events so this gap cannot later become a play.
+  const deleted = useRanges ? events.filter(event => event.stream && !isExternalSongId(event.songId)
+    && !byEvent.get(event.eventId)?.received) : [];
+  const retiredStatements = deleted.length ? [db.prepare(`${incoming}
+    INSERT INTO Member_Android_Play_Ranges(account_id,stream_id,first_sequence,last_sequence)
+    SELECT ?,i.stream_id,i.sequence,i.sequence FROM incoming i WHERE NOT EXISTS (
+      SELECT 1 FROM Songs s WHERE s.id=i.song_id
+    )`).bind(JSON.stringify(deleted), accountId)] : [];
   let results = [];
-  if (fresh.length) {
+  if (fresh.length || retiredStatements.length) {
     const eventStatements = fresh.map(event => db.prepare(`INSERT INTO ${isExternalSongId(event.songId) ? 'Member_External_Play_Events' : 'Member_Play_Events'}
         (account_id,event_id,song_id,played_at,received_at) SELECT ?,?,?,?,? WHERE EXISTS (
           SELECT 1 FROM ${isExternalSongId(event.songId) ? 'Member_External_Songs WHERE account_id=? AND song_id=?' : 'Songs WHERE id=?'})
         ON CONFLICT(account_id,event_id) DO NOTHING`)
       .bind(accountId, event.eventId, event.songId, event.playedAt, now, ...(isExternalSongId(event.songId) ? [accountId, event.songId] : [event.songId])));
     try {
-      results = (await db.batch([guard, ...references, ...eventStatements])).slice(1 + references.length);
+      results = (await db.batch([guard, ...references, ...retiredStatements, ...eventStatements]))
+        .slice(1 + references.length + retiredStatements.length);
     } catch (error) {
       if (await receiptCount() + fresh.length > MAX_PLAY_EVENT_RECEIPTS) fail('PLAY_EVENT_BUDGET_EXCEEDED', '近期播放事件过多，请稍后重试。', 429);
       throw error;
     }
   }
-  const confirmed = new Map(rows(await db.prepare(`WITH incoming(event_id,song_id) AS (VALUES ${events.map(() => '(?,?)').join(',')})
-    SELECT i.event_id,EXISTS(SELECT 1 FROM Member_All_Play_Events r WHERE r.account_id=? AND r.event_id=i.event_id) AS received,
-      EXISTS(SELECT 1 FROM Songs s WHERE s.id=i.song_id) AS local_exists FROM incoming i`)
-    .bind(...events.flatMap(event => [event.eventId, event.songId]), accountId).all()).map(row => [row.event_id, row]));
+  const confirmed = new Map(rows(await db.prepare(`${incoming}
+    SELECT i.event_id,EXISTS(SELECT 1 FROM Member_All_Play_Events e WHERE e.account_id=r.account_id AND e.event_id=i.event_id)
+      ${offlineKey} ${rangeKey} AS received, EXISTS(SELECT 1 FROM Songs s WHERE s.id=i.song_id) AS local_exists
+      FROM incoming i CROSS JOIN (SELECT ? AS account_id) r`)
+    .bind(incomingEvents, accountId).all()).map(row => [row.event_id, row]));
   const acceptedEventIds = events.filter(event => confirmed.get(event.eventId)?.received ||
-    (!isExternalSongId(event.songId) && !confirmed.get(event.eventId)?.local_exists)).map(event => event.eventId);
+    (!(useRanges && event.stream) && !isExternalSongId(event.songId) && !confirmed.get(event.eventId)?.local_exists))
+    .map(event => event.eventId);
   return { recorded: results.filter(result => changed(result) > 0).length, acceptedEventIds };
 };
 const recordPlays = async (db, accountId, input, now, deps = {}) => {
@@ -746,7 +786,7 @@ const topPlays = async (db, accountId, input, summaryOnly = false, deps = {}, wi
     topAlbums: [] };
 };
 
-const ACCOUNT_PATHS = /^\/api\/account\/(?:playlists(?:\/|$)|playlist-songs$|playlist-shelf(?:\/|$)|play-stats$)/;
+const ACCOUNT_PATHS = /^\/api\/account\/(?:playlists(?:\/|$)|playlist-songs$|playlist-shelf(?:\/|$)|play-stats$|library(?:\/|$))/;
 
 // Internal adapters must provide a verified account id; never export an HTTP
 // bypass. All writes retain the same quotas, ownership and revision guards.
@@ -776,6 +816,9 @@ export async function handleLocalAccountMusicRoute(request, url, db, headers = {
   }
   const now = Date.now();
   try {
+    if (path === '/api/account/library' || path.startsWith('/api/account/library/')) {
+      return success(await handleAccountLibrary(request, url, db, accountId, now, { getShelf, listPlaylists }, deps), 200, headers);
+    }
     if (deps.externalReferences || typeof deps.resolveExternalSongs === 'function') await externalMusicSchemaReady(db);
     if (path === '/api/account/playlists') {
       if (request.method === 'GET') return success(await listPlaylists(db, accountId, now, deps), 200, headers);
@@ -818,7 +861,7 @@ export async function handleLocalAccountMusicRoute(request, url, db, headers = {
     }
     return failure('PLAYLIST_NOT_FOUND', 404, '接口不存在。', headers);
   } catch (error) {
-    if (error instanceof MusicError) return failure(error.code, error.status, error.message, headers, error.data);
+    if (error instanceof MusicError || error instanceof LibraryError) return failure(error.code, error.status, error.message, headers, error.data);
     if (error instanceof ExternalMusicError) return failure(error.code, error.status, '外部歌曲引用暂时不可用，请检查音源连接或完成数据库升级。', headers);
     return failure('MUSIC_STORAGE_UNAVAILABLE', 503, '个人音乐数据暂时不可用。', headers);
   }

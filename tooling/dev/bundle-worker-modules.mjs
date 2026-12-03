@@ -24,10 +24,27 @@ export async function bundleWorkerModules({ esbuild, entryPoint, buildOptions = 
       });
     },
   };
+  const localJavaScript = {
+    name: 'flaretune-local-modules',
+    setup(build) {
+      // Node can open the selected files directly even when Windows ACLs
+      // prevent the bundler from enumerating an ancestor of the workspace.
+      build.onResolve({ filter: /(?:^\.|\.m?js$)/ }, args => {
+        if (args.kind !== 'entry-point' && !args.path.startsWith('.')) return undefined;
+        if (!/\.m?js$/u.test(args.path)) return undefined;
+        return { path: resolve(args.resolveDir || workingDirectory, args.path), namespace: 'flaretune-source' };
+      });
+      build.onLoad({ filter: /.*/, namespace: 'flaretune-source' }, async args => ({
+        contents: await readFile(args.path, 'utf8'),
+        loader: 'js',
+        resolveDir: dirname(args.path),
+      }));
+    },
+  };
   const { plugins = [], conditions = [], ...options } = buildOptions;
   const bundle = await esbuild.build({ ...options, entryPoints: [entry], outfile: bundlePath,
     bundle: true, write: false, splitting: false, format: 'esm', platform: 'browser',
-    conditions: [...new Set(['workerd', 'browser', ...conditions])], plugins: [wasmPlugin, ...plugins] });
+    conditions: [...new Set(['workerd', 'browser', ...conditions])], plugins: [wasmPlugin, ...plugins, localJavaScript] });
   const script = bundle.outputFiles?.find(file => file.path === bundlePath) || bundle.outputFiles?.[0];
   if (typeof script?.text !== 'string') throw new Error('Preview bundler did not return an ES module');
   return { modulesRoot, modules: [{ type: 'ESModule', path: bundlePath, contents: script.text },

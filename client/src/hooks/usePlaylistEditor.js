@@ -10,6 +10,15 @@ import { showToast } from '../store/useUIStore.js';
 
 const DRAG_SETTLE_MS = 190;
 
+function resolvePlaylistScrollContainer(element) {
+    const splitMain = element?.closest?.('.detail-split-layout__main');
+    if (splitMain && typeof window !== 'undefined') {
+        const overflowY = window.getComputedStyle(splitMain).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll') return splitMain;
+    }
+    return document.querySelector('.collection-scroll');
+}
+
 export default function usePlaylistEditor({ playlist, playlistInfo, playlistSongs, onClose }) {
     const [isEditing, setIsEditing] = React.useState(false);
     const [draftName, setDraftName] = React.useState('');
@@ -18,6 +27,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
     const [isSaving, setIsSaving] = React.useState(false);
     const [errorMsg, setErrorMsg] = React.useState('');
     const [dragState, setDragState] = React.useState(null);
+    const editBaseRef = React.useRef(null);
     const dragRef = React.useRef(null);
     const settleTimerRef = React.useRef(null);
 
@@ -35,6 +45,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
     }, []);
 
     const resetEditor = React.useCallback(() => {
+        editBaseRef.current = null;
         setIsEditing(false);
         setDraftName('');
         setDraftDescription('');
@@ -56,9 +67,14 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
     }, []);
 
     const handleStartEdit = React.useCallback(() => {
+        if (!playlist?.id) return;
+        const name = playlist?.name || '';
+        const description = playlistInfo?.description || playlist?.description || '';
+        editBaseRef.current = { id: playlist.id, revision: playlist.revision, name: name.trim(),
+            description: description.trim(), songIds: playlistSongs.map(song => String(song.id)) };
         setIsEditing(true);
-        setDraftName(playlist?.name || '');
-        setDraftDescription(playlistInfo?.description || playlist?.description || '');
+        setDraftName(name);
+        setDraftDescription(description);
         setDraftSongs([...playlistSongs]);
         setErrorMsg('');
     }, [playlist, playlistInfo, playlistSongs]);
@@ -128,7 +144,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
                 : rowRect.height + 12;
         }
 
-        const scrollBox = document.querySelector('.collection-scroll');
+        const scrollBox = resolvePlaylistScrollContainer(handleElement);
         const dragInfo = {
             songId: String(songId),
             startIndex: index,
@@ -137,6 +153,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
             startY: event.clientY,
             currentX: event.clientX,
             currentY: event.clientY,
+            scrollBox,
             initialScrollTop: scrollBox ? scrollBox.scrollTop : 0,
             offsetX: 0,
             offsetY: 0,
@@ -178,7 +195,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
 
     const runDragAutoScroll = React.useCallback(() => {
         const drag = dragRef.current;
-        const scrollBox = document.querySelector('.collection-scroll');
+        const scrollBox = drag?.scrollBox || resolvePlaylistScrollContainer(drag?.handleElement);
         if (!drag || !scrollBox || !drag.autoScrollDelta || drag.settling) {
             if (drag) drag.autoScrollFrame = null;
             return;
@@ -205,7 +222,7 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
         const drag = dragRef.current;
         if (!drag || drag.pointerId !== event.pointerId || drag.settling) return;
 
-        const scrollBox = document.querySelector('.collection-scroll');
+        const scrollBox = drag.scrollBox || resolvePlaylistScrollContainer(drag.handleElement);
         const currentScrollTop = scrollBox ? scrollBox.scrollTop : drag.initialScrollTop;
         drag.currentX = event.clientX;
         drag.currentY = event.clientY;
@@ -276,6 +293,8 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
     });
 
     const handleSaveAll = React.useCallback(async () => {
+        const base = editBaseRef.current;
+        if (!base || base.id !== playlist.id) return;
         const isCollection = playlist.kind === 'favorite';
         const trimmedName = draftName.trim();
         if (!isCollection && (!trimmedName || Array.from(trimmedName).length > 40)) {
@@ -290,38 +309,36 @@ export default function usePlaylistEditor({ playlist, playlistInfo, playlistSong
         setIsSaving(true);
         setErrorMsg('');
         try {
-            let currentRevision = playlist.revision;
-            const originalName = (playlist.name || '').trim();
-            const originalDescription = (playlistInfo?.description || playlist?.description || '').trim();
-            const metadataChanged = !isCollection && (trimmedName !== originalName || draftDescription.trim() !== originalDescription);
-            const originalSongIds = playlistSongs.map((song) => String(song.id));
+            const description = draftDescription.trim();
+            const metadataChanged = !isCollection && (trimmedName !== base.name || description !== base.description);
             const draftSongIds = draftSongs.map((song) => String(song.id));
-            const songsChanged = originalSongIds.length !== draftSongIds.length
-                || originalSongIds.some((id, index) => id !== draftSongIds[index]);
+            const songsChanged = base.songIds.length !== draftSongIds.length
+                || base.songIds.some((id, index) => id !== draftSongIds[index]);
 
             if (!metadataChanged && !songsChanged) {
                 setIsEditing(false);
                 return;
             }
-            if (metadataChanged) {
-                const result = await accountPlaylistsStore.getState().updatePlaylist(playlist.id, {
-                    name: trimmedName,
-                    description: draftDescription.trim(),
-                    expectedRevision: currentRevision,
-                });
-                if (result?.playlist?.revision !== undefined) currentRevision = result.playlist.revision;
-            }
+            const store = accountPlaylistsStore.getState();
+            const edits = metadataChanged ? { name: trimmedName, description } : {};
             if (songsChanged) {
-                await accountPlaylistsStore.getState().reorderSongs(playlist.id, draftSongIds, currentRevision);
+                await store.replaceSongs(base.id, draftSongIds, base.revision, edits);
+            } else {
+                await store.updatePlaylist(base.id, { ...edits, expectedRevision: base.revision });
             }
             showToast(t("歌单修改已保存"));
             setIsEditing(false);
         } catch (error) {
-            setErrorMsg(error?.status === 409 ? '歌单已在其他页面更新，请重试' : (error?.message || '保存失败'));
+            if (error?.status === 409) {
+                await accountPlaylistsStore.getState().loadDetail(base.id).catch(() => {});
+                setErrorMsg('歌单已在其他页面更新，请退出后重新编辑。');
+            } else if (error?.code === 'EXTERNAL_TRACK_BATCH_LIMIT') {
+                setErrorMsg(t('每次最多添加 6 首尚未保存的外部歌曲。'));
+            } else setErrorMsg(error?.message || '保存失败');
         } finally {
             setIsSaving(false);
         }
-    }, [draftDescription, draftName, draftSongs, playlist, playlistInfo, playlistSongs]);
+    }, [draftDescription, draftName, draftSongs, playlist]);
 
     const handleDeletePlaylist = React.useCallback(async () => {
         if (!window.confirm(t("确认删除歌单《{p0}》？删除后不可恢复。", { p0: (playlist?.name) }))) return;

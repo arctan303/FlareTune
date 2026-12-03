@@ -3,6 +3,7 @@ import React from 'react';
 import {
   Activity,
   Bot,
+  Compass,
   Disc,
   Home,
   Library,
@@ -12,11 +13,11 @@ import {
   Brain,
   PictureInPicture,
   PictureInPicture2,
+  Plug,
   Plus,
   Puzzle,
   Palette,
   Search,
-  Shuffle,
   Settings,
   FileText,
   Trash2,
@@ -39,21 +40,28 @@ import PluginActionDialog from './PluginActionDialog.jsx';
 
 const PRIMARY_ITEMS = [
   { id: 'home', label: '主页', icon: Home, order: 10 },
-  { id: 'search', label: '搜索', icon: Search, order: 20 },
-  { id: 'roam', label: '漫游', icon: Shuffle, order: 30 },
+  { id: 'discover', label: '发现', icon: Compass, order: 20 },
+  { id: 'search', label: '搜索', icon: Search, order: 30 },
   { id: 'library', label: '资料库', icon: Library, order: 40 },
 ];
 
 const PERSONAL_SETTINGS = [
-  { id: 'appearance', label: '外观与播放', icon: Palette },
-  { id: 'personal', label: '个人设置', icon: UserRound },
+  { id: 'appearance', label: '常规与外观', icon: Palette },
+  { id: 'personal', label: '账号与安全', icon: UserRound },
+  { id: 'connections', label: '连接与设备', icon: Plug },
+];
+
+const FEATURE_SETTINGS = [
+  { id: 'admin-lyrics', label: '歌词设置', icon: Languages },
+  { id: 'admin-ai', label: 'AI 设置', icon: Bot },
+  { id: 'admin-extensions', label: '外部音源', icon: Puzzle },
 ];
 
 const ADMIN_SETTINGS = [
   { id: 'admin-catalog', label: '曲库管理', icon: Disc },
   { id: 'admin-add-song', label: '歌曲入库', icon: Plus },
   { id: 'admin-accounts', label: '账号管理', icon: Users },
-  { id: 'admin-system', label: '实例设置', icon: Activity },
+  { id: 'admin-system', label: '系统设置', icon: Activity },
 ];
 const LYRICS_SECTIONS = [
   { id: 'current', label: '当前歌词', icon: Languages },
@@ -178,6 +186,7 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
       className={`app-nav-item ${settingsActiveSection === id ? 'is-active' : ''}`}
       onClick={() => selectSettingsSection(id)}
       aria-current={settingsActiveSection === id ? 'page' : undefined}
+      title={t(label)}
       data-tooltip={t(label)}
     >
       <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
@@ -271,30 +280,33 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
               <p className="app-sidebar__group-label">{pluginNavigationTitle}</p>
               {pluginSections.map(renderPluginSection)}
             </div>
-          </> : ['settings', 'plugin'].includes(activePage) ? (
+          </> : activePage === 'lyrics' ? (
+            <>
+              <PageBackButton label={t('返回')} className="app-nav-item app-sidebar__back" onClick={returnFromLyrics} />
+              {LYRICS_SECTIONS.map(({ id, label, icon: Icon }) => <button key={id} type="button"
+                className={`app-nav-item ${lyricsActiveSection === id ? 'is-active' : ''}`}
+                aria-current={lyricsActiveSection === id ? 'page' : undefined}
+                onClick={() => navigate('lyrics', id)} data-tooltip={t(label)}>
+                <Icon size={19} strokeWidth={1.8} aria-hidden="true" /><span>{t(label)}</span>
+              </button>)}
+            </>
+          ) : ['settings', 'plugin'].includes(activePage) ? (
             <>
               <PageBackButton label={t("返回")} className="app-nav-item app-sidebar__back" onClick={returnFromSecondarySidebar} />
-              <div className="app-sidebar__nav-group" aria-label={t("个人设置")}>
-                <p className="app-sidebar__group-label">{t("个人设置")}</p>
+              <div className="app-sidebar__nav-group" aria-label={t("个人偏好")}>
+                <p className="app-sidebar__group-label">{t("个人偏好")}</p>
                 {PERSONAL_SETTINGS.map(renderSettingsItem)}
               </div>
-              {isAdmin && (
+              {isAdmin && <>
+                <div className="app-sidebar__nav-group" aria-label={t('功能设置')}>
+                  <p className="app-sidebar__group-label">{t('功能设置')}</p>
+                  {FEATURE_SETTINGS.map(renderSettingsItem)}
+                </div>
                 <div className="app-sidebar__nav-group" aria-label={t("站点管理")}>
                   <p className="app-sidebar__group-label">{t("站点管理")}</p>
                   {ADMIN_SETTINGS.map(renderSettingsItem)}
                 </div>
-              )}
-              <div className="app-sidebar__nav-group" aria-label={t('插件')}>
-                <p className="app-sidebar__group-label">{t('插件')}</p>
-                {[{ id: 'list', label: '插件列表', icon: Puzzle }, ...(isAdmin ? [
-                  { id: 'delivery', label: '来源与部署', icon: Library },
-                ] : [])].map(({ id, label, icon: Icon }) => <button key={id} type="button"
-                  className={`app-nav-item ${activePage === 'plugin' && (activeRoute?.section || 'list') === id ? 'is-active' : ''}`}
-                  aria-current={activePage === 'plugin' && (activeRoute?.section || 'list') === id ? 'page' : undefined}
-                  onClick={() => selectPluginRoute({ type: 'page', page: 'plugin', section: id })} data-tooltip={t(label)}>
-                  <Icon size={19} strokeWidth={1.8} aria-hidden="true" /><span>{t(label)}</span>
-                </button>)}
-              </div>
+              </>}
             </>
           ) : <>
           {primaryItems.map(({ id, label, icon: Icon, pluginEntry, ...entry }) => pluginEntry
@@ -302,7 +314,7 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
             <button
               key={id}
               type="button"
-              className={`app-nav-item ${activePage === id || (activePage === 'history' && id === 'home') ? 'is-active' : ''}`}
+              className={`app-nav-item ${activePage === id || (['history', 'stats'].includes(activePage) && id === 'home') ? 'is-active' : ''}`}
               onClick={() => navigate(id)}
               aria-current={activePage === id ? 'page' : undefined}
               data-tooltip={t(label)}

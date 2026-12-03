@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { pluginDeliveryRequest, deliveryErrorMessage } from '../services/pluginDelivery.js';
-import { isDemoRuntime } from '../services/runtimeFetch.js';
 import { ACTIVE_PLUGIN_BUILDS } from '../../../shared/plugins/delivery.js';
 
 export const activePluginBuild = build => ACTIVE_PLUGIN_BUILDS.has(build?.status) && !build?.resultUnknown;
-const subject = session => !isDemoRuntime && session?.authenticated && session.user?.role === 'admin'
+const subject = session => session?.authenticated && session.user?.role === 'admin'
   ? JSON.stringify([session.user.accountId, session.csrfToken]) : '';
 
 export function usePluginDelivery(session) {
@@ -59,5 +58,5 @@ export function usePluginDelivery(session) {
     return () => clearInterval(timer);
   }, [owner, data?.build?.status, refresh]);
   return { data, loading: state.owner !== owner ? !!owner : state.loading, busy: state.owner === owner && state.busy,
-    error: state.owner === owner ? state.error : '', demo: isDemoRuntime, refresh, action };
+    error: state.owner === owner ? state.error : '', refresh, action };
 }

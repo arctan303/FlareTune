@@ -1,24 +1,41 @@
 import { useMusicSourcesRevision } from '../hooks/useMusicSourcesRevision.js';
 import { getMusicSourcesRevision } from '../services/musicSources.js';
-import { isYouTubeEntity } from '../utils/musicSource.js';
+import { artistFromSong, isYouTubeEntity } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React from 'react';
-import { Play } from 'lucide-react';
+import { CheckSquare, FolderPlus, ListPlus, Pause, Play, Shuffle, UserRound } from 'lucide-react';
 import { readAlbum, peekCachedAlbum } from '../services/catalogRead.js';
+import { enqueueWithFeedback, playShuffledWithFeedback } from '../services/playerActions.js';
+import { usePlayHistoryStore } from '../store/usePlayHistoryStore.js';
+import { usePlayerStore } from '../store/usePlayerStore.js';
+import { useUIStore } from '../store/useUIStore.js';
 import CollectionDetailSkeleton from './catalog/CollectionDetailSkeleton.jsx';
 import { SettingsButton } from './SettingsControls.jsx';
 import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
+import BatchSongBar from './catalog/BatchSongBar.jsx';
 import CollectionDetailPage from './catalog/CollectionDetailPage.jsx';
 import PageBackButton from './PageBackButton.jsx';
-import { resolveCoverUrl } from '../utils.js';
+import { isPlayableSong, resolveCoverUrl } from '../utils.js';
+import { libraryEntityReference } from '../personalLibrary.js';
+import CatalogDetailMenu from './ArtistPhotoMenu.jsx';
 
 export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, onPlaySong, onInsertNext, onAddToPlaylist, onToggleLiked, isSongLiked }) {
+  const session = useUIStore(state => state.authSession);
+  const playbackCollectionKey = usePlayerStore(state => state.playbackCollectionKey);
   const sourceRevision = useMusicSourcesRevision();
   const albumRevision = isYouTubeEntity(id) ? sourceRevision : 0;
   const cachedAlbum = peekCachedAlbum(id);
   const [retry, setRetry] = React.useState(0);
+  const [isSelecting, setIsSelecting] = React.useState(false);
+  const [selectedIds, setSelectedIds] = React.useState(() => new Set());
   const [state, setState] = React.useState(() => ({ id, sourceRevision: albumRevision, status: cachedAlbum ? 'ready' : 'loading', album: cachedAlbum, reveal: false }));
+
+  React.useEffect(() => {
+    setIsSelecting(false);
+    setSelectedIds(new Set());
+  }, [id]);
+
   React.useEffect(() => {
     const controller = new AbortController();
     const cached = peekCachedAlbum(id);
@@ -33,24 +50,176 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
       })); });
     return () => controller.abort();
   }, [id, retry, albumRevision]);
+
   const current = state.id === id && state.sourceRevision === albumRevision ? state : { status: cachedAlbum ? 'ready' : 'loading', album: cachedAlbum, reveal: false };
+  const album = current.status === 'ready' ? current.album : null;
+  const canonicalAlbumId = album?.id || id;
+  const collectionKey = `album:${canonicalAlbumId}`;
+  const libraryRef = session?.authenticated && !session.mustChangePassword
+    ? libraryEntityReference('album', { ...album, id: canonicalAlbumId }) : null;
+  const menuKey = `${session?.user?.accountId || ''}:${collectionKey}`;
+  const songs = React.useMemo(() => {
+    if (!album) return [];
+    return (album.songs || []).map((song) => song.cover_url || song.coverUrl
+      ? song
+      : { ...song, cover_url: album.coverUrl });
+  }, [album]);
+
+  const artistTarget = React.useMemo(() => {
+    if (!album) return null;
+    if (songs[0]) {
+      const target = artistFromSong(songs[0], album.artist || songs[0].artist);
+      if (target?.name) return target;
+    }
+    return album.artist ? { name: album.artist, coverUrl: resolveCoverUrl(album.coverUrl) } : null;
+  }, [album, songs]);
+
   if (current.status === 'loading') return <CollectionDetailSkeleton onBack={onBack} />;
-  if (current.status === 'error') return <div className="app-page state-panel" role="alert"><PageBackButton onClick={onBack} className="mb-4" /><p>{t("专辑暂时无法打开。")}</p><SettingsButton onClick={() => setRetry(value => value + 1)}>{t('重试')}</SettingsButton></div>;
-  const album = current.album;
-  const songs = (album.songs || []).map((song) => song.cover_url || song.coverUrl
-    ? song
-    : { ...song, cover_url: album.coverUrl });
+  if (current.status === 'error' || !album) return <div className="app-page state-panel" role="alert">
+    <div className="detail-page-topbar mb-4"><PageBackButton onClick={onBack} />
+      {libraryRef && <CatalogDetailMenu key={menuKey} session={session} libraryRef={libraryRef} />}</div>
+    <p>{t('专辑暂时无法打开。')}</p><SettingsButton onClick={() => setRetry(value => value + 1)}>{t('重试')}</SettingsButton>
+  </div>;
+
+  const firstPlayableSong = songs.find(isPlayableSong);
+  const isAlbumActive = Boolean(currentSong && playbackCollectionKey === collectionKey
+    && songs.some(song => String(song.id) === String(currentSong.id)));
+  const isAlbumPlaying = isAlbumActive && isPlaying;
+
+  const recordAlbumHistory = () => {
+    usePlayHistoryStore.getState().recordCollectionPlay({
+      id: album.id || id,
+      kind: 'album',
+      title: album.title,
+      subtitle: album.artist || '',
+      coverUrl: resolveCoverUrl(album.coverUrl),
+      songCount: songs.length,
+    });
+  };
+
+  const playAlbumSong = (selected, list = songs) => {
+    recordAlbumHistory();
+    onPlaySong?.(selected, list, { collectionKey });
+  };
+
+  const handlePlayAll = () => { if (firstPlayableSong) playAlbumSong(firstPlayableSong); };
+
+  const handlePrimaryPlay = () => {
+    if (isAlbumActive) {
+      usePlayerStore.getState().togglePlay();
+      return;
+    }
+    handlePlayAll();
+  };
+
+  const handleShuffle = (event) => {
+    if (playShuffledWithFeedback(songs, event, { collectionKey })) recordAlbumHistory();
+  };
+
+  const toggleSelect = (song) => {
+    const key = String(song.id);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const openArtist = () => {
+    if (!artistTarget) return;
+    useUIStore.getState().openArtistDrawer(artistTarget);
+  };
+
   return (
-    <CollectionDetailPage className={current.reveal ? 'catalog-results' : ''} kind={t("专辑")} title={album.title} subtitle={album.artist} onBack={onBack}
+    <CollectionDetailPage
+      className={current.reveal ? 'catalog-results' : ''}
+      kind={t("专辑")}
+      title={album.title}
+      subtitle={artistTarget ? (
+        <button type="button" onClick={openArtist} className="hover:text-[var(--accent)] hover:underline transition-colors cursor-pointer">
+          {album.artist}
+        </button>
+      ) : album.artist}
+      meta={t("{p0} 首歌曲", { p0: songs.length })}
+      onBack={onBack}
+      topRight={
+        <CatalogDetailMenu key={menuKey} session={session} libraryRef={libraryRef}
+          extraItems={[
+            firstPlayableSong && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
+            firstPlayableSong && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
+            songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(songs, e) },
+            songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: (e) => onAddToPlaylist(songs, e) },
+            songs.length > 0 && {
+              key: 'select',
+              label: isSelecting ? t('退出多选') : t('多选管理'),
+              icon: CheckSquare,
+              onClick: () => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); },
+            },
+            artistTarget && { key: 'artist', label: t('查看歌手'), icon: UserRound, onClick: openArtist },
+          ]}
+        />
+      }
       cover={<LazyImage src={resolveCoverUrl(album.coverUrl)} fallback="/placeholder-album.svg" alt={t("{p0} 专辑封面", { p0: (album.title) })} className="h-full w-full object-cover" />}
-      actions={songs.length > 0 && <button type="button" className="primary-button inline-flex items-center gap-2 px-5 py-2.5" onClick={() => onPlaySong(songs[0], songs)}><Play size={16} fill="currentColor" aria-hidden="true" />{t("播放全部")}</button>}>
+      actions={firstPlayableSong && (
+        <>
+          <button
+            type="button"
+            className="detail-circle-btn detail-circle-btn--primary"
+            onClick={handlePrimaryPlay}
+            title={isAlbumPlaying ? t("暂停") : t("播放全部")}
+            aria-label={isAlbumPlaying ? t("暂停") : t("播放全部")}
+          >
+            {isAlbumPlaying ? <Pause size={21} fill="currentColor" aria-hidden="true" /> : <Play size={21} fill="currentColor" className="ml-0.5" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className="detail-circle-btn detail-circle-btn--secondary"
+            onClick={handleShuffle}
+            title={t("随机播放")}
+            aria-label={t("随机播放")}
+          >
+            <Shuffle size={17} aria-hidden="true" />
+          </button>
+        </>
+      )}
+    >
       {current.refreshing && <p role="status" className="mb-4 text-sm text-[var(--muted)]">{t('刷新中…')}</p>}
       {current.error && <div className="app-inline-notice mb-4" role="alert"><span>{t("专辑暂时无法打开。")}</span><SettingsButton onClick={() => setRetry(value => value + 1)}>{t('重试')}</SettingsButton></div>}
-      {songs.length > 0 ? <div className="track-list track-list--detail">
-        {songs.map((song, index) => <TrackRow key={song.id} song={song} songs={songs} index={index} variant="detail"
-          currentSong={currentSong} isPlaying={isPlaying} playSong={onPlaySong}
-          isLiked={isSongLiked(song)} onToggleLiked={onToggleLiked} onInsertNext={onInsertNext} onAddToPlaylist={onAddToPlaylist} />)}
-      </div> : <div className="theme-empty py-12">{t("暂无可播放歌曲")}</div>}
+      {isSelecting && (
+        <BatchSongBar
+          songs={songs}
+          selectedIds={selectedIds}
+          onToggleSelectAll={() => setSelectedIds(new Set(songs.map((s) => String(s.id))))}
+          onClearSelection={() => setSelectedIds(new Set())}
+          onExit={() => { setIsSelecting(false); setSelectedIds(new Set()); }}
+          onAddToPlaylist={onAddToPlaylist}
+        />
+      )}
+      {songs.length > 0 ? (
+        <div className="track-list track-list--detail">
+          {songs.map((song, index) => (
+            <TrackRow
+              key={song.id}
+              song={song}
+              songs={songs}
+              index={index}
+              variant="detail"
+              hideAlbum
+              currentSong={currentSong}
+              isPlaying={isPlaying}
+              playSong={playAlbumSong}
+              isLiked={isSongLiked(song)}
+              onToggleLiked={onToggleLiked}
+              onInsertNext={onInsertNext}
+              onAddToPlaylist={onAddToPlaylist}
+              selectable={isSelecting}
+              selected={selectedIds.has(String(song.id))}
+              onToggleSelect={toggleSelect}
+            />
+          ))}
+        </div>
+      ) : <div className="theme-empty py-12">{t("暂无可播放歌曲")}</div>}
     </CollectionDetailPage>
   );
 }

@@ -8,7 +8,7 @@ Compatibility scope: Windows Musiver 1.3.9 has been checked for actual audio cac
 
 ## Connect
 
-1. Open Settings → Personal settings → Third-party music clients.
+1. Open **Settings → Connections & Devices → Third-party music clients**.
 2. Enable Subsonic connections and verify your current account password.
 3. Choose **Subsonic** in the client. Enter the site root, such as `https://music.example.com`, without `/rest`. Use your existing username/password and **token/salt authentication**.
 4. Select original quality and turn off server transcoding or bitrate limits.

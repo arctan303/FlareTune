@@ -1,8 +1,11 @@
 import { t } from '../i18n/index.js';
 import React from 'react';
-import { X, Trash2, ListMusic, Compass, Loader2, GripVertical, Disc } from 'lucide-react';
+import { X, Trash2, ListMusic, Compass, Loader2, GripVertical, Disc, MoreVertical } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useUIStore } from '../store/useUIStore';
+import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
+import { insertNextWithFeedback } from '../services/playerActions.js';
+import SongActionsMenu from './catalog/SongActionsMenu.jsx';
 import QualityBadge from './QualityBadge';
 import LazyImage from './LazyImage';
 import { useShallow } from 'zustand/react/shallow';
@@ -35,12 +38,16 @@ export default function PlaylistDrawer() {
     })));
     const randomRoam = usePluginContribution('roam', 'queue-controls', inactiveQueueControls);
     const QueueFooter = randomRoam.renderers?.footer;
-    const { isPlaylistOpen, setIsPlaylistOpen, isFullScreen, authenticated } = useUIStore(useShallow((state) => ({
+    const { isPlaylistOpen, setIsPlaylistOpen, isFullScreen, authenticated, openAddToPlaylist } = useUIStore(useShallow((state) => ({
         isPlaylistOpen: state.isPlaylistOpen,
         setIsPlaylistOpen: state.setIsPlaylistOpen,
         isFullScreen: state.isFullScreen,
         authenticated: Boolean(state.authSession.authenticated),
+        openAddToPlaylist: state.openAddToPlaylist,
     })));
+    const { favoriteSongIds, toggleFavorite } = useFavoriteSongAction();
+    const [openMenuSongId, setOpenMenuSongId] = React.useState(null);
+    const activeMenuAnchorRef = React.useRef(null);
 
     const { mounted, visible, onPanelTransitionEnd } = useDrawerTransition(isPlaylistOpen);
     const closeButtonRef = React.useRef(null);
@@ -90,7 +97,10 @@ export default function PlaylistDrawer() {
     const handleManualRoamAppend = () => randomRoam.actions.appendFromQueue?.();
 
     React.useEffect(() => {
-        if (!isPlaylistOpen) clearDrag();
+        if (!isPlaylistOpen) {
+            clearDrag();
+            setOpenMenuSongId(null);
+        }
     }, [clearDrag, isPlaylistOpen]);
     React.useEffect(() => {
         if (isPlaylistOpen && mounted) {
@@ -105,11 +115,16 @@ export default function PlaylistDrawer() {
     React.useEffect(() => {
         if (!isPlaylistOpen) return undefined;
         const handleEscape = (event) => {
-            if (event.key === 'Escape') setIsPlaylistOpen(false);
+            if (event.key !== 'Escape') return;
+            if (openMenuSongId) {
+                setOpenMenuSongId(null);
+                return;
+            }
+            setIsPlaylistOpen(false);
         };
         window.addEventListener('keydown', handleEscape);
         return () => window.removeEventListener('keydown', handleEscape);
-    }, [isPlaylistOpen, setIsPlaylistOpen]);
+    }, [isPlaylistOpen, openMenuSongId, setIsPlaylistOpen]);
 
     React.useEffect(() => {
         if (!isPlaylistOpen) {
@@ -279,6 +294,44 @@ export default function PlaylistDrawer() {
                                                     </div>
                                                     <p className="queue-row__artist truncate text-xs">{song.artist}</p>
                                                 </button>
+
+                                                {/* 更多操作菜单 */}
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        const targetId = String(song.id);
+                                                        if (openMenuSongId === targetId) {
+                                                            setOpenMenuSongId(null);
+                                                        } else {
+                                                            activeMenuAnchorRef.current = e.currentTarget;
+                                                            setOpenMenuSongId(targetId);
+                                                        }
+                                                    }}
+                                                    aria-haspopup="menu"
+                                                    aria-expanded={openMenuSongId === String(song.id)}
+                                                    className={`queue-row__action relative z-[2] opacity-50 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-lg text-current/60 hover:text-[var(--ink)] hover:bg-current/10 transition-all flex-shrink-0 ${openMenuSongId === String(song.id) ? '!opacity-100 text-[var(--accent)]' : ''}`}
+                                                    title={t("歌曲选项")}
+                                                    aria-label={t("歌曲选项：{p0}", { p0: song.title })}
+                                                >
+                                                    <MoreVertical size={15} />
+                                                </button>
+                                                {openMenuSongId === String(song.id) && (
+                                                    <SongActionsMenu
+                                                        song={song}
+                                                        anchorRef={activeMenuAnchorRef}
+                                                        onClose={() => setOpenMenuSongId(null)}
+                                                        isLiked={favoriteSongIds.has(String(song.id))}
+                                                        onToggleLiked={toggleFavorite}
+                                                        onInsertNext={insertNextWithFeedback}
+                                                        onAddToPlaylist={(target, event) => {
+                                                            event?.stopPropagation();
+                                                            openAddToPlaylist(target);
+                                                        }}
+                                                        onRemove={() => removePlaylistSong(index)}
+                                                        removeLabel={t("从播放队列移除")}
+                                                    />
+                                                )}
 
                                                 {/* 移出播放列表按钮 */}
                                                 <button

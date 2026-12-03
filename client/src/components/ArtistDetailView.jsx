@@ -3,20 +3,23 @@ import { getMusicSourcesRevision } from '../services/musicSources.js';
 import { artistIdentity, isYouTubeEntity } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Play, Pause, ListPlus } from 'lucide-react';
+import { CheckSquare, FolderPlus, Play, Pause, ListPlus, Shuffle } from 'lucide-react';
 import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
-import { hydrateSong } from '../utils.js';
+import BatchSongBar from './catalog/BatchSongBar.jsx';
+import { enqueueWithFeedback, playShuffledWithFeedback } from '../services/playerActions.js';
+import { hydrateSong, isPlayableSong } from '../utils.js';
 import {
   getArtistPhotoApiBase,
   ARTIST_PHOTO_CACHE,
   preloadAndDecodeImage,
+  publishArtistPhotoUpdate,
 } from '../hooks/useArtistPhotos.js';
 import { showToast, useUIStore } from '../store/useUIStore.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { authenticatedFetch } from '../services/authenticatedFetch.js';
-import { readArtist } from '../services/catalogRead.js';
-import { useCatalogPage } from '../hooks/useCatalogPage.js';
+import { readArtist, resolveArtistByName } from '../services/catalogRead.js';
+import { invalidateArtistCatalog, useCatalogPage } from '../hooks/useCatalogPage.js';
 import { usePrivateMediaImage } from '../hooks/usePrivateMediaSource.js';
 import SongColumnShelf from './catalog/SongColumnShelf.jsx';
 import AlbumPreviewGrid from './catalog/AlbumPreviewGrid.jsx';
@@ -26,6 +29,8 @@ import SectionHeading from './catalog/SectionHeading.jsx';
 import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 import PageBackButton from './PageBackButton.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
+import ArtistPhotoMenu from './ArtistPhotoMenu.jsx';
+import { libraryEntityReference } from '../personalLibrary.js';
 
 export default function ArtistDetailView({
   artist,
@@ -43,19 +48,35 @@ export default function ArtistDetailView({
   const [scrollTop, setScrollTop] = useState(0);
   const [songScrollOverflow, setSongScrollOverflow] = useState(false);
   const [albumVisibleCount, setAlbumVisibleCount] = useState(0);
+  const [isSelecting, setIsSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const session = useUIStore(state => state.authSession);
+  const playbackCollectionKey = usePlayerStore(state => state.playbackCollectionKey);
+  const [identifiedArtist, setIdentifiedArtist] = useState(null);
+  const routeName = artist?.name;
+  const routeSource = artist?.source;
+  const identified = identifiedArtist?.routeName === routeName && identifiedArtist?.routeSource === routeSource
+    ? identifiedArtist?.artist : null;
+  const artistId = artist?.id || identified?.id;
+  const artistSource = routeSource || identified?.source;
 
   const currentSubView = artist?.view || 'overview';
 
+  useEffect(() => {
+    setIsSelecting(false);
+    setSelectedIds(new Set());
+  }, [artist?.id, artist?.name, currentSubView]);
+
   const navigateSubView = (targetView) => {
     if (targetView === 'overview') {
-      const overviewUrl = formatPath({ type: 'artist', name: artist?.name, id: artist?.id, view: 'overview' });
+      const overviewUrl = formatPath({ type: 'artist', name: routeName, id: artistId, source: artistSource, view: 'overview' });
       if (returnToParentRoute(overviewUrl) === 'replace') {
-        useUIStore.getState().openArtistDrawer({ ...artist, view: 'overview' });
+        useUIStore.getState().openArtistDrawer({ ...artist, id: artistId, source: artistSource, view: 'overview' });
       }
       return;
     }
-    syncBrowserHistory(formatPath({ type: 'artist', name: artist?.name, id: artist?.id, view: targetView }));
-    useUIStore.getState().openArtistDrawer({ ...artist, view: targetView });
+    syncBrowserHistory(formatPath({ type: 'artist', name: routeName, id: artistId, source: artistSource, view: targetView }));
+    useUIStore.getState().openArtistDrawer({ ...artist, id: artistId, source: artistSource, view: targetView });
   };
 
   // 监听祖先滚动容器的滚动进度，实现 Apple Music 视差虚化与元素蜕变
@@ -71,14 +92,25 @@ export default function ArtistDetailView({
   }, []);
 
   const sourceRevision = useMusicSourcesRevision();
-  const artistKey = artistIdentity(artist);
-  const isYouTubeArtist = isYouTubeEntity(artist);
+  const artistKey = artistId || artistIdentity(artist);
+  const collectionKey = `artist:${artistKey}`;
+  const isYouTubeArtist = isYouTubeEntity({ id: artistId, source: artistSource });
   const [remoteArtist, setRemoteArtist] = useState(null);
   const profile = remoteArtist?.key === artistKey && (!isYouTubeArtist || remoteArtist.revision === sourceRevision) ? remoteArtist.data : null;
-  const artistName = profile?.name || artist?.name || '';
-  const fallbackCover = profile?.photoUrl || profile?.coverUrl || artist?.coverUrl || '';
+  const artistAliases = profile?.artistAliases || [];
+  const hasArtistLinks = artistAliases.length > 1;
+  const primaryArtist = artistAliases.find(alias => alias.id === profile?.canonicalArtistId);
+  const photoArtistId = hasArtistLinks
+    ? (primaryArtist?.source === 'local' ? primaryArtist.id : null)
+    : (isYouTubeArtist ? null : artistId);
+  const artistName = profile?.name || identified?.name || (routeName && routeName !== artistId ? routeName : t('歌手'));
+  const fallbackCover = profile?.photoUrl || profile?.coverUrl || identified?.coverUrl || artist?.coverUrl || '';
   const [artistPhoto, setArtistPhoto] = useState(null);
   const [isPhotoLoading, setIsPhotoLoading] = useState(false);
+  const photoReadVersion = useRef(0);
+  const photoOwner = useRef(null);
+  const currentPhotoOwner = photoArtistId && session?.user?.accountId ? `${session.user.accountId}:${photoArtistId}` : null;
+  photoOwner.current = currentPhotoOwner;
 
   const [fetchedSongs, setFetchedSongs] = useState([]);
   const artistGenerationRef = useRef(0);
@@ -87,29 +119,46 @@ export default function ArtistDetailView({
   const [retryVersion, setRetryVersion] = useState(0);
   const retryArtist = () => setRetryVersion(value => value + 1);
   const [artistPage, setArtistPage] = useState({ hasMore: false, total: 0, loadingMore: false });
-  const localAlbumResults = useCatalogPage('albums', { artist: artistName,
-    limit: currentSubView === 'albums' ? 50 : 10, enabled: !isYouTubeArtist, recoverable: true });
-  const albumResults = isYouTubeArtist
+  const localAlbumResults = useCatalogPage('albums', { artist: artistId || '',
+    limit: currentSubView === 'albums' ? 50 : 10, enabled: !isYouTubeArtist && !hasArtistLinks && Boolean(artistId), recoverable: true });
+  const albumResults = !artistId || isYouTubeArtist || hasArtistLinks
     ? { items: profile?.albums || [], status: songsStatus, hasMore: false, total: profile?.albums?.length ?? 0, retry: retryArtist }
     : localAlbumResults;
 
-  // Use the artist endpoint so the full view is not capped by the first search page.
+  useEffect(() => {
+    if (artistId || !routeName) return;
+    const controller = new AbortController();
+    setFetchedSongs([]);
+    setArtistPage({ hasMore: false, total: 0, loadingMore: false });
+    setSongsStatus('loading');
+    resolveArtistByName(routeName, { source: routeSource, signal: controller.signal }).then(resolved => {
+      if (controller.signal.aborted || sourceRevision !== getMusicSourcesRevision()) return;
+      if (!resolved) { setSongsStatus('error'); return; }
+      setIdentifiedArtist({ routeName, routeSource, artist: resolved });
+      useUIStore.getState().openArtistDrawer({ ...artist, ...resolved, view: currentSubView });
+      syncBrowserHistory(formatPath({ type: 'artist', ...resolved, view: currentSubView }), { replace: true });
+    }).catch(() => { if (!controller.signal.aborted) setSongsStatus('error'); });
+    return () => controller.abort();
+  }, [artistId, routeName, routeSource, sourceRevision, currentSubView, retryVersion]);
+
   useEffect(() => {
     const generation = ++artistGenerationRef.current;
-    const name = artistKey.trim();
-    if (!name) return;
+    const id = artistId;
+    if (!id) return;
     const controller = new AbortController();
     const owner = `${artistKey}:${isYouTubeArtist ? sourceRevision : 0}`;
-    if (songsOwnerRef.current !== owner) setFetchedSongs([]);
+    const changedArtist = songsOwnerRef.current !== owner;
+    if (changedArtist) setFetchedSongs([]);
     songsOwnerRef.current = owner;
-    setArtistPage(previous => ({ ...previous, error: false, loadingMore: false }));
+    setArtistPage(previous => ({ ...(changedArtist ? { hasMore: false, total: 0 } : previous), error: false, loadingMore: false }));
     setSongsStatus('loading');
-    readArtist(name, { signal: controller.signal })
+    readArtist(id, { signal: controller.signal, visit: true })
       .then((data) => {
         if (controller.signal.aborted || (generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
         setRemoteArtist({ key: artistKey, data, revision: sourceRevision });
         setFetchedSongs(data.songs);
-        setArtistPage({ hasMore: data.hasMore, total: data.total, loadingMore: false });
+        setArtistPage({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total,
+          sourceWarnings: data.sourceWarnings, loadingMore: false });
         setSongsStatus('ready');
       })
       .catch((error) => { if (error.name !== 'AbortError' && !controller.signal.aborted && generation === artistGenerationRef.current && (!isYouTubeArtist || sourceRevision === getMusicSourcesRevision())) { console.warn('获取歌手歌曲失败:', error); setSongsStatus('error'); } });
@@ -121,10 +170,11 @@ export default function ArtistDetailView({
     const generation = artistGenerationRef.current;
     setArtistPage((previous) => ({ ...previous, loadingMore: true, error: false }));
     try {
-      const data = await readArtist(artistKey, { offset: fetchedSongs.length });
+      const data = await readArtist(artistId, { cursor: artistPage.nextCursor });
       if ((generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
       setFetchedSongs((previous) => [...previous, ...data.songs]);
-      setArtistPage({ hasMore: data.hasMore, total: data.total, loadingMore: false });
+      setArtistPage(previous => ({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total,
+        sourceWarnings: [...(previous.sourceWarnings || []), ...(data.sourceWarnings || [])], loadingMore: false }));
     } catch {
       if ((generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
       setArtistPage((previous) => ({ ...previous, loadingMore: false, error: true }));
@@ -134,7 +184,7 @@ export default function ArtistDetailView({
   // 解析并格式化歌曲列表
   const songs = useMemo(() => {
     if (isYouTubeArtist && !profile) return [];
-    if (fetchedSongs.length > 0) {
+    if (profile && fetchedSongs.length > 0) {
       return fetchedSongs.map((s) => hydrateSong(s));
     }
     if (Array.isArray(artist?.songs) && artist.songs.length > 0) {
@@ -144,45 +194,55 @@ export default function ArtistDetailView({
   }, [artist?.songs, fetchedSongs, isYouTubeArtist, profile]);
 
   const albums = albumResults.items;
+  const partialSources = Boolean(artistPage.sourceWarnings?.length);
+  const sourceWarning = partialSources && <div role="status" className="app-inline-notice mb-4">
+    <span>{t('部分音源暂不可用。')}</span>
+    <button type="button" className="app-section-link" onClick={retryArtist} disabled={songsStatus === 'loading'}>{t('重试')}</button>
+  </div>;
   const songFailure = (songsStatus === 'error' || artistPage.error) && <div role="alert" className="app-inline-notice mb-4">
-    <span>{t('歌曲加载失败')}</span>
+    <span>{artistId ? t('歌曲加载失败') : t('{p0}加载失败', { p0: t('歌手') })}</span>
     <button type="button" className="app-section-link" onClick={artistPage.error ? loadMoreArtistSongs : retryArtist} disabled={artistPage.loadingMore}>{t('重试')}</button>
+    {!artistId && <button type="button" className="app-section-link"
+      onClick={() => syncBrowserHistory(formatPath({ type: 'page', page: 'search', query: routeName, view: 'artists' }))}>{t('搜索')}</button>}
   </div>;
   const openAlbum = (album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }));
 
   // 获取歌手高清写真
   useEffect(() => {
-    if (isYouTubeArtist || !artistName.trim()) {
+    if (!session?.authenticated || !currentPhotoOwner) {
       setArtistPhoto(null);
       setIsPhotoLoading(false);
       return;
     }
 
-    const trimmed = artistName.trim();
-    if (ARTIST_PHOTO_CACHE.has(trimmed)) {
-      const cached = ARTIST_PHOTO_CACHE.get(trimmed);
+    if (ARTIST_PHOTO_CACHE.has(photoArtistId)) {
+      const cached = ARTIST_PHOTO_CACHE.get(photoArtistId);
       if (Array.isArray(cached) && cached.length > 0 && cached[0]?.url) {
-        setArtistPhoto(cached[0].url);
+        setArtistPhoto({ owner: currentPhotoOwner, photo: cached[0] });
+        setIsPhotoLoading(false);
         preloadAndDecodeImage(cached[0].url);
         return;
       }
     }
 
+    const version = ++photoReadVersion.current;
     let isCancelled = false;
+    setArtistPhoto(null);
     setIsPhotoLoading(true);
 
     const apiBase = getArtistPhotoApiBase();
-    authenticatedFetch(`${apiBase}/api/artist-photo?name=${encodeURIComponent(trimmed)}`, { credentials: 'include' })
+    const query = new URLSearchParams({ id: photoArtistId });
+    authenticatedFetch(`${apiBase}/api/artist-photo?${query}`, { credentials: 'include' })
       .then((res) => res.json())
       .then(async (data) => {
-        if (isCancelled) return;
+        if (isCancelled || version !== photoReadVersion.current) return;
         const photos = data?.data?.photos || [];
-        ARTIST_PHOTO_CACHE.set(trimmed, photos);
+        ARTIST_PHOTO_CACHE.set(photoArtistId, photos);
         if (photos.length > 0 && photos[0]?.url) {
           const photoUrl = photos[0].url;
           await preloadAndDecodeImage(photoUrl);
-          if (!isCancelled) {
-            setArtistPhoto(photoUrl);
+          if (!isCancelled && version === photoReadVersion.current) {
+            setArtistPhoto({ owner: currentPhotoOwner, photo: photos[0] });
           }
         }
       })
@@ -190,41 +250,77 @@ export default function ArtistDetailView({
         console.warn('Failed to fetch artist photo for view:', err);
       })
       .finally(() => {
-        if (!isCancelled) setIsPhotoLoading(false);
+        if (!isCancelled && version === photoReadVersion.current) setIsPhotoLoading(false);
       });
 
     return () => {
       isCancelled = true;
     };
-  }, [artistName, isYouTubeArtist]);
+  }, [photoArtistId, currentPhotoOwner, session?.authenticated]);
 
   // 视觉大片兜底：写真优先 -> 外部传入封面 -> 第一首歌曲专辑封面
   const firstSongCover = songs.length > 0 ? (songs[0].cover_url || songs[0].coverUrl) : '';
-  const displayAvatar = artistPhoto || fallbackCover || firstSongCover;
+  const currentPhoto = artistPhoto?.owner === currentPhotoOwner ? artistPhoto?.photo : null;
+  const displayAvatar = currentPhoto?.url || fallbackCover || firstSongCover;
+  const canManagePhotos = session?.authenticated && !session.mustChangePassword && Boolean(currentPhotoOwner);
+  const libraryRef = session?.authenticated && !session.mustChangePassword
+    ? libraryEntityReference('artist', profile || (artistId && { ...artist, id: artistId })) : null;
+  const linkArtist = artistAliases.find(alias => alias.id === profile?.id) || profile;
+  const onArtistLinksSaved = libraryRef && linkArtist ? () => {
+    invalidateArtistCatalog();
+    retryArtist();
+  } : undefined;
   const { url: resolvedAvatar, onError: onAvatarError } = usePrivateMediaImage(displayAvatar);
+
+  const firstPlayableSong = songs.find(isPlayableSong);
+  const playArtistSong = (song, list = songs) => onPlaySong?.(song, list, { collectionKey });
 
   // 播放全部
   const handlePlayAll = () => {
-    if (songs.length > 0 && onPlaySong) {
-      onPlaySong(songs[0], songs);
+    if (firstPlayableSong && onPlaySong) {
+      playArtistSong(firstPlayableSong);
       showToast(t("已开始播放 {p0} 的全部歌曲", { p0: (artistName) }));
     }
   };
 
-  // 全部添加至队尾
-  const handleQueueAll = () => {
+  // 随机播放
+  const handleShuffleAll = (event) => {
     if (songs.length > 0) {
-      const player = usePlayerStore.getState();
-      const count = player.appendSongs(songs);
-      showToast(count > 0 ? t('已将 {p0} 首歌曲添加至播放列表', { p0: count }) : t('歌曲已在播放列表中'));
+      playShuffledWithFeedback(songs, event, { collectionKey });
     }
   };
 
-  const isCurrentArtistPlaying = isPlaying && currentSong && (
-    (isYouTubeArtist === isYouTubeEntity(currentSong)) && (
-      (currentSong.artist || '').toLowerCase() === artistName.toLowerCase() ||
-      (currentSong.artist_name || '').toLowerCase() === artistName.toLowerCase())
-  );
+  // 全部添加至队尾
+  const handleQueueAll = (event) => {
+    if (songs.length > 0) {
+      enqueueWithFeedback(songs, event);
+    }
+  };
+
+  // 全部加入歌单
+  const handleAddAllToPlaylist = (event) => {
+    if (songs.length > 0) {
+      onAddToPlaylist?.(songs, event);
+    }
+  };
+
+  const toggleSelectSong = (song) => {
+    const id = String(song.id);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const isArtistActive = Boolean(currentSong && playbackCollectionKey === collectionKey
+    && songs.some(song => String(song.id) === String(currentSong.id)));
+  const isCurrentArtistPlaying = isArtistActive && isPlaying;
+  const handlePrimaryPlay = () => {
+    if (isArtistActive) usePlayerStore.getState().togglePlay();
+    else handlePlayAll();
+  };
 
   const isScrolled = scrollTop > 240;
   const parallaxOffset = Math.round(scrollTop * 0.22);
@@ -251,36 +347,71 @@ export default function ArtistDetailView({
           </div>
 
           {/* 页面主标题与快捷控制栏 */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-8 mb-6 border-b border-[var(--line)]">
-            <div>
-              <h1 className="text-3xl sm:text-4xl font-extrabold text-[var(--ink)] tracking-tight">{t("歌曲")}</h1>
+          <div className="flex items-center justify-between gap-4 pb-6 mb-6 border-b border-[var(--line)]">
+            <div className="flex items-center gap-4 min-w-0">
+              <h1 className="text-3xl sm:text-4xl font-extrabold text-[var(--ink)] tracking-tight truncate">{t("歌曲")}</h1>
+              {firstPlayableSong && (
+                <div className="detail-icon-actions">
+                  <button
+                    type="button"
+                    onClick={handlePrimaryPlay}
+                    className="detail-circle-btn detail-circle-btn--primary"
+                    title={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+                    aria-label={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+                  >
+                    {isCurrentArtistPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" className="ml-0.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleShuffleAll}
+                    className="detail-circle-btn detail-circle-btn--secondary"
+                    title={t("随机播放")}
+                    aria-label={t("随机播放")}
+                  >
+                    <Shuffle size={17} />
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={isCurrentArtistPlaying ? () => usePlayerStore.getState().togglePlay() : handlePlayAll}
-                disabled={songs.length === 0}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white text-sm font-semibold shadow-sm hover:scale-103 active:scale-95 transition-all cursor-pointer disabled:opacity-40"
-              >
-                {isCurrentArtistPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
-                <span>{isCurrentArtistPlaying ? t("暂停") : t("播放全部")}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleQueueAll}
-                disabled={songs.length === 0}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-[var(--line)] bg-[var(--surface)] hover:bg-[color-mix(in_srgb,var(--ink)_6%,var(--surface))] text-[var(--ink)] text-sm font-semibold transition-all cursor-pointer disabled:opacity-30 active:scale-95"
-                title={t("添加至队尾")}
-              >
-                <ListPlus size={16} />
-                <span>{t("加到队尾")}</span>
-              </button>
-            </div>
+            <ArtistPhotoMenu
+              key={`songs:${currentPhotoOwner || artistKey}`}
+              artist={{ id: artistId, name: artistName }}
+              session={session}
+              libraryRef={libraryRef}
+              linkArtist={linkArtist}
+              artistAliases={artistAliases}
+              onArtistLinksSaved={onArtistLinksSaved}
+              canManagePhotos={false}
+              onHero={false}
+              extraItems={[
+                songs.length > 0 && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
+                songs.length > 0 && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffleAll },
+                songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: handleQueueAll },
+                songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: handleAddAllToPlaylist },
+                songs.length > 0 && {
+                  key: 'select',
+                  label: isSelecting ? t('退出多选') : t('多选管理'),
+                  icon: CheckSquare,
+                  onClick: () => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); },
+                },
+              ]}
+            />
           </div>
 
+          {isSelecting && (
+            <BatchSongBar
+              songs={songs}
+              selectedIds={selectedIds}
+              onToggleSelectAll={() => setSelectedIds(new Set(songs.map((s) => String(s.id))))}
+              onClearSelection={() => setSelectedIds(new Set())}
+              onExit={() => { setIsSelecting(false); setSelectedIds(new Set()); }}
+              onAddToPlaylist={onAddToPlaylist}
+            />
+          )}
+
           {/* 全量歌曲列表 */}
+          {sourceWarning}
           {songs.length > 0 && songFailure}
           {songs.length > 0 ? (
             <div className="full-song-grid">
@@ -288,10 +419,14 @@ export default function ArtistDetailView({
                 <TrackRow
                   key={song.id}
                   song={song}
+                  preferAlbum
                   songs={songs}
                   currentSong={currentSong}
                   isPlaying={isPlaying}
-                  playSong={onPlaySong}
+                  selectable={isSelecting}
+                  selected={selectedIds.has(String(song.id))}
+                  onToggleSelect={toggleSelectSong}
+                  playSong={playArtistSong}
                   isLiked={isSongLiked?.(song)}
                   onToggleLiked={onToggleLiked}
                   onInsertNext={onInsertNext}
@@ -304,7 +439,7 @@ export default function ArtistDetailView({
             <CatalogSkeleton type="songs" overview={false} trackGridClassName="full-song-grid" />
           ) : songsStatus === 'error' ? (
             songFailure
-          ) : (
+          ) : !partialSources && (
             <div className="theme-empty text-xs py-14 rounded-2xl border-0 bg-[var(--surface)] text-[var(--muted)] flex flex-col items-center justify-center gap-2 shadow-xs">
               <span>{t("该歌手暂无可播放歌曲")}</span>
             </div>
@@ -332,12 +467,13 @@ export default function ArtistDetailView({
           </div>
 
           {/* 全量专辑网格 */}
-          <CatalogReadState resource={albumResults} type="albums" emptyLabel={t('该歌手暂无收录专辑')}>
+          {sourceWarning}
+          {!artistId && songsStatus === 'error' ? songFailure : (!partialSources || albums.length > 0) && <CatalogReadState resource={albumResults} type="albums" emptyLabel={t('该歌手暂无收录专辑')}>
             <>
               <AlbumPreviewGrid albums={albums} maxRows={Infinity} onOpen={openAlbum} />
               {albumResults.hasMore && <button type="button" className="secondary-button mt-6 px-4 py-2" onClick={albumResults.loadMore} disabled={albumResults.loadingMore || albumResults.refreshing}>{albumResults.loadingMore ? t("加载中…") : t("加载更多")}</button>}
             </>
-          </CatalogReadState>
+          </CatalogReadState>}
         </div>
       </div>
     );
@@ -379,28 +515,55 @@ export default function ArtistDetailView({
           </span>
         </div>
 
-        {/* 右侧：迷你播放控制钮 (仅滚动后淡入) */}
-        <div
-          aria-hidden={!isScrolled || undefined}
-          inert={!isScrolled ? '' : undefined}
-          className={`pointer-events-auto flex items-center gap-2 transition-all duration-300 ${
-            isScrolled ? 'opacity-100 scale-100' : 'opacity-0 scale-90 pointer-events-none'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={isCurrentArtistPlaying ? () => usePlayerStore.getState().togglePlay() : handlePlayAll}
-            disabled={songs.length === 0}
-            className="w-8 h-8 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white flex items-center justify-center shadow-md hover:scale-105 active:scale-95 transition-transform cursor-pointer disabled:opacity-40"
-            title={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
-            aria-label={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+        <div className="flex shrink-0 items-center gap-1">
+          {/* 迷你播放控制钮仅在滚动后出现。 */}
+          <div
+            aria-hidden={!isScrolled || undefined}
+            inert={!isScrolled ? '' : undefined}
+            className={`pointer-events-auto flex items-center gap-2 transition-all duration-300 ${
+              isScrolled ? 'opacity-100 scale-100' : 'opacity-0 scale-90 pointer-events-none'
+            }`}
           >
-            {isCurrentArtistPlaying ? (
-              <Pause size={14} fill="currentColor" />
-            ) : (
-              <Play size={14} fill="currentColor" className="ml-0.5" />
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={handlePrimaryPlay}
+              disabled={!firstPlayableSong}
+              className="w-8 h-8 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-strong)] text-white flex items-center justify-center shadow-md hover:scale-105 active:scale-95 transition-transform cursor-pointer disabled:opacity-40"
+              title={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+              aria-label={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
+            >
+              {isCurrentArtistPlaying ? (
+                <Pause size={14} fill="currentColor" />
+              ) : (
+                <Play size={14} fill="currentColor" className="ml-0.5" />
+              )}
+            </button>
+          </div>
+          <ArtistPhotoMenu
+            key={currentPhotoOwner || artistKey}
+            artist={{ id: photoArtistId, name: artistName }}
+            session={session}
+            libraryRef={libraryRef}
+            linkArtist={linkArtist}
+            artistAliases={artistAliases}
+            onArtistLinksSaved={onArtistLinksSaved}
+            canManagePhotos={canManagePhotos}
+            onHero={!isScrolled}
+            extraItems={[
+              songs.length > 0 && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
+              songs.length > 0 && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffleAll },
+              songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: handleQueueAll },
+              songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: handleAddAllToPlaylist },
+            ]}
+            onSaved={value => {
+              if (photoOwner.current !== currentPhotoOwner) return;
+              const photos = value.photos || [];
+              photoReadVersion.current += 1;
+              publishArtistPhotoUpdate(artistName, photos, photoArtistId);
+              setArtistPhoto({ owner: currentPhotoOwner, photo: photos[0] || null });
+              setIsPhotoLoading(false);
+            }}
+          />
         </div>
       </header>
 
@@ -450,13 +613,12 @@ export default function ArtistDetailView({
             {artistName}
           </h1>
 
-          {/* Apple Music 标志性操控圆钮组 */}
-          <div className="flex items-center gap-4">
-            {/* 1. 超大纯白主播放圆钮 (首要动作) */}
+          {/* 仅保留高频双圆钮：大播放 + 小随机，其余收进右上角三点菜单 */}
+          <div className="flex items-center gap-3.5">
             <button
               type="button"
-              onClick={isCurrentArtistPlaying ? () => usePlayerStore.getState().togglePlay() : handlePlayAll}
-              disabled={songs.length === 0}
+              onClick={handlePrimaryPlay}
+              disabled={!firstPlayableSong}
               className="w-[60px] h-[60px] sm:w-16 sm:h-16 shrink-0 rounded-full bg-white text-neutral-950 flex items-center justify-center shadow-[0_8px_30px_rgba(0,0,0,0.35)] hover:scale-[1.08] active:scale-95 transition-transform cursor-pointer disabled:opacity-40"
               title={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
               aria-label={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
@@ -468,16 +630,15 @@ export default function ArtistDetailView({
               )}
             </button>
 
-            {/* 2. 添加至队尾 (次要动作) */}
             <button
               type="button"
-              onClick={handleQueueAll}
+              onClick={handleShuffleAll}
               disabled={songs.length === 0}
               className="w-11 h-11 rounded-full bg-white/20 hover:bg-white/35 text-white backdrop-blur-xl border border-white/25 flex items-center justify-center shadow-lg hover:scale-[1.08] active:scale-95 transition-all cursor-pointer disabled:opacity-30"
-              title={t("添加至队尾")}
-              aria-label={t("添加至队尾")}
+              title={t("随机播放")}
+              aria-label={t("随机播放")}
             >
-              <ListPlus size={18} />
+              <Shuffle size={18} />
             </button>
           </div>
         </div>
@@ -485,6 +646,7 @@ export default function ArtistDetailView({
 
       {/* 3. 下方内容主体 (清爽通透，在当前主题背景上舒展呈现，不再有死黑长条挤压) */}
       <div className="relative z-20 w-full mx-auto px-6 sm:px-10 lg:px-12 space-y-12 pt-6">
+        {sourceWarning}
         {/* 歌曲预览按列排列，超过 20 首可进入完整列表。 */}
         <section aria-labelledby="artist-tracks-title" className="space-y-4">
           <div className="flex items-center justify-between pb-1">
@@ -503,10 +665,11 @@ export default function ArtistDetailView({
                 <TrackRow
                   key={song.id}
                   song={song}
+                  preferAlbum
                   songs={songs}
                   currentSong={currentSong}
                   isPlaying={isPlaying}
-                  playSong={onPlaySong}
+                  playSong={playArtistSong}
                   isLiked={isSongLiked?.(song)}
                   onToggleLiked={onToggleLiked}
                   onInsertNext={onInsertNext}
@@ -518,7 +681,7 @@ export default function ArtistDetailView({
             <CatalogSkeleton type="songs" />
           ) : songsStatus === 'error' ? (
             songFailure
-          ) : (
+          ) : !partialSources && (
             <div className="theme-empty text-xs py-14 rounded-2xl border-0 bg-[var(--surface)] text-[var(--muted)] flex flex-col items-center justify-center gap-2 shadow-xs">
               <span>{t("该歌手暂无可播放歌曲")}</span>
             </div>

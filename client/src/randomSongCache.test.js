@@ -49,8 +49,17 @@ test('undated previews, duplicates, nonplayable and oversized batches cannot be 
     assert.equal(loadRandomSongs('a'), null);
     assert.equal(isValidRandomSongCache([...MOCK_SONGS, MOCK_SONGS[0]]), false);
     assert.equal(isValidRandomSongCache([{ ...MOCK_SONGS[0], audio_url: '' }]), false);
-    assert.equal(isValidRandomSongCache([{ ...MOCK_SONGS[0], language: null }]), false);
     assert.equal(isValidRandomSongCache(Array.from({ length: 21 }, (_, id) => ({ ...MOCK_SONGS[0], id }))), false);
+});
+
+test('playable tracks with an untagged language survive a cache round trip', () => {
+    withLocalStorageMock({});
+    const batch = [
+        { ...MOCK_SONGS[0], language: null },
+        { ...MOCK_SONGS[1], language: '' },
+    ];
+    saveRandomSongs(batch, { scope: 'a', date: '2026-10-12' });
+    assert.deepEqual(loadRandomSongs('a')?.songs, batch);
 });
 
 test('load ignores retired cache keys instead of migrating or cleaning them', () => {

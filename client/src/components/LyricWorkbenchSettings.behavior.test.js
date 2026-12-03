@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createBackgroundModuleHarness, flushBackgroundAsync } from '../test/fullscreenBackgroundHarness.js';
+
+const flatten = node => node && typeof node === 'object'
+  ? [node, ...(node.props?.children || []).flat(Infinity).flatMap(flatten)] : [];
+const text = node => typeof node === 'string' ? node : node?.props?.children?.flat(Infinity).map(text).join('') ?? '';
+const button = (tree, label) => flatten(tree).find(node => node.type === 'button' && text(node) === label);
+
+function settingsHarness(request, { currentSong = () => null, exportName } = {}) {
+  return createBackgroundModuleHarness({ file: new URL('./LyricWorkbenchSettings.jsx', import.meta.url), exportName, globals: { AbortController, AbortSignal },
+    modules: {
+      '../../../shared/lyricSources.js': { LYRIC_TRANSLATION_TARGETS: ['zh'], MAX_LYRIC_SOURCES: 8 },
+      '../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js': { translationTargetLabel: value => value },
+      '../i18n/index.js': { t: (value, fields) => value.replace(/\{(\w+)\}/gu, (_, key) => fields?.[key] ?? key),
+        useLocale: () => 'zh', formatNumber: value => new Intl.NumberFormat('zh').format(value) },
+      '../instance/api.js': { instanceRequest: request },
+      '../store/usePlayerStore.js': { usePlayerStore: select => select({ currentSong: currentSong() }) },
+      './SettingsSection.jsx': 'section', './SettingsEditDialog.jsx': 'dialog', './SettingsSkeleton.jsx': 'skeleton',
+      './SelectControl.jsx': 'select', './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button', SettingsToggle: 'toggle' },
+      './SettingsReadOnly.jsx': { SettingsInput: 'input', SettingsTextarea: 'textarea' },
+    },
+  });
+}
+
+test('editing lyric policy survives a same-account session refresh and saves with the current CSRF token', async () => {
+  const calls = [];
+  const policy = { revision: 4, value: { onlineEnabled: true, completionEnabled: true, targetLanguage: 'zh' } };
+  const harness = settingsHarness(async (path, options) => {
+    calls.push({ path, options });
+    if (path === 'admin/ai/plans') return { plans: [{ id: 'aim_one', model: 'fixture', name: 'Plan', isDefault: true, enabled: true, hasKey: true }] };
+    if (options.method === 'PUT') return { revision: 5, value: options.body.value };
+    return policy;
+  });
+  harness.render({ session: { user: { accountId: 'same-admin' }, csrfToken: 'old' } });
+  await flushBackgroundAsync();
+  flatten(harness.render()).find(node => node.type === 'section').props.action.props.onClick();
+  const view = harness.render({ session: { user: { accountId: 'same-admin' }, csrfToken: 'current' } });
+  assert.ok(flatten(view).some(node => node.type === 'dialog'));
+  const select = flatten(view).find(node => node.type === 'select');
+  assert.equal(select.props.value, 'aim_one');
+  select.props.onChange({ target: { value: '' } });
+  flatten(harness.render()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await flushBackgroundAsync();
+  const mutation = calls.find(call => call.options.method === 'PUT');
+  assert.equal(mutation.options.csrfToken, 'current');
+  assert.equal(mutation.options.body.value.aiProfileId, null);
+  assert.equal(mutation.options.body.expectedRevision, 4);
+  assert.equal(calls.length, 3);
+  harness.unmount();
+});
+
+test('source probe uses the current track, shows the failed stage and allows a fresh lookup without saving', async () => {
+  let playing = { title: 'First track', artist: 'First artist', duration: 190 };
+  const calls = [], busy = [];
+  const harness = settingsHarness(async (path, options) => {
+    calls.push({ path, options });
+    return calls.length === 1 ? { status: 'failed', stage: 'download', kind: 'timeout', candidateCount: 2, elapsedMs: 2100 }
+      : { status: 'ready', stage: 'parse', syncMode: 'word', candidateCount: 3, lineCount: 20, hasTranslation: false, elapsedMs: 500 };
+  }, { currentSong: () => playing, exportName: 'SourceProbe' });
+  const draft = { protocol: 'auto', searchUrl: 'https://lyrics.example.com/search',
+    downloadUrl: 'https://lyrics.example.com/download', translationLanguage: 'zh' };
+  const view = () => harness.render();
+  const input = (tree, index) => flatten(tree).filter(node => node.type === 'input')[index];
+  const feedback = tree => {
+    const node = flatten(tree).find(node => typeof node.type === 'function');
+    return node ? node.type(node.props) : null;
+  };
+  harness.render({ draft, options: { csrfToken: 'csrf' }, disabled: false, setParentBusy: value => busy.push(value) });
+  assert.equal(input(view(), 0).props.value, 'First track');
+  assert.equal(input(view(), 1).props.value, 'First artist');
+  button(view(), '开始测试').props.onClick();
+  await flushBackgroundAsync();
+  const error = feedback(view());
+  assert.equal(error.props.role, 'alert');
+  assert.match(text(error), /测试失败（下载）：请求超时/);
+  assert.match(text(error), /耗时 2\.1 秒/);
+  assert.equal(calls[0].options.body.song.duration, 190);
+
+  playing = { title: 'Second track', artist: 'Second artist', duration: 200 };
+  button(view(), '使用当前歌曲').props.onClick();
+  assert.equal(feedback(view()), null);
+  assert.equal(input(view(), 0).props.value, 'Second track');
+  input(view(), 1).props.onChange({ target: { value: ' Alternate artist ' } });
+  button(view(), '开始测试').props.onClick();
+  await flushBackgroundAsync();
+  const success = feedback(view());
+  assert.equal(success.props.role, 'status');
+  assert.match(text(success), /3 个候选，20 行歌词，逐字，无翻译/);
+  assert.match(text(success), /耗时 0\.5 秒/);
+  assert.equal(calls[1].options.body.song.artist, 'Alternate artist');
+  assert.equal(calls[1].options.body.song.duration, undefined);
+  assert.ok(calls.every(call => call.path === 'admin/lyrics/sources/test' && call.options.method === 'POST'));
+  assert.deepEqual(busy, [true, false, true, false]);
+  harness.unmount();
+});

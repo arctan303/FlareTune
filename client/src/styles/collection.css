@@ -124,20 +124,20 @@ html.dark .record-card--floating {
 .playlist-modal-dialog {
   position: relative;
   z-index: 151;
-  width: 100%;
-  max-width: 440px;
-  padding: 24px;
+  width: min(92vw, 26rem);
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 16px;
   color: var(--ink);
-  background: #ffffff;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08);
+  background: var(--surface-raised);
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.24), 0 4px 16px -4px rgba(0, 0, 0, 0.08);
 }
 
 html.dark .playlist-modal-dialog {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: #1c1c1e;
-  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.55), 0 4px 16px rgba(0, 0, 0, 0.35);
+  border-color: var(--line);
+  background: var(--surface-raised);
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.55), 0 4px 16px -4px rgba(0, 0, 0, 0.35);
 }
 
 .playlist-modal-input {

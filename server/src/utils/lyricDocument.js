@@ -13,6 +13,7 @@ const TIME_BOUNDARY_TOLERANCE_SECONDS = 0.002;
 const LRC_TIMESTAMP = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 const LRC_METADATA = /^\[[A-Za-z][\w-]*:/;
 const SEMANTIC_LYRIC_CHARACTER = /[\p{L}\p{N}]/u;
+const MUSIC_NOTE_LINE = /^(?:[♪♫♩♬🎵🎶𝅝𝅗𝅥𝅘𝅥𝅘𝅥𝅮𝅘𝅥𝅯𝅘𝅥𝅰][\uFE0E\uFE0F]?\s*)+$/u;
 
 export const LYRIC_DOCUMENT_LIMITS = Object.freeze({
   maxLines: MAX_LINES,
@@ -26,6 +27,31 @@ export const LYRIC_DOCUMENT_LIMITS = Object.freeze({
 const isFiniteTime = (value) => (
   Number.isFinite(value) && value >= 0 && value <= MAX_TIME_SECONDS
 );
+
+export const isWholeLineMusicNote = text => typeof text === 'string' && MUSIC_NOTE_LINE.test(text.trim());
+
+const isInterludeRange = range => isFiniteTime(range?.time) && isFiniteTime(range?.endTime) && range.endTime > range.time;
+
+export function normalizeLyricInterludes(ranges = []) {
+  if (!Array.isArray(ranges)) throw new TypeError('lyric interludes must be an array');
+  if (ranges.length > MAX_LINES) throw new RangeError('lyrics exceed safe interlude count');
+  const sorted = ranges.map((range) => {
+    if (!isInterludeRange(range) || Object.keys(range).length !== 2) throw new RangeError('invalid lyric interlude range');
+    return { time: range.time, endTime: range.endTime };
+  }).sort((left, right) => left.time - right.time || left.endTime - right.endTime);
+  return sorted.filter((range, index) => !index || range.time !== sorted[index - 1].time || range.endTime !== sorted[index - 1].endTime);
+}
+
+export function splitYouTubeLyricInterludes(lines, interludes = []) {
+  const vocalIndices = [];
+  const extracted = [];
+  lines.forEach((line, index) => {
+    if (isWholeLineMusicNote(line.text) && isInterludeRange(line)) extracted.push({ time: line.time, endTime: line.endTime });
+    else vocalIndices.push(index);
+  });
+  if (!extracted.length) return { lines, interludes, vocalIndices: null };
+  return { lines: vocalIndices.map(index => lines[index]), interludes: normalizeLyricInterludes([...interludes, ...extracted]), vocalIndices };
+}
 
 const normalizeText = (value, maxLength, label) => {
   const text = typeof value === 'string' ? value.replace(/\r\n?/g, '\n') : '';
@@ -252,6 +278,7 @@ export function createLyricDocument({
   source,
   format,
   lines = [],
+  interludes,
   lrc = '',
   providerMeta,
 } = {}) {
@@ -287,6 +314,8 @@ export function createLyricDocument({
     lrc: projectCanonicalLrc(normalizedLines) || normalizeText(lrc, MAX_LYRIC_TEXT_LENGTH, 'canonical lrc'),
     lines: normalizedLines,
   };
+  const normalizedInterludes = normalizeLyricInterludes(interludes);
+  if (normalizedInterludes.length) document.interludes = normalizedInterludes;
   if (providerMeta && typeof providerMeta === 'object') {
     const safeMeta = {};
     if (isValidLyricTranslationTarget(providerMeta.translationLanguage)

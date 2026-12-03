@@ -12,10 +12,23 @@ directory = "../../dist"
 binding = "ASSETS"
 run_worker_first = ["/api", "/api/*", "/auth", "/auth/*", "/media", "/media/*", "/rest", "/rest/*", "/speaker-media", "/speaker-media/*"]
 html_handling = "auto-trailing-slash"
-not_found_handling = "404-page"
+not_found_handling = "single-page-application"
 
 [vars]
 MEDIA_PREFIX = "media"
+
+[[kv_namespaces]]
+binding = "YTM_KV"
+id = "00000000000000000000000000000006"
+remote = false
+
+[[durable_objects.bindings]]
+name = "YTM_MEDIA_RUNTIME"
+class_name = "YouTubeMediaRuntime"
+
+[[migrations]]
+tag = "ytm-media-v1"
+new_sqlite_classes = ["YouTubeMediaRuntime"]
 
 [[d1_databases]]
 binding = "DB"

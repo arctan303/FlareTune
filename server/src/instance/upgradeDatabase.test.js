@@ -237,8 +237,12 @@ test('partially expanded v1 is rejected before supplemental migrations write dat
   sqlite.close();
 });
 
-function completeV2(sqlite, { external = false } = {}) {
-  for (const migration of MIGRATION_BUNDLE.slice(1, external ? undefined : -1)) {
+function completeV2(sqlite, { external = false, nativeHandoff = true, concurrency = external, library = true } = {}) {
+  for (const migration of MIGRATION_BUNDLE.slice(1)) {
+    if (!external && ['0014_external_music_references.sql', '0016_listening_metadata.sql'].includes(migration.name)) continue;
+    if (!concurrency && migration.name === '0017_listening_concurrency.sql') continue;
+    if (!nativeHandoff && migration.name === '0015_google_native_handoff.sql') continue;
+    if (!library && migration.name === '0018_mixed_account_library.sql') continue;
     for (const statement of migration.statements) sqlite.prepare(statement).run();
   }
   const migration = KNOWN_MIGRATIONS[1];
@@ -261,18 +265,25 @@ function seedLocalAndExternal(sqlite, external = false) {
     INSERT INTO Member_External_Play_Events VALUES ('a','youtube-event','yt:abcdefghijk',2,2);`);
 }
 
-test('complete old v2 missing only 0014 upgrades through the compatible supplement without replaying old migrations or changing local data', async () => {
+test('old v2 installs music supplements without replaying old migrations or changing local data and shelf order', async () => {
   const { sqlite, db } = fixture();
   try {
-    completeV2(sqlite); seedLocalAndExternal(sqlite);
+    completeV2(sqlite, { library: false }); seedLocalAndExternal(sqlite);
+    sqlite.exec(`INSERT INTO Member_Playlist_Shelf(account_id,items_json,revision,updated_at)
+      VALUES ('a','[{"kind":"member","id":"p"}]',7,1)`);
     const before = Object.fromEntries(['Songs','Member_Playlists','Member_Playlist_Songs','Member_Play_Events','Member_Song_Plays','ft_migrations'].map(name => [name, sqlite.prepare(`SELECT * FROM ${name}`).all()]));
-    assert.deepEqual((await getSupplementalMigrationStatus(db)).supplementalMigrations.filter(item => !item.ready), [{ id: 'external_music', ready: false }]);
+    assert.deepEqual((await getSupplementalMigrationStatus(db)).supplementalMigrations.filter(item => !item.ready),
+      [{ id: 'external_music', ready: false }, { id: 'listening_metadata', ready: false }, { id: 'listening_concurrency', ready: false },
+        { id: 'mixed_account_library', ready: false }]);
     const queries = [];
     const original = db.prepare;
     db.prepare = sql => { queries.push(sql); return original(sql); };
     assert.deepEqual(await runKnownDatabaseUpgrade(db), { status: 'current', schemaVersion: 2 });
+    const shelf = sqlite.prepare('SELECT * FROM Member_Playlist_Shelf WHERE account_id = ?').get('a');
+    assert.deepEqual({ ...shelf }, { account_id: 'a', items_json: '[{"kind":"member","id":"p"}]', revision: 7,
+      updated_at: 1, library_items_json: '[]', library_revision: 0 });
     for (const [name, rows] of Object.entries(before)) assert.deepEqual(sqlite.prepare(`SELECT * FROM ${name}`).all(), rows, name);
-    assert.equal(queries.some(sql => /DROP TABLE|ALTER TABLE|INSERT.*ai_model_profiles|INSERT.*google_login_config/i.test(sql)), false);
+    assert.equal(queries.some(sql => /DROP TABLE|ALTER TABLE (?!Song_Audio_Properties|Member_Playlist_Shelf)|INSERT.*ai_model_profiles|INSERT.*google_login_config/i.test(sql)), false);
     assert.equal((await getSupplementalMigrationStatus(db)).supplementalPending, false);
     assert.equal(sqlite.prepare('PRAGMA foreign_key_check').all().length, 0);
     assert.equal((await runKnownDatabaseUpgrade(db)).status, 'current');
@@ -304,6 +315,32 @@ test('0013 repair atomically restores combined playlist and receipt counts witho
     assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM Member_All_Playlist_Songs').get().n, 2);
     assert.deepEqual(sqlite.prepare('SELECT * FROM ft_migrations').all(), ledger);
     assert.equal(sqlite.prepare('PRAGMA foreign_key_check').all().length, 0);
+  } finally { sqlite.close(); }
+});
+
+test('listening concurrency upgrade preserves historical measurements and records unsupported queued formats', async () => {
+  const { sqlite, db } = fixture();
+  try {
+    completeV2(sqlite, { external: true, concurrency: false });
+    seedLocalAndExternal(sqlite, true);
+    sqlite.exec(`INSERT INTO Song_Audio_Properties(object_key,audio_version,size_bytes,analysis_state,track_gain_db,track_peak,updated_at)
+      VALUES ('media/complete.mp3','"old"',120,'complete',7,1,8);
+      INSERT INTO Song_Audio_Properties(object_key,audio_version,size_bytes,updated_at)
+      VALUES ('media/unsupported.xyz','"bad"',100,1),('media/pending.FLAC','"flac"',130,2);`);
+    assert.deepEqual((await getSupplementalMigrationStatus(db)).supplementalMigrations.filter(item => !item.ready),
+      [{ id: 'listening_concurrency', ready: false }]);
+    await runKnownDatabaseUpgrade(db);
+    const rows = sqlite.prepare(`SELECT object_key,analysis_state,track_gain_db,failure_reason,lease_until
+      FROM Song_Audio_Properties ORDER BY object_key`).all();
+    assert.deepEqual(rows.map(row => Object.values(row)), [
+      ['media/complete.mp3', 'complete', 7, null, 0],
+      ['media/pending.FLAC', 'pending', null, null, 0],
+      ['media/unsupported.xyz', 'failed', null, 'unsupported_format', 0],
+    ]);
+    // A missing add-on index can be repaired without replaying ALTER TABLE.
+    sqlite.exec('DROP INDEX idx_songs_audio_claim');
+    assert.equal((await runKnownDatabaseUpgrade(db)).status, 'current');
+    assert.equal((await getSupplementalMigrationStatus(db)).supplementalPending, false);
   } finally { sqlite.close(); }
 });
 

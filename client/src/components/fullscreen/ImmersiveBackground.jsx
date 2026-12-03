@@ -2,10 +2,13 @@ import { t } from '../../i18n/index.js';
 import React from 'react';
 import { useArtistPhotos } from '../../hooks/useArtistPhotos';
 import { usePrivateMediaImage } from '../../hooks/usePrivateMediaSource.js';
+import ArtistPhotoCredit from '../ArtistPhotoCredit.jsx';
 
 export default function ImmersiveBackground({
     theme,
     artistName = '',
+    artistId,
+    artistSource,
     coverUrl = '',
     isPlaying,
     isBuffering,
@@ -13,8 +16,10 @@ export default function ImmersiveBackground({
     active = true,
     suspendEffects = false,
 }) {
-    const { photoLayers, isPhotoLoading, showPhotos } = useArtistPhotos({
+    const { photoLayers, isPhotoLoading, showPhotos, activePhoto } = useArtistPhotos({
         artistName,
+        artistId,
+        artistSource,
         enabled: Boolean(artistName.trim()),
         isPlaying,
         isBuffering,
@@ -83,6 +88,8 @@ export default function ImmersiveBackground({
             <div className={`absolute inset-0 bg-gradient-to-b ${theme.overlay} pointer-events-none`} />
             <div className={`absolute inset-0 bg-[radial-gradient(circle_at_50%_62%,transparent_0%,rgba(0,0,0,0.18)_42%,rgba(0,0,0,0.58)_100%)] transition-opacity duration-700 pointer-events-none ${isActive ? 'opacity-100' : 'opacity-90'}`} />
             <div className={`absolute inset-0 bg-black transition-opacity duration-700 pointer-events-none ${isActive ? 'opacity-0' : 'opacity-[0.08]'}`} />
+            {showPhotos && <ArtistPhotoCredit photo={activePhoto}
+                className="absolute bottom-3 right-4 z-30 max-w-[45%] rounded bg-black/65 px-2 py-1 text-right text-xs text-white/90" />}
         </>
     );
 }

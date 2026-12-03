@@ -8,7 +8,7 @@ const response = (data, status = 200) => new Response(JSON.stringify(data), {
   headers: { 'Content-Type': 'application/json' },
 });
 
-test('an initially unavailable library recovers favorites and shelf on retry without creating playlists', async () => {
+test('an initially unavailable library recovers favorites on retry without creating playlists', async () => {
   let unavailable = true;
   const calls = [];
   const favorite = { id: 'fav', kind: 'favorite', name: '我的收藏', songCount: 11 };
@@ -30,7 +30,7 @@ test('an initially unavailable library recovers favorites and shelf on retry wit
   assert.equal(store.getState().error, null);
   assert.equal(store.getState().playlists[0].id, 'fav');
   assert.equal(store.getState().playlists.length, 2);
-  assert.equal(store.getState().shelf.revision, 3);
+  assert.equal(store.getState().shelf, null);
   assert.ok(calls.every(method => method === 'GET'));
 });
 
@@ -56,7 +56,7 @@ test('account playlist requests include credentials and new local-session CSRF',
   assert.equal(write.init.headers['Content-Type'], 'application/json');
 });
 
-test('refresh preserves successful account data when the companion request fails', async () => {
+test('the account library stays ready when an explicit shelf request fails', async () => {
   const favorite = { id: 'fav', kind: 'favorite', name: '我喜欢' };
   const store = createAccountPlaylistStore({
     apiBase: '',
@@ -66,13 +66,14 @@ test('refresh preserves successful account data when the companion request fails
   });
   store.getState().setSubject('user-a');
 
-  await assert.rejects(store.getState().refresh(), (error) => (
+  await store.getState().refresh();
+  await assert.rejects(store.getState().refreshShelf(), (error) => (
     error instanceof AccountPlaylistRequestError && error.code === 'MUSIC_STORAGE_UNAVAILABLE'
   ));
 
   assert.deepEqual(store.getState().playlists, [{ ...favorite, name: '我的收藏', description: '' }]);
   assert.equal(store.getState().shelf, null);
-  assert.equal(store.getState().status, 'error');
+  assert.equal(store.getState().status, 'ready');
   assert.equal(store.getState().error.code, 'MUSIC_STORAGE_UNAVAILABLE');
 });
 
@@ -82,7 +83,9 @@ test('legacy favorite names and descriptions are canonicalized in account list a
   const store = createAccountPlaylistStore({
     apiBase: '',
     fetchImpl: async (url) => url.endsWith('/playlists/fav')
-      ? response({ ok: true, data: { playlist: { ...legacyFavorite, songs: [{ id: 'song-1' }] } } })
+      ? response({ ok: true, data: { playlist: { ...legacyFavorite, tracks: [
+        { id: 'trk_loc_one', title: 'Song One', mediaUrl: '/media/tracks/trk_loc_one', availability: { status: 'available' } },
+      ] } } })
       : response({ ok: true, data: { playlists: [legacyFavorite, regular] } }),
   });
   store.getState().setSubject('user-a');
@@ -96,7 +99,8 @@ test('legacy favorite names and descriptions are canonicalized in account list a
   ]);
   assert.equal(detail.name, '我的收藏');
   assert.equal(detail.description, '');
-  assert.deepEqual(detail.songs, [{ id: 'song-1' }]);
+  assert.equal(detail.songs[0].id, 'trk_loc_one');
+  assert.equal(detail.songs[0].audio_url, '/media/tracks/trk_loc_one');
   assert.deepEqual(store.getState().details.fav, detail);
 });
 
@@ -147,11 +151,11 @@ test('store retains lists, details and shelf and exposes CRUD/song/shelf actions
     if (url.endsWith('/playlist-shelf/visibility')) return response({ ok: true, data: { outcome: 'applied', shelf: { revision: 3, items: [] } } });
     if (url.endsWith('/playlist-shelf') && init.method === 'PUT') return response({ ok: true, data: { outcome: 'applied', shelf: { revision: 2, items: [] } } });
     if (url.endsWith('/playlist-shelf')) return response({ ok: true, data: { shelf: { revision: 1, items: [] } } });
-    if (url.includes('/songs/') && init.method === 'DELETE') return response({ ok: true, data: { outcome: 'applied', playlist: { id: 'fav', revision: 2, songs: [] } } });
-    if (url.endsWith('/songs') && init.method === 'PUT') return response({ ok: true, data: { outcome: 'applied', playlist: { id: 'fav', revision: 3, songs: [] } } });
-    if (url.endsWith('/playlist-songs')) return response({ ok: true, data: { outcome: 'noop', affectedPlaylistIds: [] } });
-    if (url.endsWith('/playlists/fav') && init.method === 'GET') return response({ ok: true, data: { playlist: { id: 'fav', kind: 'favorite', revision: 1, songs: [] } } });
-    if (url.endsWith('/playlists/fav') && init.method === 'PUT') return response({ ok: true, data: { outcome: 'applied', playlist: { id: 'fav', name: '新名', revision: 2 } } });
+    if (url.endsWith('/items') && init.method === 'DELETE') return response({ ok: true, data: { outcome: 'applied', playlist: { id: 'fav', revision: 2, tracks: [] } } });
+    if (url.endsWith('/items') && init.method === 'PUT') return response({ ok: true, data: { outcome: 'applied', playlist: { id: 'fav', revision: 3, tracks: [] } } });
+    if (url.endsWith('/items') && init.method === 'POST') return response({ ok: true, data: { outcome: 'noop', playlist: { id: 'fav', revision: 2, tracks: [] } } });
+    if (url.endsWith('/playlists/fav') && init.method === 'GET') return response({ ok: true, data: { playlist: { id: 'fav', kind: 'favorite', revision: 1, tracks: [] } } });
+    if (url.endsWith('/playlists/p1') && init.method === 'PATCH') return response({ ok: true, data: { outcome: 'applied', playlist: { id: 'p1', name: '新名', revision: 2 } } });
     if (url.endsWith('/playlists/p1') && init.method === 'DELETE') return response({ ok: true, data: { outcome: 'applied', deletedPlaylistId: 'p1', shelf: { revision: 4, items: [] } } });
     if (url.endsWith('/playlists') && init.method === 'POST') return response({ ok: true, data: { playlist: { id: 'p1', kind: 'regular' }, shelf: { revision: 1, items: [] } } }, 201);
     return response({ ok: true, data: { playlists: [{ id: 'fav', kind: 'favorite', revision: 1 }] } });
@@ -161,7 +165,7 @@ test('store retains lists, details and shelf and exposes CRUD/song/shelf actions
   await store.getState().refresh();
   await store.getState().loadDetail('fav');
   await store.getState().createPlaylist({ name: 'A' });
-  await store.getState().updatePlaylist('fav', { name: '新名', expectedRevision: 1 });
+  await store.getState().updatePlaylist('p1', { name: '新名', expectedRevision: 1 });
   await store.getState().addSongs([{ playlistId: 'fav', expectedRevision: 2 }], ['s1']);
   await store.getState().removeSong('fav', 's1', 2);
   await store.getState().replaceSongs('fav', ['s2'], 2);
@@ -171,8 +175,8 @@ test('store retains lists, details and shelf and exposes CRUD/song/shelf actions
   await store.getState().deletePlaylist('p1', 0);
   assert.equal(store.getState().details.fav.id, 'fav');
   assert.equal(store.getState().shelf.revision, 4);
-  assert.ok(calls.some(([url, method]) => url.endsWith('/playlist-songs') && method === 'POST'));
-  assert.ok(calls.some(([url, method]) => url.endsWith('/songs/s1') && method === 'DELETE'));
+  assert.ok(calls.some(([url, method]) => url.endsWith('/playlists/fav/items') && method === 'POST'));
+  assert.ok(calls.some(([url, method]) => url.endsWith('/playlists/fav/items') && method === 'DELETE'));
 });
 
 test('409 responses retain status, code and server conflict DTO', async () => {
@@ -195,15 +199,8 @@ test('batch add failures reject with the result-level CAS error instead of repor
   const store = createAccountPlaylistStore({
     apiBase: '',
     fetchImpl: async (url, init) => {
-      if (url.endsWith('/playlist-songs') && init.method === 'POST') {
-        return response({
-          ok: true,
-          data: {
-            outcome: 'failed',
-            affectedPlaylistIds: [],
-            results: [{ playlistId: 'fav', outcome: 'failed', error: 'REVISION_CONFLICT', revision: 2 }],
-          },
-        });
+      if (url.endsWith('/items') && init.method === 'POST') {
+        return response({ ok: false, error: 'REVISION_CONFLICT', data: { playlist: { revision: 2 } } }, 409);
       }
       if (url.endsWith('/playlists/fav')) return response({ ok: true, data: { playlist: { id: 'fav', revision: 2, songs: [] } } });
       return response({ ok: true, data: { playlists: [{ id: 'fav', revision: 2 }] } });
@@ -223,8 +220,8 @@ test('a successful batch add remains successful when the authoritative refresh f
   const store = createAccountPlaylistStore({
     apiBase: '',
     fetchImpl: async (url, init) => {
-      if (url.endsWith('/playlist-songs') && init.method === 'POST') {
-        return response({ ok: true, data: { outcome: 'applied', affectedPlaylistIds: ['fav'], results: [] } });
+      if (url.endsWith('/items') && init.method === 'POST') {
+        return response({ ok: true, data: { outcome: 'applied', playlist: { id: 'fav', revision: 2 } } });
       }
       return response({ ok: false, error: 'MUSIC_STORAGE_UNAVAILABLE', message: '暂时不可用' }, 503);
     },
@@ -271,6 +268,34 @@ test('a late detail response cannot restore a playlist removed by an authoritati
   await pendingDetail;
 
   assert.equal(store.getState().details.deleted, undefined);
+});
+
+test('a pending read cannot replace a newer playlist write or its track order', async () => {
+  let finishList;
+  let finishDetail;
+  const summary = { id: 'p1', kind: 'regular', revision: 1, name: 'Before' };
+  const updated = { ...summary, revision: 2, name: 'After', tracks: [{ id: 'trk_loc_fixture' }] };
+  const store = createAccountPlaylistStore({ apiBase: '', fetchImpl: async (url, init) => {
+    if (init.method === 'PUT') {
+      assert.deepEqual(JSON.parse(init.body), { name: 'After', trackIds: ['trk_loc_fixture'], expectedRevision: 1 });
+      return response({ ok: true, data: { playlist: updated } });
+    }
+    return new Promise(resolve => {
+      if (url.endsWith('/playlists')) finishList = resolve;
+      else finishDetail = resolve;
+    });
+  } });
+  store.getState().setSubject('user-a');
+  store.setState({ playlists: [summary] });
+  const staleList = store.getState().refreshLists();
+  const staleDetail = store.getState().loadDetail('p1');
+  await store.getState().replaceSongs('p1', ['trk_loc_fixture'], 1, { name: 'After' });
+  finishList(response({ ok: true, data: { playlists: [summary] } }));
+  finishDetail(response({ ok: true, data: { playlist: { ...summary, tracks: [] } } }));
+  await Promise.all([staleList, staleDetail]);
+  assert.equal(store.getState().playlists[0].name, 'After');
+  assert.equal(store.getState().details.p1.revision, 2);
+  assert.deepEqual(store.getState().details.p1.songs.map(song => song.id), ['trk_loc_fixture']);
 });
 
 test('a late successful write rejects as stale instead of returning toastable success', async () => {

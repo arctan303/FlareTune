@@ -14,29 +14,25 @@ export function selectPlaybackFavicon(coverUrl, resolvedCoverUrl, isPlaying, reg
     ? resolvedCoverUrl : DEFAULT_FAVICON;
 }
 
-function updateFavicon(iconUrl) {
-  const iconLinks = document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]');
+export function updateFavicon(iconUrl, root = document) {
+  const iconLinks = root.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]');
   const isDefault = !iconUrl || iconUrl === DEFAULT_FAVICON;
 
   iconLinks.forEach((link) => {
     if (isDefault) {
-      if (link.getAttribute('type') === 'image/svg+xml' || link.dataset.originalType === 'image/svg+xml') {
-        link.href = '/favicon.svg';
-        link.setAttribute('type', 'image/svg+xml');
-      } else if (link.getAttribute('type') === 'image/png' || link.dataset.originalType === 'image/png') {
-        link.href = '/favicon.png';
-        link.setAttribute('type', 'image/png');
-      } else {
-        link.href = '/favicon.ico';
-        link.removeAttribute('type');
-      }
+      if (!link.dataset.originalHref) return;
+      link.setAttribute('href', link.dataset.originalHref);
+      if (link.dataset.originalType) link.setAttribute('type', link.dataset.originalType);
+      else link.removeAttribute('type');
       return;
     }
 
-    if (!link.dataset.originalType && link.getAttribute('type')) {
-      link.dataset.originalType = link.getAttribute('type');
+    if (!link.dataset.originalHref) {
+      link.dataset.originalHref = link.getAttribute('href') || DEFAULT_FAVICON;
+      const type = link.getAttribute('type');
+      if (type) link.dataset.originalType = type;
     }
-    link.href = iconUrl;
+    link.setAttribute('href', iconUrl);
     link.removeAttribute('type');
   });
 }

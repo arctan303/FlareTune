@@ -72,7 +72,7 @@ export function stripCanvasWebpMetadata(buffer) {
 }
 export async function encodeUserImage(image, { purpose, zoom = 1, x = 0.5, y = 0.5 } = {}) {
   const canvas = document.createElement('canvas');
-  if (purpose === 'chat') {
+  if (purpose === 'chat' || purpose === 'artist-photo') {
     const ratio = Math.min(1, 2048 / Math.max(image.width, image.height));
     canvas.width = Math.max(1, Math.round(image.width * ratio)); canvas.height = Math.max(1, Math.round(image.height * ratio));
     canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);

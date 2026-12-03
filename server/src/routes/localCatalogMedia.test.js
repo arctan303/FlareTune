@@ -42,7 +42,7 @@ function memoryBucket() {
       const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
       // This represents R2's atomic conditional put after stream consumption.
       if (objects.has(key)) return null;
-      const object = { size: bytes.byteLength, etag: `etag-${puts.length}` };
+      const object = { size: bytes.byteLength, httpEtag: `"etag-${puts.length}"` };
       objects.set(key, { bytes, options, object });
       return object;
     },
@@ -87,10 +87,9 @@ test('admin upload creates a bounded fixed-key media object with private respons
   assert.equal(result.response.status, 201);
   assert.equal(result.response.headers.get('Cache-Control'), 'private, no-store');
   assert.equal(result.response.headers.get('X-Test'), 'media');
-  assert.deepEqual(result.body.data, {
-    path: `audio/${id}.mp3`, url: `/media/audio/${id}.mp3`, objectKey: `media/audio/${id}.mp3`,
-    size: mp3.byteLength, etag: 'etag-1',
-  });
+  assert.deepEqual(result.body, { ok: true, data: {
+    path: `audio/${id}.mp3`, size: mp3.byteLength, etag: '"etag-1"',
+  } });
   assert.deepEqual(bucket.objects.get(`media/audio/${id}.mp3`).bytes, mp3);
   assert.equal(bucket.puts[0].options.httpMetadata.contentType, 'audio/mpeg');
 });
@@ -100,7 +99,8 @@ test('browser upload may declare file size without setting Content-Length', asyn
     omitContentLength: true, headers: { 'X-FlareTune-Media-Size': String(mp3.byteLength) },
   });
   assert.equal(result.response.status, 201);
-  assert.equal(result.body.data.url, `/media/audio/${id}.mp3`);
+  assert.equal(result.body.data.path, `audio/${id}.mp3`);
+  assert.equal(result.body.data.size, mp3.byteLength);
   const mismatch = await call(`${base}/audio/${id}.mp3`, {
     headers: { 'X-FlareTune-Media-Size': String(mp3.byteLength + 1) },
   });
@@ -113,18 +113,20 @@ test('cover upload accepts the exact type and collision returns 409 without over
   const path = `${base}/cover/${id}.png`;
   const first = await call(path, { body: png, contentType: 'image/png', bucket });
   assert.equal(first.response.status, 201);
+  assert.equal(first.body.data.url, `/media/covers/${id}.png`);
   const second = await call(path, { body: png, contentType: 'image/png', bucket });
   assert.equal(second.response.status, 409);
   assert.equal(second.body.error, 'MEDIA_EXISTS');
   assert.deepEqual(bucket.objects.get(`media/cover/${id}.png`).bytes, png);
 });
 
-test('upload follows configured R2 prefix while keeping the stable media URL', async () => {
+test('upload uses the configured R2 prefix and returns a relative registration path', async () => {
   const bucket = memoryBucket();
   const result = await call(`${base}/audio/${id}.mp3`, { bucket, env: { MEDIA_PREFIX: 'private-media/music' } });
   assert.equal(result.response.status, 201);
-  assert.equal(result.body.data.objectKey, `private-media/music/audio/${id}.mp3`);
-  assert.equal(result.body.data.url, `/media/audio/${id}.mp3`);
+  assert.deepEqual(result.body.data, {
+    path: `audio/${id}.mp3`, size: mp3.byteLength, etag: '"etag-1"',
+  });
   assert.deepEqual(bucket.objects.get(`private-media/music/audio/${id}.mp3`).bytes, mp3);
 });
 

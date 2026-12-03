@@ -1,22 +1,23 @@
-import { t } from '../i18n/index.js';
-import { createDailyRecommendationPlaylist } from '../services/dailyRecommendations.js';
+import { formatPlayCount, localizeUnknownArtist, localizeUnknownTitle, t } from '../i18n/index.js';
 import React from 'react';
-import { ArrowRight, Pause, Play } from 'lucide-react';
+import { ArrowRight, ChevronRight, Pause, Play, RefreshCw } from 'lucide-react';
 import LazyImage from './LazyImage.jsx';
 import HistoryCoverStack from './HistoryCoverStack.jsx';
 import TrackRow from './TrackRow.jsx';
-import ArtistPreviewRow from './catalog/ArtistPreviewRow.jsx';
 import SectionHeading from './catalog/SectionHeading.jsx';
 import SongColumnShelf from './catalog/SongColumnShelf.jsx';
+import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
 import HorizontalScrollButtons from './catalog/HorizontalScrollButtons.jsx';
 import { horizontalScrollState, moveHorizontalScroll } from './catalog/horizontalScroll.js';
-import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 import { CONTENT_SHELF_WIDTH, CONTENT_SHELF_GAP } from './catalog/songColumnLayout.js';
-import { hydrateSong } from '../utils.js';
-import { deriveTopArtists } from '../utils/topArtists.js';
+import { hydrateSong, isPlayableSong } from '../utils.js';
 import { getPlaylistCoverUrls } from '../utils/playlistCover.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { usePlayHistoryStore, formatRelativeTime } from '../store/usePlayHistoryStore.js';
+import { useCatalogPage } from '../hooks/useCatalogPage.js';
+import { useUIStore } from '../store/useUIStore.js';
+import { loadRecentSearchEntities } from '../utils/searchHistory.js';
+import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
 import editorialArtBg from '../assets/editorial-art-bg.jpg';
 
 function shuffleList(list, offset = 1) {
@@ -60,15 +61,25 @@ function FeaturedCardShelf({ children }) {
     moveHorizontalScroll(viewport, direction, pitch);
   };
 
-  return <section className="editorial-grid" aria-label={t("精选内容")} style={{
-    '--editorial-card-width': `${CONTENT_SHELF_WIDTH}px`, '--editorial-gap': `${CONTENT_SHELF_GAP}px`,
-  }}>
-    <div ref={viewportRef} className="editorial-grid__viewport" onScroll={updateScroll}
-      tabIndex={0} role="region" aria-label={t("精选内容，横向滚动查看更多")}>
-      {children}
-    </div>
-    <HorizontalScrollButtons canScroll={canScroll} onMove={move} label={t("精选卡片")} />
-  </section>;
+  return (
+    <section
+      className="editorial-grid"
+      aria-label={t('精选内容')}
+      style={{ '--editorial-card-width': `${CONTENT_SHELF_WIDTH}px`, '--editorial-gap': `${CONTENT_SHELF_GAP}px` }}
+    >
+      <div
+        ref={viewportRef}
+        className="editorial-grid__viewport"
+        onScroll={updateScroll}
+        tabIndex={0}
+        role="region"
+        aria-label={t('精选内容，横向滚动查看更多')}
+      >
+        {children}
+      </div>
+      <HorizontalScrollButtons canScroll={canScroll} onMove={move} label={t('精选卡片')} />
+    </section>
+  );
 }
 
 export default function HomeOverview({
@@ -80,6 +91,7 @@ export default function HomeOverview({
   randomSongs = [],
   recommendationLoading = false,
   recommendationRefreshing = false,
+  recommendationCoolingDown = false,
   recommendationError = null,
   onRetryRecommendations,
   resolvedTopSongs = [],
@@ -88,12 +100,10 @@ export default function HomeOverview({
   playSong,
   openPlaylist,
   onOpenHistory,
-  onNavigateRoam,
+  onOpenStats,
+  onOpenQueue,
+  onOpenAllSongs,
   onOpenArtist,
-  onOpenTopSongs,
-  onOpenTopArtists,
-  onToggleRoam,
-  randomRoam,
   likedSongIdSet = new Set(),
   toggleLikedWithFeedback,
   insertNextWithFeedback,
@@ -103,19 +113,25 @@ export default function HomeOverview({
   onRetryAccount,
 }) {
   const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const queue = usePlayerStore((s) => s.playlist);
   const history = usePlayHistoryStore((s) => s.history);
-  const [artistVisibleCount, setArtistVisibleCount] = React.useState(0);
-  const [songScrollOverflow, setSongScrollOverflow] = React.useState(false);
+  const artistHistory = usePlayHistoryStore((s) => s.artistHistory);
+  const collectionHistory = usePlayHistoryStore((s) => s.collectionHistory);
+  const accountId = useUIStore((s) => s.authSession?.user?.accountId || null);
+  const isAuthenticated = useUIStore((s) => Boolean(s.authSession?.authenticated));
 
-  const displayFootprints = resolvedTopSongs.slice(0, 20);
+  const librarySongs = useCatalogPage('songs', {
+    language: 'all',
+    allowAll: true,
+    limit: 16,
+    enabled: isAuthenticated,
+  });
 
-  // 聚合常听歌手（Top 4）
-  const topArtists = React.useMemo(() => deriveTopArtists(resolvedTopSongs), [resolvedTopSongs]);
-
-  // 解析我的收藏歌曲（确保封面与音频流完整 hydrate）
-  const leadPlaylist = React.useMemo(() => favoritePlaylist
-    ? { ...favoritePlaylist, source: 'member' }
-    : playlists[0] || null, [favoritePlaylist, playlists]);
+  // 主打歌单（我的收藏）
+  const leadPlaylist = React.useMemo(
+    () => (favoritePlaylist ? { ...favoritePlaylist, source: 'member' } : playlists[0] || null),
+    [favoritePlaylist, playlists],
+  );
   const leadPlaylistSongs = React.useMemo(() => {
     const rawList = favoriteDetail?.songs || likedSongs || [];
     return rawList.map(hydrateSong).filter(Boolean);
@@ -129,120 +145,42 @@ export default function HomeOverview({
     return leadPlaylist.name || '我的收藏';
   }, [leadPlaylist]);
   const localizedLeadPlaylistTitle = leadPlaylistTitle === '我的收藏' ? t('我的收藏') : leadPlaylistTitle;
-
   const leadPlaylistCover = getPlaylistCoverUrls({ ...leadPlaylist, songs: leadPlaylistSongs }, songsMap)[0];
 
-  // 提取用于卡片 A 照片墙流的多张去重有效封面（多级真实封面蓄水池，坚决绝迹 placeholder）
   const leadPlaylistCovers = React.useMemo(() => {
     const urls = [];
     const seen = new Set();
-    const isValidCover = (url) => (
-      url &&
-      typeof url === 'string' &&
-      url !== '/placeholder-album.svg' &&
-      !url.includes('placeholder') &&
-      !seen.has(url)
-    );
-
     const addCover = (url) => {
-      if (isValidCover(url)) {
+      if (url && typeof url === 'string' && url !== '/placeholder-album.svg' && !url.includes('placeholder') && !seen.has(url)) {
         seen.add(url);
         urls.push(url);
       }
     };
-
-    // 1. 首选：主打歌单（我喜欢）内歌曲封面
-    for (const song of leadPlaylistSongs) {
-      addCover(song?.cover_url);
-      if (urls.length >= 10) break;
-    }
-
-    // 2. 次选：若不足 8 张，从常听单曲 topSongs 中补充真实封面
-    if (urls.length < 8) {
-      for (const song of resolvedTopSongs) {
-        addCover(song?.cover_url);
-        if (urls.length >= 10) break;
-      }
-    }
-
-    // 3. 三级补充：若仍不足 8 张，从曲库 randomSongs 补充真实封面
-    if (urls.length < 8) {
-      for (const song of randomSongs) {
-        addCover(song?.cover_url);
-        if (urls.length >= 10) break;
-      }
-    }
-
-    // 4. 补充歌单自身预览封面
+    for (const song of leadPlaylistSongs) { addCover(song?.cover_url); if (urls.length >= 10) break; }
+    if (urls.length < 8) { for (const song of resolvedTopSongs) { addCover(song?.cover_url); if (urls.length >= 10) break; } }
+    if (urls.length < 8) { for (const song of randomSongs) { addCover(song?.cover_url); if (urls.length >= 10) break; } }
     const preview = leadPlaylist?.previewCovers || leadPlaylist?.preview_covers;
-    if (Array.isArray(preview)) {
-      for (const url of preview) {
-        addCover(url);
-        if (urls.length >= 10) break;
-      }
-    }
-
+    if (Array.isArray(preview)) { for (const url of preview) { addCover(url); if (urls.length >= 10) break; } }
     return urls;
   }, [leadPlaylistSongs, leadPlaylist, resolvedTopSongs, randomSongs]);
 
-  // 构建用于静态唱片照片墙的双排封面队列（去重后至少 3 张才启用照片墙）
   const marqueeRows = React.useMemo(() => {
     if (leadPlaylistCovers.length < 3) return null;
     const pool = leadPlaylistCovers.slice(0, 10);
     let base = [...pool];
-    while (base.length < 6) {
-      base = base.concat(pool);
-    }
-    const r1 = shuffleList(base, 3).slice(0, 6);
-    const r2 = shuffleList(base, 7).slice(0, 6);
+    while (base.length < 6) base = base.concat(pool);
     return {
-      row1: r1,
-      row2: r2,
+      row1: shuffleList(base, 3).slice(0, 6),
+      row2: shuffleList(base, 7).slice(0, 6),
     };
   }, [leadPlaylistCovers]);
 
-  // 焦点单曲推荐
-  const featuredSongs = React.useMemo(() => {
-    return randomSongs.map(hydrateSong).filter(Boolean).slice(0, 8);
-  }, [randomSongs]);
-  const leadSong = featuredSongs[0] || null;
-
-  // 提取用于卡片 B 3D 折叠扇（Fan-out）的前 3 首封面与单曲
-  const fanoutSongs = React.useMemo(() => {
-    const list = [];
-    const seen = new Set();
-    for (const song of featuredSongs) {
-      const url = song?.cover_url;
-      if (url && url !== '/placeholder-album.svg' && !seen.has(url)) {
-        seen.add(url);
-        list.push(song);
-      }
-      if (list.length >= 3) break;
-    }
-    return list;
-  }, [featuredSongs]);
-
-  // 打开完整的今日精选歌曲界面
-  const handleOpenDailyRecommend = (e) => {
-    if (typeof openPlaylist === 'function') {
-      openPlaylist(createDailyRecommendationPlaylist(randomSongs), e);
-    }
-  };
-
-  // 播放状态感知
   const isLeadPlaylistActive = Boolean(currentSong && leadPlaylistSongs.some((s) => String(s.id) === String(currentSong?.id)));
   const isLeadPlaylistPlaying = isLeadPlaylistActive && isPlaying;
-
-  const isLeadSongActive = Boolean(currentSong && leadSong && String(currentSong?.id) === String(leadSong?.id));
-  const isLeadSongPlaying = isLeadSongActive && isPlaying;
 
   const handleLeadPlaylistPlay = (e) => {
     e.stopPropagation();
     if (!leadPlaylist) return;
-    if (isLeadPlaylistPlaying) {
-      togglePlay();
-      return;
-    }
     if (isLeadPlaylistActive) {
       togglePlay();
       return;
@@ -254,29 +192,136 @@ export default function HomeOverview({
     }
   };
 
-  const handleLeadSongPlay = (e) => {
-    e.stopPropagation();
-    if (!leadSong) return;
-    if (isLeadSongPlaying) {
-      togglePlay();
-      return;
+  // 随机推荐单曲（最多 16 首，对齐 Android Random picks）
+  const randomPickSongs = React.useMemo(
+    () => randomSongs.map(hydrateSong).filter(isPlayableSong).slice(0, 16),
+    [randomSongs],
+  );
+
+  // 继续收听混合格（近期播放 + 收藏 + 常听 + 最近搜索 + 近期歌单/歌手，去重最多 12 项）
+  const continueItems = React.useMemo(() => {
+    const items = [];
+    const seen = new Set();
+    const pushSong = (rawSong) => {
+      const song = hydrateSong(rawSong);
+      if (!isPlayableSong(song)) return false;
+      const key = `song:${song.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      items.push({ kind: 'song', key, title: localizeUnknownTitle(song.title), cover: song.cover_url, song });
+      return true;
+    };
+
+    const recentSearchSongs = loadRecentSearchEntities(accountId)
+      .filter((entity) => entity.type === 'song')
+      .map((entity) => entity.song || entity);
+
+    const pools = [
+      history.slice(0, 4),
+      leadPlaylistSongs.slice(0, 3),
+      resolvedTopSongs.slice(0, 3),
+      recentSearchSongs.slice(0, 2),
+    ];
+    for (const pool of pools) {
+      for (const song of pool) {
+        if (items.length >= 12) break;
+        pushSong(song);
+      }
     }
-    if (isLeadSongActive) {
-      togglePlay();
-      return;
+
+    // 补充近期打开的自定义歌单和歌手（最多各 2 个）
+    const customPlaylists = (playlists || []).filter((pl) => pl.kind !== 'favorite');
+    const recentPlaylists = [
+      ...(collectionHistory || []).filter((item) => item.kind === 'playlist'),
+      ...customPlaylists,
+    ];
+    let addedPlaylists = 0;
+    for (const pl of recentPlaylists) {
+      if (items.length >= 12 || addedPlaylists >= 2) break;
+      const matched = customPlaylists.find((entry) => String(entry.id) === String(pl.id));
+      if (!matched) continue;
+      const key = `playlist:${matched.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        kind: 'playlist',
+        key,
+        title: matched.name || t('歌单'),
+        cover: getPlaylistCoverUrls(matched, songsMap)[0],
+        playlist: matched,
+      });
+      addedPlaylists += 1;
     }
-    playSong(leadSong, featuredSongs);
+
+    let addedArtists = 0;
+    for (const artist of (artistHistory || [])) {
+      if (items.length >= 12 || addedArtists >= 2) break;
+      const key = `artist:${artist.id || artist.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        kind: 'artist',
+        key,
+        title: localizeUnknownArtist(artist.name),
+        cover: artist.coverUrl || '/placeholder-album.svg',
+        artist,
+      });
+      addedArtists += 1;
+    }
+
+    // 跨池补足到最多 12 项
+    for (const fallbackPool of [history.slice(4), resolvedTopSongs.slice(3), leadPlaylistSongs.slice(3)]) {
+      for (const song of fallbackPool) {
+        if (items.length >= 12) break;
+        pushSong(song);
+      }
+    }
+
+    return items.slice(0, 12);
+  }, [accountId, artistHistory, collectionHistory, history, leadPlaylistSongs, playlists, resolvedTopSongs, songsMap]);
+
+  const continueSongs = React.useMemo(
+    () => continueItems.filter((item) => item.kind === 'song').map((item) => item.song),
+    [continueItems],
+  );
+
+  const topSong = resolvedTopSongs[0] || null;
+  const totalPlayCount = React.useMemo(
+    () => resolvedTopSongs.reduce((sum, item) => sum + (Number(item.play_count) || 0), 0),
+    [resolvedTopSongs],
+  );
+  const pickFanoutCovers = (list) => {
+    const picked = [];
+    const seen = new Set();
+    for (const song of list || []) {
+      const url = song?.cover_url;
+      if (url && url !== '/placeholder-album.svg' && !url.includes('placeholder') && !seen.has(url)) {
+        seen.add(url);
+        picked.push(song);
+      }
+      if (picked.length >= 3) break;
+    }
+    return picked;
   };
+  const queueFanoutSongs = React.useMemo(() => {
+    const ordered = currentSong ? [currentSong, ...(queue || [])] : (queue || []);
+    return pickFanoutCovers(ordered.map(hydrateSong).filter(Boolean));
+  }, [currentSong, queue]);
+  const statsFanoutSongs = React.useMemo(
+    () => pickFanoutCovers(resolvedTopSongs),
+    [resolvedTopSongs],
+  );
+  const queueCover = currentSong?.cover_url || queue[0]?.cover_url || null;
 
   return (
-    <div className="app-page home-overview">
+    <div className="app-page home-overview pb-24">
       <header className="app-page-heading">
-        <h1>{t("主页")}</h1>
+        <h1>{t('主页')}</h1>
       </header>
 
-      {/* 焦点内容 */}
+      {/* 1. 4 张快捷大卡：我的收藏 / 播放队列 / 播放历史 / 收听统计 */}
       <FeaturedCardShelf>
-        {/* 卡片 A：我的收藏 */}
+        {/* 卡片 1：我的收藏 */}
         <button
           type="button"
           className={`editorial-card editorial-card--library ${isLeadPlaylistPlaying ? 'is-playing' : ''}`}
@@ -319,15 +364,15 @@ export default function HomeOverview({
             <strong>{localizedLeadPlaylistTitle}</strong>
             <span>
               {leadPlaylistSongs.length > 0
-                ? t("{p0} 首歌曲", { p0: (leadPlaylistSongs.length) })
-                : (leadPlaylist ? t("{p0} 首歌曲", { p0: (leadPlaylist.songCount || 0) }) : t("曲库准备好后会出现在这里"))}
+                ? t('{p0} 首歌曲', { p0: leadPlaylistSongs.length })
+                : (leadPlaylist ? t('{p0} 首歌曲', { p0: leadPlaylist.songCount || 0 }) : t('曲库准备好后会出现在这里'))}
             </span>
           </span>
           {leadPlaylist && (
             <span
               className={`editorial-card__play ${isLeadPlaylistPlaying ? 'is-active' : ''}`}
               role="button"
-              aria-label={`${isLeadPlaylistPlaying ? t("暂停") : t("播放")} ${localizedLeadPlaylistTitle}`}
+              aria-label={`${isLeadPlaylistPlaying ? t('暂停') : t('播放')} ${localizedLeadPlaylistTitle}`}
               onClick={handleLeadPlaylistPlay}
             >
               {isLeadPlaylistPlaying ? (
@@ -339,29 +384,25 @@ export default function HomeOverview({
           )}
         </button>
 
-        {/* 卡片 B：今日精选灵感曲目 */}
+        {/* 卡片 2：播放队列 */}
         <button
           type="button"
-          className={`editorial-card editorial-card--song ${isLeadSongPlaying ? 'is-playing' : ''}`}
-          onClick={handleOpenDailyRecommend}
-          aria-busy={recommendationLoading || recommendationRefreshing}
+          className="editorial-card editorial-card--song editorial-card--quick"
+          onClick={onOpenQueue}
+          aria-label={t('打开播放队列')}
         >
-          {fanoutSongs.length >= 2 ? (
+          {queueFanoutSongs.length >= 2 ? (
             <>
               <div className="editorial-card__art-backdrop" aria-hidden="true">
                 <img src={editorialArtBg} alt="" />
               </div>
               <div className="editorial-card__ambient-blur" aria-hidden="true">
-                <LazyImage
-                  src={(fanoutSongs[1]?.cover_url && fanoutSongs[1].cover_url !== '/placeholder-album.svg') ? fanoutSongs[1].cover_url : leadSong?.cover_url || '/placeholder-album.svg'}
-                  fallback="/placeholder-album.svg"
-                  alt=""
-                />
+                <LazyImage src={queueFanoutSongs[0].cover_url} fallback="/placeholder-album.svg" alt="" />
               </div>
               <span className="editorial-card__scrim editorial-card__scrim--ambient" />
               <div className="editorial-card__fanout-container" aria-hidden="true">
-                {fanoutSongs.map((song, idx) => (
-                  <div key={`fan-${song.id || idx}`} className="editorial-card__fanout-card">
+                {queueFanoutSongs.map((song, idx) => (
+                  <div key={`qfan-${song.id || idx}`} className="editorial-card__fanout-card">
                     <LazyImage src={song.cover_url || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" />
                   </div>
                 ))}
@@ -372,103 +413,178 @@ export default function HomeOverview({
               <div className="editorial-card__art-backdrop" aria-hidden="true">
                 <img src={editorialArtBg} alt="" />
               </div>
-              <LazyImage src={leadSong?.cover_url || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" className="editorial-card__image" />
+              {queueCover && queueCover !== '/placeholder-album.svg' ? (
+                <LazyImage src={queueCover} fallback="/placeholder-album.svg" alt="" className="editorial-card__image" />
+              ) : null}
               <span className="editorial-card__scrim" />
             </>
           )}
           <span className="editorial-card__copy">
-            <span className="editorial-card__kicker">
-              {isLeadSongPlaying ? (
-                <span className="editorial-card__playing-indicator" aria-label={t("正在播放")}>
-                  <span />
-                  <span />
-                  <span />
-                </span>
-              ) : null}
-              <span>{t("今日精选")}</span>
+            <strong>{t('播放队列')}</strong>
+            <span>
+              {currentSong
+                ? `${localizeUnknownTitle(currentSong.title)} · ${t('{p0} 首歌曲', { p0: queue.length })}`
+                : queue.length > 0
+                  ? t('{p0} 首歌曲', { p0: queue.length })
+                  : t('列表是空的')}
             </span>
-            {recommendationLoading && !leadSong ? <>
-              <span className="catalog-skeleton__block h-7 w-3/4" aria-hidden="true" />
-              <span className="catalog-skeleton__block h-4 w-1/2" aria-hidden="true" />
-              <span className="sr-only">{t("正在加载…")}</span>
-            </> : <>
-              <strong>{leadSong?.title || t(recommendationError ? "推荐暂时不可用" : "暂无可播放歌曲")}</strong>
-              {leadSong?.artist && <span>{leadSong.artist}</span>}
-            </>}
           </span>
-          {leadSong && (
-            <span
-              className={`editorial-card__play ${isLeadSongPlaying ? 'is-active' : ''}`}
-              role="button"
-              aria-label={isLeadSongPlaying ? t("暂停 {p0}", { p0: (leadSong.title) }) : t("播放 {p0}", { p0: (leadSong.title) })}
-              onClick={handleLeadSongPlay}
-            >
-              {isLeadSongPlaying ? (
-                <Pause size={18} fill="currentColor" aria-hidden="true" />
-              ) : (
-                <Play size={18} fill="currentColor" aria-hidden="true" />
-              )}
-            </span>
-          )}
+          <span className="editorial-card__play" aria-hidden="true"><ArrowRight size={19} strokeWidth={2.3} /></span>
         </button>
+
+        {/* 卡片 3：播放历史 */}
         <button
           type="button"
           className={`editorial-card editorial-card--history ${history.length ? 'has-history' : 'is-empty'}`}
           onClick={onOpenHistory}
-          aria-label={t("打开播放历史，共 {p0} 首记录", { p0: (history.length) })}
+          aria-label={t('打开播放历史，共 {p0} 首记录', { p0: history.length })}
         >
           <HistoryCoverStack history={history} />
           <span className="editorial-card__scrim editorial-card__scrim--history" />
           <span className="editorial-card__copy">
-            <strong>{t("播放历史")}</strong>
-            <span>{history.length > 0
-              ? t("{p0} 首歌曲 · {p1}听过", { p0: (history.length), p1: (formatRelativeTime(history[0].playedAt)) })
-              : t("播放过的歌曲会出现在这里")}</span>
+            <strong>{t('播放历史')}</strong>
+            <span>
+              {history.length > 0
+                ? t('{p0} 首歌曲 · {p1}听过', { p0: history.length, p1: formatRelativeTime(history[0].playedAt) })
+                : t('播放过的歌曲会出现在这里')}
+            </span>
+          </span>
+          <span className="editorial-card__play" aria-hidden="true"><ArrowRight size={19} strokeWidth={2.3} /></span>
+        </button>
+
+        {/* 卡片 4：收听统计 */}
+        <button
+          type="button"
+          className="editorial-card editorial-card--song editorial-card--quick"
+          onClick={onOpenStats}
+          aria-label={t('打开收听统计')}
+        >
+          {statsFanoutSongs.length >= 2 ? (
+            <>
+              <div className="editorial-card__art-backdrop" aria-hidden="true">
+                <img src={editorialArtBg} alt="" />
+              </div>
+              <div className="editorial-card__ambient-blur" aria-hidden="true">
+                <LazyImage src={statsFanoutSongs[0].cover_url} fallback="/placeholder-album.svg" alt="" />
+              </div>
+              <span className="editorial-card__scrim editorial-card__scrim--ambient" />
+              <div className="editorial-card__fanout-container" aria-hidden="true">
+                {statsFanoutSongs.map((song, idx) => (
+                  <div key={`sfan-${song.id || idx}`} className="editorial-card__fanout-card">
+                    <LazyImage src={song.cover_url || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" />
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="editorial-card__art-backdrop" aria-hidden="true">
+                <img src={editorialArtBg} alt="" />
+              </div>
+              {topSong?.cover_url && topSong.cover_url !== '/placeholder-album.svg' ? (
+                <LazyImage src={topSong.cover_url} fallback="/placeholder-album.svg" alt="" className="editorial-card__image" />
+              ) : null}
+              <span className="editorial-card__scrim" />
+            </>
+          )}
+          <span className="editorial-card__copy">
+            <strong>{t('收听统计')}</strong>
+            <span>
+              {topSong
+                ? `${localizeUnknownTitle(topSong.title)} · ${formatPlayCount(totalPlayCount || topSong.play_count || 1)}`
+                : t('暂无收听统计')}
+            </span>
           </span>
           <span className="editorial-card__play" aria-hidden="true"><ArrowRight size={19} strokeWidth={2.3} /></span>
         </button>
       </FeaturedCardShelf>
 
-      {recommendationError ? <div className="app-inline-notice" role="alert">
-        <span>{t(recommendationError)}</span>
-        <button type="button" className="app-section-link" onClick={onRetryRecommendations} disabled={recommendationRefreshing}>{t("重试")}</button>
-      </div> : recommendationRefreshing && !recommendationLoading ? <p className="text-sm text-[var(--muted)]" role="status">{t("正在更新推荐…")}</p> : null}
-
       {accountStatus === 'error' && (
         <div className="app-inline-notice" role="alert">
-          <span>{accountError?.message || t("个人歌单暂时不可用。")}</span>
-          <button type="button" className="app-section-link" onClick={onRetryAccount}>{t("重试")}</button>
+          <span>{accountError?.message || t('个人歌单暂时不可用。')}</span>
+          <button type="button" className="app-section-link" onClick={onRetryAccount}>{t('重试')}</button>
         </div>
       )}
 
-      {/* 专区一：常听单曲 (Top Tracks) */}
-      <section className="app-content-section" aria-labelledby="home-footprints-title">
-        <div className="app-section-heading">
-          <div>
-            <SectionHeading id="home-footprints-title" title={t("常听单曲")}
+      {/* 2. 继续收听（混合方格） */}
+      {continueItems.length > 0 && (
+        <section className="app-content-section" aria-labelledby="home-continue-title">
+          <div className="app-section-heading">
+            <SectionHeading
+              id="home-continue-title"
+              title={t('继续收听')}
               className="text-[clamp(22px,2vw,27px)] font-bold text-[var(--ink)]"
-              onViewAll={hasPreviewOverflow({ renderedCount: displayFootprints.length,
-                visibleCount: displayFootprints.length, totalCount: resolvedTopSongs.length,
-                scrollOverflow: songScrollOverflow }) ? onOpenTopSongs : null} />
+            />
           </div>
-          {displayFootprints.length > 0 && (
-            <button
-              type="button"
-              className="app-section-link"
-              onClick={() => playSong(displayFootprints[0], displayFootprints)}
-            >
-              <Play size={14} fill="currentColor" aria-hidden="true" />
-              <span>{t("播放全部")}</span>
-            </button>
-          )}
+          <div className="continue-listening-grid">
+            {continueItems.map((item) => {
+              const active = item.kind === 'song' && String(currentSong?.id) === String(item.song.id);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`continue-tile ${active ? 'is-active' : ''}`}
+                  onClick={(event) => {
+                    if (item.kind === 'song') {
+                      playSong(item.song, continueSongs);
+                    } else if (item.kind === 'playlist') {
+                      openPlaylist(item.playlist, event);
+                    } else if (item.kind === 'artist') {
+                      onOpenArtist?.(item.artist);
+                    }
+                  }}
+                >
+                  <LazyImage
+                    src={item.cover || '/placeholder-album.svg'}
+                    fallback="/placeholder-album.svg"
+                    alt=""
+                    className="continue-tile__image"
+                  />
+                  <span className="continue-tile__scrim" aria-hidden="true" />
+                  <span className="continue-tile__label">
+                    <span className="truncate">{item.title}</span>
+                    {item.kind !== 'song' && <ChevronRight size={14} className="shrink-0 opacity-85" aria-hidden="true" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 3. 随机推荐 */}
+      <section className="app-content-section" aria-labelledby="home-random-title" aria-busy={recommendationLoading || recommendationRefreshing}>
+        <div className="app-section-heading">
+          <SectionHeading
+            id="home-random-title"
+            title={t('随机推荐')}
+            className="text-[clamp(22px,2vw,27px)] font-bold text-[var(--ink)]"
+          />
+          <button
+            type="button"
+            className="app-section-link"
+            onClick={onRetryRecommendations}
+            disabled={recommendationLoading || recommendationRefreshing || recommendationCoolingDown}
+          >
+            <RefreshCw size={14} className={recommendationRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
+            <span>{recommendationRefreshing ? t('正在更新推荐…') : t('换一批')}</span>
+          </button>
         </div>
-        {displayFootprints.length > 0 ? (
-          <SongColumnShelf label={t("常听单曲")} onOverflowChange={setSongScrollOverflow}>
-            {displayFootprints.map((song) => (
+        {recommendationError && (
+          <div className="app-inline-notice mb-4" role="alert">
+            <span>{t(recommendationError)}</span>
+            <button type="button" className="app-section-link" onClick={onRetryRecommendations} disabled={recommendationRefreshing}>{t('重试')}</button>
+          </div>
+        )}
+        {recommendationLoading && !randomPickSongs.length ? (
+          <CatalogSkeleton type="songs" overview />
+        ) : randomPickSongs.length > 0 ? (
+          <SongColumnShelf label={t('随机推荐')}>
+            {randomPickSongs.map((song) => (
               <TrackRow
-                key={`footprint-${song.id}`}
+                key={`random-${song.id}`}
                 song={song}
-                songs={displayFootprints}
+                songs={randomPickSongs}
                 showPlayCount={false}
                 currentSong={currentSong}
                 isPlaying={isPlaying}
@@ -480,40 +596,60 @@ export default function HomeOverview({
               />
             ))}
           </SongColumnShelf>
-        ) : (
-          <div className="home-empty-footprints">
-            <div className="home-empty-footprints__text">
-              <h4>{t("暂无常听单曲")}</h4>
-            </div>
-            {onToggleRoam && (
-              <button
-                type="button"
-                onClick={onToggleRoam}
-                className="home-empty-footprints__btn"
-              >
-                <Play size={12} fill="currentColor" />
-                <span>{t("开启随心漫游")}</span>
-              </button>
-            )}
-          </div>
+        ) : !recommendationError && (
+          <p className="text-sm text-[var(--muted)]">{t('暂无可播放歌曲')}</p>
         )}
       </section>
 
-      {/* 专区二：常听歌手 (Favorite Artists) */}
-      {topArtists.length > 0 && (
-        <section className="app-content-section" aria-labelledby="home-artists-title">
-          <div className="app-section-heading">
-            <div>
-              <SectionHeading id="home-artists-title" title={t("常听歌手")}
-                className="text-[clamp(22px,2vw,27px)] font-bold text-[var(--ink)]"
-                onViewAll={hasPreviewOverflow({ renderedCount: topArtists.length,
-                  visibleCount: artistVisibleCount }) ? onOpenTopArtists : null} />
-            </div>
+      {/* 4. 来自你的曲库 */}
+      <section className="app-content-section" aria-labelledby="home-library-songs-title" aria-busy={librarySongs.status === 'loading'}>
+        <div className="app-section-heading">
+          <SectionHeading
+            id="home-library-songs-title"
+            title={t('来自你的曲库')}
+            className="text-[clamp(22px,2vw,27px)] font-bold text-[var(--ink)]"
+            onViewAll={librarySongs.items.length > 0 ? onOpenAllSongs : null}
+          />
+          {librarySongs.items.length > 0 && (
+            <button
+              type="button"
+              className="app-section-link"
+              onClick={() => playSong(librarySongs.items[0], librarySongs.items)}
+            >
+              <Play size={14} fill="currentColor" aria-hidden="true" />
+              <span>{t('播放全部')}</span>
+            </button>
+          )}
+        </div>
+        {librarySongs.status === 'loading' ? (
+          <CatalogSkeleton type="songs" overview />
+        ) : librarySongs.status === 'error' ? (
+          <div className="app-inline-notice" role="alert">
+            <span>{t('{p0}加载失败', { p0: t('歌曲') })}</span>
+            <button type="button" className="app-section-link" onClick={librarySongs.retry}>{t('重试')}</button>
           </div>
-          <ArtistPreviewRow artists={topArtists} onOpen={onOpenArtist}
-            onVisibleCountChange={setArtistVisibleCount} />
-        </section>
-      )}
+        ) : librarySongs.items.length > 0 ? (
+          <SongColumnShelf label={t('来自你的曲库')}>
+            {librarySongs.items.map((song) => (
+              <TrackRow
+                key={`lib-${song.id}`}
+                song={song}
+                songs={librarySongs.items}
+                showPlayCount={false}
+                currentSong={currentSong}
+                isPlaying={isPlaying}
+                playSong={(selected) => playSingleAsNextWithFeedback(selected)}
+                isLiked={likedSongIdSet.has(String(song.id))}
+                onToggleLiked={toggleLikedWithFeedback}
+                onInsertNext={insertNextWithFeedback}
+                onAddToPlaylist={(selectedSong, event) => openAddToPlaylist(selectedSong, event)}
+              />
+            ))}
+          </SongColumnShelf>
+        ) : (
+          <p className="text-sm text-[var(--muted)]">{t('暂无{p0}', { p0: t('歌曲') })}</p>
+        )}
+      </section>
     </div>
   );
 }

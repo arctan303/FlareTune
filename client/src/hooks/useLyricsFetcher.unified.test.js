@@ -103,9 +103,9 @@ test('a polling read sends the signed source reference without changing the song
   try {
     globalThis.fetch = async url => { requestUrl = url; return makeResponse(canonicalPayload()); };
     await fetchLyricsAsset({ id: 'yt:WqkrwFSFeAE' }, { resultRef: 'signed.source/result' });
-    const query = new URL(requestUrl, 'https://example.test').searchParams;
-    assert.equal(query.get('songId'), 'yt:WqkrwFSFeAE');
-    assert.equal(query.get('resultRef'), 'signed.source/result');
+    const request = new URL(requestUrl, 'https://example.test');
+    assert.equal(request.pathname, '/api/tracks/yt%3AWqkrwFSFeAE/lyrics');
+    assert.equal(request.searchParams.get('resultRef'), 'signed.source/result');
   } finally { globalThis.fetch = originalFetch; }
 });
 

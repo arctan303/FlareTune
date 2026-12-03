@@ -27,7 +27,7 @@ export default function PluginConfirmDialog({ installed, operation, deferred = f
     {deferred && <p className="mt-3 text-sm text-[var(--muted)]">{t(deliveryMode === 'auto' ? '确认后自动提交构建并部署。' : '确认后加入待应用变更，可稍后统一构建。')}</p>}
     {error && <p role="alert" className="mt-3 text-sm text-[var(--danger)]">{t(error)}</p>}
     {blockedMessage && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{blockedMessage}</p>}
-    <SettingsActions className="mt-5">
+    <SettingsActions className="settings-actions--footer">
       <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
       <SettingsButton variant={!upgrading && installed ? 'danger' : 'primary'} disabled={busy || confirmDisabled} onClick={onConfirm}>
         {busy ? t('正在保存…') : t(title)}

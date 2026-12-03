@@ -18,7 +18,7 @@ export const normalizeRandomExcludeIds = (values, limit = RANDOM_SONGS_LIMIT) =>
 
 export const buildRandomSongsUrl = (apiBase = '', excludeIds = [], limit = RANDOM_SONGS_LIMIT) => {
     const cleanBase = String(apiBase || '').trim().replace(/\/$/, '');
-    const path = `${cleanBase}/api/songs/random`;
+    const path = `${cleanBase}/api/tracks/random`;
     const params = new URLSearchParams();
     const normalized = normalizeRandomExcludeIds(excludeIds, limit);
     if (normalized.length > 0) params.set('exclude', normalized.join(','));

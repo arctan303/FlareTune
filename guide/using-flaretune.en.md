@@ -2,55 +2,42 @@
 
 [简体中文](using-flaretune.md) · [English](using-flaretune.en.md)
 
-FlareTune works with a music library maintained by your instance administrator. The administrator imports songs and creates member accounts; members can then listen, organize personal playlists, and use enabled assistant features.
+FlareTune is a personal streaming media hub. After an administrator deploys an instance, uploads local music and optionally enables external sources (such as YouTube Music), members sign in to the same instance URL on the web or the [Android client](https://github.com/arctan303/FlareTune-Client) to search across sources, save favorites, build playlists and listen.
 
-Before deploying, try the player, playlists and settings in the [live demo](https://flaretune.arcinks.com), with no sign-in. Demo personal data stays in your browser and the assistant returns a fixed example; see [demo details](demo.en.md).
+## Browse, search and play
 
-## Find and play music
+- **Home**: quick entries, continue listening, shuffle picks and recently added tracks.
+- **Discover**: browse your library by music language, artists and albums.
+- **Search**: query your uploaded library and enabled external sources at once. If one source fails, results from the other sources are still returned.
+- **Library**: manage Favorites, personal playlists, and artists or albums you have pinned to your personal library (from both local and external sources), with custom ordering.
+- **Player**: queue, repeat and shuffle, desktop and mobile fullscreen layouts, cover or artist-photo view, and synchronized lyrics when available.
 
-- **Home** shows library content, recent listening, and quick playback entry points.
-- **Search** finds imported songs, artists, and albums.
-- **Roam** plays a changing selection from the library.
-- **Player** keeps your queue and playback position. Open it full screen and switch between classic cover art and artist photos. Available lyrics follow playback.
+The web player and Android client each keep their own playback queue and state, while favorites, personal playlists and pinned items are shared across devices. The Android client also supports background and lock screen controls plus offline downloads for your library.
 
-The instance administrator maintains the library. FlareTune does not automatically supply audio for songs that are absent from it.
+## Cross-source playlists and source outages
 
-Today's picks contains up to 20 playable songs, with up to 8 in the Home preview. Smaller libraries show their actual count. The selection updates on your first visit each day using your device's local date; choose “Refresh selection” in the detail view to get another batch. Each browser keeps a separate selection for each instance and account, so devices may receive different picks. Updating preserves playback and your queue; failures keep the previous selection available for retry.
+- **Mixed playlists**: put uploaded tracks and external-source tracks into the same playlist; both web and Android play them in order.
+- **Shared instance library**: valid playback, favoriting or adding to a playlist records an external track into the instance library, while favorites, personal playlists and listening statistics remain isolated per account.
+- **When a source is unavailable**: if an external source has a temporary error, loses authorization or is disabled by an administrator, saved tracks, favorites, playlist order, pinned items and existing lyrics stay intact. Playback reports the specific reason, and the same items play again once the source recovers.
 
-Roam categories describe song languages, with instrumental music listed separately; they are not genres. “Turn off roam” stops automatic additions to the queue while the current song keeps playing. Small libraries may repeat recent songs.
+## Lyrics workbench
 
-Desktop and mobile share the same library but use layouts suited to each screen. The image below shows a player with fictional local tracks. The [project screenshots](../README.en.md#try-it-with-music) show more desktop and mobile views.
+- The player reads shared lyrics for the current recording, showing line or word synchronized lyrics and translations when available.
+- Signed-in members can open the lyrics workbench from the player for the current track to search online, inspect candidate scores and translation languages, re-scrape or apply a candidate, adjust timing offsets or clear existing lyrics.
+- When AI translation is enabled by the administrator, original lyrics are returned for playback first and missing target-language translations are generated asynchronously. Lyrics for a recording are shared across the instance.
+- When a third-party lyric source is rate-limited, the UI shows the reason and a countdown so you can retry that source manually. See [Lyric sources](lyric-sources.en.md).
 
-[![Mobile full-screen player with cover art and playback controls](images/player-mobile.png)](images/player-mobile.png)
+## Personal settings and connections
 
-## Favorites and library
+Open **Settings** from the sidebar. Members see:
 
-The development version can cast an MP3 track to a Xiaomi L05B speaker from a track or player menu, with play and stop controls. Connect your Xiaomi account in personal settings first. Cloud and private-track device validation is still pending; see the [Xiaomi speaker guide](xiaomi-speaker.en.md) for scope and authorization details.
+- **General & Appearance**: follow system, light or dark theme, background and player preferences, and interface language (follow browser, 简体中文, English, 繁體中文, 日本語 or 한국어), synced with your account across devices.
+- **Account & Security**: view account details, upload an avatar, update display name and change password.
+- **Connections & Devices**: manage personal integrations including [Google sign-in](google-login.en.md) linking, the [Subsonic third-party client](subsonic.en.md) toggle, and [Xiaomi speaker](xiaomi-speaker.en.md) account linking.
 
-Use the star on a song to add or remove it from Favorites. You can also create personal playlists, add songs, change track order, and arrange playlist order in your library. Favorites, playlists, and play statistics belong to your account; other members cannot directly see or change your personal lists.
+Administrators also see **Feature Settings** (Lyrics, AI, External Sources) and site management sections; see [Administration](administration.en.md).
 
-## Music assistant
+## Installation and clients
 
-Open Assistant from the sidebar to ask about the library or the currently playing song. The assistant can find and queue songs and help organize your playlists. Actions such as deleting an entire playlist require confirmation in the page. The instance administrator chooses the AI model; playback and the personal library work independently when the model is unavailable.
-
-Click Stop during generation. An unfinished turn with an empty composer offers Continue; you can also enter a new request. Received answers, thought progress and tool results are retained, and successful actions are not automatically repeated on continuation. Drafts and attachments survive switching to memory and back; signing out or changing accounts clears them.
-
-Memory is off by default. When enabled, the assistant can save lasting information and preferences, list entries, update, delete or merge them. Deleting or merging reclaims the 30-entry capacity. Changing play counts and rankings are queried through tools. Entries you manually edit remain under your control and cannot be overwritten or deleted by the assistant. Disabling memory stops assistant access and maintenance while retaining saved entries.
-
-## Appearance and personal settings
-
-In Settings, follow the system appearance or choose light or dark mode, a background, and a player style. Personal settings show account details and password controls. Recent listening history stays in the current browser. You can set the interface language for your account to Follow browser or any of five languages (Chinese in both scripts, English, Japanese and Korean); the choice follows your account across devices. Before sign-in, pages follow the browser language, with English as the fallback for unsupported languages. Administrators also see library, accounts, AI, and instance settings; members do not see these admin areas.
-
-## Lyrics and translation
-
-The player reads lyrics saved by the instance and shows synchronized source lyrics and translations when available. Administrators can use the lyrics workspace to review sources, correct lyrics and timing, and apply AI translation according to instance settings. Saved shared lyrics are available to members. The interface language does not translate song titles, lyrics, or user content.
-
-The player automatically searches when a song has no saved lyrics, preferring word timing when the recording and duration match reliably. Manual search supports source, timing and translation filters. Timing and translation require inspecting candidate contents; continue checking remaining candidates or retry failed inspections. Edited search text takes effect when you search again. Selecting a candidate creates a draft; saving applies it.
-
-Custom sources appear first in the candidate list. A rate-limited source shows a reason and countdown, with a retry for that source when the wait ends; other candidates and loaded previews remain available. Retrying uses the last submitted search, without applying unsubmitted edits or sending an automatic request when the countdown ends. See [lyric sources and request limits](lyric-sources.en.md).
-
-New automatically saved plain or line-timed lyrics can be checked for an upgrade in the background on later reads, at most once per song every six hours. A reliable higher-precision result takes effect on the next playback, keeping the current playback stable. Manually selected, imported, edited, shifted or restored lyrics are protected, as are older lyrics whose editing history cannot be established.
-
-## Installation
-
-See the [deployment guide](deployment.en.md) for new-instance setup.
+- Deploy your own instance: [Deployment and setup](deployment.en.md).
+- Download the Android client: [FlareTune-Client Releases](https://github.com/arctan303/FlareTune-Client/releases).

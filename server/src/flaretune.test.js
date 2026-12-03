@@ -199,6 +199,18 @@ test('HTTP setup, login, CSRF and logout use the new local account only', async 
     const sessionBody = await session.json();
     assert.equal(sessionBody.authenticated, true);
     assert.equal(sessionBody.user.username, 'owner');
+    for (const method of ['GET', 'HEAD']) {
+      const headers = { 'X-FlareTune-Expected-Account': 'other-account' };
+      const anonymous = await worker.fetch(new Request(mediaUrl, { method, headers }), env);
+      assert.equal(anonymous.status, 401);
+      assert.equal(anonymous.headers.get('X-FlareTune-Session-State'), null);
+      const wrongAccount = await worker.fetch(new Request(mediaUrl, { method, headers: { ...headers, Cookie: cookie } }), env);
+      assert.equal(wrongAccount.status, 409);
+      assert.equal(wrongAccount.headers.get('X-FlareTune-Session-State'), 'account_changed');
+      assert.equal(wrongAccount.headers.get('Cache-Control'), 'private, no-store');
+      assert.equal(await wrongAccount.text(), '');
+    }
+    assert.deepEqual(mediaReads, []);
     const profileRequest = (displayName, csrfToken = sessionBody.csrfToken) => worker.fetch(new Request('https://example.test/api/account/profile', {
       method: 'PATCH', body: JSON.stringify({ displayName }), headers: {
         Origin: 'https://example.test', 'X-Requested-With': 'FlareTune',
