@@ -1,55 +1,85 @@
-# <img src="client/public/favicon.svg" alt="" width="44" height="44"> FlareTune
+<p align="center">
+  <img src="client/public/favicon.svg" alt="FlareTune" width="112" height="112">
+</p>
 
-[简体中文](README.md) · [English](README.en.md) · [繁體中文](guide/quickstart.zh-Hant.md) · [日本語](guide/quickstart.ja.md) · [한국어](guide/quickstart.ko.md)
+<h1 align="center">FlareTune</h1>
 
-**Your music, your private library. No VPS to maintain.**
+<p align="center">
+  <strong>Deploy once. Bring your own library and external sources together in a private streaming service.</strong>
+</p>
 
-FlareTune runs its web player, accounts and library service on Cloudflare Workers, stores metadata in D1, and keeps audio and artwork in private R2 storage. Open your library on a computer or phone, and give family members their own accounts without running an always-on server.
+<p align="center">
+  <a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="guide/quickstart.zh-Hant.md">繁體中文</a> · <a href="guide/quickstart.ja.md">日本語</a> · <a href="guide/quickstart.ko.md">한국어</a>
+</p>
 
-**[Deploy your library](#deploy-your-library)** · [User guide](guide/using-flaretune.en.md) · [Changelog](CHANGELOG.en.md)
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/runs%20on-Cloudflare%20Workers-F38020" alt="Runs on Cloudflare Workers">
+  <a href="https://github.com/arctan303/FlareTune-Client/releases"><img src="https://img.shields.io/badge/client-Android-3DDC84" alt="Android client"></a>
+</p>
 
-> **Installing 1.0.0.** Start with an empty database. If you already run FlareTune, use a new Worker, D1 database, private R2 bucket, and YouTube KV namespace. [Deployment and setup](guide/deployment.en.md#first-installation)
+FlareTune is a **personal streaming media hub** on Cloudflare. The server, accounts, library and web player run on Workers, metadata lives in D1, and audio and artwork stay in private R2 storage, with no always-on server to maintain. Music you upload and external sources enabled by your administrator join one library: sign in to the same instance from the web or Android to search, save, build playlists and play.
 
-## For listening and organizing
+**[Deploy your instance](#deploy-your-instance)** · [Get the Android client](https://github.com/arctan303/FlareTune-Client/releases) · [User guide](guide/using-flaretune.en.md) · [Changelog](CHANGELOG.en.md)
 
-- **Your own library**: search songs, artists and albums, or roam by music language. Daily recommendations target 20 songs, with up to 8 on the home page. Smaller libraries show the actual available number; request another batch whenever you like.
-- **A considered player**: queue, repeat and shuffle, desktop and mobile fullscreen layouts, and line or word synchronized lyrics when suitable lyrics are available. Audio format support depends on the browser; there is no server transcoding.
-- **Personal collections**: account favorites and playlists are stored by your instance and available across devices. Recent listening history stays in the current browser.
-- **Start with your files**: upload through the web, manage metadata, artwork and lyrics, or use the [ingestion device](tooling/ingest-agent/README.en.md) to scan and review a local collection before importing it.
-- **Optional music assistant**: configure your own model provider to let “Little A” help find music, answer library questions and organize playlists. The library and player work without AI.
-- **Make it comfortable**: five interface languages, light and dark themes, background and player preferences, plus optional [Google sign-in](guide/google-login.en.md) and [Subsonic clients](guide/subsonic.en.md).
+> **1.0.0 is a fresh installation.** The new version uses a new architecture and an empty database; there is no migration from earlier versions. If you already run FlareTune, prepare a new Worker, D1 database, private R2 bucket and YouTube KV namespace. [Deployment and setup](guide/deployment.en.md#first-installation)
 
-## Why deploy this way?
+## Everything is a source
 
-If you want a personal or family music library without maintaining a VPS, containers or background processes, FlareTune offers a Cloudflare-based option. You control the account, D1 database and private R2 bucket. Normal instances require authentication for business APIs and media.
+```mermaid
+flowchart LR
+  local["Your library (private R2)"] --> hub
+  yt["YouTube Music"] --> hub
+  more["More sources later"] -.-> hub
+  hub["FlareTune hub<br/>Unified library · Accounts and access · Lyrics"] --> web["Web player"]
+  hub --> android["Android client"]
+```
 
-The core deployment needs no extra server. AI, Google sign-in and third-party lyric or image sources are optional external services with their own availability and possible costs. FlareTune focuses on listening to and organizing your audio; a normal installation includes no commercial music catalog and does not provide the transcoding features of a larger media server.
+- **One library model**: songs, artists and albums from every source share one format, each with a stable ID. Searches cover several sources at once, and a failing source does not hide results from the others.
+- **Cross-source playlists**: put your uploaded tracks and external tracks in the same playlist; both the web and Android play them in order. Pin albums and artists to your personal library.
+- **Nothing lost when a source drops**: if an external source is temporarily unavailable, library tracks, favorites, playlist order and lyrics remain, and playback explains what went wrong. Once the source recovers, the same items play again.
+- **Connect once for everyone**: administrators connect, enable and disable external sources from the web. Members of the instance share them, with no redeployment.
 
-## Deploy your library
+## Everyday listening
+
+- **Two clients, one instance**: the web player deploys with the server. The [Android client](https://github.com/arctan303/FlareTune-Client) signs in with your instance's HTTPS address and supports background and lock screen controls plus offline downloads. Each client keeps its own queue; favorites and playlists are shared.
+- **A considered player**: queue, repeat and shuffle, desktop and mobile fullscreen layouts, and line or word synchronized lyrics. Audio format support depends on the client; the server does not transcode.
+- **Lyrics workbench**: open it from the player to search online, preview candidates and let it pick the best match. Optionally fill in translations with AI or adjust timing by hand. Lyrics for a recording are shared across the instance.
+- **Room for everyone**: administrators can create multiple accounts. Favorites, personal playlists and listening statistics are kept separately for each account.
+- **Start with your files**: administrators upload small batches on the web, review each file's result and retry any that fail.
+
+Optional extras: [Google sign-in](guide/google-login.en.md), [Subsonic clients](guide/subsonic.en.md), [Xiaomi speakers](guide/xiaomi-speaker.en.md), [lyric sources](guide/lyric-sources.en.md), five interface languages, and light and dark themes.
+
+## Deploy your instance
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)
 
 1. Prepare a Cloudflare account with R2 enabled. Use the wizard to create or bind a Worker, an empty D1 database and a private R2 bucket.
-2. Set and securely save a random `SETUP_SECRET` of at least 32 characters.
-3. Open the deployed URL, verify the secret, create the first administrator and import your music.
+2. Set a random `SETUP_SECRET` of at least 32 characters and keep it safe.
+3. Open the deployed URL, verify the secret, create the first administrator, then upload music and enable external sources as needed.
 
-Cloudflare R2 Standard includes **10 GB-month of free storage each month**, a starting point for a small private library. Workers, D1 and storage operations have separate allowances. Staying within free usage depends on total account usage, requests and optional services; see [allowances and costs](guide/deployment.en.md#free-allowances-and-costs). You need a Cloudflare account with R2 enabled, initial setup, and audio you have the right to use.
+Cloudflare R2 Standard includes **10 GB-month of free storage each month**, enough to start a small private library. Workers, D1 and storage operations have their own allowances, and FlareTune is optimized for usage on Cloudflare's free plan. Whether you stay at zero cost depends on total account usage, requests and the optional services you enable; see [allowances and costs](guide/deployment.en.md#free-allowances-and-costs).
 
-Initial database setup runs inside the application; no manual migration command is needed for a new instance. See the [deployment guide](guide/deployment.en.md) for manual deployment, allowances, backups and upgrades. A new Cloudflare account follows the platform’s current onboarding prompts.
+Initial setup runs inside the application; no manual database migration is needed. See the [deployment guide](guide/deployment.en.md) for full steps, manual deployment, backups and upgrades. A new Cloudflare account follows the platform's current onboarding prompts.
 
+## Boundaries
+
+- FlareTune provides no music. Your library is for listening to and organizing audio you have the right to use.
+- External sources such as YouTube Music are optional. Administrators connect them on their own, and use is subject to each platform's terms of service. FlareTune does not guarantee that an external source stays available.
+- Google sign-in, AI translations, and third-party lyric and image sources are optional external services that may have their own costs or availability limits. Listening works without them.
 
 ## Docs and contributions
 
 | Entry | Contents |
 | --- | --- |
-| [User guide](guide/using-flaretune.en.md) | Playback, roaming, playlists, assistant and preferences |
-| [Administration](guide/administration.en.md) | Library, accounts, instance configuration and data |
+| [User guide](guide/using-flaretune.en.md) | Playback, playlists, lyrics, languages and appearance |
+| [Administration](guide/administration.en.md) | Library, accounts, external sources and instance configuration |
 | [Deployment](guide/deployment.en.md) | Installation, allowances, secrets, backups and upgrades |
-| [Plugin sources and deployment](guide/plugin-deployment.en.md) | Permissions, pinned versions, build channels, host upgrades and recovery |
+| [Android client](https://github.com/arctan303/FlareTune-Client) | Installers, connecting to an instance and local builds |
 | [Local development](guide/local-development.en.md) | React/Vite/Workers development and checks |
 | [All docs](guide/README.en.md) | User, administrator and client documentation |
 | [Contributing](CONTRIBUTING.en.md) | Code, translation, design, testing and feedback |
 
-FlareTune grew from my personal player, “乐境”, after more than a year of iteration. Report reproducible problems through [GitHub Issues](https://github.com/arctan303/FlareTune/issues), or contribute code, design, translations and documentation.
+FlareTune grew from my personal player, “乐境”, after more than a year of iteration, and continues as an independent open-source project. Report reproducible problems through [GitHub Issues](https://github.com/arctan303/FlareTune/issues), or contribute code, design, translations and documentation.
 
-Original code and docs use [MIT](LICENSE); the protocol MD5 implementation retains [Apache-2.0](licenses/legacy-flaretune-Apache-2.0.txt). Music, photos and brand assets follow their [own terms](ASSETS.md); MIT does not cover them.
+Original code and docs use the [MIT](LICENSE) license; the protocol MD5 implementation retains [Apache-2.0](licenses/legacy-flaretune-Apache-2.0.txt). Music, photos and brand assets follow their [own terms](ASSETS.md); MIT does not cover them.

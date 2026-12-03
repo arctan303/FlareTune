@@ -36,7 +36,7 @@
 | POST | `/api/admin/system/migration` | `ready`，正常 admin | 200，升级状态 |
 | GET | `/api/auth/google/status` | `ready`，无需登录 | 200，`{enabled}`（带 `client=android` 时含 `nativeEnabled`） |
 | POST | `/api/auth/google/start` | `ready`，无需登录 | 200，`{url}` 与交易 Cookie |
-| GET | `/auth/google/native/start` | `ready`，原生 Custom Tabs | 303，Google 授权页与交易 Cookie |
+| GET | `/auth/google/native/start` | `ready`，原生 Custom Tabs | 303，Google 授权页与交易 Cookie。跨站顶层导航可先返回 200 同源中转页 |
 | GET | `/auth/google/callback` | `ready`，有效浏览器交易 | 303，浏览器或原生 deep link 重定向 |
 | POST | `/api/auth/google/exchange` | `ready`，原生一次性换票 | 200，会话摘要及 Cookie |
 | GET | `/api/account/google` | `ready`，正常账号 | 200，本人绑定状态 |
@@ -186,7 +186,7 @@ proof 错误 403 `invalid_setup`；账号/密码格式 400 `invalid_input`；认
 
 成功 200 `{"ok":true}`，清 Cookie；撤销本人全部本站 Cookie 会话，关闭本人 Subsonic 兼容凭据，并使相关在途 Google 登录失效。客户端应清本地会话并用新密码重新登录。Google 绑定记录不会因此删除。
 
-新密码无效或等于旧密码为 400 `invalid_input`；当前密码/凭据无效为 401 `invalid_credentials`；并发变化或原子改密失败为 409 `password_change_failed`；其他存储失败为 503 `service_unavailable`。
+新密码无效返回 400 `INVALID_REQUEST`，复用当前密码返回 400 `PASSWORD_REUSED`。当前密码错误返回 401 `CURRENT_PASSWORD_INCORRECT`，会话或凭据无效返回 401 `UNAUTHORIZED`。CSRF 校验失败返回 403 `FORBIDDEN`。并发变化或原子改密失败返回 409 `CONFLICT`，其他存储失败返回 503 `INTERNAL_ERROR`。
 
 来源：[`httpRouter.js`](../src/instance/httpRouter.js)、[`local/index.js`](../src/auth/local/index.js)、[`crypto.js`](../src/auth/local/crypto.js)。
 
@@ -329,6 +329,8 @@ Android Debug 在探测和发起时使用 `client=android-debug`。该渠道使�
 ### GET /auth/google/native/start
 
 由原生客户端在 Chrome Custom Tabs 中打开，查询参数 `challenge` 为 43 位 base64url（S256 PKCE 摘要）。服务端签发同一浏览器交易 Cookie 并 303 重定向至 Google OAuth（继续使用管理员已配置的 `/auth/google/callback` 回调地址，无需在 Google Cloud Console 增配原生重定向 URI）。省略 `client` 或传入 `android` 选择正式版，`android-debug` 选择 Debug，其他值或重复 `client` 返回 400。不可用、来源不匹配或限流时，以对应渠道的固定地址返回 303 及 `?error=...`。
+
+浏览器将顶层文档导航标记为跨站或同站跨源时，先返回同源中转页（200，不设置交易 Cookie）。浏览器自动发起一次同源导航，再按上述授权流程继续。客户端传给 Custom Tabs 的入口地址和回调地址保持相同。
 
 ### POST /api/auth/google/exchange
 

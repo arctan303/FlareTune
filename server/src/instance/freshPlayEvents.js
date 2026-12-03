@@ -22,7 +22,7 @@ function eventRows(events) {
   });
 }
 
-export async function recordPlaybackEvents(db, session, body, now = Date.now(), { sourceContext } = {}) {
+export async function recordPlaybackEvents(db, session, body, now = Date.now(), { sourceContext, onNewPlayedTracks } = {}) {
   const { accountId } = session.account;
   const events = eventRows(body.events);
   const received = new Date(now).toISOString();
@@ -34,10 +34,10 @@ export async function recordPlaybackEvents(db, session, body, now = Date.now(), 
   if (sourceContext && events.some(event => isColdSourceId(event.trackId))) {
     const { results = [] } = await db.prepare(`SELECT event.track_id FROM (${submitted}) event WHERE ${newEvent}`)
       .bind(encoded, accountId).all();
-    plan = await prepareExternalRegistration(db, accountId, results.map(row => row.track_id), sourceContext);
+    plan = await prepareExternalRegistration(db, results.map(row => row.track_id), sourceContext);
   }
   const active = [session.tokenHash, accountId, sourceContext ? new Date(Math.max(now, Date.now())).toISOString() : received];
-  const registration = plan ? registrationStatements(db, plan, accountId, 'play', received, {
+  const registration = plan ? registrationStatements(db, plan, received, {
     predicate: `${activeSession} AND EXISTS (SELECT 1 FROM (${submitted}) event
       WHERE event.track_id = proof.track_id AND ${newEvent})`,
     bindings: [...active, encoded, accountId],
@@ -47,10 +47,9 @@ export async function recordPlaybackEvents(db, session, body, now = Date.now(), 
     db.prepare(`INSERT INTO member_play_events (account_id, event_id, track_id, played_at, received_at)
       SELECT ?, event.event_id, event.track_id, event.played_at, ? FROM (${submitted}) event
       JOIN tracks t ON t.id = event.track_id WHERE ${activeSession}
-      AND (t.source = 'local' OR EXISTS (
-        SELECT 1 FROM account_track_registrations r WHERE r.account_id = ? AND r.track_id = t.id))
+      AND (t.source = 'local' OR (t.cataloged_at IS NOT NULL AND t.source_verified_at IS NOT NULL))
       ON CONFLICT(account_id, event_id) DO NOTHING RETURNING event_id`)
-      .bind(accountId, received, encoded, ...active, accountId),
+      .bind(accountId, received, encoded, ...active),
     db.prepare(`SELECT stored.event_id, stored.track_id, stored.played_at FROM member_play_events stored
       JOIN (${submitted}) event USING (event_id) WHERE stored.account_id = ?`).bind(encoded, accountId),
     db.prepare(`SELECT ${activeSession} AS allowed`).bind(...active),
@@ -66,6 +65,12 @@ export async function recordPlaybackEvents(db, session, body, now = Date.now(), 
     if (!row) deferredEventIds.push(event.eventId);
     else if (row.track_id !== event.trackId || row.played_at !== event.playedAt) rejectedEventIds.push(event.eventId);
     else acceptedEventIds.push(event.eventId);
+  }
+  if (onNewPlayedTracks && inserted.results.length) {
+    const recorded = new Set(inserted.results.map(row => row.event_id));
+    const trackIds = [...new Set(events.filter(event => recorded.has(event.eventId) && isColdSourceId(event.trackId))
+      .map(event => event.trackId))];
+    if (trackIds.length) onNewPlayedTracks(trackIds);
   }
   return { recorded: inserted.results.length, acceptedEventIds, deferredEventIds, rejectedEventIds };
 }

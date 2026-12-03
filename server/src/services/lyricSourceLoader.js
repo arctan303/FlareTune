@@ -26,6 +26,7 @@ import { DEFAULT_LYRIC_SOURCES, normalizeLyricSources, isLyricSourceId } from '.
 import {
   AUTOMATIC_LYRIC_CANDIDATE_LIMIT, documentQuality, isBestPossibleAutomaticDocument,
   preferredAutomaticDocument, reliableAutomaticMatch, reliableAutomaticMetadata, resolutionQuality,
+  WORKBENCH_LYRIC_MAX_DURATION_SECONDS,
 } from './lyricAutomaticSelection.js';
 
 export { LyricSourceError } from './lyricSourceError.js';
@@ -554,7 +555,7 @@ export const createLyricSourceLoader = ({
   };
 
   const getCustomKrcDocument = (song, { signal, providerLyricId = null, onAutomaticCandidate,
-    targetLanguage, requestBudget = createLyricRequestBudget() } = {}) => withCircuit('custom_krc', async () => {
+    targetLanguage, reference, requestBudget = createLyricRequestBudget() } = {}) => withCircuit('custom_krc', async () => {
     const selections = await searchCustomKrcSelections(song, signal, requestBudget);
     if (providerLyricId !== null && providerLyricId !== undefined) {
       const selection = selections.find(({ candidate }) => String(candidate.id) === String(providerLyricId));
@@ -573,7 +574,7 @@ export const createLyricSourceLoader = ({
     }
     return loadBestAutomaticSelection(selections,
       (selection) => loadCustomKrcSelection(selection, signal, requestBudget), 'custom_krc',
-      automaticProgressReporter(onAutomaticCandidate, signal), { song, targetLanguage });
+      automaticProgressReporter(onAutomaticCandidate, signal), { song, targetLanguage, reference });
   });
 
   const searchLrclibSelections = async (song, signal, {
@@ -679,12 +680,14 @@ export const createLyricSourceLoader = ({
   const loadBestAutomaticSelection = async (selections, load, provider, reportCandidate = () => {}, ranking) => {
     let best = null;
     const errors = [];
-    const reliableSelections = selections.filter(reliableAutomaticMetadata)
+    const maxDuration = ranking?.targetLanguage ? WORKBENCH_LYRIC_MAX_DURATION_SECONDS : undefined;
+    const reliableSelections = selections.filter(selection => reliableAutomaticMetadata(selection, maxDuration))
       .slice(0, AUTOMATIC_LYRIC_CANDIDATE_LIMIT);
     for (const selection of reliableSelections) {
       try {
         const document = await load(selection);
-        if (!document || !reliableAutomaticMatch(document)) continue;
+        if (!document || !reliableAutomaticMetadata(document.providerMeta, maxDuration)) continue;
+        if (ranking?.reference) ranking = { ...ranking, reference: await ranking.reference };
         if (preferredAutomaticDocument(document, best, ranking)) {
           best = document;
           reportCandidate(document);
@@ -717,18 +720,18 @@ export const createLyricSourceLoader = ({
   };
 
   const getLrclibDocument = (song, { signal, providerLyricId = null, onAutomaticCandidate, executionContext,
-    targetLanguage, requestBudget = createLyricRequestBudget() } = {}) => withCircuit('lrclib', async () => {
+    targetLanguage, reference, requestBudget = createLyricRequestBudget() } = {}) => withCircuit('lrclib', async () => {
     const automatic = providerLyricId === null || providerLyricId === undefined;
     if (automatic) {
-      const ranking = { song, targetLanguage };
       const reportCandidate = automaticProgressReporter(onAutomaticCandidate, signal);
       const exact = await searchLrclibSelections(song, signal, { preferExact: true, requestBudget, executionContext });
+      const ranking = { song, targetLanguage, reference: await reference };
       let exactDocument = null;
       let exactError = null;
       if (exact.selections.length) {
         try {
           const loaded = loadLrclibSelection(exact.selections[0]);
-          if (loaded && reliableAutomaticMatch(loaded)) {
+          if (preferredAutomaticDocument(loaded, null, ranking)) {
             exactDocument = loaded;
             reportCandidate(loaded);
           }
@@ -768,13 +771,13 @@ export const createLyricSourceLoader = ({
   });
 
   const getCustomLrcDocument = (song, { signal, providerLyricId = null, onAutomaticCandidate,
-    targetLanguage, requestBudget = createLyricRequestBudget() } = {}) => withCircuit('custom_lrc', async () => {
+    targetLanguage, reference, requestBudget = createLyricRequestBudget() } = {}) => withCircuit('custom_lrc', async () => {
     const options = { ...lrcOptions, requestBudget };
     const selections = await searchCustomLrcSelections(song, signal, options);
     if (providerLyricId === null || providerLyricId === undefined) {
       return loadBestAutomaticSelection(selections,
         (selection) => loadCustomLrcSelection(selection, signal, options), 'custom_lrc',
-        automaticProgressReporter(onAutomaticCandidate, signal), { song, targetLanguage });
+        automaticProgressReporter(onAutomaticCandidate, signal), { song, targetLanguage, reference });
     }
     const selection = selections.find(({ candidate }) => String(candidate.id) === String(providerLyricId));
     if (!selection) {

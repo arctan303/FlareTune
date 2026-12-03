@@ -252,6 +252,8 @@ CREATE TABLE tracks (
   media_type TEXT NOT NULL DEFAULT 'audio' CHECK (media_type IN ('audio','video')),
   source TEXT NOT NULL,
   source_id TEXT NOT NULL,
+  source_verified_at TEXT,
+  cataloged_at TEXT,
   recording_version TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL,
   artist_display TEXT NOT NULL DEFAULT '',
@@ -285,6 +287,10 @@ CREATE INDEX idx_tracks_source_title ON tracks(source, title_norm, id);
 CREATE INDEX idx_tracks_artist_id ON tracks(artist_id, album_id, disc_number, track_number, id);
 CREATE INDEX idx_tracks_album_id ON tracks(album_id, disc_number, track_number, id);
 CREATE INDEX idx_tracks_avail_source ON tracks(availability, source, id);
+CREATE INDEX idx_tracks_cataloged_source ON tracks(source, availability, cataloged_at DESC, id)
+  WHERE cataloged_at IS NOT NULL;
+CREATE INDEX idx_tracks_browse_avail_created ON tracks(availability, created_at DESC, id)
+  WHERE source = 'local' OR (cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL);
 
 CREATE TABLE track_audio_properties (
   track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
@@ -336,16 +342,6 @@ CREATE INDEX idx_catalog_upload_receipts_track ON catalog_upload_receipts(track_
 -- ============================================================================
 -- 2.4 Personal Library, Playlists, Play Events & Structured R2 Lyrics
 -- ============================================================================
-
-CREATE TABLE account_track_registrations (
-  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
-  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-  registered_via TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (account_id, track_id)
-);
-
-CREATE INDEX idx_account_track_registrations_track ON account_track_registrations(track_id, account_id);
 
 CREATE TABLE member_playlists (
   id TEXT PRIMARY KEY,

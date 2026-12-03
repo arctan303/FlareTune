@@ -1,10 +1,11 @@
 import { isSingableLineText } from '../utils/lyricDocument.js';
 import { lyricTranslationLanguageMatches } from '../../../shared/lyricSources.js';
-import { meaningfulLyricLines } from './lyricTranslationPolicy.js';
+import { meaningfulLyricLines, translatableLyricLines } from './lyricTranslationPolicy.js';
 
 export const AUTOMATIC_LYRIC_CANDIDATE_LIMIT = 5;
 export const AUTOMATIC_LYRIC_CLOSE_DURATION_SECONDS = 5;
 export const AUTOMATIC_LYRIC_MAX_DURATION_SECONDS = 15;
+export const WORKBENCH_LYRIC_MAX_DURATION_SECONDS = 25;
 
 export const documentQuality = (document) => {
   if (document?.syncMode === 'word') return 3;
@@ -19,9 +20,9 @@ export const resolutionQuality = (document) => {
     + (document?.lines?.some((line) => String(line?.tlyric || '').trim()) ? 1 : 0) : 0;
 };
 
-export const reliableAutomaticMetadata = (meta) => !meta?.versionMismatch
+export const reliableAutomaticMetadata = (meta, maxDuration = AUTOMATIC_LYRIC_MAX_DURATION_SECONDS) => !meta?.versionMismatch
   && (!Number.isFinite(meta?.durationDelta)
-    || (meta.durationDelta >= 0 && meta.durationDelta <= AUTOMATIC_LYRIC_MAX_DURATION_SECONDS));
+    || (meta.durationDelta >= 0 && meta.durationDelta <= maxDuration));
 
 export const reliableAutomaticMatch = (document) => reliableAutomaticMetadata(document?.providerMeta);
 
@@ -38,7 +39,7 @@ export function lyricLanguageScript(language) {
 export function completeTargetTranslation(document, song, targetLanguage) {
   if (!document?.providerMeta?.translationLanguage || !targetLanguage
     || !lyricTranslationLanguageMatches(document.providerMeta.translationLanguage, targetLanguage)) return false;
-  const lines = meaningfulLyricLines(document, song);
+  const lines = translatableLyricLines(document, song);
   if (!lines.length || lines.some(({ line }) => !normalized(line.tlyric))) return false;
   const changed = lines.filter(({ line, text }) => normalized(line.tlyric) !== normalized(text))
     .map(({ line }) => line.tlyric).join('\n');
@@ -46,20 +47,60 @@ export function completeTargetTranslation(document, song, targetLanguage) {
   return Boolean(changed && (!script || script.test(changed)));
 }
 
-export function nativeLyricCandidateScore(document, { song, targetLanguage }) {
+function timedAnchors(document, song) {
+  const anchors = new Map();
+  for (const { line, text } of meaningfulLyricLines(document, song)) {
+    const key = normalized(text).replace(/[^\p{Letter}\p{Number}]/gu, '');
+    if (key.length < 4 || !Number.isFinite(line.time)) continue;
+    // Repeated choruses cannot identify which occurrence the provider timed.
+    anchors.set(key, anchors.has(key) ? null : line.time);
+  }
+  return anchors;
+}
+
+function recordingAlignment(document, reference, song) {
+  if (!reference || !document || document === reference || document.syncMode === 'none') return null;
+  const own = timedAnchors(document, song);
+  const paired = [...timedAnchors(reference, song)].flatMap(([key, time]) => {
+    const candidate = own.get(key);
+    return Number.isFinite(time) && Number.isFinite(candidate) ? [{ time, shift: candidate - time }] : [];
+  }).sort((left, right) => left.time - right.time);
+  if (paired.length < 3 || paired.at(-1).time - paired[0].time < 15) return null;
+  const shifts = paired.map(({ shift }) => shift).sort((left, right) => left - right);
+  const center = shifts[Math.floor(shifts.length / 2)];
+  const consistent = paired.filter(({ shift }) => Math.abs(shift - center) <= 2.5);
+  if (paired.length >= 4 && paired.at(-1).time - paired[0].time >= 20) {
+    const early = paired.slice(0, 2).map(({ shift }) => shift);
+    const late = paired.slice(-2).map(({ shift }) => shift);
+    if (Math.abs(early[0] - early[1]) <= 2 && Math.abs(late[0] - late[1]) <= 2
+      && Math.abs((late[0] + late[1] - early[0] - early[1]) / 2) > 5) return 'drift';
+  }
+  if (Math.abs(center) <= 5 && consistent.length >= Math.ceil(paired.length * 0.75)
+    && consistent.at(-1).time - consistent[0].time >= 15) return 'aligned';
+  return null;
+}
+
+const VERSION_POINTS = { exact: 12, aligned: 11, close: 10, unknown: 3, distant: 2 };
+const SYNC_POINTS = [0, 0, 5, 12];
+
+export function nativeLyricCandidateScore(document, { song, targetLanguage, reference }) {
   const delta = durationDelta(document);
   const knownDelta = Number.isFinite(delta) ? delta : null;
   const quality = documentQuality(document);
   const exact = document?.source === 'youtube' && song?.source === 'youtube'
     && document.providerMeta?.providerLyricId === song.id;
-  if (!quality || !reliableAutomaticMatch(document) || (document.source === 'youtube' && !exact)) {
-    return { score: null, version: 0, sync: 0, translation: 0, eligible: false, durationDelta: knownDelta };
+  const versionEvidence = !quality ? 'insufficient'
+    : !reliableAutomaticMetadata(document.providerMeta, WORKBENCH_LYRIC_MAX_DURATION_SECONDS)
+      || (document.source === 'youtube' && !exact) ? 'mismatch'
+      : exact ? 'exact' : recordingAlignment(document, reference, song)
+        ?? (delta <= AUTOMATIC_LYRIC_CLOSE_DURATION_SECONDS ? 'close' : Number.isFinite(delta) ? 'distant' : 'unknown');
+  const version = VERSION_POINTS[versionEvidence];
+  if (version === undefined) {
+    return { score: null, version: 0, sync: 0, translation: 0, eligible: false, durationDelta: knownDelta, versionEvidence };
   }
-  const version = exact ? 40 : delta <= AUTOMATIC_LYRIC_CLOSE_DURATION_SECONDS ? 30 : Number.isFinite(delta) ? 10 : 20;
-  // A version tier outweighs all other points. Each sync level outweighs the translation bonus.
-  const sync = quality * 2;
+  const sync = SYNC_POINTS[quality];
   const translation = Number(completeTargetTranslation(document, song, targetLanguage));
-  return { score: version + sync + translation, version, sync, translation, eligible: true, durationDelta: knownDelta };
+  return { score: version + sync + translation, version, sync, translation, eligible: true, durationDelta: knownDelta, versionEvidence };
 }
 
 const automaticScore = (document) => {
@@ -81,13 +122,13 @@ const durationDelta = (document) => Number.isFinite(document?.providerMeta?.dura
 // Positive means left is preferred. Equality deliberately keeps the current
 // candidate, so equal-quality provider results do not cause asset churn.
 export function compareAutomaticDocuments(left, right, options) {
-  const score = options?.targetLanguage
-    ? document => nativeLyricCandidateScore(document, options).score ?? Number.NEGATIVE_INFINITY
-    : automaticScore;
-  const leftScore = score(left);
-  const rightScore = score(right);
+  const leftRank = options?.targetLanguage && nativeLyricCandidateScore(left, options);
+  const rightRank = options?.targetLanguage && nativeLyricCandidateScore(right, options);
+  const leftScore = leftRank ? leftRank.score ?? Number.NEGATIVE_INFINITY : automaticScore(left);
+  const rightScore = rightRank ? rightRank.score ?? Number.NEGATIVE_INFINITY : automaticScore(right);
   if (leftScore !== rightScore) return leftScore > rightScore ? 1 : -1;
   if (leftScore === Number.NEGATIVE_INFINITY) return 0;
+  if (leftRank && leftRank.version !== rightRank.version) return Math.sign(leftRank.version - rightRank.version);
   const leftDelta = durationDelta(left);
   const rightDelta = durationDelta(right);
   return leftDelta === rightDelta ? 0 : (leftDelta < rightDelta ? 1 : -1);
@@ -97,9 +138,11 @@ export const preferredAutomaticDocument = (candidate, current, options) => (
   compareAutomaticDocuments(candidate, current, options) > 0
 );
 
-export const isBestPossibleAutomaticDocument = (document, options) => (
-  reliableAutomaticMatch(document) && (options?.targetLanguage
-    ? documentQuality(document) === 3 && completeTargetTranslation(document, options.song, options.targetLanguage)
-    : resolutionQuality(document) === 7)
-  && durationDelta(document) === 0
-);
+export function isBestPossibleAutomaticDocument(document, options) {
+  if (durationDelta(document) !== 0) return false;
+  if (!options?.targetLanguage) return reliableAutomaticMatch(document) && resolutionQuality(document) === 7;
+  const rank = nativeLyricCandidateScore(document, options);
+  const bestEvidence = options.reference ? 'aligned' : 'close';
+  return rank.sync === SYNC_POINTS[3] && rank.translation === 1
+    && (rank.versionEvidence === 'exact' || rank.versionEvidence === bestEvidence);
+}

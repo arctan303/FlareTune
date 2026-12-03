@@ -1,5 +1,5 @@
 import { consumeSetupVerificationAttempt, issueSetupProof, verifySetupProof } from './setupProof.js';
-import { isTrustedMutationRequest, readBoundedJson, RequestBodyError } from './httpSecurity.js';
+import { AUTH_REQUEST_HEADER, AUTH_REQUEST_VALUE, isTrustedMutationRequest, readBoundedJson, RequestBodyError } from './httpSecurity.js';
 import { sessionCookie, clearSessionCookie, tokenFromCookie } from '../auth/local/sessionCookie.js';
 import { verifyCsrfToken } from '../auth/local/crypto.js';
 import { consumeAuthAttempt } from '../auth/local/rateLimit.js';
@@ -17,14 +17,18 @@ import { disconnectConnection, getYouTubeExtensionStatus, importConnection, poll
   setYouTubeEnabled, startDeviceOAuth, updateYouTubeConfig } from '../sources/youtube/admin.js';
 import { createAccountPlaylist, readAccountPlaylist, readAccountPlaylists, updateAccountPlaylist } from './freshLibrary.js';
 import { handleFreshPersonalLibrary } from './freshPersonalLibrary.js';
-import { inspectTrackLyricCandidates, listTrackLyricCandidates, previewTrackLyrics, readLyricWorkspace,
-  readTrackLyrics, readTrackLyricsSources, saveTrackLyrics, translateTrackLyrics } from './freshLyrics.js';
+import { applyTrackLyricCandidate, inspectTrackLyricCandidates, listTrackLyricCandidates, previewTrackLyrics, readLyricWorkspace,
+  readTrackLyrics, readTrackLyricsSources, rescrapeTrackLyrics, saveTrackLyrics, translateTrackLyrics } from './freshLyrics.js';
 import { createAiProfile, createAiProvider, deleteAiProfile, deleteAiProvider,
   listAiProfiles, listAiProviderModels, listAiProviders, updateAiProfile, updateAiProvider,
   createAiPlan, deleteAiPlan, listAiPlanModels, listAiPlans, updateAiPlan } from './freshAi.js';
 import { readLyricSourceSettings, testLyricSourceSettings, writeLyricSourceSettings } from './lyrics/settings.js';
 import { readPlaybackEvents, recordPlaybackEvents } from './freshPlayEvents.js';
-import { chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotos, readArtistPhotoWorkspace,
+import { archivePlayedYouTubeAlbums } from './freshPlayedAlbums.js';
+import { readArtistCatalog, withLinkedArtistCards } from './freshArtistCatalog.js';
+import { findArtistLinkCandidates, updateArtistLink } from './freshArtistLinks.js';
+import { registerVisitedYouTubeArtist, withStoredYouTubeArtwork } from './freshVisitedArtists.js';
+import { acquireVisitedArtistPhoto, chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotos, readArtistPhotoWorkspace,
   resolveArtistPhotoIdentity, selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto } from './freshArtistPhotos.js';
 import { handleFreshGoogle, isPublicFreshGoogleRoute } from './freshGoogle.js';
 import { handleFreshSubsonic, readFreshSubsonicSettings, writeFreshSubsonicSettings } from './freshSubsonic.js';
@@ -55,6 +59,12 @@ function respond(body, status, extraHeaders) {
 
 const success = (data, status = 200, headers) => respond({ ok: true, data }, status, headers);
 const failure = (error, status, message, headers) => respond({ ok: false, error, message }, status, headers);
+
+function scheduleCatalogWrite({ executionContext }, promise) {
+  const work = promise.catch(error => console.warn('Catalog registration deferred', error?.code || error?.name));
+  if (executionContext?.waitUntil) executionContext.waitUntil(work);
+  return work;
+}
 
 async function sessionPayload(db, session) {
   if (!session) return { authenticated: false, mustChangePassword: false };
@@ -121,27 +131,38 @@ async function handleCatalog(request, url, context) {
     }
     const query = url.searchParams.get('q') ?? '';
     if (query.length > 250 || (cursor?.length ?? 0) > 8192) return failure('INVALID_REQUEST', 400, 'Invalid search parameters');
-    return success(await registry.searchAll(context, {
+    const results = await registry.searchAll(context, {
       ...options, query, type, source: url.searchParams.get('source'), language,
-    }));
+    });
+    const cards = await withLinkedArtistCards(context, results, url.searchParams.get('source'));
+    return success(await withStoredYouTubeArtwork(context.db, cards));
   }
   if (request.method === 'GET' && path === '/api/tracks') {
     if (url.searchParams.get('counts') === 'language') {
       const includeUntagged = ['1', 'true'].includes(url.searchParams.get('includeUntagged')?.trim().toLowerCase());
       const { results } = await context.db.prepare(`SELECT NULLIF(TRIM(language), '') AS track_language, count(*) AS size FROM tracks
-        WHERE source = 'local' AND availability = 'available' GROUP BY track_language`).all();
+        WHERE availability = 'available' AND (source = 'local' OR (cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL))
+        GROUP BY track_language`).all();
       return success(Object.fromEntries(results.flatMap(row => row.track_language
         ? [[row.track_language, row.size]] : includeUntagged ? [['untagged', row.size]] : [])));
     }
-    return success(await local.listTracks(context, { ...options, language, sort: url.searchParams.get('sort') }));
+    const result = await local.listTracks(context, { ...options, language, sort: url.searchParams.get('sort'), includeExternal: true });
+    if (result.tracks.some(track => track.source === youtube.id)) {
+      const state = await unavailableYouTubeTrackState(context);
+      if (state) result.tracks = result.tracks.map(track => track.source === youtube.id && track.availability.status === 'available'
+        ? { ...track, availability: state } : track);
+    }
+    return success(await withStoredYouTubeArtwork(context.db, result));
   }
   if (request.method === 'GET' && path === '/api/tracks/random') {
     const excludeIds = (url.searchParams.get('exclude') ?? '').split(',').slice(0, 100);
-    const tracks = await local.sampleRandom(context, { accountId: context.accountId, limit, excludeIds,
+    const tracks = await local.sampleRandom(context, { limit, excludeIds,
       externalSources: await unavailableYouTubeTrackState(context) ? [] : [youtube.id] });
     return success({ tracks });
   }
-  if (request.method === 'GET' && path === '/api/artists') return success(await local.listArtists(context, { ...options, language }));
+  if (request.method === 'GET' && path === '/api/artists') {
+    return success(await withLinkedArtistCards(context, await local.listArtists(context, { ...options, language }), 'local'));
+  }
   if (request.method === 'GET' && path === '/api/albums') {
     return success(await local.listAlbums(context, { ...options, language, artistId: url.searchParams.get('artist') }));
   }
@@ -157,9 +178,8 @@ async function handleCatalog(request, url, context) {
       const batch = ids.slice(start, start + 90);
       const { results } = await context.db.prepare(`SELECT t.*, e.enabled AS extension_enabled, e.status AS extension_status
         FROM tracks t LEFT JOIN extensions e ON e.id = t.source AND e.kind = 'source'
-        WHERE t.id IN (${batch.map(() => '?').join(',')}) AND (t.source = 'local' OR EXISTS (
-          SELECT 1 FROM account_track_registrations r WHERE r.account_id = ? AND r.track_id = t.id))`)
-        .bind(...batch, context.accountId).all();
+        WHERE t.id IN (${batch.map(() => '?').join(',')}) AND (t.source = 'local' OR t.source_verified_at IS NOT NULL)`)
+        .bind(...batch).all();
       for (const row of results) rows.set(row.id, formatUnifiedTrack(row, row.source === 'local' ? undefined : {
         enabled: row.extension_enabled === 1, status: row.extension_status,
       }));
@@ -186,7 +206,8 @@ async function handleCatalog(request, url, context) {
         }
       }
     }
-    return success({ tracks: ids.flatMap(id => rows.has(id) ? [rows.get(id)] : []), sourceWarnings });
+    return success(await withStoredYouTubeArtwork(context.db,
+      { tracks: ids.flatMap(id => rows.has(id) ? [rows.get(id)] : []), sourceWarnings }));
   }
   const resource = /^\/api\/(tracks|artists|albums)\/([A-Za-z0-9_-]+)$/u.exec(path);
   if (request.method === 'GET' && resource) {
@@ -194,9 +215,28 @@ async function handleCatalog(request, url, context) {
     const prefix = { tracks: TRACK_ID_PREFIX, artists: ARTIST_ID_PREFIX, albums: ALBUM_ID_PREFIX }[type];
     const provider = id.startsWith(prefix) ? youtube : local;
     const read = { tracks: provider.getTrack, artists: provider.getArtist, albums: provider.getAlbum }[type];
-    const result = await read.call(provider, context, id, options);
-    if (result?.id === id) return success(result);
-    return failure('NOT_FOUND', 404, 'Catalog item not found');
+    const visit = type === 'artists' && !cursor && url.searchParams.get('visit') === '1'
+      && request.headers.get(AUTH_REQUEST_HEADER) === AUTH_REQUEST_VALUE
+      && (request.headers.get('Sec-Fetch-Site') === 'same-origin'
+        || isTrustedMutationRequest(request, context.cors ? [context.cors] : []));
+    const loadRequested = async page => {
+      const state = visit && provider === youtube ? await youtube.getStatus(context) : null;
+      const result = await read.call(provider, context, id, page);
+      if (result?.id !== id) return null;
+      if (visit && provider === local) {
+        const photo = await acquireVisitedArtistPhoto(context, id, page.signal);
+        if (photo) return { ...result, coverUrl: photo.url };
+      }
+      if (state?.status === 'ready' && state.enabled) {
+        const work = scheduleCatalogWrite(context, registerVisitedYouTubeArtist(context, result, state.epoch));
+        if (!context.executionContext?.waitUntil) await work;
+      }
+      return result;
+    };
+    const result = type === 'artists' ? await readArtistCatalog(context, id, options, { registry, visit, loadRequested })
+      : await loadRequested(options);
+    if (result?.id !== id) return failure('NOT_FOUND', 404, 'Catalog item not found');
+    return success(await withStoredYouTubeArtwork(context.db, result));
   }
   return null;
 }
@@ -438,7 +478,7 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
       return success({}, 200, { 'Set-Cookie': clearSessionCookie() });
     }
     if (session.mode !== 'normal') return failure('FORBIDDEN', 403, 'Change the temporary password first');
-    const context = { db, env, executionContext, session, accountId: session.account.accountId };
+    const context = { db, env, executionContext, session, cors, accountId: session.account.accountId, youtube, signal: request.signal };
     if (method === 'PATCH' && ['/api/account/profile', '/api/account/ui-language'].includes(path)) {
       return await handleFreshProfile(request, url, context, success);
     }
@@ -471,19 +511,29 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
       if (method === 'GET') return success(await readPlaybackEvents(db, context.accountId, url.searchParams, Date.now(), context));
       if (method === 'POST') {
         const input = await readBoundedJson(request, 24 * 1024);
-        return success(await recordPlaybackEvents(db, session, input, Date.now(), {
+        let background;
+        const receipt = await recordPlaybackEvents(db, session, input, Date.now(), {
           sourceContext: { ...context, signal: request.signal, youtube },
-        }));
+          onNewPlayedTracks: ids => {
+            background = scheduleCatalogWrite(context, archivePlayedYouTubeAlbums({ ...context, youtube }, ids));
+          },
+        });
+        if (!context.executionContext?.waitUntil && background) await background;
+        return success(receipt);
       }
     }
     if (method === 'GET' && path === '/api/lyrics/sources') {
       return success(await readTrackLyricsSources(context, url.searchParams.get('trackId')));
     }
     if (method === 'GET' && path === '/api/artist-photo') {
-      return respond({ ok: true, code: 0, data: await readArtistPhotos(context, url.searchParams, request.signal) }, 200);
+      return respond({ ok: true, code: 0, data: await readArtistPhotos(context, url.searchParams) }, 200);
     }
     if (method === 'GET' && path === '/api/artists/resolve') {
       return success(await resolveArtistPhotoIdentity(context, url.searchParams));
+    }
+    if (path === '/api/artists/links') {
+      if (method === 'GET') return success(await findArtistLinkCandidates(context, url.searchParams));
+      if (method === 'PUT') return success(await updateArtistLink(context, await readBoundedJson(request)));
     }
     const artistPhotos = /^\/api\/artists\/([A-Za-z0-9_-]+)\/photos(?:\/(automatic|candidates|upload))?$/u.exec(path);
     if (artistPhotos) {
@@ -500,7 +550,7 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
         return success(await selectArtistPhoto(context, id, await readBoundedJson(request), request.signal));
       }
     }
-    const lyricRoute = /^\/api\/tracks\/([A-Za-z0-9_-]{1,256})\/lyrics(?:\/(workspace|candidates|candidates\/inspect|preview|translate))?$/u.exec(path);
+    const lyricRoute = /^\/api\/tracks\/([A-Za-z0-9_-]{1,256})\/lyrics(?:\/(workspace|candidates|candidates\/(?:inspect|apply)|rescrape|preview|translate))?$/u.exec(path);
     if (lyricRoute) {
       const [, id, action] = lyricRoute;
       const options = { signal: request.signal };
@@ -513,6 +563,12 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
       if (method === 'PUT' && !action) return success(await saveTrackLyrics(context, id, await readBoundedJson(request, MAX_LYRIC_ARTIFACT_BYTES)));
       if (method === 'POST' && action === 'candidates/inspect') {
         return success(await inspectTrackLyricCandidates(context, id, await readBoundedJson(request, 16 * 1024), options));
+      }
+      if (method === 'POST' && action === 'rescrape') {
+        return success(await rescrapeTrackLyrics(context, id, await readBoundedJson(request, 16 * 1024), options));
+      }
+      if (method === 'POST' && action === 'candidates/apply') {
+        return success(await applyTrackLyricCandidate(context, id, await readBoundedJson(request, 16 * 1024), options));
       }
       if (method === 'POST' && action === 'preview') {
         return success(await previewTrackLyrics(context, id, await readBoundedJson(request, MAX_LYRIC_ARTIFACT_BYTES + 4096)));

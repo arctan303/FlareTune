@@ -275,13 +275,16 @@ export class LocalSourceProvider {
 
   async listTracks(ctx, {
     limit = 50, cursor = null, artistId = null, albumId = null, includeUnavailable = false, language = null, sort = 'desc',
+    includeExternal = false,
   } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
     const safeLimit = clampLimit(limit, 50);
     const decoded = decodeCursor(cursor);
-    const where = ['source = \'local\''];
+    const where = [includeExternal
+      ? "(source = 'local' OR (cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL))"
+      : "source = 'local'"];
     const params = [];
     const direction = sort === 'asc' ? 'ASC' : 'DESC';
     const comparison = sort === 'asc' ? '>' : '<';
@@ -800,10 +803,10 @@ export class LocalSourceProvider {
   }
 
   /**
-   * Sample random playable tracks from local catalog + account's registered available external tracks.
+   * Sample random playable tracks from the instance catalog.
    * Uses bounded rowid-pivot probes — NEVER uses full-table `ORDER BY RANDOM()`.
    */
-  async sampleRandom(ctx, { accountId = null, limit = DEFAULT_LIMIT, excludeIds = [], externalSources } = {}) {
+  async sampleRandom(ctx, { limit = DEFAULT_LIMIT, excludeIds = [], externalSources = [] } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
@@ -811,10 +814,10 @@ export class LocalSourceProvider {
     const excluded = new Set(Array.isArray(excludeIds) ? excludeIds.filter(Boolean) : []);
     const candidateCap = Math.min(240, Math.max(40, safeLimit * 4 + excluded.size));
 
-    const { results: extRows = [] } = accountId ? await db.prepare(`
+    const { results: extRows = [] } = externalSources.length ? await db.prepare(`
       SELECT id FROM extensions WHERE kind = 'source' AND id <> 'local' AND enabled = 1 AND status = 'ready'
     `).all() : {};
-    const readyExternalSources = extRows.map(row => row.id).filter(id => !externalSources || externalSources.includes(id));
+    const readyExternalSources = extRows.map(row => row.id).filter(id => externalSources.includes(id));
 
     const candidateMap = new Map();
 
@@ -864,19 +867,17 @@ export class LocalSourceProvider {
       }
     }
 
-    // 2. Bounded external tracks registered to this account whose source extension is enabled & ready.
-    if (accountId && readyExternalSources.length > 0) {
+    // 2. Bounded instance catalog tracks from enabled, ready external sources.
+    if (readyExternalSources.length > 0) {
       const placeholders = readyExternalSources.map(() => '?').join(', ');
       const { results: extTracks = [] } = await db.prepare(`
         SELECT t.*
-        FROM account_track_registrations r
-        JOIN tracks t ON t.id = r.track_id
-        WHERE r.account_id = ?
-          AND t.source IN (${placeholders})
+        FROM tracks t
+        WHERE t.source IN (${placeholders}) AND t.cataloged_at IS NOT NULL AND t.source_verified_at IS NOT NULL
           AND t.availability = 'available'
-        ORDER BY r.created_at DESC, t.id ASC
+        ORDER BY t.cataloged_at DESC, t.id ASC
         LIMIT ?
-      `).bind(accountId, ...readyExternalSources, candidateCap).all();
+      `).bind(...readyExternalSources, candidateCap).all();
 
       for (const row of extTracks) {
         if (!excluded.has(row.id) && !candidateMap.has(row.id)) {

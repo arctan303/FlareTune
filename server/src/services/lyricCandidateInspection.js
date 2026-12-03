@@ -133,7 +133,7 @@ const copyOriginalLine = (line) => {
   return result;
 };
 
-function projectDocument(candidate, rawDocument, projectDetails) {
+async function projectDocument(candidate, rawDocument, projectDetails) {
   const document = createLyricDocument(rawDocument);
   const actualId = document.providerMeta?.providerLyricId;
   if (document.source !== candidate.source || actualId !== candidate.providerLyricId) {
@@ -150,6 +150,8 @@ function projectDocument(candidate, rawDocument, projectDetails) {
   if (document.providerMeta?.versionMismatch === true || rawDocument?.providerMeta?.versionMismatch === true) {
     warnings.push('version_mismatch');
   }
+  const details = await projectDetails?.(document);
+  if (details?.ranking?.versionEvidence === 'drift') warnings.push('version_mismatch');
   return {
     ...candidate,
     state: 'ready',
@@ -168,7 +170,7 @@ function projectDocument(candidate, rawDocument, projectDetails) {
     translation: translationAvailable ? { lines: translationLines,
       ...(document.providerMeta?.translationLanguage ? { language: document.providerMeta.translationLanguage } : {}),
     } : null,
-    ...projectDetails?.(document),
+    ...details,
   };
 }
 
@@ -289,14 +291,12 @@ export async function inspectLyricCandidates(song, candidates, {
         }
         const timeoutMs = operationTimeout();
         try {
-          const document = await runTimed(
-            (operationSignal) => sourceSnapshot.snapshot.loadDocument(
-              candidate.providerLyricId,
-              { signal: operationSignal, requestBudget, executionContext },
-            ),
+          items[index] = await runTimed(
+            async (operationSignal) => projectDocument(candidate, await sourceSnapshot.snapshot.loadDocument(
+              candidate.providerLyricId, { signal: operationSignal, requestBudget, executionContext },
+            ), projectDetails),
             { signal: batchController.signal, timeoutMs },
           );
-          items[index] = projectDocument(candidate, document, projectDetails);
         } catch (error) {
           items[index] = errorItem(candidate, safeErrorCode(
             error,

@@ -1,6 +1,6 @@
 import { BASELINE_STATEMENTS } from './baseline.generated.js';
 import {
-  csrfTokenForSession, hashPassword, normalizeUsername, randomSessionToken,
+  csrfTokenForSession, hashPassword, normalizeUsername, randomSessionToken, samePasswordInput,
   tokenDigest, validatePassword, verifyPassword,
 } from '../auth/local/crypto.js';
 import {
@@ -9,6 +9,11 @@ import {
 } from './credentialFormat.js';
 
 export const FRESH_SCHEMA_VERSION = 1;
+
+export const liveNormalSession = `EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
+  JOIN account_credentials c USING (account_id)
+  WHERE s.token_hash = ? AND s.account_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+    AND s.mode = 'normal' AND a.status = 'active' AND c.must_change_password = 0)`;
 const NORMAL_SESSION_MS = 7 * 24 * 60 * 60_000;
 const LIMITED_SESSION_MS = 15 * 60_000;
 const KDF_PARAMETERS = JSON.stringify({ iterations: PASSWORD_KDF_MIN_ITERATIONS, rounds: PASSWORD_KDF_ROUNDS });
@@ -164,11 +169,17 @@ export async function changeFreshPassword(db, session, { currentPassword, newPas
   const { accountId } = session.account;
   const old = await db.prepare('SELECT * FROM account_credentials WHERE account_id = ?').bind(accountId).first();
   const material = credentialMaterial(old);
-  if (!isUsableCredentialMaterial(material)
-    || (session.mode === 'normal' && !await verifyPassword(currentPassword, material))) {
-    throw unauthorized('Invalid credentials');
+  if (!isUsableCredentialMaterial(material)) throw unauthorized('Invalid credentials');
+  if (session.mode === 'normal' && !await verifyPassword(currentPassword, material)) {
+    throw new InstanceRequestError('CURRENT_PASSWORD_INCORRECT', 401, 'The current password is incorrect');
   }
-  if (await verifyPassword(newPassword, material)) throw invalid('The new password must differ from the current password');
+  // A normal session has just verified the current password. Compare the same
+  // UTF-8 bytes used by the KDF instead of repeating the expensive derivation.
+  const reused = session.mode === 'normal' ? samePasswordInput(currentPassword, newPassword)
+    : await verifyPassword(newPassword, material);
+  if (reused) {
+    throw new InstanceRequestError('PASSWORD_REUSED', 400, 'The new password must differ from the current password');
+  }
   const replacement = await hashPassword(newPassword);
   const time = iso(now);
   try {

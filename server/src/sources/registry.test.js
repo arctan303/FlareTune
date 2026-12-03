@@ -6,9 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   SourceError,
   SourceRegistry,
-  buildExternalTrackId,
   formatUnifiedTrack,
-  registerExternalTrackTx,
   resolveTrackAvailability,
 } from './registry.js';
 
@@ -86,13 +84,17 @@ test('0001_baseline.sql initializes clean schema, extensions, playlist count & p
     'google_oauth_states', 'subsonic_credentials', 'xiaomi_connections',
     'ai_providers', 'ai_model_profiles',
     'artists', 'albums', 'tracks', 'track_audio_properties', 'tracks_fts',
-    'catalog_upload_receipts', 'account_track_registrations',
+    'catalog_upload_receipts',
     'member_playlists', 'member_playlist_items', 'member_library_refs',
     'member_play_events', 'member_track_plays', 'member_play_receipt_counts',
     'member_play_event_ranges', 'lyric_records',
   ]) {
     assert.ok(tables.includes(required), `Missing table ${required}`);
   }
+  assert.equal(tables.includes('account_track_registrations'), false);
+  const trackColumns = db.sqlite.prepare('PRAGMA table_info(tracks)').all().map(row => row.name);
+  assert.ok(trackColumns.includes('cataloged_at'));
+  assert.ok(trackColumns.includes('source_verified_at'));
 
   // Verify pre-seeded extensions
   const localExt = await new SourceRegistry().getExtensionState(db, 'local');
@@ -136,51 +138,20 @@ test('0001_baseline.sql initializes clean schema, extensions, playlist count & p
   );
 });
 
-test('same source_id across different sources coexists cleanly via registerExternalTrackTx', async (t) => {
+test('the instance catalog permits matching external identifiers from distinct sources', (t) => {
   const db = createMemoryD1(t);
-  seedAccount(db, 'acc_a');
-  seedAccount(db, 'acc_b');
-
-  const ytId = await buildExternalTrackId('youtube', 'shared-123');
-  const kgId = await buildExternalTrackId('kugou', 'shared-123');
-  assert.notEqual(ytId, kgId);
-
-  const ytReg = await registerExternalTrackTx(db, 'acc_a', {
-    source: 'youtube',
-    sourceId: 'shared-123',
-    title: '夜に駆ける',
-    artist: 'YOASOBI',
-    album: 'THE BOOK',
-    duration: 261,
-  }, 'play');
-
-  const kgReg = await registerExternalTrackTx(db, 'acc_b', {
-    source: 'kugou',
-    sourceId: 'shared-123',
-    title: '晴天',
-    artist: '周杰伦',
-    album: '叶惠美',
-    duration: 269,
-  }, 'favorite');
-
-  assert.equal(ytReg.trackId, ytId);
-  assert.equal(kgReg.trackId, kgId);
-  assert.equal(ytReg.track.mediaUrl, `/media/tracks/${ytId}`);
-  assert.equal(kgReg.track.mediaUrl, `/media/tracks/${kgId}`);
-
-  // Re-registering same track for same account is idempotent
-  const replay = await registerExternalTrackTx(db, 'acc_a', {
-    source: 'youtube',
-    sourceId: 'shared-123',
-    title: '夜に駆ける',
-    artist: 'YOASOBI',
-  }, 'playlist');
-  assert.equal(replay.trackId, ytId);
-
-  const count = db.sqlite.prepare('SELECT COUNT(*) AS n FROM tracks').get().n;
-  assert.equal(count, 2);
-  const regCount = db.sqlite.prepare('SELECT COUNT(*) AS n FROM account_track_registrations').get().n;
-  assert.equal(regCount, 2);
+  const now = new Date().toISOString();
+  const insert = db.sqlite.prepare(`INSERT INTO tracks
+    (id, source, source_id, title, created_at, updated_at, cataloged_at, source_verified_at)
+    VALUES (?, ?, 'shared-123', ?, ?, ?, ?, ?)`);
+  insert.run('trk_youtube_shared-123', 'youtube', '夜に駆ける', now, now, now, now);
+  insert.run('trk_kugou_shared-123', 'kugou', '晴天', now, now, now, now);
+  assert.throws(() => insert.run('trk_youtube_duplicate', 'youtube', 'Duplicate', now, now, now, now), /UNIQUE constraint failed/u);
+  const tracks = db.sqlite.prepare('SELECT * FROM tracks ORDER BY source').all().map(row => formatUnifiedTrack(row));
+  assert.deepEqual(tracks.map(({ id, mediaUrl }) => [id, mediaUrl]), [
+    ['trk_kugou_shared-123', '/media/tracks/trk_kugou_shared-123'],
+    ['trk_youtube_shared-123', '/media/tracks/trk_youtube_shared-123'],
+  ]);
 });
 
 test('SourceRegistry manages extension state, epoch bumps, and alwaysEnabled guard', async (t) => {

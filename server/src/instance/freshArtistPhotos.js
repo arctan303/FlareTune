@@ -2,6 +2,8 @@ import { InstanceRequestError } from './freshAuth.js';
 import { createValidatedMediaStream } from '../routes/localCatalogMedia.js';
 import { mediaPrefix } from '../services/adminMusicMedia.js';
 import { normalizeSearchText } from '../sources/normalize.js';
+import { formatCoverUrl } from '../sources/registry.js';
+import { ARTIST_ID_PREFIX } from '../sources/youtube/core.js';
 import { parseArtistNames } from '../utils/artistParser.js';
 import { ARTIST_PHOTO_ARTIST_ID, ARTIST_PHOTO_REF, artistPhotoPath } from '../utils/artistPhotoPath.js';
 import { artistPhotoDimensions } from '../utils/artistPhotoDimensions.js';
@@ -298,17 +300,29 @@ function lookupPhoto(context, artist, signal) {
   return work;
 }
 
-export async function readArtistPhotos(context, query, signal) {
+export async function acquireVisitedArtistPhoto(context, id, signal) {
+  if (!ARTIST_PHOTO_ARTIST_ID.test(id)) return null;
+  const artist = await artistById(context.db, id);
+  return publicPhoto(artist, await lookupPhoto(context, artist, signal));
+}
+
+export async function readArtistPhotos(context, query) {
   const name = query.get('name');
   const id = query.get('id');
   if (query.size !== 1 || (!id && !safeName(name))) throw invalid();
+  if (id?.startsWith(ARTIST_ID_PREFIX)) {
+    const row = await context.db.prepare(`SELECT name, cover_ref FROM artists WHERE id = ? AND source = 'youtube'`).bind(id).first();
+    const url = formatCoverUrl(row?.cover_ref) || '';
+    const photos = url ? [{ id, url, artistName: row.name, source: 'youtube', isRealArtist: true }] : [];
+    return { artist: row?.name || '', artistNames: row ? [row.name] : [], primary: url, photos,
+      meta: { artistsCount: Number(Boolean(row)), totalPhotos: photos.length } };
+  }
   const exact = id ? await artistById(context.db, id) : await exactArtistByName(context.db, name);
   const names = (!exact ? parseArtistNames(name) : [exact.name]).slice(0, 6);
   const artists = exact ? [exact] : await Promise.all(names.map(value => exactArtistByName(context.db, value)));
   const photoRows = artists.filter(Boolean).slice(0, 3);
   // An old player name lookup can also receive a multi-credit string.
-  const photos = (await Promise.all(photoRows.map(async (artist, index) => publicPhoto(artist,
-    index < 2 ? await lookupPhoto(context, artist, signal) : stateFor(artist))))).filter(Boolean);
+  const photos = photoRows.map(artist => publicPhoto(artist, stateFor(artist))).filter(Boolean);
   return { artist: name?.trim() || exact?.name, artistNames: names, primary: photos[0]?.url || '', photos,
     meta: { artistsCount: names.length, totalPhotos: photos.length } };
 }

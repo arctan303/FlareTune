@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { hashPassword } from '../../auth/local/crypto.js';
 import { BASELINE_STATEMENTS } from '../baseline.generated.js';
+import { PASSWORD_KDF_ROUNDS } from '../credentialFormat.js';
 import { changeFreshPassword } from '../freshAuth.js';
 import { readAccountPlaylist } from '../freshLibrary.js';
 import { saveTrackLyrics } from '../freshLyrics.js';
@@ -149,7 +150,9 @@ test('fresh credentials opt in, encryption does not expose the password, rotatio
   assert.deepEqual(await readFreshSubsonicSettings(db, session(), rotated), { ...enabled, enabled: false });
   assert.equal((await json(await call(rotated, 'ping'))).error.code, 40);
 
+  const deriveBits = t.mock.method(crypto.subtle, 'deriveBits');
   await changeFreshPassword(db, session(), { currentPassword: password, newPassword: 'new-fixture-password' });
+  assert.equal(deriveBits.mock.callCount(), 2 * PASSWORD_KDF_ROUNDS);
   const cleared = sqlite.prepare('SELECT * FROM subsonic_credentials WHERE account_id = ?').get('listener');
   assert.deepEqual([cleared.enabled, cleared.password_enc, cleared.password_iv], [0, '', '']);
   assert.equal((await json(await call(env, 'ping'))).error.code, 40);
@@ -201,10 +204,8 @@ test('protocol playlist writes are private and atomic and preserve Web-only mixe
   const created = (await json(await call(env, 'createPlaylist', { query: { name: 'Private list', songId: trackId } }))).playlist;
   const other = await json(await call(env, 'getPlaylist', { id: created.id, owner: 'another' }));
   assert.equal(other.error.code, 70);
-  sqlite.prepare(`INSERT INTO tracks(id, source, source_id, title, created_at, updated_at)
-    VALUES (?, 'youtube', 'aBcDefGhijk', 'Same name', ?, ?)`).run(externalId, timestamp, timestamp);
-  sqlite.prepare(`INSERT INTO account_track_registrations(account_id, track_id, registered_via, created_at)
-    VALUES ('listener', ?, 'playlist', ?)`).run(externalId, timestamp);
+  sqlite.prepare(`INSERT INTO tracks (id, source, source_id, title, created_at, updated_at, cataloged_at, source_verified_at)
+    VALUES (?, 'youtube', 'aBcDefGhijk', 'Same name', ?, ?, ?, ?)`).run(externalId, timestamp, timestamp, timestamp, timestamp);
   sqlite.prepare(`INSERT INTO member_playlist_items(playlist_id, track_id, sort_order, added_at)
     VALUES (?, ?, 1, ?)`).run(created.id, externalId, timestamp);
   assert.equal((await json(await call(env, 'updatePlaylist', { query: { playlistId: created.id,

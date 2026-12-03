@@ -1,4 +1,5 @@
 import { isLeadingProviderMetadata, isSingableLineText } from '../utils/lyricDocument.js';
+import { isNonLyricText } from '../utils/lyricsParsing.js';
 import { isValidSongLanguage } from '../utils/songLanguage.js';
 import { isValidLyricTranslationTarget } from '../../../shared/lyricSources.js';
 
@@ -8,11 +9,40 @@ const spoken = language => /^zh(?:-|$)/u.test(language || '') ? 'zh' : language;
 const tagOf = song => isValidSongLanguage(song?.language) && !['other', 'instrumental'].includes(song.language) ? song.language : null;
 const targetOf = language => ['zh-CN', 'zh-Hans'].includes(language) ? 'zh'
   : ['zh-TW', 'zh-HK'].includes(language) ? 'zh-Hant' : language;
+const vocalization = /^(?:ye+a+h+|o+h+|o+o+h+|wo+a+h+|wo+w+|a+h+|u+h+|h+u+h+|m+m+|h+m+|h+a+|h+e+y+|d+o{2,}|[啊呀哦喔噢嗯呜嗚哇啦哈唔]+|あ{2,}|ラ{2,}|아{2,}|라{2,})$/u;
+const chantSyllable = /^(?:la|na|da|du|lo)$/u;
+
+function isVocalizationLine(text) {
+  const tokens = text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}]+|\p{N}+/gu);
+  return Boolean(tokens?.length && tokens.every((token, index) => vocalization.test(token) ||
+    (chantSyllable.test(token) && (token === tokens[index - 1] || token === tokens[index + 1]))));
+}
+
+function isIntroMetadata(line, index, lines, song) {
+  if (!isLeadingProviderMetadata(line, index, song)) return false;
+  // A title can also be an actual sung line. A match alone is ambiguous
+  // when the lyrics give it a later start or detailed word timing.
+  if (line.time > 2 && line.words?.length) return false;
+  if (!line.words?.length && (!Number.isFinite(line.time) || line.time <= 2)) return true;
+  return [lines[index - 1], lines[index + 1]].some(neighbor => {
+    const text = String(neighbor?.text || '').trim();
+    return text && isNonLyricText(text);
+  });
+}
 
 export function meaningfulLyricLines(original, song = {}) {
-  return (original?.lines || []).map((line, index) => ({ line, index, text: String(line?.text || '').trim() }))
-    .filter(({ line, index, text }) => !isLeadingProviderMetadata(line, index, song)
-      && text && !emptyLyric.test(text) && isSingableLineText(text, song));
+  const lines = original?.lines || [];
+  return lines.map((line, index) => ({ line, index, text: String(line?.text || '').trim() }))
+    .filter(({ line, index, text }) => text && !emptyLyric.test(text) && isSingableLineText(text)
+      && !isIntroMetadata(line, index, lines, song));
+}
+
+const nameKey = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+
+export function translatableLyricLines(original, song) {
+  const artist = song?.matchedArtist || song?.artist || '';
+  const artistNames = new Set([artist, ...artist.split(/[/／,，&、+]|\bfeat\.?\s+/iu)].map(nameKey).filter(Boolean));
+  return meaningfulLyricLines(original, song).filter(({ text }) => !artistNames.has(nameKey(text)) && !isVocalizationLine(text));
 }
 
 // A valid catalog tag identifies the song's dominant language. Foreign inserts
@@ -22,8 +52,7 @@ export function resolveLyricTranslationNeed(original, song = {}, { targetLanguag
   const sourceLanguage = tagOf(song);
   const result = (state, reason) => ({ state, reason, sourceLanguage });
   if (song.language === 'instrumental') return result('not_needed', 'instrumental');
-  const meaningful = meaningfulLyricLines(original, song);
-  if (!meaningful.length) return result('not_needed', 'empty');
+  if (!translatableLyricLines(original, song).length) return result('not_needed', 'empty');
   if (!isValidLyricTranslationTarget(targetOf(targetLanguage))) return result('unknown', 'invalid_target');
   if (!sourceLanguage) return result('unknown', 'unknown_language');
   return result(spoken(sourceLanguage) === spoken(targetLanguage) ? 'not_needed' : 'needed', 'catalog_language');

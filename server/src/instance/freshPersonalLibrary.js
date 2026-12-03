@@ -3,6 +3,7 @@ import { ALBUM_ID_PREFIX, ARTIST_ID_PREFIX, extractBrowseId } from '../sources/y
 import { readBoundedJson } from './httpSecurity.js';
 import { InstanceRequestError } from './freshAuth.js';
 import { accountPlaylistIndexStatement, playlistSummary } from './freshLibrary.js';
+import { withStoredYouTubeArtwork } from './freshVisitedArtists.js';
 
 const libraryPath = '/api/account/library';
 const shelfPath = '/api/account/playlist-shelf';
@@ -16,6 +17,7 @@ const unavailable = () => new InstanceRequestError('EXTERNAL_SOURCE_UNAVAILABLE'
 const key = ({ kind, id }) => `${kind}:${id}`;
 const playlistRef = id => ({ kind: 'playlist', source: 'local', id });
 const isPlaylist = item => item.kind === 'playlist';
+const libraryCoverUrl = cover => typeof cover === 'string' && cover.startsWith('/media/') && cover.length <= 1500 ? cover : null;
 
 function readReference(value, allowPlaylist) {
   if (!value || Object.keys(value).some(field => !['kind', 'id', 'source'].includes(field))) throw invalid();
@@ -57,6 +59,22 @@ async function readLayout({ db, accountId }) {
     items: projectLayout(row ? JSON.parse(row.metadata_json) : [], playlists) };
 }
 
+async function withCurrentArtistCovers(db, data) {
+  const artists = data.items.filter(item => item.kind === 'artist' && item.source === 'local');
+  if (!artists.length) return withStoredYouTubeArtwork(db, data);
+  const [projected, { results }] = await Promise.all([
+    withStoredYouTubeArtwork(db, data),
+    db.prepare(`SELECT id, cover_ref, metadata_json FROM artists
+      WHERE source = 'local' AND id IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(artists.map(item => item.id))).all(),
+  ]);
+  const covers = new Map(results.map(row => [row.id, libraryCoverUrl(formatUnifiedArtist(row).coverUrl)]));
+  return { ...projected, items: projected.items.map(item =>
+    item.kind === 'artist' && item.source === 'local' && covers.has(item.id)
+      ? { ...item, coverUrl: covers.get(item.id) }
+      : item) };
+}
+
 async function resolvePin(context, ref, youtube, signal) {
   const album = ref.kind === 'album';
   let entity;
@@ -80,11 +98,9 @@ async function resolvePin(context, ref, youtube, signal) {
   if (typeof title !== 'string' || !title.trim()) {
     throw new InstanceRequestError('LIBRARY_ITEM_UNAVAILABLE', 503, 'Album or artist metadata is unavailable');
   }
-  const cover = entity.coverUrl;
-  const coverUrl = typeof cover === 'string' && cover.startsWith('/media/') && cover.length <= 1500 ? cover : null;
   return { item: { ...ref, title: title.slice(0, 500),
     subtitle: album && typeof entity.artist === 'string' ? entity.artist.slice(0, 500) : null,
-    coverUrl, addedAt: Date.now() }, epoch, sourceVersion,
+    coverUrl: libraryCoverUrl(entity.coverUrl), addedAt: Date.now() }, epoch, sourceVersion,
     localTable: ref.source === 'local' ? (album ? 'albums' : 'artists') : null };
 }
 
@@ -137,7 +153,7 @@ export async function handleFreshPersonalLibrary(request, url, context, youtube,
   const shelfOnly = url.pathname === shelfPath;
   if (!shelfOnly && url.pathname !== libraryPath) return null;
   if (url.search) throw invalid();
-  const respond = data => success(shelfOnly ? shelfProjection(data) : data);
+  const respond = async data => success(shelfOnly ? shelfProjection(data) : await withCurrentArtistCovers(context.db, data));
   if (request.method === 'GET') return respond(await readLayout(context));
   if (request.method !== 'PUT') throw new InstanceRequestError('METHOD_NOT_ALLOWED', 405, 'Use GET or PUT');
   const body = await readBoundedJson(request, 64 * 1024);

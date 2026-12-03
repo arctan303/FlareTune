@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { LocalSourceProvider } from './index.js';
-import { SourceRegistry, registerExternalTrackTx } from '../registry.js';
+import { SourceRegistry } from '../registry.js';
 
 const BASELINE_SQL = readFileSync(
   new URL('../../../db/migrations-flaretune/0001_baseline.sql', import.meta.url),
@@ -412,60 +412,52 @@ test('streamMedia serves R2 GET/HEAD 200/206 Range and strong ETag If-Match with
   assert.equal(db.counter.writes, 0);
 });
 
-test('sampleRandom respects excludeIds, skips disabled/auth_expired external sources, and never uses ORDER BY RANDOM()', async (t) => {
+test('sampleRandom uses the instance catalog and skips unadmitted, unverified and unavailable tracks', async (t) => {
   const db = createInstrumentedD1(t);
   const local = new LocalSourceProvider();
   const registry = new SourceRegistry();
   const now = new Date().toISOString();
 
-  db.sqlite.prepare(`
-    INSERT INTO accounts (account_id, username, display_name, role, status, created_at, updated_at)
-    VALUES ('acc_1', 'u1', 'U1', 'member', 'active', ?, ?),
-           ('acc_other', 'u2', 'U2', 'member', 'active', ?, ?)
-  `).run(now, now, now, now);
-
   await local.createTrackIdempotent({ db }, { id: 'trk_loc_1', title: 'Local 1', artist: 'A1' });
   await local.createTrackIdempotent({ db }, { id: 'trk_loc_2', title: 'Local 2', artist: 'A2' });
 
-  const ytTrack = await registerExternalTrackTx(db, 'acc_1', {
-    source: 'youtube',
-    sourceId: 'yt_1',
-    title: 'YT Track',
-    artist: 'YT Artist',
-  }, 'play');
+  const add = db.sqlite.prepare(`INSERT INTO tracks
+    (id, source, source_id, title, created_at, updated_at, cataloged_at, source_verified_at)
+    VALUES ('trk_youtube_' || ?, 'youtube', ?, ?, ?, ?, ?, ?)`);
+  const admitted = 'aBcDefGhijk';
+  const anotherAdmitted = 'ZBcDefGhijk';
+  const lyricsOnly = 'NBcDefGhijk';
+  const unverified = '4BcDefGhijk';
+  add.run(admitted, admitted, 'First YT', now, now, now, now);
+  add.run(anotherAdmitted, anotherAdmitted, 'Second YT', now, now, now, now);
+  add.run(lyricsOnly, lyricsOnly, 'Only lyrics', now, now, null, now);
+  add.run(unverified, unverified, 'Imported snapshot', now, now, now, null);
 
-  await registerExternalTrackTx(db, 'acc_other', {
-    source: 'youtube',
-    sourceId: 'yt_other',
-    title: 'Other User YT',
-    artist: 'Other',
-  }, 'play');
-
-  // When youtube is disabled (default), ytTrack is skipped
+  // Disabled sources are skipped, even after catalog admission.
   db.resetCounter();
   const whileDisabled = await local.sampleRandom({ db }, {
-    accountId: 'acc_1',
     limit: 10,
     excludeIds: ['trk_loc_1'],
+    externalSources: ['youtube'],
   });
   assert.deepEqual(whileDisabled.map((tr) => tr.id), ['trk_loc_2']);
   assert.ok(db.counter.queries.every((q) => !/ORDER\s+BY\s+RANDOM\s*\(\s*\)/i.test(q)));
 
-  // Enable youtube -> acc_1's registered YT track becomes eligible, acc_other's remains isolated
+  // A ready source contributes all admitted, verified instance tracks.
   await registry.setExtensionState(db, 'youtube', { enabled: true, status: 'ready' });
   const whileEnabled = await local.sampleRandom({ db }, {
-    accountId: 'acc_1',
     limit: 10,
     excludeIds: ['trk_loc_1'],
+    externalSources: ['youtube'],
   });
-  assert.deepEqual(whileEnabled.map((tr) => tr.id).sort(), ['trk_loc_2', ytTrack.trackId].sort());
+  assert.deepEqual(whileEnabled.map((tr) => tr.id).sort(), ['trk_loc_2', `trk_youtube_${admitted}`, `trk_youtube_${anotherAdmitted}`].sort());
 
   // auth_expired -> skipped again
   await registry.setExtensionState(db, 'youtube', { enabled: true, status: 'auth_expired' });
   const whileExpired = await local.sampleRandom({ db }, {
-    accountId: 'acc_1',
     limit: 10,
     excludeIds: ['trk_loc_1'],
+    externalSources: ['youtube'],
   });
   assert.deepEqual(whileExpired.map((tr) => tr.id), ['trk_loc_2']);
 });

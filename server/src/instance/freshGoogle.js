@@ -28,6 +28,7 @@ const googleAccountGuard = `g.google_sub = ? AND g.created_at = ? AND g.updated_
 const secure = request => new URL(request.url).protocol === 'https:';
 const stmt = (db, sql, ...args) => db.prepare(sql).bind(...args);
 const failed = () => new InstanceRequestError('GOOGLE_FAILED', 401, 'Google authentication failed');
+const trustedNavigation = request => [null, 'none', 'same-origin'].includes(request.headers.get('Sec-Fetch-Site'));
 
 export const isPublicFreshGoogleRoute = (path, method) => method === 'GET'
   ? ['/api/auth/google/status', '/auth/google/start', '/auth/google/native/start', CALLBACK_PATH].includes(path)
@@ -63,6 +64,20 @@ function redirect(location, ...cookies) {
   return new Response(null, { status: 303, headers });
 }
 
+function nativeNavigationRelay(mode, challenge) {
+  const query = new URLSearchParams({ client: mode, challenge, continue: '1' }).toString().replaceAll('&', '&amp;');
+  return new Response(`<!doctype html><meta charset="utf-8"><title>FlareTune</title>`
+    + `<meta http-equiv="refresh" content="0;url=/auth/google/native/start?${query}">`, {
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'private, no-store',
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+    },
+  });
+}
+
 const nativeTarget = (mode, parameters) => `${mode === 'android-debug' ? 'flaretune-debug' : 'flaretune'}://auth/google/callback?${new URLSearchParams(parameters)}`;
 
 function finish(request, mode, result, cookie = '') {
@@ -90,7 +105,7 @@ async function requireCurrentPassword(ctx, body) {
 async function createAuthorization(request, ctx, config, mode, { body, challenge } = {}) {
   const requestOrigin = new URL(request.url).origin;
   if ((!config.enabled && mode !== 'bind') || !await googleConfigReady(config, ctx.env, requestOrigin)) throw unavailable();
-  if (request.method === 'GET' && ![null, 'none', 'same-origin'].includes(request.headers.get('Sec-Fetch-Site'))) throw forbidden();
+  if (request.method === 'GET' && !trustedNavigation(request)) throw forbidden();
   await limit(request, { ...ctx, session: mode === 'bind' ? ctx.session : null });
   const owner = mode === 'bind' ? await requireCurrentPassword(ctx, body) : null;
   const now = Date.now();
@@ -288,6 +303,10 @@ export async function handleFreshGoogle(request, ctx, success) {
     if (!nativeModes.has(mode) || modes.length > 1) throw badRequest();
     const challenges = searchParams.getAll('challenge');
     if (challenges.length !== 1 || !randomPattern.test(challenges[0])) return finish(request, mode, { error: 'failed' });
+    // Some Custom Tabs navigate from another site. Commit an instance-owned document before starting OAuth.
+    if (['cross-site', 'same-site'].includes(request.headers.get('Sec-Fetch-Site'))
+      && request.headers.get('Sec-Fetch-Mode') === 'navigate' && request.headers.get('Sec-Fetch-Dest') === 'document'
+      && !searchParams.has('continue')) return nativeNavigationRelay(mode, challenges[0]);
     try {
       const { url, cookie } = await createAuthorization(request, ctx, config, mode, { challenge: challenges[0] });
       return redirect(url, cookie);

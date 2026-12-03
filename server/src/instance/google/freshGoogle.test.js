@@ -100,8 +100,8 @@ async function fixture(t) {
     const signature = encode(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, encoder.encode(head + '.' + data)));
     return Response.json({ id_token: `${head}.${data}.${signature}` });
   };
-  const call = (path, { role, method = 'GET', body, cookie, requestOrigin = origin, secret = env, securityHeaders = true } = {}) => {
-    const headers = new Headers({ 'CF-Connecting-IP': '192.0.2.8' });
+  const call = (path, { role, method = 'GET', body, cookie, requestOrigin = origin, secret = env, securityHeaders = true, fetchMetadata } = {}) => {
+    const headers = new Headers({ 'CF-Connecting-IP': '192.0.2.8', ...fetchMetadata });
     if (cookie) headers.set('Cookie', cookie);
     if (method !== 'GET') {
       headers.set('Content-Type', 'application/json');
@@ -191,6 +191,36 @@ test('browser binding and login require the correct password, browser state and 
   assert.equal(removed.status, 200);
   assert.equal(await readFreshSession(db, originalToken), null);
   assert.equal(await readFreshSession(db, token), null);
+});
+
+test('cross-site Android browser navigation continues on the instance before starting OAuth', async t => {
+  const { call, configure, sqlite } = await fixture(t);
+  await configure();
+  const challenge = await pkceChallenge('a'.repeat(43));
+  const path = `/auth/google/native/start?client=android-debug&challenge=${challenge}`;
+  const navigation = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+  const response = await call(path, { fetchMetadata: navigation });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Content-Type'), /^text\/html/);
+  assert.equal(response.headers.has('Set-Cookie'), false);
+  assert.equal(response.headers.get('X-Frame-Options'), 'DENY');
+  const html = await response.text();
+  const continuation = html.match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1].replaceAll('&amp;', '&');
+  assert.equal(continuation, `${path}&continue=1`);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM google_oauth_states').get().count, 0);
+
+  const rejected = await call(path, { fetchMetadata: { ...navigation, 'Sec-Fetch-Dest': 'iframe' } });
+  assert.equal(rejected.headers.get('Location'), 'flaretune-debug://auth/google/callback?error=google_unavailable');
+  const repeated = await call(continuation, { fetchMetadata: navigation });
+  assert.notEqual(repeated.status, 200);
+  await assert.rejects(() => call('/auth/google/start', { fetchMetadata: navigation }), { code: 'FORBIDDEN' });
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM google_oauth_states').get().count, 0);
+
+  const sameOrigin = await call(continuation, { fetchMetadata: { ...navigation, 'Sec-Fetch-Site': 'same-origin' } });
+  assert.equal(sameOrigin.status, 303);
+  assert.equal(new URL(sameOrigin.headers.get('Location')).origin, 'https://accounts.google.com');
+  assert.equal(sameOrigin.headers.getSetCookie().length, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM google_oauth_states').get().count, 1);
 });
 
 test('Android debug handoff is one-use, independently PKCE-bound and rejects configuration changes', async t => {

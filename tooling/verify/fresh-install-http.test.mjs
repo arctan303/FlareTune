@@ -181,9 +181,19 @@ test('artist photo routes match a catalog recording and let normal members choos
   assert.deepEqual(await inspect(await call('/api/artists/resolve?name=Fixture+Sing', { session: member }), 200),
     { artist: null, status: 'not_found' });
   assert.deepEqual((await inspect(await call('/api/artist-photo?name=Not+in+catalog', { session: member }), 200)).photos, []);
+  const memberRead = { session: member };
+  assert.deepEqual((await inspect(await call(old, memberRead), 200)).photos, []);
+  await inspect(await call(`/api/artists/${autoId}?limit=1`, memberRead), 200);
+  await inspect(await call('/api/tracks/search?q=Fixture&source=local', memberRead), 200);
+  await inspect(await call(`/api/artists/${autoId}?visit=1`, memberRead), 200);
+  await inspect(await call(`/api/artists/${autoId}?visit=1`, { ...memberRead,
+    headers: { 'X-Requested-With': 'FlareTune', Origin: 'https://other.fresh-install.test', 'Sec-Fetch-Site': 'same-site' } }), 200);
   assert.equal(seen.length, 0);
+  const memberVisit = { ...memberRead, headers: { 'X-Requested-With': 'FlareTune', 'Sec-Fetch-Site': 'same-origin' } };
+  const visited = await inspect(await call(`/api/artists/${autoId}?visit=1`, memberVisit), 200);
   const early = await inspect(await call(old, { session: member }), 200);
   assert.equal(early.photos.length, 1, JSON.stringify(seen));
+  assert.equal(visited.coverUrl, early.primary);
   assert.equal(early.photos[0].credit, 'Fixture Credit');
   assert.ok(early.primary.startsWith(`/media/artist-photos/${autoId}/`));
   assert.ok(await MEDIA_BUCKET.head(`media/${early.primary.slice('/media/'.length)}`));
@@ -201,8 +211,25 @@ test('artist photo routes match a catalog recording and let normal members choos
     pageUrl: 'https://commons.wikimedia.org/wiki/File:Fixture_Portrait.png',
   } });
   assert.deepEqual(early.photos.map(({ width, height }) => [width, height]), [[1600, 900]]);
+  const linkedId = 'art_youtube_UCFIXTUREartistP0123456789';
+  await DB.prepare(`INSERT INTO artists (id, source, source_id, name, name_norm, created_at, updated_at)
+    VALUES (?, 'youtube', ?, 'Fixture Singer', 'fixture singer', ?, ?)`).bind(linkedId, linkedId.slice('art_youtube_'.length), stamp, stamp).run();
+  const linkPath = '/api/artists/links';
+  const writeLink = async (canonicalArtistId, expectedRevision, session) => inspect(await call(linkPath, {
+    method: 'PUT', session, body: { artistId: linkedId, canonicalArtistId, expectedRevision },
+  }), 200);
+  const candidates = await inspect(await call(`${linkPath}?q=Fixture+Singer`, memberRead), 200);
+  assert.ok(candidates.artists.some(artist => artist.id === linkedId && artist.canonicalArtistId === linkedId));
+  await inspect(await call(linkPath, { method: 'PUT', body: { artistId: linkedId, canonicalArtistId: autoId, expectedRevision: 0 } }), 401);
+  assert.deepEqual(await writeLink(autoId, 0, member), { revision: 1, links: { [linkedId]: autoId } });
+  const grouped = await inspect(await call(`/api/artists/${linkedId}`, { session: admin }), 200);
+  assert.equal(grouped.canonicalArtistId, autoId);
+  assert.equal(grouped.coverUrl, early.primary);
+  assert.deepEqual(grouped.artistAliases.map(artist => artist.id), [autoId, linkedId]);
+  assert.deepEqual(await writeLink(null, 1, member), { revision: 2, links: {} });
   assert.deepEqual((await inspect(await call(`/api/artist-photo?id=${noResultId}`, { session: member }), 200)).photos, []);
-  assert.deepEqual((await inspect(await call(`/api/artist-photo?id=${noResultId}`, { session: member }), 200)).photos, []);
+  await inspect(await call(`/api/artists/${noResultId}?visit=1`, memberVisit), 200);
+  await inspect(await call(`/api/artists/${noResultId}?visit=1`, memberVisit), 200);
   assert.equal(seen.length, before + 1);
 
   const workspace = `/api/artists/${manualId}/photos`;
@@ -294,6 +321,7 @@ test('artist photo routes match a catalog recording and let normal members choos
   await DB.prepare(`INSERT INTO tracks (id, source, source_id, artist_id, title, created_at, updated_at)
     VALUES ('trk_partial_auto', 'local', 'partial', 'art_loc_same_name', 'Fixture Song', ?, ?)`).bind(stamp, stamp).run();
   assert.deepEqual((await inspect(await call('/api/artist-photo?id=art_loc_same_name', { session: member }), 200)).photos, []);
+  await inspect(await call('/api/artists/art_loc_same_name?visit=1', memberVisit), 200);
   const pending = await DB.prepare("SELECT json_extract(metadata_json, '$.artistPhotos.retryAfter') AS retryAfter FROM artists WHERE id = 'art_loc_same_name'").first();
   assert.ok(pending.retryAfter > Date.now() && pending.retryAfter <= Date.now() + 300_000);
   const partial = await inspect(await call(`${exactWorkspace}/candidates`, { method: 'POST', session: member, body: {} }), 200);
@@ -431,7 +459,7 @@ test('native lyrics use the admin-configured model and publish a member draft on
     assert.equal(request.headers.has('Cookie'), false);
     const input = await request.json();
     assert.equal(input.model, 'deepseek-chat');
-    assert.deepEqual(JSON.parse(input.messages.at(-1).content), ['The moon above the harbor']);
+    assert.deepEqual(JSON.parse(input.messages.at(-1).content), { lines: ['The moon above the harbor'], skipLines: [] });
     modelRequests++;
     await beforeModelResponse?.();
     return Response.json({ choices: [{ message: { content: '{"lines":["港湾上空的月亮"]}' } }] });
@@ -675,6 +703,37 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   assert.equal((await actor.fetch(actorUrl)).status, 403);
   assert.equal((await actor.fetch(actorUrl, { headers: { 'X-FlareTune-YouTube-Epoch': crypto.randomUUID() } })).status, 409);
   assert.equal(mediaCalls, 2);
+  const publicTrackId = `trk_youtube_${publicVideo}`;
+  assert.equal(await DB.prepare('SELECT id FROM tracks WHERE id = ?').bind(publicTrackId).first(), null);
+  assert.equal((await inspect(await call(`/api/tracks/trk_youtube_${privateVideo}/lyrics/workspace`, { session: member }), 404))
+    .error, 'TRACK_NOT_FOUND');
+  const preparedAt = new Date().toISOString();
+  await DB.prepare(`INSERT INTO tracks (id, source, source_id, title, recording_version, source_verified_at, created_at, updated_at)
+    VALUES (?, 'youtube', ?, 'Verified lyrics-only fixture', 'yt-recording', ?, ?, ?)`)
+    .bind(publicTrackId, publicVideo, preparedAt, preparedAt, preparedAt).run();
+  const externalLyrics = `/api/tracks/${publicTrackId}/lyrics`;
+  const externalWorkspace = await inspect(await call(`${externalLyrics}/workspace`, { session: member }), 200);
+  assert.equal(externalWorkspace.status, 'missing');
+  await inspect(await call(externalLyrics, { method: 'PUT', session: member, body: {
+    lines: [{ time: 1, text: 'Shared before admission' }], expectedRevision: externalWorkspace.revision,
+    recordingVersion: externalWorkspace.recordingVersion, etag: externalWorkspace.etag,
+  } }), 200);
+  const sharedLyrics = await inspect(await call(externalLyrics, { session: admin }), 200);
+  assert.deepEqual(sharedLyrics.lines, [{ time: 1, text: 'Shared before admission' }]);
+  assert.equal((await DB.prepare('SELECT cataloged_at FROM tracks WHERE id = ?').bind(publicTrackId).first()).cataloged_at, null);
+  assert.equal((await DB.prepare('SELECT COUNT(*) AS total FROM member_play_events').first()).total, 0);
+  const readSharedCatalog = async (path, session) => (await inspect(await call(path, { session }), 200)).tracks.map(track => track.id);
+  for (const path of ['/api/tracks', '/api/tracks/random']) {
+    assert.ok(!(await readSharedCatalog(path, admin)).includes(publicTrackId));
+  }
+  const admission = await inspect(await call('/api/account/play-events', { method: 'POST', session: member, body: {
+    events: [{ eventId: 'admit-shared-fixture', trackId: publicTrackId, playedAt: Date.now() }],
+  } }), 200);
+  assert.deepEqual(admission.acceptedEventIds, ['admit-shared-fixture']);
+  for (const path of ['/api/tracks', '/api/tracks/random']) {
+    assert.ok((await readSharedCatalog(path, admin)).includes(publicTrackId));
+  }
+  assert.equal((await inspect(await call(externalLyrics, { session: admin }), 200)).etag, sharedLyrics.etag);
   await inspect(await toggle(false, reenabled.revision), 200);
   const { settings } = await inspect(await call('/api/admin/settings', { session: admin }), 200);
   const rename = { key: 'instance.name', value: 'Fixture Music', expectedRevision: settings['instance.name'].revision };
@@ -784,11 +843,10 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
     VALUES (?, 'youtube', 'playlist_fixture', 'Fixture Song', ?, ?)`).bind(externalId, now, now).run();
   const mixed = { expectedRevision: 2, name: 'Mixed fixture', trackIds: [externalId, ...trackIds] };
   await inspect(await writePlaylist('PUT', mixed), 404);
-  await DB.prepare(`INSERT INTO account_track_registrations (account_id, track_id, registered_via, created_at)
-    VALUES (?, ?, 'playlist', ?)`).bind(member.data.user.accountId, externalId, now).run();
-  await inspect(await createPlaylist({ name: 'Other account', trackIds: [externalId] }, admin), 404);
+  await DB.prepare('UPDATE tracks SET source_verified_at = ?, cataloged_at = ? WHERE id = ?').bind(now, now, externalId).run();
+  await inspect(await createPlaylist({ name: 'Other account', trackIds: [externalId] }, admin), 201);
   const resolveExternal = session => call('/api/tracks/resolve', { method: 'POST', session, body: { trackIds: [externalId] } });
-  assert.deepEqual((await inspect(await resolveExternal(admin), 200)).tracks, []);
+  assert.equal((await inspect(await resolveExternal(admin), 200)).tracks[0].availability.status, 'source_disabled');
   assert.equal((await inspect(await resolveExternal(member), 200)).tracks[0].availability.status, 'source_disabled');
   const mixedResult = (await inspect(await writePlaylist('PUT', mixed), 200)).playlist;
   assert.equal(mixedResult.name, mixed.name);
@@ -806,13 +864,15 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   assert.deepEqual(stored[0].acceptedEventIds, events.map(event => event.eventId));
   const conflictingEvent = { ...events[0], trackId: externalId };
   assert.deepEqual((await inspect(await record([conflictingEvent]), 200)).rejectedEventIds, [conflictingEvent.eventId]);
-  assert.deepEqual((await inspect(await record([events[1]], admin), 200)).deferredEventIds, [events[1].eventId]);
+  assert.deepEqual((await inspect(await call(`${eventsPath}?view=summary`, { session: admin }), 200)), { tracks: [] });
+  assert.deepEqual((await inspect(await record([events[1]], admin), 200)).acceptedEventIds, [events[1].eventId]);
   const counts = await inspect(await call(`${eventsPath}?days=7`, { session: member }), 200);
-  assert.equal(counts.totalPlays, 2);
+  assert.equal(counts.totalPlays, 3);
   assert.equal(counts.window.days, 7);
-  assert.deepEqual(counts.playCounts, { [trackIds[0]]: 1, [externalId]: 1 });
+  assert.deepEqual(counts.playCounts, { [trackIds[0]]: 1, [externalId]: 1, [publicTrackId]: 1 });
   assert.equal(counts.tracks.find(track => track.id === externalId).availability.status, 'source_disabled');
-  assert.deepEqual(await inspect(await call(`${eventsPath}?view=summary`, { session: admin }), 200), { tracks: [] });
+  const adminCounts = await inspect(await call(eventsPath, { session: admin }), 200);
+  assert.deepEqual(adminCounts.playCounts, { [externalId]: 1 });
   await inspect(await writePlaylist('DELETE', { expectedRevision: 3 }, { items: false }), 200);
   await inspect(await createPlaylist(playlistBody), 404);
   const url = created.track.mediaUrl;
@@ -842,6 +902,15 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
     { accountId: member.data.user.accountId, state: 'reauthenticate' });
 
   const renewed = await signIn(call, 'listener', memberPassword);
+  const change = (currentPassword, newPassword) => call('/api/auth/change-password', {
+    method: 'POST', session: renewed, body: { currentPassword, newPassword },
+  });
+  const wrongPassword = await change('wrong-current-password', 'replacement-password');
+  assert.equal(wrongPassword.status, 401);
+  assert.equal((await wrongPassword.json()).error, 'CURRENT_PASSWORD_INCORRECT');
+  const reusedPassword = await change(memberPassword, memberPassword);
+  assert.equal(reusedPassword.status, 400);
+  assert.equal((await reusedPassword.json()).error, 'PASSWORD_REUSED');
   const resetPath = `/api/admin/accounts/${member.data.user.accountId}/reset-password`;
   await inspect(await call(resetPath, { method: 'POST', session: renewed, body: { temporaryPassword } }), 403);
   await inspect(await call(resetPath, { method: 'POST', session: admin, body: { temporaryPassword } }), 200);

@@ -1,14 +1,29 @@
 # 宿主音乐、个人歌单、统计、歌词与媒体 API
 
+## 1.0.0 实例曲库
+
+本站曲目和已入库的外部录音由实例成员共用。有效播放、收藏和加入歌单可触发已核验外部录音入库，并复用原曲目 ID。`GET /api/tracks` 列出实例曲库，`GET /api/tracks/random` 从当前可播曲目中取样。音源搜索、取流和查词可在入库前使用，并且不触发入库。收藏、个人歌单、播放回执和统计各自保留账号隔离。
+
 ## 1.0.0 个人资料库
 
 `GET /api/account/library` 返回当前账号的 `{ "ok": true, "data": { "revision": 0, "items": [...] } }`。条目 `kind` 为 `playlist`、`album` 或 `artist`，`source` 为 `local` 或 `youtube`，`id` 为对应原详情的统一 ID。已固定的专辑和歌手在音源断开时继续显示，并可取消固定。
 
 普通歌单的 `previewCovers` 返回曲序中首张可用歌曲封面的 URL。没有可用记录时返回空数组。`coverUrl` 保留歌单已有的自定义封面。歌单列表和详情接口也返回该预览字段。
 
+已固定本站歌手的 `coverUrl` 读取歌手当前的写真或封面。写真变化会在下次读取时显示，资料库顺序和修订号保持原值。
+
+当前成员可用 `POST /api/account/images/upload/playlist` 上传 1024 × 1024 WebP，再用 `PUT /api/account/images/slots/playlist/{id}` 按当前封面修订保存或清除。`GET` 同一路径读取当前封面和修订。封面仅供歌单所属成员读取，保存封面有独立修订，歌单列表、详情和资料库都读取同一个封面。
+
 用 `PUT /api/account/library` 固定或取消固定，正文为 `{"action":"add","item":{"kind":"artist","source":"local","id":"<歌手ID>"}}`，取消时用 `action: "remove"`。来源也可由统一 ID 推断。用 `{"expectedRevision":0,"items":[...]}` 提交完整顺序，`items` 只含条目引用，修订或成员变化返回 `409`。写入沿用当前会话和 CSRF 请求头。两种写入都返回当前完整资料库。
 
 本站歌手列表与搜索结果可以返回 `thumbnailUrl`，表示归属该歌手的可用歌曲或专辑封面，可在卡片缺少 `coverUrl` 时显示。
+
+## 1.0.0 歌手详情、关联与保存图片
+
+- `GET /api/artists/{id}` 读取统一歌手详情。完整详情导航可在首次请求带 `visit=1` 和 `X-Requested-With: FlareTune`，要求同源浏览器请求或允许的 `Origin`。普通读取、搜索、卡片预览和带游标的后续页不会登记歌手或获取新写真。`GET /api/artist-photo?id={id}` 只读已保存照片。
+- `GET /api/artists/links?q={nameOrId}` 返回 `{revision,links,artists}`。`links` 是别名 ID 到主歌手 ID 的映射。`artists` 是已登记的候选，可用名称或确切 ID 查找。`PUT /api/artists/links` 接受 `{artistId,canonicalArtistId,expectedRevision}`，其中 `canonicalArtistId: null` 解除关联。正常登录成员共用这个实例设置，提交沿用现有 Origin、请求标识和 CSRF 校验。并发修订冲突返回 409，重新读取后才可提交。
+- 关联组保留原歌手详情 URL。组详情返回 `canonicalArtistId` 和 `artistAliases`，其中每项携带自己的 `id`、`source`、`name` 和 `coverUrl`。`tracks`、`albums` 汇集可读取来源，续页游标使用服务端返回的原值。全来源搜索输出主歌手 ID，分页客户端按 ID 合并结果；指定来源的搜索保留该来源的 ID。
+- YouTube Music 专辑封面由新入账的播放回执触发保存。已保存的歌手或专辑图片以实例内 `/media/covers/{filename}` 路径返回，客户端仍按有效实例会话读取。
 
 ## 历史接口
 

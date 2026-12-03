@@ -5,9 +5,10 @@ import { applyLyricOffset } from '../utils/lyricOffset.js';
 import { computeHash } from '../utils/lyricsParsing.js';
 import { hasLyricsAi } from './freshAi.js';
 import { InstanceRequestError } from './freshAuth.js';
-import { acquireTrackLyrics } from './lyrics/automatic.js';
+import { acquireTrackLyrics, publishAcquiredLyrics } from './lyrics/automatic.js';
+import { findTrackLyricDocument, loadSelectedTrackLyric } from './lyrics/candidates.js';
 import { readLyricPolicy } from './lyrics/policy.js';
-import { assertAudio, assertLyricDraftCurrent, conflict, invalid, isInstrumental, lyricRevision, publishLyric, readLyricTrack,
+import { assertAudio, assertLyricDraftCurrent, conflict, invalid, isInstrumental, isLyricManuallyCleared, lyricRevision, publishLyric, readLyricTrack,
   readPublishedLyric } from './lyrics/storage.js';
 import { completeLyricLines, completePublishedLyric, verifiedLyricDecision } from './lyrics/translation.js';
 
@@ -94,12 +95,14 @@ async function canTranslate(context, policy) {
 }
 
 export async function readTrackLyrics(context, trackId, { signal } = {}) {
-  const record = await readLyricTrack(context, trackId);
+  const record = await readLyricTrack(context, trackId, { signal });
   const version = lyricRevision(record);
   const artifact = await readPublishedLyric(context.env, record);
   if (artifact) return projectLyrics(artifact, version);
   const instrumental = isInstrumental(record);
-  if (instrumental || record.media_type !== 'audio') return { ...emptyLyrics(instrumental), ...version };
+  if (instrumental || record.media_type !== 'audio' || isLyricManuallyCleared(record)) {
+    return { ...emptyLyrics(instrumental), ...version };
+  }
   const acquired = await acquireTrackLyrics(context, record, { signal });
   return acquired?.artifact ? projectLyrics(acquired.artifact, acquired.version)
     : { ...emptyLyrics(false), ...(acquired?.version ?? version) };
@@ -121,6 +124,37 @@ function assertExpected(record, body) {
   if (body.expectedRevision !== version.revision || body.recordingVersion !== version.recordingVersion || body.etag !== version.etag) {
     throw conflict();
   }
+}
+
+async function replacementBase(context, trackId, body, { fields = [], signal } = {}) {
+  const allowed = ['expectedRevision', 'recordingVersion', 'etag', ...fields];
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !allowed.includes(key))) {
+    throw invalid();
+  }
+  const record = await readLyricTrack(context, trackId, { signal });
+  assertAudio(record);
+  assertExpected(record, body);
+  const policy = await readLyricPolicy(context.db);
+  if (!policy.onlineEnabled) throw new InstanceRequestError('LYRIC_ONLINE_DISABLED', 409, 'Online lyric lookup is disabled');
+  return { record, policy };
+}
+
+export async function rescrapeTrackLyrics(context, trackId, body, { signal } = {}) {
+  const { record, policy } = await replacementBase(context, trackId, body, { signal });
+  const find = context.services?.lookupLyrics ?? findTrackLyricDocument;
+  const document = await find(context, record, { signal, targetLanguage: policy.targetLanguage });
+  if (!document) throw new InstanceRequestError('LYRIC_RESCRAPE_NOT_FOUND', 404, 'No suitable replacement lyrics were found');
+  // Keep the published pointer readable during lookup. Only a successful, current save replaces it.
+  const { artifact, version } = await publishAcquiredLyrics(context, record, document, policy, { signal });
+  return projectLyrics(artifact, version);
+}
+
+export async function applyTrackLyricCandidate(context, trackId, body, { signal } = {}) {
+  const fields = ['source', 'providerLyricId', 'searchTitle', 'searchArtist'];
+  const { record, policy } = await replacementBase(context, trackId, body, { fields, signal });
+  const document = await loadSelectedTrackLyric(context, record, body, policy, { signal });
+  const { artifact, version } = await publishAcquiredLyrics(context, record, document, policy, { signal, manualSelection: true });
+  return projectLyrics(artifact, version);
 }
 
 function assertEditorLines(lines) {
@@ -259,7 +293,7 @@ export async function saveTrackLyrics(context, trackId, body, { workspace = fals
 }
 
 export async function translateTrackLyrics(context, trackId, body, { signal, complete, onModelStart } = {}) {
-  const record = await readLyricTrack(context, trackId);
+  const record = await readLyricTrack(context, trackId, { signal });
   assertAudio(record);
   const policy = await readLyricPolicy(context.db);
   if (!policy.completionEnabled) throw new InstanceRequestError('LYRIC_AI_DISABLED', 409, 'Lyrics translation is disabled');
