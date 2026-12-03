@@ -20,9 +20,9 @@
 
 FlareTune 是运行在 Cloudflare 上的**个人流媒体服务中心**。服务端、账号、曲库和 Web 播放器部署在 Workers 上，元信息存放在 D1，音频和封面存放在私有 R2，不需要一台常开的服务器。你上传的音乐与管理员启用的外部音源会进入同一套曲库：在 Web 或 Android 上登录同一个实例地址，就能搜索、收藏、排歌单和播放。
 
-**[部署自己的实例](#部署自己的实例)** · [获取 Android 客户端](https://github.com/arctan303/FlareTune-Client/releases) · [使用指南](guide/using-flaretune.md) · [更新日志](CHANGELOG.md)
+**[部署自己的实例](#部署自己的实例)** · [获取 Android 客户端](https://github.com/arctan303/FlareTune-Client/releases) · [使用指南](guide/using-flaretune.md) · [1.0.0 首发介绍](RELEASE-INTRO.md)
 
-> **1.0.0 是全新安装。** 新版使用新的架构和空库，不提供从旧版本的迁移。已有实例的部署者请准备新的 Worker、D1、私有 R2 和 YouTube KV。 [部署与初始化](guide/deployment.md#首次安装)
+> **首次安装使用空 D1。** 请为实例准备 Worker、空 D1、私有 R2 和 YouTube KV。 [部署与初始化](guide/deployment.md#首次安装)
 
 ## 一切皆源
 
@@ -54,13 +54,13 @@ flowchart LR
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)
 
-1. 准备 Cloudflare 账号并开通 R2，在向导中创建或绑定 Worker、空的 D1 数据库和私有 R2 存储桶。
+1. 准备 Cloudflare 账号并开通 R2，在向导中创建或绑定 Worker、空 D1、私有 R2 和 YouTube KV。
 2. 设置一个至少 32 个字符的随机 `SETUP_SECRET`，并妥善保存。
 3. 部署完成后打开网址，验证密钥，创建第一个管理员，然后上传音乐，按需启用外部音源。
 
 Cloudflare R2 Standard 每月有 **10 GB-month 免费存储额度**，适合起步做一个小型私人曲库；Workers、D1 和存储操作也各有免费额度，FlareTune 针对 Cloudflare 免费版的用量做了优化。能否一直零费用，取决于账号的总用量、请求量和启用的可选服务，详见[免费额度与费用](guide/deployment.md#免费额度与费用)。
 
-首次初始化在应用内完成，不需要手动运行数据库迁移。完整步骤、手动部署、备份和升级见[部署指南](guide/deployment.md)。全新 Cloudflare 账号的向导以平台当时的实际提示为准。
+首次初始化在应用内完成，不需要手动运行数据库迁移。完整步骤、手动部署、备份恢复见[部署指南](guide/deployment.md)。全新 Cloudflare 账号的向导以平台当时的实际提示为准。
 
 ## 使用边界
 
@@ -74,7 +74,7 @@ Cloudflare R2 Standard 每月有 **10 GB-month 免费存储额度**，适合起�
 | --- | --- |
 | [使用指南](guide/using-flaretune.md) | 播放、歌单、歌词、语言与外观 |
 | [管理与维护](guide/administration.md) | 曲库、账号、外部音源与实例配置 |
-| [部署与初始化](guide/deployment.md) | 安装、免费额度、密钥、备份与升级 |
+| [部署与初始化](guide/deployment.md) | 安装、免费额度、密钥、备份恢复 |
 | [Android 客户端](https://github.com/arctan303/FlareTune-Client) | 安装包、连接实例与本地构建 |
 | [本地开发](guide/local-development.md) | React/Vite/Workers 开发与验证 |
 | [全部文档](guide/README.md) | 用户、管理员和客户端文档索引 |

@@ -22,8 +22,8 @@ The `next` distribution tag is reserved for initial setup or prerelease packages
 
 Full instructions, configuration locations, limits, and troubleshooting:
 
-- [English guide](https://github.com/arctan303/FlareTune/blob/main/tooling/ingest-agent/README.en.md)
-- [简体中文指南](https://github.com/arctan303/FlareTune/blob/main/tooling/ingest-agent/README.md)
+- [English guide](https://github.com/arctan303/FlareTune/blob/ce6e7d8c3d5b1b3801d08e50cd5d044e26c1f431/tooling/ingest-agent/README.en.md)
+- [简体中文指南](https://github.com/arctan303/FlareTune/blob/ce6e7d8c3d5b1b3801d08e50cd5d044e26c1f431/tooling/ingest-agent/README.md)
 
 Device APIs are available from FlareTune 1.1.0. This CLI uses the existing administrator media channel and does not provide automatic directory uploads or background song saving after the web page closes.
 

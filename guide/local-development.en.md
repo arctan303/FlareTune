@@ -37,7 +37,7 @@ On first visit, verify `SETUP_SECRET`, then enter the administrator username and
 
 Daily changes go to `dev` and enter `main` only after development verification. Local `npm.cmd run dev:worker` uses simulated D1/R2; changing Git branches does not change those bindings.
 
-The `tune-dev` Worker uses isolated D1, KV, private R2 and a SQLite-backed Durable Object for YouTube Music streaming. The root `wrangler.toml` `dev` environment is a binding template. The maintainer deploys with an instance-specific Wrangler configuration and stores resource IDs and secrets in private configuration and the Secret Store. Other contributors should use isolated resources in their own accounts. The legacy `npm run deploy:dev:ci` command has been retired.
+The `tune-dev` Worker uses isolated D1, KV, private R2 and a SQLite-backed Durable Object for YouTube Music streaming. The root `wrangler.toml` `dev` environment is a binding template. The maintainer deploys with an instance-specific Wrangler configuration and stores resource IDs and secrets in private configuration and the Secret Store. Other contributors should use isolated resources in their own accounts.
 
 Cloudflare branch previews also need their own variables and D1/R2 bindings; they do not inherit production Worker resources. See [Cloudflare preview configuration](https://developers.cloudflare.com/workers/previews/configuration/).
 
@@ -51,15 +51,14 @@ Cloudflare branch previews also need their own variables and D1/R2 bindings; the
 | `server/src/flaretune.js` | Worker: `/rest` to Subsonic, `/media` to media, `/api` and `/auth` to application routes, everything else to static assets |
 | `server/src/instance/`, `auth/`, `routes/` | Instance state/migrations, authentication, business routes |
 | `server/src/services/`, `subsonic/` | AI, lyrics, media, music data, and client protocols |
-| `server/db/migrations-flaretune/` | Current installation/upgrade SQL; see [database directory notes](../server/db/README.md) for historical inputs |
-| `tooling/ingest-agent/` | Current headless ingest-device CLI; `npm run ingest` does not start the old local web tool |
+| `server/db/migrations-flaretune/` | 1.0.0 single empty-database baseline SQL; see [database directory notes](../server/db/README.md) |
 | `tooling/dev/`, `verify/`, `release/`, `deploy/` | Development previews, asset/HTTP checks, Release gates, and branch deployment scripts |
 
 Local `dev:worker` D1/R2 state persists under `worker/.wrangler/state`. `preview:worker` uses separate `server/.wrangler/state-preview` state and fictional media, with no development/production bindings. It previews built assets and does not replace empty-database installation verification.
 
 ## Database changes
 
-Runtime migrations come from `server/src/instance/migrationBundle.generated.js`; the Worker does not read the SQL directory at runtime. After changing the migration set, run `node tooling/build/generate-migration-bundle.mjs` and update its migration list, schema/feature migration detection, and relevant tests. Do not rewrite migrations already applied to instances. New steps need explicit compatibility, failure, and continuation behavior.
+Initial setup creates the D1 schema from `server/src/instance/baseline.generated.js`. Keep the baseline SQL in `server/db/migrations-flaretune/`, the generated file, and the initialization checks in sync when changing the schema for a fresh install.
 
 `db:migrations:list:local` and `db:migrations:apply:local` are low-level local Wrangler commands. `apply` writes to the local database and does not replace the app's initialization/upgrade ledger controls. Start a new empty database through the app without applying SQL beforehand.
 
@@ -76,6 +75,6 @@ npm.cmd run verify:worker:preview
 
 Choose checks appropriate to the change. `npm test` runs Node tests in `client`, `server`, `shared`, `tooling` and `tests` with four concurrent processes. It excludes historical snapshots, build artifacts and dependencies. Use `node --experimental-sqlite --test <test-file>` for focused tests and add `--test-concurrency=1` when serial execution is needed. `build` builds the client and verifies Worker assets. `verify:i18n` checks catalogs and public documentation links. `verify:dist-css` checks CSS in an existing build.
 
-`verify:worker` builds first and performs a dry run with the standard configuration, without deploying online. `verify:worker:preview` builds and runs an isolated local Worker HTTP smoke test, then cleans up that run's temporary state. `preview:worker` starts a local full-site preview. `verify:worker-http` checks an already running preview Worker at `http://127.0.0.1:8790` by default; pass another local address with `npm.cmd run verify:worker-http -- http://127.0.0.1:PORT`. It does not start a Worker. See [diagnostic tool boundaries](../tooling/diagnostics/README.md) for diagnostics and the old local web tool. Local D1 results do not replace installation verification in a new Cloudflare account.
+`verify:worker` builds and performs a dry run with the standard configuration. `verify:worker:preview` builds and runs an isolated local Worker HTTP smoke test, then cleans up its temporary state. `preview:worker` starts a local full-site preview. `verify:worker-http` checks an already running preview Worker at `http://127.0.0.1:8790` by default. Pass another local address with `npm.cmd run verify:worker-http -- http://127.0.0.1:PORT`. See the [diagnostic scripts](../tooling/diagnostics/README.md) for targeted checks.
 
 Run `npm run verify:i18n` after translation changes. Language catalogs load on demand; failures retain the current interface and allow retry.

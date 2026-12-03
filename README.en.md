@@ -20,9 +20,9 @@
 
 FlareTune is a **personal streaming media hub** on Cloudflare. The server, accounts, library and web player run on Workers, metadata lives in D1, and audio and artwork stay in private R2 storage, with no always-on server to maintain. Music you upload and external sources enabled by your administrator join one library: sign in to the same instance from the web or Android to search, save, build playlists and play.
 
-**[Deploy your instance](#deploy-your-instance)** · [Get the Android client](https://github.com/arctan303/FlareTune-Client/releases) · [User guide](guide/using-flaretune.en.md) · [Changelog](CHANGELOG.en.md)
+**[Deploy your instance](#deploy-your-instance)** · [Get the Android client](https://github.com/arctan303/FlareTune-Client/releases) · [User guide](guide/using-flaretune.en.md) · [Introducing 1.0.0](RELEASE-INTRO.en.md)
 
-> **1.0.0 is a fresh installation.** The new version uses a new architecture and an empty database; there is no migration from earlier versions. If you already run FlareTune, prepare a new Worker, D1 database, private R2 bucket and YouTube KV namespace. [Deployment and setup](guide/deployment.en.md#first-installation)
+> **Start with an empty D1 database.** Prepare a Worker, an empty D1 database, a private R2 bucket, and a YouTube KV namespace for your instance. [Deployment and setup](guide/deployment.en.md#first-installation)
 
 ## Everything is a source
 
@@ -60,7 +60,7 @@ Optional extras: [Google sign-in](guide/google-login.en.md), [Subsonic clients](
 
 Cloudflare R2 Standard includes **10 GB-month of free storage each month**, enough to start a small private library. Workers, D1 and storage operations have their own allowances, and FlareTune is optimized for usage on Cloudflare's free plan. Whether you stay at zero cost depends on total account usage, requests and the optional services you enable; see [allowances and costs](guide/deployment.en.md#free-allowances-and-costs).
 
-Initial setup runs inside the application; no manual database migration is needed. See the [deployment guide](guide/deployment.en.md) for full steps, manual deployment, backups and upgrades. A new Cloudflare account follows the platform's current onboarding prompts.
+Initial setup runs inside the application; no manual database migration is needed. See the [deployment guide](guide/deployment.en.md) for full steps, manual deployment, backup and recovery. A new Cloudflare account follows the platform's current onboarding prompts.
 
 ## Boundaries
 
@@ -74,7 +74,7 @@ Initial setup runs inside the application; no manual database migration is neede
 | --- | --- |
 | [User guide](guide/using-flaretune.en.md) | Playback, playlists, lyrics, languages and appearance |
 | [Administration](guide/administration.en.md) | Library, accounts, external sources and instance configuration |
-| [Deployment](guide/deployment.en.md) | Installation, allowances, secrets, backups and upgrades |
+| [Deployment](guide/deployment.en.md) | Installation, allowances, secrets, backup and recovery |
 | [Android client](https://github.com/arctan303/FlareTune-Client) | Installers, connecting to an instance and local builds |
 | [Local development](guide/local-development.en.md) | React/Vite/Workers development and checks |
 | [All docs](guide/README.en.md) | User, administrator and client documentation |

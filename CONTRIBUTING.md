@@ -2,20 +2,19 @@
 
 [简体中文](CONTRIBUTING.md) · [English](CONTRIBUTING.en.md)
 
-感谢帮助完善 FlareTune。Node.js 入库设备工具已有可用版本，欢迎在更多设备、操作系统与曲库规模下验证，也欢迎一起推进第三方播放器兼容和界面多语言。
+感谢帮助完善 FlareTune。欢迎一起推进 1.0.0 统一多源架构、Web 与 Android 双端体验、歌词工作台、第三方播放器兼容和五语界面校对。
 
 ## 适合参与的方向
 
-- 在自己的测试实例中验证多首歌曲预检、重复识别、失败重试与恢复；反馈可复现的问题。
-- 验证不同操作系统、浏览器和音乐文件格式下的入库体验。
-- 若使用旧手动本地网页工具，可帮助验证它的 R2 直传、分片上传和目标 bucket 核对；现行入库设备只使用管理员媒体接口，不支持 R2 直传。
+- 在自己的隔离实例中验证新空库部署、网页小批量上传、外部音源搜索/播放与断源恢复，反馈可复现的问题。
+- 在不同浏览器与设备上测试播放器、歌词工作台、跨来源歌单和无障碍体验。
 - 研究 [Subsonic／OpenSubsonic API](https://opensubsonic.netlify.app/docs/) 的基础接口，并用音流等客户端做互通测试；FlareTune 已提供该兼容接口，支持范围见[第三方客户端指南](guide/subsonic.md)。
 - 校对五种语言的界面及公开文档，整理术语、翻译和遗漏；歌曲语言分类与界面国际化是两项不同工作。
-- 改进播放器、歌词、助手、无障碍和中文使用文档。
+- 改进服务端性能（Cloudflare Workers/D1/R2 免费额度优化）、歌词匹配算法与中英文使用文档。
 
-Node.js 工具的安装、首次配置和后台操作见[本地入库设备使用指南](tooling/ingest-agent/README.md)（Windows PowerShell 使用 `npm.cmd`）。参与代码开发可阅读[本地开发指南](guide/local-development.md)；验证新功能时建议先使用自己的隔离实例与少量可重建的样本。
+参与代码开发可阅读[本地开发指南](guide/local-development.md)（Windows PowerShell 使用 `npm.cmd`）；验证新功能时建议先使用自己的隔离实例与少量可重建的样本。
 
-客户端接入与宿主后端开发请阅读[宿主 HTTP 接口文档](server/API.md)，其中包含完整系统接口、权限、参数、响应与错误处理。插件私有业务接口由各插件单独维护。
+客户端接入与宿主后端开发请阅读[宿主 HTTP 接口文档](server/API.md)。Android 原生客户端源码位于 [FlareTune-Client](https://github.com/arctan303/FlareTune-Client)。
 
 ## 提交问题和修改
 

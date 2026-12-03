@@ -4,20 +4,19 @@
 
 此目录面向使用者和实例管理员。根目录的 [README](../README.md) 是项目概览。
 
-当前正式版为 **1.2.1**；1.3.0仍在准备。新增后台系统更新的首次通道设置、日常确认和恢复边界见[部署与更新](deployment.md#后台系统更新)。缺少更新接口的旧站须先部署兼容过渡版本，不能用全新安装覆盖旧库。插件选择与构建另见[插件来源与部署](plugin-deployment.md)。
-
-按[部署指南](deployment.md)创建自己的私人曲库。
+FlareTune 是个人流媒体服务中心。按[部署与初始化](deployment.md)从空 D1 安装自己的实例。
 
 | 文档 | 内容 |
 | --- | --- |
-| [使用 FlareTune](using-flaretune.md) | 找歌、播放、个人歌单、助手和设置 |
-| [Google 登录](google-login.md) | 配置、已有账号绑定及免输本站密码登录 |
-| [部署与初始化](deployment.md) | 安装、密钥、后台系统更新、数据库升级与恢复 |
-| [插件来源与部署](plugin-deployment.md) | 权限、插件目录、固定包、构建通道、宿主升级与恢复 |
-| [第三方客户端](subsonic.md) | Subsonic 开关、连接与兼容范围 |
-| [管理与维护](administration.md) | 管理入口、数据库升级与数据保护 |
-| [本地入库设备](../tooling/ingest-agent/README.md) | Node.js 工具配置、跨设备选歌、语言映射与故障排查 |
-| [更新日志](../CHANGELOG.md) | 版本功能、部署变化与当前限制 |
+| [使用 FlareTune](using-flaretune.md) | 多源搜索、播放、跨来源歌单、歌词工作台与个人设置 |
+| [部署与初始化](deployment.md) | 首次安装、免费额度、资源绑定、密钥与备份恢复 |
+| [管理与维护](administration.md) | 外部音源、AI 设置、歌词设置、曲库上传、账号与系统设置 |
+| [歌词源配置](lyric-sources.md) | 自定义歌词源、快速测试与请求限制 |
+| [Google 登录](google-login.md) | OAuth 配置、已有账号绑定与免密登录 |
+| [第三方客户端](subsonic.md) | Subsonic 开关、连接方式与兼容范围 |
+| [小爱音箱输出](xiaomi-speaker.md) | 小米账号连接、L05B 播放与授权边界 |
+| [Android 客户端](https://github.com/arctan303/FlareTune-Client) | 安装包、连接实例与本地构建 |
+| [1.0.0 首发介绍](../RELEASE-INTRO.md) | 曲库、播放器和部署概览 |
 
 希望协助完善项目，可先看[参与贡献](../CONTRIBUTING.md)；开发环境见[本地开发指南](local-development.md)。
 

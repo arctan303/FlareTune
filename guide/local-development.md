@@ -37,7 +37,7 @@ npm.cmd run dev
 
 日常改动提交到 `dev`，经过开发环境验证后再进入 `main`。本地 `npm.cmd run dev:worker` 使用模拟 D1/R2；切换 Git 分支不会改变这些绑定。
 
-新版 `tune-dev` 绑定独立的 D1、KV、私有 R2 和 YouTube Music 取流用 SQLite Durable Object。根 `wrangler.toml` 的 `dev` 环境只提供绑定模板。维护者从专属 Wrangler 配置部署，实际资源 ID 和密钥保存在各实例的配置和 Secret Store。其他贡献者应使用自己账号中的隔离资源。旧版 `npm run deploy:dev:ci` 已退役。
+新版 `tune-dev` 绑定独立的 D1、KV、私有 R2 和 YouTube Music 取流用 SQLite Durable Object。根 `wrangler.toml` 的 `dev` 环境只提供绑定模板。维护者从专属 Wrangler 配置部署，实际资源 ID 和密钥保存在各实例的配置和 Secret Store。其他贡献者应使用自己账号中的隔离资源。
 
 Cloudflare 的分支 Preview 也需要单独配置变量及 D1/R2 绑定，不会继承生产 Worker 的资源；见[官方 Preview 配置说明](https://developers.cloudflare.com/workers/previews/configuration/)。
 
@@ -51,15 +51,14 @@ Cloudflare 的分支 Preview 也需要单独配置变量及 D1/R2 绑定，不�
 | `server/src/flaretune.js` | Worker：`/rest` → Subsonic，`/media` → 媒体，`/api` 和 `/auth` → 应用路由，其余 → 静态资产 |
 | `server/src/instance/`、`auth/`、`routes/` | 实例状态/迁移、账号鉴权与业务路由 |
 | `server/src/services/`、`subsonic/` | AI、歌词、媒体、音乐数据服务和客户端协议 |
-| `server/db/migrations-flaretune/` | 当前安装/升级 SQL；历史目录用途见[数据库说明](../server/db/README.md) |
-| `tooling/ingest-agent/` | 现行无网页入库设备 CLI；`npm run ingest` 不启动旧本地网页工具 |
+| `server/db/migrations-flaretune/` | 1.0.0 单份空库基线 SQL；说明见[数据库说明](../server/db/README.md) |
 | `tooling/dev/`、`verify/`、`release/`、`deploy/` | 开发预览、产物/HTTP 检查、Release 门禁及分支部署脚本 |
 
 本地 `dev:worker` 的 D1/R2 状态统一保存在 `worker/.wrangler/state`。`preview:worker` 使用独立的 `server/.wrangler/state-preview` 状态及虚构媒体，不连接开发/生产绑定；它用于产物预览，不能代替空库安装验收。
 
 ## 数据库变更
 
-应用运行时使用 `server/src/instance/migrationBundle.generated.js`，不会直接读取 SQL 目录。修改迁移集合后运行 `node tooling/build/generate-migration-bundle.mjs` 更新 bundle，并同步生成器的迁移列表、schema/功能迁移识别与相关测试。不要改写已执行的迁移来修补已有实例；新增步骤需定义兼容、失败及续接行为。
+首次认领使用 `server/src/instance/baseline.generated.js` 初始化 D1。调整空库结构时同步 `server/db/migrations-flaretune/` 的基线 SQL、生成文件和初始化验证。
 
 `db:migrations:list:local` 和 `db:migrations:apply:local` 是低层本地 Wrangler 命令；`apply` 会写入本地数据库，不能替代应用初始化/升级及其账本控制。新空库仍从应用初始化进入，不预先应用 SQL。
 
@@ -76,6 +75,6 @@ npm.cmd run verify:worker:preview
 
 按改动范围选验证。`npm test` 以四个并发进程运行 `client`、`server`、`shared`、`tooling` 和 `tests` 中的 Node 测试，排除构建产物、依赖及历史快照。定向运行可用 `node --experimental-sqlite --test <测试文件>`，需要串行时加 `--test-concurrency=1`。`build` 构建前端并检查 Worker 静态资产。`verify:i18n` 检查语言目录和公开文档链接，`verify:dist-css` 检查已有构建的 CSS。
 
-`verify:worker` 会先构建，再用标准配置做 dry run，不执行线上发布；`verify:worker:preview` 会先构建，再运行隔离的本地 Worker HTTP 冒烟并清理该次临时状态。`preview:worker` 启动本地整站预览。`verify:worker-http` 检查已运行的预览 Worker，默认 `http://127.0.0.1:8790`；其他本地地址使用 `npm.cmd run verify:worker-http -- http://127.0.0.1:端口`，该命令不会启动 Worker。诊断工具及旧本地网页的边界见[诊断说明](../tooling/diagnostics/README.md)。开发脚本和本地 D1 结果不替代全新 Cloudflare 实例的安装验收。
+`verify:worker` 会先构建，再用标准配置做 dry run，不执行线上发布；`verify:worker:preview` 会先构建，再运行隔离的本地 Worker HTTP 冒烟并清理该次临时状态。`preview:worker` 启动本地整站预览。`verify:worker-http` 检查已运行的预览 Worker，默认 `http://127.0.0.1:8790`；其他本地地址使用 `npm.cmd run verify:worker-http -- http://127.0.0.1:端口`，该命令不会启动 Worker。诊断脚本的使用范围见[诊断说明](../tooling/diagnostics/README.md)。开发脚本和本地 D1 结果不替代全新 Cloudflare 实例的安装验收。
 
 翻译修改后运行 `npm run verify:i18n`。界面语言目录按需加载，加载失败保留当前界面并允许重试。

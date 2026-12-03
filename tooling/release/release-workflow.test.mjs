@@ -13,7 +13,7 @@ const stages = [workflow.jobs.validate.steps.find((step) => step.id === 'release
   workflow.jobs['publish-npm'].steps.find((step) => step.name === 'Confirm immutable tag before npm publication').run];
 const tag = '1.1.3';
 
-function fixture(t, { lightweight = false, offMain = false } = {}) {
+function fixture(t, { lightweight = false, offMain = false, releaseTag = tag } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'flaretune-release-test-'));
   t.after(() => {
     const target = resolve(root);
@@ -31,9 +31,15 @@ function fixture(t, { lightweight = false, offMain = false } = {}) {
   git(source, 'config', 'user.email', 'fixture@example.invalid');
   mkdirSync(join(source, 'tooling', 'release'), { recursive: true });
   copyFileSync(new URL('./prepare-notes.mjs', import.meta.url), join(source, 'tooling', 'release', 'prepare-notes.mjs'));
-  writeFileSync(join(source, 'package.json'), JSON.stringify({ version: tag }));
-  writeFileSync(join(source, 'package-lock.json'), JSON.stringify({ version: tag, packages: { '': { version: tag } } }));
-  for (const path of ['CHANGELOG.md', 'CHANGELOG.en.md']) writeFileSync(join(source, path), `## ${tag} — 2026-10-03\n\nA complete release.\n`);
+  const version = releaseTag.replace(/^v/, '');
+  writeFileSync(join(source, 'package.json'), JSON.stringify({ version }));
+  writeFileSync(join(source, 'package-lock.json'), JSON.stringify({ version, packages: { '': { version } } }));
+  if (releaseTag === 'v1.0.0') {
+    writeFileSync(join(source, 'RELEASE-INTRO.md'), '# 首发介绍\n\n部署并开始听歌。\n');
+    writeFileSync(join(source, 'RELEASE-INTRO.en.md'), '# Release introduction\n\nDeploy and start listening.\n');
+  } else {
+    for (const path of ['CHANGELOG.md', 'CHANGELOG.en.md']) writeFileSync(join(source, path), `## ${version} — 2026-10-03\n\nA complete release.\n`);
+  }
   git(source, 'add', '.');
   git(source, 'commit', '-m', 'main');
   if (offMain) {
@@ -42,18 +48,18 @@ function fixture(t, { lightweight = false, offMain = false } = {}) {
     git(source, 'add', '.'); git(source, 'commit', '-m', 'outside');
   }
   const commit = git(source, 'rev-parse', 'HEAD');
-  if (lightweight) git(source, 'tag', tag);
-  else git(source, 'tag', '-a', tag, '-m', 'fixture');
+  if (lightweight) git(source, 'tag', releaseTag);
+  else git(source, 'tag', '-a', releaseTag, '-m', 'fixture');
   git(root, 'init', '--bare', '--initial-branch=main', remote);
   git(source, 'remote', 'add', 'origin', remote);
   git(source, 'push', 'origin', 'main', '--tags');
   git(root, 'clone', remote, clone);
   git(clone, 'checkout', commit);
   // Reproduce actions/checkout's fallback refspec replacing the local tag with event SHA.
-  git(clone, 'update-ref', `refs/tags/${tag}`, commit);
+  git(clone, 'update-ref', `refs/tags/${releaseTag}`, commit);
   const output = join(root, 'outputs');
-  return { root, clone, source, remote, commit, git, run: (script) => spawnSync(bash, ['-e', '-c', script], {
-    cwd: clone, encoding: 'utf8', env: { ...process.env, RELEASE_TAG: tag, RUNNER_TEMP: root, GITHUB_OUTPUT: output },
+  return { root, clone, source, remote, commit, git, run: (script, inputTag = releaseTag) => spawnSync(bash, ['-e', '-c', script], {
+    cwd: clone, encoding: 'utf8', env: { ...process.env, RELEASE_TAG: inputTag, RUNNER_TEMP: root, GITHUB_OUTPUT: output },
   }) };
 }
 
@@ -71,6 +77,22 @@ test('both release stages reject remote lightweight and off-main tags', (t) => {
   for (const options of [{ lightweight: true }, { offMain: true }]) {
     const candidate = fixture(t, options);
     for (const script of stages) assert.notEqual(candidate.run(script).status, 0);
+  }
+});
+
+test('v1.0.0 validates the bilingual introduction for a main PR, a tag push, and recovery', (t) => {
+  const candidate = fixture(t, { releaseTag: 'v1.0.0' });
+  assert.ok(workflow.on.push.tags.includes('v1.0.0'));
+  const recovery = workflow.jobs.validate.steps.find((step) => step.name === 'Validate recovery input').run;
+  assert.equal(candidate.run(recovery).status, 0);
+  assert.notEqual(candidate.run(recovery, 'v1.0.1').status, 0);
+
+  for (const [script, input] of [[stages[0], ''], [stages[0], 'v1.0.0'], [stages[1], 'v1.0.0']]) {
+    const result = candidate.run(script, input);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Validated bilingual release notes for v1\.0\.0/);
+    assert.equal(readFileSync(join(candidate.root, 'release-notes.md'), 'utf8'),
+      '## 简体中文\n\n部署并开始听歌。\n\n---\n\n## English\n\nDeploy and start listening.\n');
   }
 });
 

@@ -2,9 +2,10 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 const files = [
-  'README.md', 'README.en.md', 'CONTRIBUTING.md', 'CONTRIBUTING.en.md',
+  'README.md', 'README.en.md', 'RELEASE-INTRO.md', 'RELEASE-INTRO.en.md',
+  'CONTRIBUTING.md', 'CONTRIBUTING.en.md', 'ASSETS.md', 'server/API.md',
   ...readdirSync('guide').filter(name => name.endsWith('.md')).map(name => `guide/${name}`),
-  'tooling/ingest-agent/README.md', 'tooling/ingest-agent/README.en.md',
+  ...readdirSync('server/api').filter(name => name.endsWith('.md')).map(name => `server/api/${name}`),
 ];
 const missing = [];
 for (const file of files) {

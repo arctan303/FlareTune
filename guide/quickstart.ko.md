@@ -2,13 +2,13 @@
 
 [한국어](quickstart.ko.md) · [English](../README.en.md) · [简体中文](../README.md)
 
-VPS 관리 없이 Cloudflare에서 나만의 비공개 음악 라이브러리를 만드세요. 앱은 Workers, 메타데이터는 D1, 오디오와 커버는 비공개 R2에 저장됩니다. R2 Standard는 매월 10 GB-month 무료 사용량을 제공합니다. 계정 전체 사용량, 요청 수 및 선택적 서비스에 따라 요금이 발생할 수 있으니 [비용 안내(영어)](deployment.en.md)를 확인하세요.
+FlareTune은 Cloudflare에서 동작하는 **개인 스트리밍 미디어 허브**입니다. Workers가 서버와 웹 플레이어를 제공하고, D1에 메타데이터, 비공개 R2에 오디오와 커버를 저장하므로 VPS를 운영할 필요가 없습니다. 직접 업로드한 음악과 관리자가 활성화한 외부 음원(예: YouTube Music)을 하나의 라이브러리로 통합해 웹과 [Android 클라이언트](https://github.com/arctan303/FlareTune-Client/releases)에서 같은 인스턴스 주소로 로그인해 감상할 수 있습니다.
 
-1. Cloudflare 계정에서 R2를 활성화한 후 [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)로 리소스를 만드세요.
-2. 최소 32자의 무작위 `SETUP_SECRET`을 설정하고 안전하게 보관하세요.
-3. 배포 주소를 열어 비밀값을 확인하고 첫 관리자 계정을 만든 후 로그인하세요.
-4. 사용할 권한이 있는 음악을 가져오세요. 파일이 많다면 [로컬 가져오기 도구(영어)](../tooling/ingest-agent/README.en.md)를 사용할 수 있습니다.
+1. Cloudflare 계정을 준비하고 R2를 활성화한 뒤 [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)로 독립 리소스를 생성·연결합니다.
+2. 32자 이상의 무작위 `SETUP_SECRET`를 설정하고 안전하게 보관합니다.
+3. 배포된 URL을 열어 시크릿을 검증하고 첫 관리자 계정을 생성합니다.
+4. 사용 권한이 있는 음원을 웹에서 업로드하고, 필요 시「설정 → 기능 설정 → 외부 음원」에서 외부 음원을 연동합니다.
 
-개인 설정에서 한국어를 선택할 수 있습니다. 일반 인스턴스의 즐겨찾기와 재생목록은 계정에 저장되지만 재생 기록은 현재 브라우저에만 남습니다. AI는 선택 사항입니다. 업데이트 전 D1과 R2를 백업하고, 새 설치 초기화로 기존 인스턴스를 덮어쓰지 마세요.
+R2 Standard는 월 10 GB-month 무료 한도를 제공하지만, 계정 전체 사용량·요청량 및 선택 기능에 따라 비용이 발생할 수 있습니다. 자세한 내용은 [배포 및 요금 안내(영문)](deployment.en.md)를 확인하세요. 처음 설치할 때는 빈 D1 데이터베이스를 사용합니다.
 
-자세한 안내(영어): [사용](using-flaretune.en.md) · [배포](deployment.en.md) · [관리](administration.en.md) · [Subsonic](subsonic.en.md).
+전체 가이드(영문): [사용 안내](using-flaretune.en.md) · [배포](deployment.en.md) · [관리](administration.en.md) · [서드파티 클라이언트](subsonic.en.md)

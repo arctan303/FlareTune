@@ -4,7 +4,7 @@ This development feature supports Xiaomi Smart Speaker Play **L05B** and library
 
 ## Connect and play
 
-1. Xiaomi speaker is not installed by default. An administrator first installs it at **Settings → Administration → Plugins → Xiaomi speaker**. Each user then opens **Settings → Plugins in the personal section → Xiaomi speaker → Account connection**, reads the authorization notice and connects their own Xiaomi account.
+1. Xiaomi speaker output is a native host feature. Each user opens **Settings → Connections & Devices → Xiaomi speaker**, reads the authorization notice and connects their own Xiaomi account.
 2. Scan with the Xiaomi account that owns the speaker and confirm on your phone. QR codes last about five minutes. Retry the authorization check after a connection failure, or generate a new QR code after expiry.
 3. Open **Speaker output** in the player or track menu, select an L05B and enable output. Paused local playback stays paused; otherwise the current track is sent.
 4. Select tracks, skip, pause/resume and edit the existing queue normally. The browser chooses the next track and the speaker follows. Only MP3 is supported; there is no transcoding.
@@ -14,8 +14,6 @@ This development feature supports Xiaomi Smart Speaker Play **L05B** and library
 Browser progress is not the speaker's precise position. Seeking or clicking lyrics sends a positioning request; missing device confirmation is reported. A command receipt does not prove audible playback. Check the speaker before repeating an uncertain request. Detecting another source suspends automatic forwarding; confirm its use before disabling and enabling this mode again. Closing the page can leave the current track playing, but automatic queue advancement requires the page to keep running and is not guaranteed in a frozen background tab.
 
 ## Authorization and private audio
-
-Uninstalling closes Xiaomi APIs and new media requests while preserving each user's encrypted binding. Reinstalling can reuse the binding but never restores old media URLs. Audio already buffered by the speaker cannot be recalled. The browser pauses its own stream before leaving a retired speaker output.
 
 Each FlareTune user manages their own Xiaomi connection. Service tokens are encrypted on the backend using a separate key derived from `SETUP_SECRET`; tokens and cookies are never returned to the browser. Temporary QR state is also encrypted and expires. Reconnect after authorization expires or the secret is rotated. No always-on computer, NAS or additional Cloudflare service is required by the design.
 

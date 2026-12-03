@@ -1,26 +1,25 @@
-# FlareTune documentation
+# FlareTune Documentation
 
 [简体中文](README.md) · [English](README.en.md)
 
-These guides are for users and instance administrators. The root [README](../README.en.md) introduces the project.
+This directory is for listeners and instance administrators. See the root [README](../README.en.md) for a project overview.
 
-The current stable release is **1.2.1**; 1.3.0 is being prepared. See [deployment and updates](deployment.en.md#system-updates-in-administration) for initial channel setup, routine confirmation and recovery boundaries. Older sites without the update API first need a compatible transition deployment; never overwrite their databases with a new installation. [Plugin sources and deployment](plugin-deployment.en.md) covers plugin selection and builds separately.
+FlareTune is a personal music streaming hub. Follow [Deployment and setup](deployment.en.md) to create an instance with an empty D1 database.
 
-Follow the [deployment guide](deployment.en.md) to create your private library.
-
-| Guide | Contents |
+| Document | Contents |
 | --- | --- |
-| [Using FlareTune](using-flaretune.en.md) | Search, playback, personal playlists, assistant, and settings |
-| [Google sign-in](google-login.en.md) | Configuration, account linking and sign-in without the local password |
-| [Deployment and setup](deployment.en.md) | Installation, secrets, system updates, database upgrades and recovery |
-| [Plugin sources and deployment](plugin-deployment.en.md) | Permissions, catalogs, pinned packages, build channels, host upgrades and recovery |
-| [Third-party clients](subsonic.en.md) | Subsonic opt-in, connection, and supported features |
-| [Administration](administration.en.md) | Admin entry points, database upgrades, and data protection |
-| [Local ingest device](../tooling/ingest-agent/README.en.md) | Node.js setup, selecting songs across devices, language mapping, and troubleshooting |
-| [Changelog](../CHANGELOG.md) | Releases, deployment changes, and current limitations |
+| [Using FlareTune](using-flaretune.en.md) | Multi-source search, playback, cross-source playlists, lyrics workbench and preferences |
+| [Deployment and setup](deployment.en.md) | Fresh installation, free allowances, bindings, secrets, backups and recovery |
+| [Administration](administration.en.md) | External sources, AI settings, lyrics settings, uploads, accounts and system settings |
+| [Lyric sources](lyric-sources.en.md) | Custom lyric sources, quick testing and rate limits |
+| [Google sign-in](google-login.en.md) | OAuth setup, account linking and passwordless sign-in |
+| [Third-party clients](subsonic.en.md) | Subsonic toggle, connection setup and compatibility scope |
+| [Xiaomi speaker output](xiaomi-speaker.en.md) | Xiaomi account linking, L05B playback and authorization boundaries |
+| [Android client](https://github.com/arctan303/FlareTune-Client) | Installers, connecting to an instance and local builds |
+| [Introducing 1.0.0](../RELEASE-INTRO.en.md) | Library, player, and deployment overview |
 
-To contribute, see [Contributing](../CONTRIBUTING.en.md). For development setup, see [Local development](local-development.en.md).
+To help improve the project, see [Contributing](../CONTRIBUTING.en.md); for development setup, see [Local development](local-development.en.md).
 
-This directory contains public guides. The internal `docs/` directory is not included in the public repository and is not a user manual.
+This directory only contains guides for listeners and instance administrators. Internal `docs/` are excluded from the public repository.
 
-Quick starts in other languages: [繁體中文](quickstart.zh-Hant.md) · [日本語](quickstart.ja.md) · [한국어](quickstart.ko.md)
+Quickstarts in other languages: [繁體中文](quickstart.zh-Hant.md) · [日本語](quickstart.ja.md) · [한국어](quickstart.ko.md)

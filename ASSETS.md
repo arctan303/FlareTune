@@ -12,16 +12,8 @@
 
 `client/public/favicon.*` 是 FlareTune 的项目标识；应用内 `Tune` 字标作为产品标识使用。这些品牌素材不纳入 MIT 或 Unsplash 照片许可的再授权。`data/music/songs.json` 与 `server/db/seed.sql` 只含虚构曲目和歌单示例；对应音频、封面和歌词文件并未随仓库提供。
 
-`guide/images/desktop-roam.png`、`mobile-roam.png`、`player-desktop.png` 和 `player-mobile.png` 是在隔离的本地演示实例中截取的实际应用页面，使用虚构曲目。截图内的示例封面复用了上述 Unsplash 页面照片，因此截图中的照片部分仍遵循 Unsplash License。
-
 `guide/images/home-desktop.png`、`artist-desktop.png`、`appearance-desktop.png`、`player-current-desktop.png`、`player-current-mobile.png` 和 `lyrics-current-mobile.png` 由维护者提供，展示本地实例中的真实界面。截图出现的曲名、歌词、专辑封面和其他第三方内容仅用于界面展示，不作为 MIT 授权素材或项目随附曲库提供；相关权利仍归原权利人。
 
-`guide/logo-concepts/` 保留标识探索图；其中第二版“三条声波”已用于项目图标。探索图和正式图标均不纳入 MIT 代码与文档许可。
+`guide/logo-concepts/` 保留早期的标识探索图（包括原「三条声波」方案）；1.0.0 起正式项目图标已更换为深炭底白色单音符图标（`client/public/favicon.*`）。探索图和正式图标均不纳入 MIT 代码与文档许可。
 
 部署者自行导入的音频、封面、歌词与歌手照片不属于本仓库授权范围；请确认自己有权存储和使用这些内容。
-
-## 公开 Demo
-
-Demo 音乐按 [demo/catalog.json](demo/catalog.json) 的逐曲许可使用，下载的音频不纳入 Git。Kevin MacLeod 作品采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，须保留作者、来源、许可与加工说明；Rocks From The Garden 的《Amazing Grace》录音按来源页的作者公开领域贡献使用。歌词为公共领域文本，项目添加人工逐行时间轴；几何封面为原创图形。
-
-Demo 分类图 `demo/category.svg` 和演示背景均为本项目原创几何图；Demo 构建不打包正式分类照片，也不请求外部背景图。背景预设在 Demo 中改用示例封面。

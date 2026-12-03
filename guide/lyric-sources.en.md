@@ -2,9 +2,7 @@
 
 [简体中文](lyric-sources.md) · [English](lyric-sources.en.md)
 
-Administrators manage lyric sources under **Settings → Feature settings → Lyrics workbench**. The built-in LRCLIB source is always enabled. Choose **Add source**, then enter a name, an optional note, the search and download URLs, and the source translation language. The workbench detects the interface and the available timing. For the same candidate, it prefers word timing, then line timing, then plain text. You can add up to eight sources and edit, enable, disable or delete each one. Names appear in candidate lists, and only administrators can see notes. Disabling a source preserves its configuration. Saved lyrics remain available after disabling or deleting a source. Saving applies changes to the current source, and Cancel discards the draft. Refresh the page and reopen the dialog after a revision conflict.
-
-Previous custom configurations retain their endpoints and IDs when read, and the first save writes the new named-source list. LRCLIB always uses its official URL, `https://lrclib.net/api`; previous changes to its URL or enabled state no longer apply. Restore the previous lyric-source settings snapshot together with older code when rolling back.
+Administrators manage lyric sources under **Settings → Feature Settings → Lyrics Settings**. The built-in LRCLIB source is always enabled. Choose **Add source**, then enter a name, an optional note, the search and download URLs, and the source translation language. The workbench detects the interface and the available timing. For the same candidate, it prefers word timing, then line timing, then plain text. You can add up to eight sources and edit, enable, disable or delete each one. Names appear in candidate lists, and only administrators can see notes. Disabling a source preserves its configuration. Saved lyrics remain available after disabling or deleting a source. Saving applies changes to the current source, and Cancel discards the draft. Refresh the page and reopen the dialog after a revision conflict.
 
 Customization covers endpoint URLs and source details; requests and responses must follow the formats below. There is no arbitrary request-header or script editor. Use HTTPS search and download endpoint URLs you are entitled to access. The domains below are examples. URLs cannot include credentials, query strings or fragments; IP literals, local hostnames, nonstandard ports and redirects are unsupported. Requests contain song metadata and candidate identifiers, without application login credentials. Only administrators receive endpoint URLs; members can read enabled source IDs, names and lyrics.
 
@@ -28,9 +26,9 @@ Example endpoints: `https://lyrics.example.com/search` and `https://lyrics.examp
 
 Download uses GET with `id`, `accesskey` from search, `fmt=krc`, `charset=utf8`, `ver=1` and `client=pc`. Return `{"content":"BASE64_CONTENT"}`. KRC content contains the `krc1` header and the format's compressed/encrypted payload; the app decodes word timing and available translations. If KRC is unavailable, it requests `fmt=lrc` with Base64-encoded UTF-8 LRC content. Word timestamps produce word-timed lyrics, line timestamps produce line-timed lyrics, and content without timing produces plain text. The app does not invent higher timing precision.
 
-## Legacy endpoint compatibility
+## Alternate search and download format
 
-Existing sources keep their configured interface. The workbench can also detect the following search format for new sources.
+The workbench also detects the following search and download format.
 
 Example endpoints: `https://lines.example.com/search` and `https://lines.example.com/download`. Search GET parameters are `s` (title and artist), `type=1`, `offset=0` and `limit=10`:
 
