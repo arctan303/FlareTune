@@ -22,14 +22,17 @@ export function sourceTestFiles(directory = root) {
 
 // The first-release Worker uses freshRouter. The unrestricted source suite is
 // still available for historical contracts that are outside this runtime.
-const retiredWebServices = new Set(['aiProviderDraft', 'localLyricsWorkspaceApi', 'plugins', 'systemUpdate']);
+const retiredWebServices = new Set([
+  'aiPlayerActionDispatch', 'aiProfileDraft', 'aiProviderDraft', 'aiThreadSync',
+  'localLyricsWorkspaceApi', 'plugins', 'systemUpdate',
+]);
 const nativeWorkerSuites = [
   /^server\/src\/instance\/(?:fresh[^/]*\.test\.|(?:ai|google|lyrics|subsonic|xiaomi)\/)/u,
   /^server\/src\/instance\/(?:artistPhotoKugou|credentialFormat|externalTrackRegistration|httpSecurity)\.test\./u,
   /^server\/src\/sources\//u,
   /^server\/src\/(?:auth\/local\/rateLimit|routes\/localCatalogMedia)\.test\./u,
   /^server\/src\/utils\/(?:lyricDocument|lyricsParsing|songLanguage)\.test\./u,
-  /^server\/src\/services\/(?:ai|aiProtocols|customLrcLyricLoader|jsonTaskResponse|lrclibRequestCoordinator|namedLyricSourceLoader|lyric(?:ArtifactStore|AssetWorkflow|AutomaticSelection|CandidateInspection|DominantLanguage|RequestBudget|Resolution|SourceAutomatic|SourceDurationRounding|SourceHttp|SourceLoader|SourceLoaderLimits|SourceMatching|SourceProgress|TranslationDecision|TranslationPolicy))\.test\./u,
+  /^server\/src\/services\/(?:customLrcLyricLoader|jsonTaskResponse|lrclibRequestCoordinator|namedLyricSourceLoader|lyric(?:ArtifactStore|AssetWorkflow|AutomaticSelection|CandidateInspection|DominantLanguage|RequestBudget|Resolution|SourceAutomatic|SourceDurationRounding|SourceHttp|SourceLoader|SourceLoaderLimits|SourceMatching|SourceProgress|TranslationDecision|TranslationPolicy))\.test\./u,
 ];
 const legacyWorkerChecks = new Set([
   'google-auth-http', 'phase02-migration-cli', 'roam-worker', 'schema-inventory-worker',

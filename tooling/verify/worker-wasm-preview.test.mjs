@@ -13,7 +13,7 @@ test('preview bundle supplies the pinned QuickJS Wasm as a real workerd compiled
   await mkdir(temporaryRoot, { recursive: true });
   const directory = await mkdtemp(resolve(temporaryRoot, 'compiled-wasm-test-'));
   const entryPoint = resolve(directory, 'worker.mjs');
-  const evaluator = relative(directory, resolve(root, 'server/src/plugins/youtube/worker-evaluator.mjs')).split(sep).join('/');
+  const evaluator = relative(directory, resolve(root, 'server/src/sources/youtube/worker-evaluator.js')).split(sep).join('/');
   let mf;
   try {
     await writeFile(entryPoint, `import {evaluatePlayer} from ${JSON.stringify(evaluator)};
