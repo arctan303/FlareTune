@@ -6,6 +6,7 @@ const readSource = (relativePath) => readFileSync(new URL(relativePath, import.m
 
 test('SearchView source keeps current category filters, batch actions, keyboard nav, and stable layout', () => {
   const source = readSource('./SearchView.jsx');
+  const songsHeader = readSource('./search/SearchSongsHeader.jsx');
   const row = readSource('./search/SearchTrackRow.jsx');
   const recentCard = readSource('./search/RecentSearchCard.jsx');
   const globalPlaylistModal = readSource('./AddToPlaylistModal.jsx');
@@ -39,7 +40,7 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
 
   // Batch playback & queueing
   assert.match(source, /播放全部/);
-  assert.match(source, /全部加为下一首/);
+  assert.match(songsHeader, /全部加为下一首/);
   assert.match(source, /handlePlayAll/);
   assert.match(source, /handleInsertAllNext/);
 

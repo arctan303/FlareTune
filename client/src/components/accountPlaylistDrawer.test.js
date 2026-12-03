@@ -103,12 +103,11 @@ test('drawer focuses on shelf sorting while playlist detail view provides in-pla
   assert.match(drawer, /歌单排序/);
   assert.match(drawer, /updateShelfOrder/);
   assert.doesNotMatch(drawer, /handleToggleVisibility/);
-  assert.match(detail, /isPersonalPlaylist && \(/);
-  assert.match(detail, /handleStartEdit/);
+  assert.match(detail, /isPersonalPlaylist && \{\s*key: 'edit',[\s\S]*?onClick: [^\n]*handleStartEdit\(\)/);
   assert.match(detail, /usePlaylistEditor/);
-  assert.match(editor, /accountPlaylistsStore\.getState\(\)\.updatePlaylist/);
+  assert.match(editor, /store\.updatePlaylist\(base\.id, \{ \.\.\.edits, expectedRevision: base\.revision \}\)/);
   assert.match(editor, /accountPlaylistsStore\.getState\(\)\.deletePlaylist/);
-  assert.match(editor, /accountPlaylistsStore\.getState\(\)\.reorderSongs/);
+  assert.match(editor, /store\.replaceSongs\(base\.id, draftSongIds, base\.revision, edits\)/);
   assert.match(allPlaylists, /record-card--create/);
   assert.match(allPlaylists, /accountPlaylistsStore\.getState\(\)\.createPlaylist/);
   assert.match(allPlaylists, /新建个人歌单/);

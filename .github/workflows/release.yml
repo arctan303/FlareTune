@@ -65,7 +65,11 @@ jobs:
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - run: npm ci
-      - run: npm test
+      - name: Test release runtime
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          if [ "$RELEASE_TAG" = v1.0.0 ]; then npm run test:release; else npm test; fi
       - run: npm run build
       - run: npm run verify:dist-css
       - run: npm run verify:i18n

@@ -73,7 +73,7 @@ npm.cmd run verify:worker
 npm.cmd run verify:worker:preview
 ```
 
-按改动范围选验证。`npm test` 以四个并发进程运行 `client`、`server`、`shared`、`tooling` 和 `tests` 中的 Node 测试，排除构建产物、依赖及历史快照。定向运行可用 `node --experimental-sqlite --test <测试文件>`，需要串行时加 `--test-concurrency=1`。`build` 构建前端并检查 Worker 静态资产。`verify:i18n` 检查语言目录和公开文档链接，`verify:dist-css` 检查已有构建的 CSS。
+按改动范围选验证。`npm run test:release` 运行 1.0.0 发布使用的 Web、原生 Worker、工具和发布检查。`npm test` 运行仓库中发现的全部 Node 测试，包含历史实现的用例，便于按旧合同排查。定向运行可用 `node --experimental-sqlite --test <测试文件>`，需要串行时加 `--test-concurrency=1`。`build` 构建前端并检查 Worker 静态资产。`verify:i18n` 检查语言目录和公开文档链接，`verify:dist-css` 检查已有构建的 CSS。
 
 `verify:worker` 会先构建，再用标准配置做 dry run，不执行线上发布；`verify:worker:preview` 会先构建，再运行隔离的本地 Worker HTTP 冒烟并清理该次临时状态。`preview:worker` 启动本地整站预览。`verify:worker-http` 检查已运行的预览 Worker，默认 `http://127.0.0.1:8790`；其他本地地址使用 `npm.cmd run verify:worker-http -- http://127.0.0.1:端口`，该命令不会启动 Worker。诊断脚本的使用范围见[诊断说明](../tooling/diagnostics/README.md)。开发脚本和本地 D1 结果不替代全新 Cloudflare 实例的安装验收。
 

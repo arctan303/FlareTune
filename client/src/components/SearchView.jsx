@@ -3,7 +3,7 @@ import { artistFromSong, artistIdentity, canUseLocalSongLibrary, canReferenceAcc
   canRestartYouTubeSongSearch, continuedSongSearchWarnings, youtubeSearchWarning } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, Play, ListPlus, Loader2, X, FolderPlus, CheckSquare, MoreHorizontal, History, Music, Trash2, ChevronRight, Sparkles } from 'lucide-react';
+import { Search, Play, Loader2, X, FolderPlus, CheckSquare, MoreHorizontal, History, Music, Trash2, ChevronRight, Sparkles } from 'lucide-react';
 import { useUIStore, showToast } from '../store/useUIStore';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useAccountPlaylists } from '../accountPlaylists.js';
@@ -42,6 +42,7 @@ import { insertNextWithFeedback, playSingleAsNextWithFeedback } from '../service
 
 import { HighlightText } from './search/HighlightText.jsx';
 import { SearchTrackRow } from './search/SearchTrackRow.jsx';
+import SearchSongsHeader from './search/SearchSongsHeader.jsx';
 import RecentSearchCard from './search/RecentSearchCard.jsx';
 import {
   MAX_SEARCH_BULK_SELECTION,
@@ -873,52 +874,14 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                 )}
             </div>
 
-            {/* 专注单曲下钻模式 (Dedicated Songs View) */}
             {subView === 'songs' && (
               <div>
-                {/* 顶部返回导航与标题区 */}
-                <div className="mb-5">
-                  <PageBackButton onClick={() => navigateResults('overview')} className="mb-3" />
-
-                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 px-1">
-                    <div>
-                      <h2 className="text-2xl sm:text-3xl font-extrabold text-[var(--ink)] tracking-tight">{t("单曲")}</h2>
-                      <p className="text-xs text-[var(--muted)] mt-1 font-medium">
-                        {isBulkSelecting ? t("已选择 {p0} 首", { p0: (selectedSongIds.length) }) : null}
-                      </p>
-                    </div>
-
-                    {/* 单曲操作栏 */}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handlePlayAll}
-                        disabled={filteredSongs.length === 0}
-                        className="search-action-btn"
-                        title={t("播放当前列表全部歌曲")}
-                      >
-                        <Play size={12} fill="currentColor" />{t("播放全部")}</button>
-                      <button
-                        type="button"
-                        onClick={handleInsertAllNext}
-                        disabled={filteredSongs.length === 0}
-                        className="search-action-btn"
-                        title={t("将当前列表全部歌曲插入下一首")}
-                      >
-                        <ListPlus size={13} />{t("全部加为下一首")}</button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsBulkSelecting((prev) => !prev);
-                          setSelectedSongIds([]);
-                        }}
-                        disabled={filteredSongs.length === 0}
-                        className={`search-action-btn ${isBulkSelecting ? 'is-active' : ''}`}
-                      >
-                        <CheckSquare size={13} />{isBulkSelecting ? t("退出多选") : t("多选")}</button>
-                    </div>
-                  </div>
-                </div>
+                <SearchSongsHeader disabled={filteredSongs.length === 0} isBulkSelecting={isBulkSelecting}
+                  selectedCount={selectedSongIds.length} onBack={() => navigateResults('overview')}
+                  onPlayAll={handlePlayAll} onInsertAllNext={handleInsertAllNext} onToggleBulkSelection={() => {
+                    setIsBulkSelecting((prev) => !prev);
+                    setSelectedSongIds([]);
+                  }} />
 
                 {isBulkSelecting && (
                   <BatchSongBar
@@ -934,7 +897,6 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                   />
                 )}
 
-                {/* 单曲全量列表 */}
                 {status === 'loading' && <CatalogSkeleton type="songs" overview={false} trackGridClassName="full-song-grid" />}
                 <div className={`full-song-grid transition-opacity duration-200 ${isFiltering ? 'opacity-50 pointer-events-none' : 'opacity-100'}`}>
                   {filteredSongs.map((song, idx) => {

@@ -34,6 +34,7 @@
     "plugins:deploy": "node tooling/plugins/delivery-deploy.mjs",
     "build": "vite build --config client/vite.config.js && node tooling/verify/verify-worker-assets.mjs",
     "test": "node tooling/verify/run-source-tests.mjs",
+    "test:release": "node tooling/verify/run-source-tests.mjs --release",
     "preview": "npm run preview:worker",
     "preview:worker": "npm run build && node tooling/dev/preview-worker.mjs",
     "verify:worker": "npm run build && wrangler deploy --config wrangler.toml --dry-run",

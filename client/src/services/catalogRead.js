@@ -3,6 +3,7 @@ import { t } from '../i18n/index.js';
 import { authenticatedFetch } from './authenticatedFetch.js';
 import { getApiBaseUrl } from './apiBase.js';
 import { isPlayableSong, trackToSong } from '../utils.js';
+import { isYouTubeEntity } from '../utils/musicSource.js';
 import { AUTH_SESSION_INVALIDATED_EVENT, AUTH_SESSION_UPDATED_EVENT } from '../authNavigation.js';
 
 const ALBUM_DETAIL_TTL_MS = 5 * 60_000;
@@ -67,7 +68,7 @@ export async function readAlbum(id, signal) {
     return cached.album;
   }
   albumDetailCache.delete(key);
-  const sourceRevision = getMusicSourcesRevision();
+  const sourceRevision = isYouTubeEntity(id) ? getMusicSourcesRevision() : undefined;
   const data = await read(`/api/albums/${encodeURIComponent(id)}`, signal, sourceRevision);
   const album = { ...data, songs: (data.tracks || []).map(trackToSong).filter(isPlayableSong) };
   albumDetailCache.set(key, { album, savedAt: Date.now() });

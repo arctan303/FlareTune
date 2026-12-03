@@ -12,14 +12,15 @@ test('catalog mutations use the new admin namespace and local-account CSRF', asy
     user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
   const calls = [];
   const fetchImpl = async (url, init) => { calls.push({ url, init }); return respond({}); };
-  await createCatalogSong({ id: 's1', title: 'One', audio_url: '/media/audio/one.mp3' }, fetchImpl);
+  await createCatalogSong({ id: 's1', title: 'One', audio_url: 'audio/abc123.mp3' }, fetchImpl);
   await deleteCatalogSong('s1', 'v1', fetchImpl);
   assert.deepEqual(calls.map(({ url, init }) => [url, init.method]), [
-    ['/api/admin/catalog/songs', 'POST'], ['/api/admin/catalog/songs/s1', 'DELETE'],
+    ['/api/admin/catalog/tracks', 'POST'], ['/api/admin/catalog/tracks/s1', 'DELETE'],
   ]);
   assert.equal(calls[0].init.headers['X-CSRF-Token'], 'csrf-1');
   assert.equal(calls[0].init.headers['X-FlareTune-Expected-Account'], 'admin-1');
-  assert.deepEqual(JSON.parse(calls[1].init.body), { expectedVersion: 'v1', confirmDelete: true });
+  assert.deepEqual(JSON.parse(calls[0].init.body), { clientRequestId: 's1', title: 'One', mediaRef: 'audio/abc123.mp3', coverRef: null });
+  assert.deepEqual(JSON.parse(calls[1].init.body), { expectedUpdatedAt: 'v1', confirmDelete: true });
 });
 
 test('browser media upload declares file size and never uses a retired admin key', async () => {
@@ -102,9 +103,10 @@ test('song search is encoded in the admin request', async () => {
   useUIStore.setState({ authSession: { authenticated: true,
     user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
   let requestedUrl;
-  await listCatalogSongs({ page: 2, q: 'Morning & jazz' }, async (url) => {
+  const result = await listCatalogSongs({ cursor: 'cursor/2', q: 'Morning & jazz' }, async (url) => {
     requestedUrl = url;
-    return respond({ songs: [], total: 0, page: 2, limit: 30 });
+    return respond({ tracks: [], nextCursor: 'cursor/3' });
   });
-  assert.equal(requestedUrl, '/api/admin/catalog/songs?page=2&limit=30&q=Morning%20%26%20jazz');
+  assert.equal(requestedUrl, '/api/admin/catalog/tracks?limit=30&q=Morning+%26+jazz&cursor=cursor%2F2');
+  assert.deepEqual(result, { songs: [], nextCursor: 'cursor/3' });
 });

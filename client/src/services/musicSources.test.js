@@ -26,7 +26,7 @@ test('an old mixed search response cannot reintroduce YouTube after a source cha
   try {
     const request=readCatalog('songs',{query:'Same'});
     notifyMusicSourcesChanged();
-    reply(new Response(JSON.stringify({data:{songs:[{id:'yt:QBtVFL0Qefs',audio_url:'/media/youtube/audio/QBtVFL0Qefs'}]}})));
+    reply(Response.json({ ok: true, data: { tracks: [{ id: 'trk_youtube_QBtVFL0Qefs', mediaUrl: '/media/tracks/trk_youtube_QBtVFL0Qefs' }] } }));
     await assert.rejects(request,{name:'AbortError'});
   } finally {globalThis.fetch=before;}
 });
@@ -35,12 +35,14 @@ test('expired source responses do not refill the YouTube album cache while local
   const before=globalThis.fetch;let reply;
   globalThis.fetch=()=>new Promise(resolve=>{reply=resolve;});
   try {
-    const id='yt:album:MPREb_revisiontest';
+    const id='alb_youtube_MPREb_revisiontest';
     const yt=readAlbum(id);notifyMusicSourcesChanged();
-    reply(new Response(JSON.stringify({data:{title:'Old YT album',songs:[]}})));
+    reply(Response.json({ ok: true, data: { id, title: 'Old YT album', tracks: [] } }));
     await assert.rejects(yt,{name:'AbortError'});assert.equal(peekCachedAlbum(id),null);
-    const local=readAlbum('local-revision-test');notifyMusicSourcesChanged();
-    reply(new Response(JSON.stringify({data:{title:'Local album',songs:[]}})));
+    const localId = 'alb_loc_revisiontest';
+    const local=readAlbum(localId);notifyMusicSourcesChanged();
+    reply(Response.json({ ok: true, data: { id: localId, title: 'Local album', tracks: [] } }));
     assert.equal((await local).title,'Local album');
+    assert.equal(peekCachedAlbum(localId)?.title, 'Local album');
   } finally {globalThis.fetch=before;}
 });

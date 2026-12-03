@@ -17,7 +17,9 @@ class NativeAudio extends EventTarget {
   emit(name) { if (name === 'play') this.paused = false; if (name === 'pause' || name === 'ended') this.paused = true; this.dispatchEvent(new Event(name)); }
   get listenerCount() { return [...this.listeners.values()].reduce((total, values) => total + values.size, 0); }
 }
-const song = (id) => ({ id, audio_url: `/media/${id}.mp3` });
+const song = (id, mimeType = 'audio/mpeg') => ({
+  id, source: 'local', mediaType: 'audio', mimeType, audio_url: `/media/tracks/${id}`,
+});
 
 function mirrorHarness({ deferred = false, respond } = {}) {
   const audio = new NativeAudio(), scheduler = createBackgroundScheduler(), calls = [], patches = [];
@@ -116,7 +118,7 @@ test('a volume change cancelled by a non-MP3 track does not block later device v
   const subject = mirrorHarness();
   await subject.mirror.play();
   subject.mirror.volume(0.3);
-  subject.player.currentSong = { id: 'F', audio_url: '/media/F.flac' };
+  subject.player.currentSong = song('F', 'audio/flac');
   subject.audio.emit('play'); await flushBackgroundAsync();
   subject.scheduler.expire(400); await flushBackgroundAsync();
   assert.equal(subject.calls.some(call => call.action === 'volume'), false, 'the cancelled change is never sent');
@@ -196,7 +198,7 @@ test('a delayed play cannot reclaim playing state after native selection moves t
     const subject = mirrorHarness({ deferred: true });
     const first = subject.mirror.play(); await flushBackgroundAsync();
     if (ended) subject.audio.emit('ended');
-    subject.player.currentSong = { id: 'FLAC', audio_url: '/media/FLAC.flac' };
+    subject.player.currentSong = song('FLAC', 'audio/flac');
     const unsupported = subject.mirror.play();
     await subject.settle(0, { outcome: 'sent', playback: { audioId: 'A' } });
     assert.equal(await first, false);

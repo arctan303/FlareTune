@@ -30,15 +30,15 @@ test('catalog lookup reads paginated results and falls back to a title prefix', 
     { id: 'other', title: '昨日之歌', artist: '其他人', duration: 120 },
     { id: 'same', title: '昨日之歌 啊', artist: '歌手', duration: 121 },
   ];
-  const listSongs = async ({ page, q }) => {
-    calls.push([page, q]);
-    const songs = q === '昨日之歌啊' ? [] : catalog.slice(page - 1, page);
-    return { songs, total: q === '昨日之歌啊' ? 0 : 2 };
+  const listSongs = async ({ cursor, q }) => {
+    calls.push([cursor, q]);
+    if (q === '昨日之歌啊') return { songs: [], nextCursor: null };
+    return cursor ? { songs: [catalog[1]], nextCursor: null } : { songs: [catalog[0]], nextCursor: 'second' };
   };
   const matches = await findCatalogDuplicates({ title: '昨日之歌啊', artist: '歌手', duration: 120 }, listSongs);
   assert.equal(matches.length, 1);
   assert.equal(matches[0].id, 'same');
-  assert.deepEqual(calls, [[1, '昨日之歌啊'], [1, '昨日之歌'], [2, '昨日之歌']]);
+  assert.deepEqual(calls, [[null, '昨日之歌啊'], [null, '昨日之歌'], ['second', '昨日之歌']]);
 });
 
 test('review signature changes when the same strong queue match has edited details', () => {

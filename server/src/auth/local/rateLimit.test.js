@@ -71,14 +71,20 @@ test('login username bucket spans IPs without writing raw identity data', async 
     }
     assert.equal((await consumeAuthAttempt({ db: f.db, request: request('198.51.100.100'),
       kind: 'login', username: 'owner', now })).status, 429);
-    const rows = f.sqlite.prepare("SELECT action, target_id, detail_code FROM audit_events WHERE action = 'auth.attempt.login'").all();
+    const rows = f.sqlite.prepare(`SELECT target_type, target_id, detail_json
+      FROM audit_events WHERE action = 'auth.attempt.login'`).all();
     assert.equal(rows.length, 8);
+    const usernameBuckets = new Set();
     for (const row of rows) {
+      assert.equal(row.target_type, 'auth_rate_bucket');
       assert.match(row.target_id, /^[a-f0-9]{64}$/);
-      assert.match(row.detail_code, /^[a-f0-9]{64}$/);
+      const { usernameBucket } = JSON.parse(row.detail_json);
+      assert.match(usernameBucket, /^[a-f0-9]{64}$/);
+      usernameBuckets.add(usernameBucket);
       assert.equal(JSON.stringify(row).includes('198.51.100'), false);
       assert.equal(JSON.stringify(row).includes('owner'), false);
     }
+    assert.equal(usernameBuckets.size, 1);
   } finally { f.close(); }
 });
 
@@ -104,8 +110,8 @@ test('missing or invalid Cloudflare IP is one conservative bucket, not spoofable
 test('rate-limit pruning leaves unrelated audit records intact and failure rolls back', async () => {
   const f = fixture();
   try {
-    f.sqlite.prepare(`INSERT INTO audit_events (id, action, result, created_at)
-      VALUES ('regular-audit', 'account.password.change', 'success', ?)`).run(now - 2_000_000);
+    f.sqlite.prepare(`INSERT INTO audit_events (action, created_at)
+      VALUES ('account.password.change', ?)`).run(new Date(now - 2_000_000).toISOString());
     await consumeAuthAttempt({ db: f.db, request: request('203.0.113.20'), kind: 'setup', now: now - 1_000_000 });
     f.failAt(2);
     await assert.rejects(consumeAuthAttempt({ db: f.db, request: request('203.0.113.20'),

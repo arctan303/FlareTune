@@ -4,22 +4,24 @@ import { fetchSongById, SongFetchError } from './songApi.js';
 
 test('fetchSongById uses the current path endpoint and returns its object payload', async () => {
   const requests = [];
+  const track = { id: 'song / one', title: 'Current contract', mediaUrl: '/media/tracks/song-one',
+    coverUrl: '/media/covers/one.jpg', availability: { status: 'available' } };
   const song = await fetchSongById('song / one', {
     apiBase: 'https://music-api.example/',
     fetchImpl: async (url, init) => {
       requests.push({ url, init });
       return new Response(JSON.stringify({
-        code: 200,
-        data: { id: 'song / one', title: 'Current contract' },
+        ok: true,
+        data: track,
       }));
     },
   });
 
   assert.deepEqual(requests, [{
-    url: 'https://music-api.example/api/songs/song%20%2F%20one',
+    url: 'https://music-api.example/api/tracks/song%20%2F%20one',
     init: { credentials: 'include', cache: 'no-store' },
   }]);
-  assert.deepEqual(song, { id: 'song / one', title: 'Current contract' });
+  assert.deepEqual(song, { ...track, audio_url: track.mediaUrl, cover_url: track.coverUrl });
 });
 
 test('fetchSongById rejects the retired array response shape', async () => {

@@ -11,7 +11,8 @@ test('package metadata identifies FlareTune and deploys with the public root tem
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
-  assert.match(read('CHANGELOG.md'), new RegExp(`^## ${pkg.version.replaceAll('.', '\\.')} `, 'm'));
+  assert.match(read('RELEASE-INTRO.md'), /^# FlareTune 1\.0\.0 首发介绍$/mu);
+  assert.match(read('RELEASE-INTRO.en.md'), /^# Introducing FlareTune 1\.0\.0$/mu);
   assert.equal(pkg.private, true);
   assert.equal(pkg.scripts.deploy, 'wrangler deploy --config wrangler.toml');
   assert.equal(pkg.scripts['deploy:worker'], pkg.scripts.deploy);
@@ -80,5 +81,5 @@ test('package excludes legacy management commands and includes Web song metadata
   const pkg = JSON.parse(read('package.json'));
   assert.equal(Object.keys(pkg.scripts).some((name) => name.startsWith('music:')), false);
   assert.equal(Object.hasOwn(pkg.dependencies, 'music-metadata'), true);
-  assert.match(read('server/src/flaretune.js'), /instance\/httpRouter\.js/);
+  assert.match(read('server/src/flaretune.js'), /instance\/freshRouter\.js/);
 });
