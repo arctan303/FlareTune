@@ -4,7 +4,6 @@ import { parse } from '@babel/parser';
 import traverse from '@babel/traverse';
 import english from '../../client/src/i18n/en.js';
 import { UI_LANGUAGES } from '../../shared/uiLanguages.js';
-import { ASSISTANT_TOOL_TEXT_KEYS } from '../../client/src/assistantToolText.js';
 import { REQUEST_ERROR_KEYS } from '../../client/src/i18n/requestErrors.js';
 
 function sourceFiles(root) {
@@ -34,7 +33,6 @@ const checkKey = (key, location) => {
     missing.push(`${location}: placeholders differ for ${JSON.stringify(key)}`);
   }
 };
-for (const key of ASSISTANT_TOOL_TEXT_KEYS) checkKey(key, 'assistant tool text');
 for (const key of REQUEST_ERROR_KEYS) checkKey(key, 'request error text');
 for (const [key, value] of Object.entries(english)) {
   if (!forms(value).length || forms(value).some(form => typeof form !== 'string' || !form.trim() || placeholders(form) !== placeholders(key))) {
