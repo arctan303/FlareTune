@@ -10,7 +10,7 @@
 
 ## 品牌标识与参考数据
 
-`client/public/favicon.*` 是 FlareTune 的项目标识；应用内 `Tune` 字标作为产品标识使用。这些品牌素材不纳入 MIT 或 Unsplash 照片许可的再授权。`data/music/songs.json` 与 `server/db/seed.sql` 只含虚构曲目和歌单示例；对应音频、封面和歌词文件并未随仓库提供。
+`client/public/favicon.*` 和 [README 圆角图标](guide/images/flaretune-logo-rounded.svg) 是 FlareTune 的项目标识。应用内 `Tune` 字标作为产品标识使用。这些品牌素材不纳入 MIT 或 Unsplash 照片许可的再授权。`data/music/songs.json` 与 `server/db/seed.sql` 只含虚构曲目和歌单示例；对应音频、封面和歌词文件并未随仓库提供。
 
 `guide/images/home-desktop.png`、`artist-desktop.png`、`appearance-desktop.png`、`player-current-desktop.png`、`player-current-mobile.png` 和 `lyrics-current-mobile.png` 由维护者提供，展示本地实例中的真实界面。截图出现的曲名、歌词、专辑封面和其他第三方内容仅用于界面展示，不作为 MIT 授权素材或项目随附曲库提供；相关权利仍归原权利人。
 
