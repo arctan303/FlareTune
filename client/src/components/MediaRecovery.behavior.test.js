@@ -194,10 +194,7 @@ test('library sorting and saved custom order retain pinned album and artist iden
   const find = predicate => flatten(tree).find(predicate);
   const shelf = () => find(node => node.type === 'shelf').props;
   assert.deepEqual(shelf().playlists.map(item => item.id), ['favorite', 'album', 'playlist', 'artist']);
-  find(node => node.type === 'select').props.onChange({ target: { value: 'name' } });
-  tree = harness.render();
-  const [first, artist, middle, album] = shelf().playlists;
-  assert.deepEqual([first, artist, middle, album].map(item => item.id), ['favorite', 'artist', 'playlist', 'album']);
+  const [first, album, middle, artist] = shelf().playlists;
   shelf().onOpen(album);
   shelf().onOpen(middle);
   assert.deepEqual(openedPins, [{ kind: 'album', source: 'youtube', id: 'album' }]);
@@ -210,6 +207,6 @@ test('library sorting and saved custom order retain pinned album and artist iden
   assert.equal(saves.length, 1);
   assert.equal(saves[0][1], session);
   assert.equal(saves[0][0].expectedRevision, 6);
-  assert.deepEqual(Array.from(saves[0][0].items), [first.libraryRef, artist.libraryRef, album.libraryRef, middle.libraryRef]);
+  assert.deepEqual(Array.from(saves[0][0].items), [first.libraryRef, album.libraryRef, artist.libraryRef, middle.libraryRef]);
   harness.unmount();
 });

@@ -37,12 +37,21 @@ test('native lyrics drafts use preview endpoints and one revision-bound shared w
 test('native lyrics preserves conflict codes and ignores replies for retired workspace owners', async () => {
   let current = true;
   let response = Response.json({ ok: false, error: 'LYRIC_RESULT_CHANGED' }, { status: 409 });
-  const api = createNativeLyricsWorkspaceApi({ session, isCurrent: () => current, async fetchImpl() { return response; } });
-  await assert.rejects(api.saveLyricsDocument('trk_loc_fixture', { reset: true }), { status: 409, code: 'LYRIC_RESULT_CHANGED' });
+  const calls = [];
+  const api = createNativeLyricsWorkspaceApi({ session, isCurrent: () => current, async fetchImpl(url, request) {
+    calls.push({ url, method: request.method, body: request.body && JSON.parse(request.body) });
+    return response;
+  } });
+  const trackId = 'trk_loc_fixture';
+  const baseline = { etag: 'asset-fixture', expectedRevision: 4, recordingVersion: 'rec0' };
+  await assert.rejects(api.saveLyricsDocument(trackId, {
+    ...baseline, reset: true, lines: [{ time: 2, text: 'Stale fixture' }],
+  }), { status: 409, code: 'LYRIC_RESULT_CHANGED' });
+  assert.deepEqual(calls, [{ url: `/api/tracks/${trackId}/lyrics`, method: 'PUT', body: { ...baseline, reset: true } }]);
 
   response = new Promise(resolve => queueMicrotask(() => {
     current = false;
     resolve(Response.json({ ok: true, data: { revision: 2 } }));
   }));
-  await assert.rejects(api.getLyrics('trk_loc_fixture'), { name: 'AbortError' });
+  await assert.rejects(api.getLyrics(trackId), { name: 'AbortError' });
 });

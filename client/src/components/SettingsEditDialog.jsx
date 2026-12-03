@@ -1,9 +1,9 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n/index.js';
-import { SettingsButton, SettingsDialogContext } from './SettingsControls.jsx';
+import { SettingsDialogContext } from './SettingsControls.jsx';
 
-export default function SettingsEditDialog({ title, onClose, children, message, busy, size = 'large', closeOnBackdrop = false, messageTone = 'error' }) {
+export default function SettingsEditDialog({ title, onClose, children, message, busy, size = 'medium', closeOnBackdrop = false, messageTone = 'error' }) {
   const dialogRef = React.useRef(null);
   const closeTimer = React.useRef(null);
   const onCloseRef = React.useRef(onClose);
@@ -44,13 +44,17 @@ export default function SettingsEditDialog({ title, onClose, children, message, 
       onSubmitCapture={event => {
         if (closing || closeTimer.current !== null) { event.preventDefault(); event.stopPropagation(); }
       }}
-      className="settings-edit-dialog fixed inset-0 m-auto max-h-[85dvh] rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] p-0 text-[var(--ink)] shadow-2xl backdrop:bg-black/45 backdrop:backdrop-blur-sm">
-      <div className="shrink-0 sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--surface-raised)] px-5 py-4">
-        <h2 className="min-w-0 break-words text-lg font-semibold">{title}</h2>
-        <SettingsButton className="shrink-0" onClick={requestClose} disabled={busy || closing} variant="quiet" aria-label={t('关闭编辑')}>{t('关闭')}</SettingsButton>
+      className="settings-edit-dialog fixed inset-0 m-auto max-h-[85dvh] rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] p-0 text-[var(--ink)] backdrop:bg-black/45 backdrop:backdrop-blur-sm">
+      <div className="settings-edit-dialog__header shrink-0 sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--surface-raised)] px-6 py-4">
+        <h2 className="min-w-0 break-words text-[17px] font-semibold tracking-tight text-[var(--ink)]">{title}</h2>
+        <button type="button" className="settings-dialog-close shrink-0" onClick={requestClose} disabled={busy || closing} aria-label={t('关闭编辑')} title={t('关闭')}>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
       </div>
-      <div className="settings-edit-dialog__body overflow-y-auto p-5 sm:p-6">
-        {message && <div role={messageTone === 'error' ? 'alert' : 'status'} className={`mb-4 rounded-xl p-3 text-sm ${messageTone === 'error' ? 'bg-rose-500/10 text-[var(--danger)]' : 'bg-[var(--surface)] text-[var(--muted)]'}`}>{t(message)}</div>}
+      <div className="settings-edit-dialog__body overflow-y-auto px-6 py-5">
+        {message && <div role={messageTone === 'error' ? 'alert' : 'status'} className={`mb-4 rounded-xl border px-3.5 py-2.5 text-sm leading-relaxed ${messageTone === 'error' ? 'border-rose-500/20 bg-rose-500/10 text-[var(--danger)]' : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'}`}>{t(message)}</div>}
         {children}
       </div>
     </dialog></SettingsDialogContext.Provider>, document.body,

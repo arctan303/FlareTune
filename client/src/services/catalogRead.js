@@ -23,8 +23,8 @@ if (typeof window !== 'undefined') {
   });
 }
 
-async function read(path, signal, sourceRevision) {
-  const response = await authenticatedFetch(`${getApiBaseUrl()}${path}`, { credentials: 'include', signal });
+async function read(path, signal, sourceRevision, headers) {
+  const response = await authenticatedFetch(`${getApiBaseUrl()}${path}`, { credentials: 'include', signal, headers });
   if (!response.ok) throw Object.assign(new Error(t("曲库请求失败（{p0}）", { p0: (response.status) })), { status: response.status });
   const body = await response.json();
   if (sourceRevision !== undefined) assertMusicSourcesRevision(sourceRevision);
@@ -77,11 +77,15 @@ export async function readAlbum(id, signal) {
   return album;
 }
 
-export async function readArtist(id, { cursor, limit = 50, signal } = {}) {
+export async function readArtist(id, { cursor, limit = 50, signal, visit = false } = {}) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
   const canonicalId = id.replace(/^yt:artist:(?=UC[\w-]+$)/u, 'art_youtube_');
-  const data = await read(`/api/artists/${encodeURIComponent(canonicalId)}?${params}`, signal, getMusicSourcesRevision());
+  if (visit && !cursor && /^(?:art_loc_[\w-]{1,120}|art_youtube_UC[\w-]{1,126})$/u.test(canonicalId)) {
+    params.set('visit', '1');
+  }
+  const headers = params.has('visit') ? { 'X-Requested-With': 'FlareTune' } : undefined;
+  const data = await read(`/api/artists/${encodeURIComponent(canonicalId)}?${params}`, signal, getMusicSourcesRevision(), headers);
   return { ...data, hasMore: Boolean(data.nextCursor), songs: (data.tracks || []).map(trackToSong).filter(isPlayableSong) };
 }
 

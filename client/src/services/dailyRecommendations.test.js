@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDailyRecommendations, createDailyRecommendationPlaylist, normalizeDailySongs } from './dailyRecommendations.js';
+import { trackToSong } from '../utils.js';
 
 const songs = (count = 20, prefix = 'a') => Array.from({ length: count }, (_, index) => ({
     id: `${prefix}${index}`, title: `${prefix}${index}`, audio_url: `/media/${prefix}${index}.mp3`, language: 'en',
@@ -93,6 +94,23 @@ test('small and empty playable libraries retain their actual count without dupli
         assert.equal(s.calls.length, 1);
     }
     assert.deepEqual(normalizeDailySongs([songs(1)[0], songs(1)[0], { ...songs(1)[0], id: 'silent', audio_url: '' }]), songs(1));
+});
+
+test('first load and refresh keep playable YouTube tracks without a language in the saved results', async () => {
+    const youtubeSong = (id) => trackToSong({
+        id, source: 'youtube', language: null, mediaUrl: `/media/tracks/${id}`,
+        availability: { status: 'available' }, capabilities: { stream: true },
+    });
+    const firstBatch = [songs(1)[0], youtubeSong('trk_youtube_first')];
+    const nextBatch = [youtubeSong('trk_youtube_next'), songs(1, 'b')[0]];
+    let requests = 0;
+    const { instance, writes, calls } = fixture({ request: async () => requests++ === 0 ? firstBatch : nextBatch });
+
+    assert.deepEqual(await instance.ensureFresh(), { ok: true, songs: firstBatch });
+    assert.deepEqual(await instance.refresh(), { ok: true, songs: nextBatch });
+    assert.deepEqual(calls[1].excludeIds, firstBatch.map(song => song.id));
+    assert.deepEqual(writes.map(([batch]) => batch), [firstBatch, nextBatch]);
+    assert.deepEqual(instance.getSnapshot().songs, nextBatch);
 });
 
 test('invalid metadata preserves usable cache and does not mark the new day successful', async () => {

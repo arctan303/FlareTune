@@ -84,6 +84,12 @@ export function messageForError(error, context = 'request') {
   if (context === 'setup') return error?.status === 403
     ? '初始化验证已失效，请重新验证密钥。'
     : '无法完成初始化。请检查管理员用户名和密码后重试。';
-  if (context === 'change') return '无法修改密码，请检查输入后重试。';
+  if (context === 'change') {
+    if (error?.code === 'CURRENT_PASSWORD_INCORRECT') return '当前密码不正确。';
+    if (error?.code === 'PASSWORD_REUSED') return '新密码不能与当前密码相同。';
+    if (error?.status === 401 || error?.status === 403) return '登录状态已失效，请重新登录后再试';
+    if (error?.status === 409 || error?.status >= 500) return '请求暂时无法完成，请重试。';
+    return '无法修改密码，请检查输入后重试。';
+  }
   return '请求暂时无法完成，请重试。';
 }

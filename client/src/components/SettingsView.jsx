@@ -440,7 +440,7 @@ export default function SettingsView({ route, section, themePreference = 'system
 
                 {/* 壁纸配置面板 */}
                 {wallpaperEditorOpen && (
-                  <SettingsEditDialog title={t("配置壁纸")} busy={isProcessingFile}
+                  <SettingsEditDialog title={t("配置壁纸")} size="large" busy={isProcessingFile}
                     onClose={() => { setCustomInput(customUrl || ''); setWallpaperEditorOpen(false); }}>
                   <div className="space-y-4">
                     {/* 来源切换 Tabs */}

@@ -40,13 +40,6 @@ function clearLocalShelfOrder(accountId) {
     } catch {}
 }
 
-const LIBRARY_SORT_OPTIONS = [
-    { key: 'custom', label: '自定义顺序' },
-    { key: 'updated', label: '最近更新' },
-    { key: 'name', label: '名称' },
-    { key: 'tracks', label: '曲目数' },
-];
-
 export default function AllPlaylistsView({
     playlists,
     songsMap,
@@ -69,7 +62,6 @@ export default function AllPlaylistsView({
     const hasServerShelf = Boolean(serverShelf && Number.isInteger(serverShelf.revision));
     const accountId = useUIStore((state) => state.authSession?.user?.accountId || null);
     const regularCount = memberPlaylists.filter((p) => p.kind === 'regular').length;
-    const [sortMode, setSortMode] = React.useState('custom');
     const [localOrderIds, setLocalOrderIds] = React.useState(() => readLocalShelfOrder(accountId));
     React.useEffect(() => {
         setLocalOrderIds(hasServerShelf ? [] : readLocalShelfOrder(accountId));
@@ -101,22 +93,10 @@ export default function AllPlaylistsView({
     }, [playlists, favoriteInAccount, hasServerShelf, localOrderIds]);
 
     const library = usePersonalLibrary(standalone ? session?.user?.accountId : null);
-    const libraryEntries = React.useMemo(() => {
-        const entries = libraryShelfEntries(library.data, combinedPlaylists);
-        if (sortMode === 'custom') return entries;
-        const favorites = entries.filter(item => item.kind === 'favorite');
-        const rest = entries.filter(item => item.kind !== 'favorite');
-        if (sortMode === 'updated') {
-            const updatedAt = item => Number(item.updatedAt || item.createdAt || item.addedAt) || 0;
-            rest.sort((a, b) => updatedAt(b) - updatedAt(a));
-        } else if (sortMode === 'name') {
-            const label = item => String(item.name || item.title || '');
-            rest.sort((a, b) => label(a).localeCompare(label(b)));
-        } else if (sortMode === 'tracks') {
-            rest.sort((a, b) => (Number(b.songCount) || 0) - (Number(a.songCount) || 0));
-        }
-        return [...favorites, ...rest];
-    }, [library.data, combinedPlaylists, sortMode]);
+    const libraryEntries = React.useMemo(
+        () => libraryShelfEntries(library.data, combinedPlaylists),
+        [library.data, combinedPlaylists],
+    );
     const libraryPlaylistIds = JSON.stringify(combinedPlaylists.map(playlist => playlist.id).sort());
     const refreshLibrary = library.refresh;
     const observedMembers = React.useRef(null);
@@ -372,7 +352,6 @@ export default function AllPlaylistsView({
             setIsSavingOrder(true);
             try {
                 await library.save({ items: draftPlaylists.map(item => item.libraryRef), expectedRevision: mixedRevision }, session);
-                setSortMode('custom');
                 showToast(t('唱片架调整已保存'));
                 handleCancelOrdering();
             } catch (error) {
@@ -392,7 +371,6 @@ export default function AllPlaylistsView({
         if (!shelf || !Number.isInteger(shelf.revision)) {
             writeLocalShelfOrder(accountId, orderedIds);
             setLocalOrderIds(orderedIds);
-            setSortMode('custom');
             showToast(t("歌单排序已保存"));
             setIsOrdering(false);
             return;
@@ -404,14 +382,12 @@ export default function AllPlaylistsView({
             await accountPlaylistsStore.getState().updateShelfOrder(items, shelf.revision);
             clearLocalShelfOrder(accountId);
             setLocalOrderIds([]);
-            setSortMode('custom');
             showToast(t("歌单排序已保存"));
             setIsOrdering(false);
         } catch (error) {
             if (error?.status === 404) {
                 writeLocalShelfOrder(accountId, orderedIds);
                 setLocalOrderIds(orderedIds);
-                setSortMode('custom');
                 showToast(t("歌单排序已保存"));
                 setIsOrdering(false);
             } else if (error?.status === 409) {
@@ -473,13 +449,12 @@ export default function AllPlaylistsView({
             className="record-card record-card--create group cursor-pointer text-center"
             aria-label={t("新建个人歌单")}
         >
-            <div className="record-card__cover mb-3 flex flex-col items-center justify-center border-2 border-dashed border-[var(--line)] rounded-xl aspect-square w-full transition-all duration-200 group-hover:border-[var(--accent)] group-hover:bg-[var(--surface-raised)]">
-                <div className="flex items-center justify-center w-11 h-11 rounded-full bg-[var(--surface-raised)] text-[var(--accent-strong)] mb-2 group-hover:scale-110 transition-transform">
-                    <Plus size={22} strokeWidth={2.2} />
+            <div className="record-card__cover mb-3 flex items-center justify-center border-2 border-dashed border-[var(--line)] rounded-xl aspect-square w-full transition-all duration-200 group-hover:border-[var(--accent)] group-hover:bg-[var(--surface-raised)]">
+                <div className="flex items-center justify-center w-12 h-12 rounded-full bg-[var(--surface-raised)] text-[var(--accent-strong)] group-hover:scale-110 transition-transform">
+                    <Plus size={24} strokeWidth={2.2} />
                 </div>
-                <span className="text-xs font-semibold text-[var(--ink)]">{t("新建歌单")}</span>
             </div>
-            <h4 className="record-card__title truncate text-sm font-semibold text-[var(--ink)] group-hover:text-[var(--accent-strong)]">{t("＋ 新建歌单")}</h4>
+            <h4 className="record-card__title truncate text-sm font-semibold text-[var(--ink)] group-hover:text-[var(--accent-strong)]">{t("新建歌单")}</h4>
         </button>
     ) : null;
 
@@ -509,61 +484,36 @@ export default function AllPlaylistsView({
                     </div>
 
                     {isAuthenticated && (
-                        <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
                             {isOrdering ? (
                                 <>
                                     <button
                                         type="button"
                                         disabled={isSavingOrder}
                                         onClick={handleCancelOrdering}
-                                        className="secondary-button px-3.5 py-1.5 text-xs font-medium rounded-xl cursor-pointer"
+                                        className="settings-button settings-button--quiet"
                                     >{t("取消")}</button>
                                     <button
                                         type="button"
                                         disabled={isSavingOrder}
                                         onClick={handleSaveOrder}
-                                        className="primary-button inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-xl cursor-pointer shadow-sm"
+                                        className="settings-button settings-button--primary primary-button"
                                     >
-                                        {isSavingOrder ? <Loader2 size={13} className="animate-spin" /> : null}
+                                        {isSavingOrder ? <Loader2 size={14} className="animate-spin" /> : null}
                                         <span>{t("完成保存")}</span>
                                     </button>
                                 </>
                             ) : (
-                                <>
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsCreateOpen(true)}
-                                        className="primary-button inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-semibold rounded-xl cursor-pointer"
-                                    >
-                                        <Plus size={14} strokeWidth={2.3} aria-hidden="true" />
-                                        <span>{t("新建歌单")}</span>
-                                    </button>
-                                    {hasPlaylists && (
-                                        <label className="inline-flex items-center">
-                                            <span className="sr-only">{t("排序方式")}</span>
-                                            <select
-                                                value={sortMode}
-                                                onChange={(e) => setSortMode(e.target.value)}
-                                                aria-label={t("排序方式")}
-                                                className="library-sort-select"
-                                            >
-                                                {LIBRARY_SORT_OPTIONS.map((opt) => (
-                                                    <option key={opt.key} value={opt.key}>{t(opt.label)}</option>
-                                                ))}
-                                            </select>
-                                        </label>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={handleStartOrdering}
-                                        disabled={(standalone ? !library.data : accountStatus !== 'ready') || !hasPlaylists}
-                                        className="text-button text-button--accent inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-medium rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] hover:bg-[var(--surface)] cursor-pointer transition-all shadow-2xs"
-                                        aria-label={t(standalone ? '调整资料库顺序' : '调整歌单展示顺序')}
-                                    >
-                                        <ArrowUpDown size={14} aria-hidden="true" />
-                                        <span>{t("排序编辑")}</span>
-                                    </button>
-                                </>
+                                <button
+                                    type="button"
+                                    onClick={handleStartOrdering}
+                                    disabled={(standalone ? !library.data : accountStatus !== 'ready') || !hasPlaylists}
+                                    className="library-toolbar-btn"
+                                    aria-label={t(standalone ? '调整资料库顺序' : '调整歌单展示顺序')}
+                                >
+                                    <ArrowUpDown size={14} aria-hidden="true" />
+                                    <span>{t("排序编辑")}</span>
+                                </button>
                             )}
                         </div>
                     )}
@@ -619,22 +569,22 @@ export default function AllPlaylistsView({
                         className="fixed inset-0 bg-black/45 backdrop-blur-sm transition-opacity"
                         onClick={() => !isCreating && setIsCreateOpen(false)}
                     />
-                    <div className="playlist-modal-dialog relative z-10 animate-[fade-in_0.2s_ease-out]">
-                        <div className="flex items-center justify-between mb-4">
-                            <h3 id="create-playlist-title" className="text-lg font-semibold text-[var(--ink)]">{t("新建个人歌单")}</h3>
+                    <div className="playlist-modal-dialog relative z-10 animate-[fade-in_0.16s_ease-out]">
+                        <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-6 py-4">
+                            <h3 id="create-playlist-title" className="min-w-0 break-words text-[17px] font-semibold tracking-tight text-[var(--ink)]">{t("新建个人歌单")}</h3>
                             <button
                                 type="button"
                                 disabled={isCreating}
                                 onClick={() => setIsCreateOpen(false)}
-                                className="text-[var(--muted)] hover:text-[var(--ink)] p-1 rounded-md cursor-pointer"
+                                className="settings-dialog-close shrink-0"
                                 aria-label={t("关闭对话框")}
                             >
-                                <X size={18} />
+                                <X size={17} />
                             </button>
                         </div>
-                        <form onSubmit={handleCreate} className="space-y-4">
+                        <form onSubmit={handleCreate} className="space-y-4 px-6 py-5">
                             <div>
-                                <label htmlFor="create-playlist-name" className="block text-xs font-medium text-[var(--muted)] mb-1">{t("歌单名称")}{' '}<span className="text-red-500" aria-hidden="true">*</span></label>
+                                <label htmlFor="create-playlist-name" className="settings-field-label">{t("歌单名称")}{' '}<span className="text-[var(--danger)]" aria-hidden="true">*</span></label>
                                 <input
                                     id="create-playlist-name"
                                     ref={nameInputRef}
@@ -646,11 +596,11 @@ export default function AllPlaylistsView({
                                     maxLength={40}
                                     onChange={(e) => setName(e.target.value)}
                                     placeholder={t("输入歌单名称 (1~40字)")}
-                                    className="playlist-modal-input"
+                                    className="settings-field"
                                 />
                             </div>
                             <div>
-                                <label htmlFor="create-playlist-description" className="block text-xs font-medium text-[var(--muted)] mb-1">{t("歌单简介")}</label>
+                                <label htmlFor="create-playlist-description" className="settings-field-label">{t("歌单简介")}</label>
                                 <textarea
                                     id="create-playlist-description"
                                     aria-invalid={errorMsg === '歌单简介不能超过 300 个字符。' || undefined}
@@ -660,23 +610,23 @@ export default function AllPlaylistsView({
                                     rows={3}
                                     onChange={(e) => setDescription(e.target.value)}
                                     placeholder={t("输入歌单简介 (选填，最多300字)")}
-                                    className="playlist-modal-input resize-none"
+                                    className="settings-field resize-none"
                                 />
                             </div>
-                            {errorMsg && <p id="create-playlist-error" role="alert" className="text-xs text-red-500">{t(errorMsg)}</p>}
-                            <div className="flex items-center justify-end gap-3 pt-2">
+                            {errorMsg && <p id="create-playlist-error" role="alert" className="text-sm text-[var(--danger)]">{t(errorMsg)}</p>}
+                            <div className="settings-actions settings-actions--footer">
                                 <button
                                     type="button"
                                     disabled={isCreating}
                                     onClick={() => setIsCreateOpen(false)}
-                                    className="secondary-button px-4 py-2 text-sm font-medium rounded-xl cursor-pointer"
+                                    className="settings-button settings-button--quiet"
                                 >{t("取消")}</button>
                                 <button
                                     type="submit"
                                     disabled={isCreating}
-                                    className="primary-button inline-flex items-center gap-1.5 px-5 py-2 text-sm font-semibold rounded-xl cursor-pointer"
+                                    className="settings-button settings-button--primary primary-button"
                                 >
-                                    {isCreating ? <Loader2 size={16} className="animate-spin" /> : null}
+                                    {isCreating ? <Loader2 size={15} className="animate-spin" /> : null}
                                     <span>{t("创建歌单")}</span>
                                 </button>
                             </div>

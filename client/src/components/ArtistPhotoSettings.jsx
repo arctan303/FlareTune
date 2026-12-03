@@ -92,7 +92,7 @@ export default function ArtistPhotoSettings({ artist, session, onClose, onSaved 
   });
 
   const primary = current?.photos?.[0];
-  return <SettingsEditDialog title={`${t('手动替换')} · ${artist.name}`} busy={Boolean(working)} onClose={onClose} message={error}>
+  return <SettingsEditDialog title={`${t('手动替换')} · ${artist.name}`} size="large" busy={Boolean(working)} onClose={onClose} message={error}>
     <div className="space-y-4">
       {!current && !error && <p role="status">{t('正在加载…')}</p>}
       {primary && <div className="flex items-center gap-3">
@@ -139,8 +139,8 @@ export default function ArtistPhotoSettings({ artist, session, onClose, onSaved 
           }} />
       </label>
       {file && preview && <img src={preview} alt={file.name} className="max-h-52 max-w-full rounded-lg object-contain" />}
-      <SettingsActions>
-        <SettingsButton closeDialog disabled={Boolean(working)}>{t('取消')}</SettingsButton>
+      <SettingsActions className="settings-actions--footer">
+        <SettingsButton closeDialog variant="quiet" disabled={Boolean(working)}>{t('取消')}</SettingsButton>
         <SettingsButton variant="primary" disabled={!current || Boolean(working) || (!selected && !file)} onClick={save}>
           {t(working === 'save' ? '正在保存…' : '保存')}
         </SettingsButton>

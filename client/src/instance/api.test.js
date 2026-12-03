@@ -71,6 +71,13 @@ test('error copy avoids exposing server details or credential existence', () => 
   assert.equal(messageForError(new InstanceApiError(400, 'invalid_username'), 'setup'), '无法完成初始化。请检查管理员用户名和密码后重试。');
 });
 
+test('password change reports the rejected field or expired session', () => {
+  assert.equal(messageForError(new InstanceApiError(401, 'CURRENT_PASSWORD_INCORRECT'), 'change'), '当前密码不正确。');
+  assert.equal(messageForError(new InstanceApiError(400, 'PASSWORD_REUSED'), 'change'), '新密码不能与当前密码相同。');
+  assert.equal(messageForError(new InstanceApiError(401, 'UNAUTHORIZED'), 'change'), '登录状态已失效，请重新登录后再试');
+  assert.equal(messageForError(new InstanceApiError(500, 'invalid_response'), 'change'), '请求暂时无法完成，请重试。');
+});
+
 test('entry statically loads only gate and lazily imports business app', () => {
   const entry = readFileSync(new URL('../entry.jsx', import.meta.url), 'utf8');
   assert.match(entry, /import InstanceGate from '\.\/instance\/InstanceGate\.jsx'/);

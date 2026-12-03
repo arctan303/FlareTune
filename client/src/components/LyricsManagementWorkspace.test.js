@@ -27,28 +27,31 @@ test('candidate quality ordering and safe warnings stay available', () => {
   });
 });
 
-test('native candidate order prioritizes recording fit, then timing and target translation', () => {
+test('workbench uses the inspected score to compare recording fit and timing across sources', () => {
   const candidate = (source, providerLyricId, durationDelta, extra = {}) => ({ source, providerLyricId, durationDelta, ...extra });
-  const candidates = [candidate('custom_krc', 'far', 14), candidate('lrclib', 'line', 1),
-    candidate('lrclib', 'close', 3), candidate('lrclib', 'target', 4),
-    candidate('youtube', 'exact', 0, { versionMatch: 'exact' }), candidate('lrclib', 'wrong', 0, { versionMismatch: true })];
-  const inspected = (syncMode, targetTranslationAvailable = false) => ({ state: 'ready', syncMode, targetTranslationAvailable });
-  const inspections = { 'custom_krc:far': inspected('word', true), 'lrclib:line': inspected('line', true),
-    'lrclib:close': inspected('word'), 'lrclib:target': inspected('word', true), 'youtube:exact': inspected('none'),
-    'lrclib:wrong': inspected('word', true) };
-  assert.deepEqual(sortWorkbenchCandidates(candidates, inspections, { targetLanguage: 'zh' }).map(item => item.providerLyricId),
-    ['exact', 'target', 'close', 'line', 'far', 'wrong']);
+  const candidates = [candidate('custom_krc', 'aligned-word', 22), candidate('lrclib', 'line', 1),
+    candidate('lrclib', 'close-word', 3), candidate('youtube', 'exact-line', 0, { versionMatch: 'exact' }),
+    candidate('lrclib', 'wrong', 0, { versionMismatch: true })];
+  const checked = (score, version, durationDelta, syncMode) => ({ state: 'ready', syncMode,
+    ranking: { score, version, durationDelta, eligible: score !== null } });
+  const inspections = { 'custom_krc:aligned-word': checked(24, 11, 22, 'word'), 'lrclib:line': checked(16, 10, 1, 'line'),
+    'lrclib:close-word': checked(22, 10, 3, 'word'), 'youtube:exact-line': checked(17, 12, 0, 'line'),
+    'lrclib:wrong': checked(null, 0, 0, 'word') };
+  assert.deepEqual(sortWorkbenchCandidates(candidates, inspections).map(item => item.providerLyricId),
+    ['aligned-word', 'close-word', 'exact-line', 'line', 'wrong']);
 });
 
-test('checked candidates use the scoring result and its duration tie-breaker instead of search guesses', () => {
+test('equal inspected scores use version then actual duration and keep unchecked candidates discoverable', () => {
   const candidates = [{ source: 'lrclib', providerLyricId: 'a', durationDelta: 0, score: 100 },
     { source: 'lrclib', providerLyricId: 'b', durationDelta: 7 },
     { source: 'lrclib', providerLyricId: 'c', durationDelta: 5 },
-    { source: 'lrclib', providerLyricId: 'd', durationDelta: 3 }];
-  const checked = (score, durationDelta) => ({ state: 'ready', ranking: { score, durationDelta } });
-  const inspections = { 'lrclib:a': checked(null, 0), 'lrclib:b': checked(34, 2), 'lrclib:c': checked(34, 4) };
+    { source: 'lrclib', providerLyricId: 'd', durationDelta: 3 },
+    { source: 'lrclib', providerLyricId: 'e', durationDelta: 0 }];
+  const checked = (score, version, durationDelta) => ({ state: 'ready', ranking: { score, version, durationDelta } });
+  const inspections = { 'lrclib:a': checked(null, 0, 0), 'lrclib:b': checked(16, 11, 2),
+    'lrclib:c': checked(16, 11, 4), 'lrclib:e': checked(16, 10, 0) };
   assert.deepEqual(sortWorkbenchCandidates(candidates, inspections, { targetLanguage: 'zh' }).map(item => item.providerLyricId),
-    ['b', 'c', 'd', 'a']);
+    ['b', 'c', 'e', 'd', 'a']);
 });
 
 test('translation filters distinguish available languages from a complete target translation', () => {

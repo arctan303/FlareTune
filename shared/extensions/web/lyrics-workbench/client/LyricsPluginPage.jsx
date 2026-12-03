@@ -232,6 +232,8 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   const baselineReady = !workspaceApi || (managed.loaded && Number.isSafeInteger(managed.revision) && typeof managed.recordingVersion === 'string');
   const hasAsset = managed.asset?.status === 'ready';
   const hasTimeline = hasAsset && ['line', 'word'].includes(managed.asset?.original?.syncMode);
+  const canClearExisting = canEdit && !readOnly && baselineReady && hasAsset && !draftReset
+    && !managed.saving && !draftAiBusy && !draftLoadBusy;
   const draftMode = rows.some((row) => row.words?.length) ? 'word'
     : rows.some((row) => row.time) ? 'line' : 'none';
   const followsPlayback = String(playingSong?.id) === String(song?.id);
@@ -417,8 +419,8 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     draftEditVersionRef.current += 1;
     setRows(currentRows.map(row => ({ ...row, translation: '' })));
   };
-  const resetDraft = () => {
-    if (managed.saving) return;
+  const clearExistingDraft = () => {
+    if (!canClearExisting || !canDiscardEdits()) return;
     beginDraft();
     draftRequestRef.current += 1;
     draftEditVersionRef.current += 1;
@@ -427,6 +429,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     setRows([]); setActiveCell(null); setShift(0);
     setDraftAiBusy(false); setDraftLoadBusy(false); setDraftCleanup(false);
     setDraftReset(true);
+    setSection('current');
   };
   const exportFile = (kind) => {
     if (!hasAsset) return;
@@ -504,6 +507,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
       </div>}
       <PageBackButton className="lyric-studio__back" onClick={leaveWorkspace} />
     </header>
+    {draftReset && <p className="lyric-studio__warning" role="status">{t("保存后将清除这首歌的共享歌词。")}</p>}
     {playingSong?.id && !followsPlayback && <div className="lyric-studio__notice">{t('播放器已切换；仍在查看《{title}》。', { title: song.title })}
       <button type="button" onClick={() => {
         if (discardEdits()) host.navigate('current', { songId: playingSong.id });
@@ -511,7 +515,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     {section !== 'current' && readError}
     <div className="lyric-studio__layout">
       {section === 'current' && <section className="lyric-studio__main" aria-label={t("当前歌词")}>
-        {editing && canEdit && managed.aiCompletionEnabled && <div className="mb-3">
+        {editing && !draftReset && canEdit && managed.aiCompletionEnabled && <div className="mb-3">
           <SettingsToggle label={tr('cleanupWithDraft')} checked={draftCleanup}
             disabled={readOnly || draftAiBusy || managed.saving}
             onChange={event => { draftEditVersionRef.current += 1; setDraftCleanup(event.target.checked); }} />
@@ -521,7 +525,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
         {!managed.loading && !managed.error && !hasAsset && !editing && <div className="lyric-studio__empty"><Languages size={28} />
           <strong>{t("这首歌还没有歌词")}</strong>
           <button type="button" onClick={() => setSection('candidates')}>{t("查找歌词")}</button></div>}
-        {(hasAsset || editing) && <div className={'lyric-studio__preview-frame' + (canEdit && (editing ? rows.some((row) => row.time) : hasTimeline) ? ' has-shift-rail' : '')}>
+        {!draftReset && (hasAsset || editing) && <div className={'lyric-studio__preview-frame' + (canEdit && (editing ? rows.some((row) => row.time) : hasTimeline) ? ' has-shift-rail' : '')}>
           <Preview key={song.id} value={managed.lyrics} previewShiftMs={shift}
           currentTime={currentTime} followsPlayback={followsPlayback} editing={editing} rows={rows}
           errors={rowErrors} activeCell={activeCell} onActivate={setActiveCell}
@@ -555,7 +559,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
             <div className="lyric-studio__file-actions">
               <button type="button" disabled={readOnly || !baselineReady || (editing ? !rows.some(row => row.translation) : !managed.asset?.translation) || managed.saving}
                 onClick={clearDraftTranslation}><Trash2 size={16} />{t("清除译文")}</button>
-              <button type="button" disabled={readOnly || !baselineReady || managed.saving} onClick={resetDraft}><Trash2 size={16} />{t("重置歌词")}</button>
+              <button type="button" disabled={!canClearExisting} onClick={clearExistingDraft}><Trash2 size={16} />{t("清除已有歌词")}</button>
             </div></section>}
         </div>}
         <LyricsCandidatePanel key={song.id} api={lyricsWorkspaceApi} song={song} active={section === 'candidates'}

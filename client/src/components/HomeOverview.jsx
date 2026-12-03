@@ -596,7 +596,7 @@ export default function HomeOverview({
               />
             ))}
           </SongColumnShelf>
-        ) : (
+        ) : !recommendationError && (
           <p className="text-sm text-[var(--muted)]">{t('暂无可播放歌曲')}</p>
         )}
       </section>

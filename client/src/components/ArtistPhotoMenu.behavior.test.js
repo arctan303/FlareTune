@@ -6,9 +6,10 @@ import { libraryItemKey } from '../personalLibrary.js';
 const artist = { id: 'local-14', name: 'Artist' };
 const session = { user: { accountId: 'member' }, csrfToken: 'csrf' };
 
-function createMenu(instanceRequest, { libraryState = {}, libraryRef = null, photo = artist } = {}) {
+function createMenu(instanceRequest, { libraryState = {}, libraryRef = null, photo = artist, linkArtist, canManagePhotos } = {}) {
   const toasts = [];
   const saved = [];
+  const linksSaved = [];
   const harness = createBackgroundModuleHarness({ file: new URL('./ArtistPhotoMenu.jsx', import.meta.url),
     modules: {
       'lucide-react': { Ellipsis: 'ellipsis', Loader2: 'loader' },
@@ -18,15 +19,17 @@ function createMenu(instanceRequest, { libraryState = {}, libraryRef = null, pho
         personalLibraryStore: { getState: () => ({ subject: 'member' }) } },
       '../store/useUIStore.js': { showToast: value => toasts.push(value) },
       '../utils/playerMenuKeyboard.js': { handlePlayerMenuKeyDown() {} },
-      './ArtistPhotoSettings.jsx': 'manual-editor', './catalog/FloatingTrackMenu.jsx': 'floating-menu',
+      './ArtistPhotoSettings.jsx': 'manual-editor', './ArtistLinkDialog.jsx': 'artist-link-dialog',
+      './catalog/FloatingTrackMenu.jsx': 'floating-menu',
     }, globals: { AbortController }, nodes: { button: { focus() {} } },
   });
-  const render = () => harness.render({ artist: photo, libraryRef, session, onSaved: value => saved.push(value) });
+  const render = () => harness.render({ artist: photo, libraryRef, session, canManagePhotos, linkArtist,
+    onSaved: value => saved.push(value), ...(linkArtist && { onArtistLinksSaved: () => linksSaved.push(true) }) });
   const open = () => {
     render().props.children[0].props.onClick();
     return Array.from(render().props.children[1].props.children).filter(Boolean);
   };
-  return { harness, render, open, toasts, saved };
+  return { harness, render, open, toasts, saved, linksSaved };
 }
 
 test('artist photo menu offers automatic and manual replacement, and closing the manual draft writes nothing', () => {
@@ -76,6 +79,22 @@ test('a saved entity toggles its own library reference in the same menu without 
   assert.deepEqual(writes.map(({ body }) => body.action), ['add', 'remove']);
   assert.ok(writes.every(({ body, actor }) => body.item === libraryRef && actor === session));
   assert.deepEqual(fixture.toasts, ['已加入资料库', '已从资料库移除']);
+  fixture.harness.unmount();
+});
+
+test('a signed-in member can use the artist merge dialog even when there is no photo editor', () => {
+  const linkArtist = { id: 'art_youtube_UCfixture', name: 'Artist', source: 'youtube' };
+  const fixture = createMenu(() => assert.fail('opening the menu must not write'), { linkArtist, canManagePhotos: false });
+  const [option] = fixture.open();
+  assert.deepEqual(option.props.children, ['合并同一歌手']);
+  option.props.onClick();
+  const editor = fixture.render().props.children[3];
+  assert.equal(editor.type, 'artist-link-dialog');
+  assert.equal(editor.props.artist, linkArtist);
+  editor.props.onSaved(false);
+  assert.deepEqual(fixture.linksSaved, [true]);
+  assert.deepEqual(fixture.toasts, ['歌手已合并。']);
+  assert.equal(fixture.render().props.children[3], false);
   fixture.harness.unmount();
 });
 

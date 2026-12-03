@@ -28,10 +28,38 @@ export function invalidateCatalogSearch(query, language) {
   }
 }
 
+export function invalidateArtistCatalog() {
+  for (const key of pageCache.keys()) {
+    const [base, type] = JSON.parse(key);
+    if (base === getApiBaseUrl() && type === 'artists') pageCache.delete(key);
+  }
+}
+
 function rememberPage(key, page) {
   pageCache.delete(key);
   pageCache.set(key, { page, savedAt: Date.now() });
   if (pageCache.size > CACHE_LIMIT) pageCache.delete(pageCache.keys().next().value);
+}
+
+function mergeArtistPages(previous, next) {
+  const byId = new Map();
+  const items = [];
+  const artworkQuality = url => /^\/media\/(?:artist-photos\/|covers\/[a-f0-9]{16}\.)/u.test(url) ? 2 : Number(Boolean(url));
+  for (const artist of [...previous, ...next]) {
+    if (!artist.id || !byId.has(artist.id)) {
+      if (artist.id) byId.set(artist.id, items.length);
+      items.push(artist);
+      continue;
+    }
+    const index = byId.get(artist.id);
+    const current = items[index];
+    const cover = artist.photoUrl || artist.coverUrl;
+    if (artworkQuality(cover) > artworkQuality(current.photoUrl || current.coverUrl)) {
+      items[index] = { ...current, photoUrl: artist.photoUrl, coverUrl: artist.coverUrl,
+        thumbnailUrl: current.thumbnailUrl || artist.thumbnailUrl };
+    } else if (!current.thumbnailUrl && artist.thumbnailUrl) items[index] = { ...current, thumbnailUrl: artist.thumbnailUrl };
+  }
+  return items;
 }
 
 if (typeof window !== 'undefined') {
@@ -87,7 +115,8 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
     readCatalog(type, { query, language, artist, sort, limit, signal: controller.signal })
       .then((result) => {
         if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
-          const page = { ...result, sourceRevision, status: 'ready' };
+          const items = type === 'artists' ? mergeArtistPages([], result.items) : result.items;
+          const page = { ...result, items, sourceRevision, status: 'ready' };
           rememberPage(key, page);
           setState({ key, ...page });
           setRefreshing(false);
@@ -119,7 +148,8 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
     try {
       const result = await readCatalog(type, { query, language, artist, sort, cursor: current.nextCursor, limit });
       if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
-        const page = { ...result, items: [...current.items, ...result.items], sourceRevision, status: 'ready' };
+        const items = type === 'artists' ? mergeArtistPages(current.items, result.items) : [...current.items, ...result.items];
+        const page = { ...result, items, sourceRevision, status: 'ready' };
         rememberPage(key, page);
         setState({ key, ...page });
       }

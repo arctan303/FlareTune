@@ -10,7 +10,7 @@ import SettingsSkeleton from './SettingsSkeleton.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
 
-const inputClass = 'mt-1.5 block min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] transition-colors';
+const inputClass = 'settings-field';
 
 export function googleReturnMessage() {
   const tag = new URLSearchParams(window.location.search).get('google');
@@ -114,11 +114,11 @@ export function GoogleAccountSettings({ session }) {
     {message && <p role="status" className="mt-3 text-xs">{t(message)}</p>}
     {action && <SettingsEditDialog title={t('验证当前密码')} onClose={close} busy={busy} size="small">
       <form onSubmit={submit} className="space-y-4">
-        <p className="text-xs text-[var(--muted)] leading-relaxed">{t(action === 'unbind' ? '解绑后将退出所有设备，需要重新登录。' : '验证本站密码后，前往 Google 绑定此账号。')}</p>
-        <label className="block text-xs font-semibold">{t('当前密码')}<SettingsInput autoFocus type="password" required autoComplete="current-password"
+        <p className="text-sm text-[var(--muted)] leading-relaxed">{t(action === 'unbind' ? '解绑后将退出所有设备，需要重新登录。' : '验证本站密码后，前往 Google 绑定此账号。')}</p>
+        <label className="block"><span className="settings-field-label">{t('当前密码')}</span><SettingsInput autoFocus type="password" required autoComplete="current-password"
           className={inputClass} value={password} disabled={busy} onChange={event => setPassword(event.target.value)} /></label>
-        {message && <p role="alert" className="text-xs text-red-600">{t(message)}</p>}
-        <SettingsActions className="pt-3 border-t border-[var(--line)]">
+        {message && <p role="alert" className="text-sm text-[var(--danger)]">{t(message)}</p>}
+        <SettingsActions className="settings-actions--footer">
           <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
           <SettingsButton type="submit" variant="primary" disabled={busy}>{t(busy ? '正在验证…' : '继续')}</SettingsButton>
         </SettingsActions>
@@ -183,20 +183,22 @@ export function GoogleAdminSettings({ session }) {
       <SettingsButton disabled={loading} onClick={() => void refresh().catch(() => {})}>{t('重试')}</SettingsButton>
     </div>}
     {message && !draft && <p role="alert" className="mt-3 text-xs text-red-600">{t(message)}</p>}
-    {draft && <SettingsEditDialog title={t('修改 Google 登录配置')} message={message} busy={busy} onClose={close}>
+    {draft && <SettingsEditDialog title={t('修改 Google 登录配置')} size="medium" message={message} busy={busy} onClose={close}>
       <form onSubmit={event => { event.preventDefault(); persist(draft, secret); }} className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block min-w-0 text-xs font-semibold">Client ID<SettingsInput className={inputClass} value={draft.clientId} disabled={busy} maxLength={255}
+        <div className="settings-form-grid">
+          <label className="block min-w-0"><span className="settings-field-label">Client ID</span><SettingsInput className={inputClass} value={draft.clientId} disabled={busy} maxLength={255}
             onChange={event => update('clientId', event.target.value.trim())} placeholder="….apps.googleusercontent.com" /></label>
-          <label className="block min-w-0 text-xs font-semibold">Client Secret<SettingsInput type="password" autoComplete="off" className={inputClass} value={secret} disabled={busy} maxLength={512}
+          <label className="block min-w-0"><span className="settings-field-label">Client Secret</span><SettingsInput type="password" autoComplete="off" className={inputClass} value={secret} disabled={busy} maxLength={512}
             onChange={event => setSecret(event.target.value)} placeholder={t(draft.secretConfigured ? '留空保留已有密钥' : '请输入 Google Client Secret')} /></label>
         </div>
-        {draft.secretConfigured && !draft.secretReady && <p role="alert" className="text-xs text-red-600">{t('已有密钥无法解密，请重新录入 Client Secret。')}</p>}
-        <label className="block text-xs font-semibold">{t('回调来源')}<SettingsInput type="url" required className={inputClass} value={draft.callbackOrigin} disabled={busy}
+        {draft.secretConfigured && !draft.secretReady && <p role="alert" className="text-sm text-[var(--danger)]">{t('已有密钥无法解密，请重新录入 Client Secret。')}</p>}
+        <label className="block"><span className="settings-field-label">{t('回调来源')}</span><SettingsInput type="url" required className={inputClass} value={draft.callbackOrigin} disabled={busy}
           onChange={event => update('callbackOrigin', event.target.value)} /></label>
-        <p className="text-xs text-[var(--muted)] leading-relaxed">{t('将以下完整地址添加到 Google 控制台的 Authorized redirect URIs。')}</p>
-        <code className="block break-all rounded-xl bg-[var(--surface)] p-3 text-xs font-mono">{draft.callbackOrigin.replace(/\/+$/, '')}/auth/google/callback</code>
-        <SettingsActions className="pt-3 border-t border-[var(--line)]">
+        <div className="space-y-1.5">
+          <p className="text-xs text-[var(--muted)] leading-relaxed">{t('将以下完整地址添加到 Google 控制台的 Authorized redirect URIs。')}</p>
+          <code className="block break-all rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-xs font-mono text-[var(--ink)]">{draft.callbackOrigin.replace(/\/+$/, '')}/auth/google/callback</code>
+        </div>
+        <SettingsActions className="settings-actions--footer">
           <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
           <SettingsButton type="submit" variant="primary" disabled={busy}>{t(busy ? '正在保存…' : '保存 Google 配置')}</SettingsButton>
         </SettingsActions>

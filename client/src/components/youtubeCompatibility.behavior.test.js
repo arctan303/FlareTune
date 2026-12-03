@@ -69,7 +69,7 @@ function artistFixture() {
       '../hooks/usePrivateMediaSource.js':{usePrivateMediaImage:src=>({url:src,onError(){}})},
       '../utils/navigation.js':{formatPath:route=>JSON.stringify(route),returnToParentRoute:()=>'',
         syncBrowserHistory:(url,options)=>replacements.push({route:JSON.parse(url),options:{ ...options }})},
-    },globals:{AbortController,window:{addEventListener(){},removeEventListener(){},scrollY:0}},
+    },globals:{AbortController,URLSearchParams,window:{addEventListener(){},removeEventListener(){},scrollY:0}},
   });
   return {...fixture,requests,lookups,catalogCalls,photos,navigations,replacements};
 }
@@ -79,6 +79,7 @@ test('YouTube artist deep links load their browse identity and render upstream n
   const props={artist:{id:'yt:artist:UCone',name:'yt:artist:UCone',source:'youtube'},onPlaySong(){},onBack(){}};
   fixture.render(props);
   assert.equal(fixture.requests[0].key,'yt:artist:UCone');
+  assert.equal(fixture.requests[0].options.visit, true);
   assert.equal(fixture.catalogCalls[0].options.enabled,false);
   fixture.requests[0].resolve({name:'Actual Artist',songs:[ytSong],albums:[{id:'yt:album:MPREb_a',title:'Album'}],coverUrl:'/media/youtube/image?url=x',hasMore:false,total:1});
   await flushBackgroundAsync();
@@ -104,6 +105,7 @@ test('a cold legacy artist URL resolves once and keeps the current tab on the st
   assert.deepEqual(fixture.navigations,[{...resolved,view:'songs'}]);
   assert.deepEqual(fixture.replacements,[{route:{type:'artist',...resolved,view:'songs'},options:{replace:true}}]);
   assert.equal(fixture.requests[0].key,resolved.id);
+  assert.equal(fixture.requests[0].options.visit, true);
   fixture.requests[0].resolve({name:'周杰伦',songs:[ytSong],albums:[],hasMore:false,total:1});
   await flushBackgroundAsync();
   const track=nodes(fixture.render()).find(node=>node.type==='track');
@@ -159,5 +161,45 @@ test('source disconnect retires the visible YouTube artist data and prevents old
   assert.equal(fixture.requests.length,2);
   fixture.requests[1].resolve({name:'Disconnected',songs:[],albums:[],hasMore:false,total:0});
   await flushBackgroundAsync();assert.equal(nodes(fixture.render()).filter(node=>node.type==='track').length,0);
+  fixture.unmount();
+});
+
+test('a merged artist reads and updates the photo of its local primary profile from a source alias', async () => {
+  const fixture = artistFixture();
+  const primary = { id: 'art_loc_primary', name: 'Artist', source: 'local' };
+  const alias = { id: 'art_youtube_UCalias', name: 'Alias', source: 'youtube' };
+  fixture.render({ artist: alias });
+  fixture.requests[0].resolve({ ...alias, name: primary.name, canonicalArtistId: primary.id,
+    artistAliases: [primary, alias], songs: [], albums: [], coverUrl: '/previous-photo.jpg' });
+  await flushBackgroundAsync();
+  const tree = fixture.render();
+  assert.deepEqual(fixture.photos, ['/api/artist-photo?id=art_loc_primary']);
+  const menu = nodes(tree).find(node => node.type === 'artist-photo-menu');
+  assert.equal(menu.props.artist.id, primary.id);
+  assert.equal(menu.props.canManagePhotos, true);
+  menu.props.onSaved({ photos: [{ url: '/new-photo.jpg' }] });
+  const hero = nodes(fixture.render()).find(node => node.props?.className === 'artist-hero-main-photo');
+  assert.equal(hero.props.src, '/new-photo.jpg');
+  fixture.unmount();
+});
+
+test('merged artist details keep available songs and retry the unavailable source', async () => {
+  const fixture = artistFixture();
+  const artist = { id: 'art_loc_primary', name: 'Artist', source: 'local' };
+  const song = { id: 'trk_loc_playable', title: 'Available song', source: 'local' };
+  fixture.render({ artist });
+  fixture.requests[0].resolve({ ...artist, songs: [song], albums: [],
+    sourceWarnings: [{ source: 'youtube', code: 'SOURCE_UNAVAILABLE' }] });
+  await flushBackgroundAsync();
+  const tree = fixture.render();
+  assert.equal(nodes(tree).find(node => node.type === 'track').props.song.id, song.id);
+  const notice = nodes(tree).find(node => node.props?.role === 'status' && text(node).includes('部分音源暂不可用。'));
+  nodes(notice).find(node => node.type === 'button').props.onClick();
+  const retrying = fixture.render();
+  assert.equal(fixture.requests.length, 2);
+  assert.equal(nodes(retrying).find(node => node.type === 'track').props.song.id, song.id);
+  fixture.requests[1].resolve({ ...artist, songs: [song], albums: [] });
+  await flushBackgroundAsync();
+  assert.doesNotMatch(text(fixture.render()), /部分音源暂不可用/);
   fixture.unmount();
 });

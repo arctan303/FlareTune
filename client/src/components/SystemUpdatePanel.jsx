@@ -248,22 +248,22 @@ export function SystemUpdateView({ update }) {
         </SettingsActions>
       </div>
     </SettingsSection>
-    {editing && <SettingsEditDialog title={t('配置更新通道')} busy={busy} onClose={closeConfiguration} message={formError || error}>
+    {editing && <SettingsEditDialog title={t('配置更新通道')} size="medium" busy={busy} onClose={closeConfiguration} message={formError || error}>
       <form onSubmit={save} className="space-y-4">
-        <label className="block space-y-2 text-sm"><span>{t('构建触发地址')}</span>
+        <label className="block"><span className="settings-field-label">{t('构建触发地址')}</span>
           <input className={inputClass} type="password" autoComplete="new-password" value={hookUrl} disabled={busy}
             placeholder={t('留空保留已保存的值')} onChange={event => { setHookUrl(event.target.value); setFormError(''); }} /></label>
-        <label className="block space-y-2 text-sm"><span>{t('构建访问密钥')}</span>
+        <label className="block"><span className="settings-field-label">{t('构建访问密钥')}</span>
           <input className={inputClass} type="password" autoComplete="new-password" value={buildToken} disabled={busy}
             placeholder={t('留空保留已保存的值')} onChange={event => { setBuildToken(event.target.value); setCopied(false); setFormError(''); }} /></label>
         <SettingsActions><SettingsButton disabled={busy} onClick={generate}>{t('生成新密钥')}</SettingsButton>
           {buildToken && <SettingsButton disabled={busy} onClick={() => void copy()}>{t(copied ? '新密钥已复制' : '复制新密钥')}</SettingsButton>}</SettingsActions>
         <p className="text-xs text-[var(--muted)]">{t('保存通道不会启动升级。新密钥还需在构建环境中配置。')}</p>
-        <SettingsActions><SettingsButton closeDialog disabled={busy}>{t('取消')}</SettingsButton>
+        <SettingsActions className="settings-actions--footer"><SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
           <SettingsButton type="submit" variant="primary" disabled={locked}>{t('保存')}</SettingsButton></SettingsActions>
       </form>
     </SettingsEditDialog>}
-    {selected && <SettingsEditDialog title={t('确认系统升级')} busy={busy} onClose={() => setSelected(null)} message={error}>
+    {selected && <SettingsEditDialog title={t('确认系统升级')} size="medium" busy={busy} onClose={() => setSelected(null)} message={error}>
       <form onSubmit={start} className="space-y-4">
         <p className="text-base font-semibold">{data.current?.version || t('未知')}{' → '}{selected.version}</p>
         {selected.channel === 'candidate' && <p role="status" className="text-sm text-[var(--muted)]">{t('这是为本实例确认的待发布版本，尚未正式发布。')}</p>}
@@ -271,11 +271,11 @@ export function SystemUpdateView({ update }) {
         <p className="text-sm text-[var(--muted)]">{t('升级保留已安装插件的版本、配置和数据；不会顺带安装或更新插件。')}</p>
         <p className="text-sm text-[var(--muted)]">{t('更新期间可能短时暂停服务。任务开始后，关闭网页不会取消更新。')}</p>
         {selectedChanged && <p role="alert" className="text-sm text-[var(--danger)]">{t('可用版本已变化，请重新检查更新。')}</p>}
-        <SettingsActions><SettingsButton closeDialog disabled={busy}>{t('取消')}</SettingsButton>
+        <SettingsActions className="settings-actions--footer"><SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
           <SettingsButton type="submit" variant="primary" disabled={locked || !canStart || !!selectedChanged}>{t(busy ? '正在提交更新…' : '确认升级')}</SettingsButton></SettingsActions>
       </form>
     </SettingsEditDialog>}
-    {selection && <SettingsEditDialog title={t('确认本次更新')} busy={busy} onClose={() => setSelection(null)} message={error}>
+    {selection && <SettingsEditDialog title={t('确认本次更新')} size="medium" busy={busy} onClose={() => setSelection(null)} message={error}>
       <form onSubmit={startSelection} className="space-y-4">
         {selection.release && <label className="flex min-h-11 items-center gap-3 text-sm">
           <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--accent)]" checked={selection.includeHost}
@@ -310,7 +310,7 @@ export function SystemUpdateView({ update }) {
         {selection.includeHost && !!selectedPlugins.length && <p className="text-sm text-[var(--muted)]">{t('基础服务验证完成后，将继续更新所选插件。')}</p>}
         {selection.includeHost && <p className="text-sm text-[var(--muted)]">{t('更新期间可能短时暂停服务。任务开始后，关闭网页不会取消更新。')}</p>}
         {selectionChanged && <p role="alert" className="text-sm text-[var(--danger)]">{t('可用版本已变化，请重新检查更新。')}</p>}
-        <SettingsActions><SettingsButton closeDialog disabled={busy}>{t('取消')}</SettingsButton>
+        <SettingsActions className="settings-actions--footer"><SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
           <SettingsButton type="submit" variant="primary" disabled={!canSubmitSelection}>{t(busy ? '正在提交更新…' : '确认升级')}</SettingsButton>
         </SettingsActions>
       </form>

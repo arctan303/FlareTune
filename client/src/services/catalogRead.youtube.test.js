@@ -38,6 +38,25 @@ test('existing detail transport encodes YouTube ids without treating them as loc
   } finally { globalThis.fetch=original; }
 });
 
+test('artist artwork visit opt-in applies only to a first page with a stable identity', async () => {
+  const original = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(new URL(url, 'https://tune.example'));
+    return Response.json({ ok: true, data: { tracks: [] } });
+  };
+  try {
+    await readArtist('art_loc_phoenix', { visit: true });
+    await readArtist('yt:artist:UCphoenix', { visit: true });
+    await readArtist('art_loc_phoenix', { cursor: 'next', visit: true });
+    await readArtist('art_youtube_UCphoenix', { limit: 1 });
+    await readArtist('凤凰传奇', { visit: true });
+    assert.deepEqual(requests.map(url => url.searchParams.get('visit')), ['1', '1', null, null, null]);
+    assert.equal(requests[1].pathname, '/api/artists/art_youtube_UCphoenix');
+    assert.equal(requests[2].searchParams.get('cursor'), 'next');
+  } finally { globalThis.fetch = original; }
+});
+
 test('legacy name lookup uses exact Unicode-normalized matches and respects the original source', async () => {
   const original = globalThis.fetch;
   const requests = [];

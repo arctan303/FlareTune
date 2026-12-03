@@ -14,7 +14,9 @@ export const isValidRandomSongCache = (songs) => {
     return Array.isArray(songs) && songs.length <= RANDOM_SONGS_LIMIT && songs.every((song) => {
         if (!song || song.id == null || !String(song.id).trim()
             || typeof song.audio_url !== 'string' || !song.audio_url.trim()
-            || !isValidSongLanguage(song.language) || seen.has(String(song.id))) return false;
+            || seen.has(String(song.id))) return false;
+        const untagged = song.language == null || (typeof song.language === 'string' && !song.language.trim());
+        if (!untagged && !isValidSongLanguage(song.language)) return false;
         seen.add(String(song.id));
         return true;
     });

@@ -132,7 +132,7 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
           />
         )}
       </Field>
-      <SettingsActions className="pt-3 border-t border-[var(--line)]">
+      <SettingsActions className="settings-actions--footer">
         <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
         <SettingsButton variant="primary" type="submit" disabled={busy}>{t(busy ? "正在保存…" : "保存设置")}</SettingsButton>
       </SettingsActions>
@@ -227,7 +227,7 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
                   </SettingsButton>
                 </div>
               </Section>
-              {nameEditorOpen && <SettingsEditDialog title={t("修改实例名称")} message={message} busy={busy} onClose={() => { setDraft((current) => ({ ...current, 'instance.name': overview.settings['instance.name']?.value || '' })); setNameEditorOpen(false); }}>
+              {nameEditorOpen && <SettingsEditDialog title={t("修改实例名称")} size="small" message={message} busy={busy} onClose={() => { setDraft((current) => ({ ...current, 'instance.name': overview.settings['instance.name']?.value || '' })); setNameEditorOpen(false); }}>
                 {setting('instance.name', t("名称"), t("最多 80 个字符。"))}
               </SettingsEditDialog>}
             </div>
@@ -291,24 +291,26 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
 
               {/* 创建账号弹窗 */}
               {isCreatingAccount && (
-                <SettingsEditDialog title={t("创建新成员账号")} message={message} busy={busy} onClose={() => setIsCreatingAccount(false)}>
-                  <form onSubmit={createAccount} className="grid gap-3.5 sm:grid-cols-2">
-                    <Field label={t("用户名")}>
-                      <SettingsInput className={inputClass} name="username" pattern={'[a-z0-9_.\\-]{3,64}'} minLength={3} maxLength={64} autoComplete="off" required placeholder={t("如 alex_turner")} />
-                    </Field>
-                    <Field label={t("显示名称")}>
-                      <SettingsInput className={inputClass} name="displayName" maxLength={80} autoComplete="off" placeholder={t("用户昵称")} />
-                    </Field>
-                    <Field label={t("角色")}>
-                      <SelectControl aria-label={t("角色")} className={inputClass} name="role">
-                        <option value="member">{t("普通成员")}</option>
-                        <option value="admin">{t("系统管理员")}</option>
-                      </SelectControl>
-                    </Field>
-                    <Field label={t("一次性临时密码")}>
-                      <SettingsInput className={inputClass} type="password" name="temporaryPassword" autoComplete="new-password" minLength={8} maxLength={1024} required placeholder={t("初始临时密码（至少 8 位）")} />
-                    </Field>
-                    <SettingsActions className="sm:col-span-2 pt-3 border-t border-[var(--line)]">
+                <SettingsEditDialog title={t("创建新成员账号")} size="medium" message={message} busy={busy} onClose={() => setIsCreatingAccount(false)}>
+                  <form onSubmit={createAccount} className="space-y-4">
+                    <div className="settings-form-grid">
+                      <Field label={t("用户名")}>
+                        <SettingsInput className={inputClass} name="username" pattern={'[a-z0-9_.\\-]{3,64}'} minLength={3} maxLength={64} autoComplete="off" required placeholder={t("如 alex_turner")} />
+                      </Field>
+                      <Field label={t("显示名称")}>
+                        <SettingsInput className={inputClass} name="displayName" maxLength={80} autoComplete="off" placeholder={t("用户昵称")} />
+                      </Field>
+                      <Field label={t("角色")}>
+                        <SelectControl aria-label={t("角色")} className={inputClass} name="role">
+                          <option value="member">{t("普通成员")}</option>
+                          <option value="admin">{t("系统管理员")}</option>
+                        </SelectControl>
+                      </Field>
+                      <Field label={t("一次性临时密码")}>
+                        <SettingsInput className={inputClass} type="password" name="temporaryPassword" autoComplete="new-password" minLength={8} maxLength={1024} required placeholder={t("初始临时密码（至少 8 位）")} />
+                      </Field>
+                    </div>
+                    <SettingsActions className="settings-actions--footer">
                       <SettingsButton closeDialog variant="quiet" disabled={busy}>{t("取消")}</SettingsButton>
                       <SettingsWriteButton className={buttonClass} type="submit" disabled={busy}>{t("确认创建账号")}</SettingsWriteButton>
                     </SettingsActions>
@@ -398,7 +400,7 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
                   </div>
                 </div>
               </Section>
-              {nameEditorOpen && <SettingsEditDialog title={t("修改实例名称")} message={message} busy={busy} onClose={() => { setDraft((current) => ({ ...current, 'instance.name': overview.settings['instance.name']?.value || '' })); setNameEditorOpen(false); }}>
+              {nameEditorOpen && <SettingsEditDialog title={t("修改实例名称")} size="small" message={message} busy={busy} onClose={() => { setDraft((current) => ({ ...current, 'instance.name': overview.settings['instance.name']?.value || '' })); setNameEditorOpen(false); }}>
                 {setting('instance.name', t("名称"), t("最多 80 个字符。"))}
               </SettingsEditDialog>}
               {originsEditorOpen && <SettingsEditDialog title={t("管理附加允许来源")} message={message} busy={busy} onClose={() => { setDraft((current) => ({ ...current, 'cors.allowed_origins': (overview.settings['cors.allowed_origins']?.value || []).join('\n') })); setOriginsEditorOpen(false); }}>

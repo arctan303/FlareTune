@@ -5,6 +5,7 @@ import { instanceRequest } from '../instance/api.js';
 import { libraryItemKey, personalLibraryStore, usePersonalLibrary } from '../personalLibrary.js';
 import { showToast } from '../store/useUIStore.js';
 import { handlePlayerMenuKeyDown } from '../utils/playerMenuKeyboard.js';
+import ArtistLinkDialog from './ArtistLinkDialog.jsx';
 import ArtistPhotoSettings from './ArtistPhotoSettings.jsx';
 import FloatingTrackMenu from './catalog/FloatingTrackMenu.jsx';
 
@@ -15,10 +16,14 @@ export default function ArtistPhotoMenu({
   onHero,
   libraryRef = null,
   canManagePhotos = true,
+  onArtistLinksSaved,
+  linkArtist = artist,
+  artistAliases = [],
   extraItems = [],
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const trigger = useRef(null);
   const request = useRef(null);
@@ -91,7 +96,8 @@ export default function ArtistPhotoMenu({
 
   const visibleExtras = Array.isArray(extraItems) ? extraItems.filter(Boolean) : [];
   const hasPhotoItems = Boolean(canManagePhotos && artist?.id && accountId);
-  if (!visibleExtras.length && !hasPhotoItems && !hasLibraryItem) return null;
+  const hasArtistLinks = Boolean(onArtistLinksSaved && linkArtist?.id && accountId);
+  if (!visibleExtras.length && !hasPhotoItems && !hasLibraryItem && !hasArtistLinks) return null;
 
   return <>
     <button ref={trigger} type="button" title={label} aria-label={label} aria-haspopup="menu"
@@ -129,8 +135,16 @@ export default function ArtistPhotoMenu({
         {t(visibleExtras.length ? '自动获取写真' : '自动')}</button>}
       {hasPhotoItems && <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setManualOpen(true); }}>
         {t(visibleExtras.length ? '手动替换写真' : '手动替换')}</button>}
+      {hasArtistLinks && <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setLinksOpen(true); }}>
+        {t('合并同一歌手')}</button>}
     </FloatingTrackMenu>}
     {manualOpen && hasPhotoItems && <ArtistPhotoSettings artist={artist} session={session} onClose={() => setManualOpen(false)}
       onSaved={value => { onSaved?.(value); setManualOpen(false); }} />}
+    {linksOpen && hasArtistLinks && <ArtistLinkDialog artist={linkArtist} aliases={artistAliases} session={session}
+      onClose={() => setLinksOpen(false)} onSaved={detached => {
+        setLinksOpen(false);
+        onArtistLinksSaved();
+        showToast(t(detached ? '已移出合并。' : '歌手已合并。'));
+      }} />}
   </>;
 }

@@ -17,12 +17,12 @@ test('recoverable catalog retries a failed first request and preserves rows and 
   requests[0].reject(new Error('offline')); await flushBackgroundAsync();
   let page = harness.render(); assert.equal(page.status, 'error'); assert.equal(page.requestError, 'refresh');
   page.retry(); page = harness.render(); assert.equal(page.status, 'loading');
-  requests[1].resolve({ items: [{ id: 'one' }], hasMore: true, nextOffset: 47 }); await flushBackgroundAsync();
+  requests[1].resolve({ items: [{ id: 'one' }], hasMore: true, nextCursor: 'after-one' }); await flushBackgroundAsync();
   page = harness.render(); const more = page.loadMore();
   requests[2].reject(new Error('offline')); await more; page = harness.render();
-  assert.equal(page.requestError, 'more'); assert.equal(page.items[0].id, 'one'); assert.equal(page.nextOffset, 47);
-  const retried = page.loadMore(); assert.equal(requests[3].options.offset, 47);
-  requests[3].resolve({ items: [{ id: 'two' }], hasMore: false, nextOffset: 48 }); await retried;
+  assert.equal(page.requestError, 'more'); assert.equal(page.items[0].id, 'one'); assert.equal(page.nextCursor, 'after-one');
+  const retried = page.loadMore(); assert.equal(requests[3].options.cursor, 'after-one');
+  requests[3].resolve({ items: [{ id: 'two' }], hasMore: false, nextCursor: null }); await retried;
   page = harness.render(); assert.deepEqual(Array.from(page.items, item => item.id), ['one', 'two']); assert.equal(page.requestError, null);
   page.retry(); page = harness.render(); assert.equal(page.status, 'ready'); assert.equal(page.items.length, 2); assert.equal(page.refreshing, true);
   requests[4].reject(new Error('offline')); await flushBackgroundAsync(); page = harness.render();
@@ -32,7 +32,7 @@ test('recoverable catalog retries a failed first request and preserves rows and 
 
 test('recoverable refresh and pagination cannot race to replace a newly read first page', async () => {
   const { harness, requests } = setup('refresh-page-race', true);
-  requests[0].resolve({ items: [{ id: 'old-first' }], hasMore: true, nextOffset: 20 }); await flushBackgroundAsync();
+  requests[0].resolve({ items: [{ id: 'old-first' }], hasMore: true, nextCursor: 'old' }); await flushBackgroundAsync();
   harness.render().retry(); let page = harness.render();
   requests[1].reject(new Error('offline')); await flushBackgroundAsync();
   page = harness.render(); assert.equal(page.items[0].id, 'old-first');
@@ -40,17 +40,17 @@ test('recoverable refresh and pagination cannot race to replace a newly read fir
   const blockedPage = page.loadMore();
   assert.equal(requests.length, 3, 'a refresh must finish before its cursor is used for pagination');
   await blockedPage;
-  requests[2].resolve({ items: [{ id: 'new-first' }], hasMore: true, nextOffset: 47 }); await flushBackgroundAsync();
+  requests[2].resolve({ items: [{ id: 'new-first' }], hasMore: true, nextCursor: 'new' }); await flushBackgroundAsync();
   page = harness.render(); const more = page.loadMore();
-  assert.equal(requests[3].options.offset, 47, 'use the refreshed cursor, not the old snapshot');
-  requests[3].resolve({ items: [{ id: 'new-second' }], hasMore: false, nextOffset: 48 }); await more;
+  assert.equal(requests[3].options.cursor, 'new', 'use the refreshed cursor, not the old snapshot');
+  requests[3].resolve({ items: [{ id: 'new-second' }], hasMore: false, nextCursor: null }); await more;
   assert.deepEqual(Array.from(harness.render().items, item => item.id), ['new-first', 'new-second']);
   harness.unmount();
 });
 
 test('legacy category callers keep their registered silent next-page behavior', async () => {
   const { harness, requests } = setup('legacy-page', false);
-  requests[0].resolve({ items: [{ id: 'one' }], hasMore: true, nextOffset: 20 }); await flushBackgroundAsync();
+  requests[0].resolve({ items: [{ id: 'one' }], hasMore: true, nextCursor: 'after-one' }); await flushBackgroundAsync();
   const more = harness.render().loadMore(); requests[1].reject(new Error('offline')); await more;
   const page = harness.render(); assert.equal(page.status, 'ready'); assert.equal(page.items.length, 1); assert.equal(page.requestError, null);
   harness.unmount();

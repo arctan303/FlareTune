@@ -7,7 +7,9 @@ import { normalizeTranslationTarget, translationLanguageMatches, translationTarg
 
 const SOURCES = { custom_krc: '自定义逐字源', custom_lrc: '自定义逐行源', lrclib: 'LRCLIB', youtube: 'YouTube Music' };
 const MODES = { word: '逐字', line: '逐行', none: '无时间轴' };
-const VERSION_LABELS = { 40: '原音源同一录音', 30: '时长接近', 20: '时长未知', 10: '时长有差异' };
+const VERSION_LABELS = { exact: '原音源同一录音', aligned: '歌词时间轴吻合', close: '时长接近',
+  unknown: '时长未知', distant: '时长有差异', drift: '歌词时间轴偏差逐渐增大' };
+const LEGACY_VERSION_LABELS = { 40: '原音源同一录音', 30: '时长接近', 20: '时长未知', 10: '时长有差异' };
 const keyOf = (value) => `${value?.source || ''}:${value?.providerLyricId || ''}`;
 const resultDurationDelta = (candidate, result) => result?.ranking ? result.ranking.durationDelta : candidate?.durationDelta;
 const BATCH_SIZE = 4;
@@ -65,6 +67,7 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
   const inspection = selected && inspections[keyOf(selected)];
   const inspectionTarget = inspection?.targetLanguage || targetLanguage;
   const ranking = inspection?.ranking;
+  const versionLabel = VERSION_LABELS[ranking?.versionEvidence] || LEGACY_VERSION_LABELS[ranking?.version];
   const durationDelta = resultDurationDelta(selected, inspection);
   const keepsSelectedTranslation = translationLanguageMatches(inspection?.translation?.language, inspectionTarget);
   const importsOriginalOnly = inspectionTarget && inspection?.translationAvailable && !keepsSelectedTranslation;
@@ -182,7 +185,6 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
         setWarnings(previous => [...previous.filter(item => item.source !== query.source), ...nextWarnings]);
       } else {
         setCandidates(found); setWarnings(nextWarnings);
-        setSelectedKey(found.length ? keyOf(found[0]) : '');
       }
     } catch (failure) {
       if (isCurrent()) setError(failure?.message || '查找歌词失败');
@@ -216,7 +218,7 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
       : candidate.versionMismatch || candidate.warnings?.includes('version_mismatch');
     return <>
       {mismatched && <span className="lyric-studio__match-warning">{t('版本不符')}</span>}
-      {delta > 3 && <span className={delta > 15 ? 'lyric-studio__match-warning' : ''}>
+      {delta > 3 && <span>
         {t('时长差 {seconds} 秒', { seconds: Math.round(delta * 10) / 10 })}</span>}
     </>;
   };
@@ -312,17 +314,17 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
       {inspection?.state === 'ready' && <dl className="lyric-studio__candidate-details">
         {ranking?.eligible ? <>
           <div><dt>{t(inspection.rankingUsesSearch ? '版本得分（按搜索词）' : '版本得分')}</dt>
-            <dd>{t(VERSION_LABELS[ranking.version])} · {t('{score} 分', { score: ranking.version })}</dd></div>
+            <dd>{versionLabel && `${t(versionLabel)} · `}{t('{score} 分', { score: ranking.version })}</dd></div>
           <div><dt>{t('同步类型')}</dt><dd>{t(MODES[inspection.syncMode] || '无时间轴')} · {t('{score} 分', { score: ranking.sync })}</dd></div>
           <div><dt>{t('译文加分')}</dt><dd>{translationLabel(inspection, inspectionTarget, locale)} · {t('+{score} 分', { score: ranking.translation })}</dd></div>
         </> : <>
           {ranking?.eligible === false && <div><dt>{t('版本得分')}</dt>
-            <dd>{t(inspection.rankingUsesSearch ? '未达到搜索评分条件' : '不参与自动择优')}</dd></div>}
+            <dd>{versionLabel && `${t(versionLabel)} · `}{t(inspection.rankingUsesSearch ? '未达到搜索评分条件' : '不参与自动择优')}</dd></div>}
           <div><dt>{t('同步类型')}</dt><dd>{t(MODES[inspection.syncMode] || '无时间轴')}</dd></div>
           <div><dt>{t('译文')}</dt><dd>{translationLabel(inspection, inspectionTarget, locale)}</dd></div>
         </>}
         {Number.isFinite(durationDelta) && <div>
-          <dt>{t('时长差（同分时比较）')}</dt><dd>{t('{seconds} 秒', { seconds: Math.round(durationDelta * 10) / 10 })}</dd>
+          <dt>{t('时长差')}</dt><dd>{t('{seconds} 秒', { seconds: Math.round(durationDelta * 10) / 10 })}</dd>
         </div>}
       </dl>}
       {inspection?.state === 'ready' ? <Preview key={keyOf(selected)} value={inspection} currentTime={currentTime} followsPlayback={followsPlayback} />

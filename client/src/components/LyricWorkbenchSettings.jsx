@@ -95,12 +95,14 @@ export default function LyricWorkbenchSettings({ session, policyResource = null 
         <div className="min-w-0 break-words"><dt className="text-[var(--muted)]">{t('AI 模型方案')}</dt>
           <dd>{selected?.name || t(plans ? '未设置' : plansLoading ? '正在加载…' : '暂时无法验证')}</dd></div>
       </dl>}
-      {data && editor && <SettingsEditDialog title={t('歌词处理')} busy={busy} onClose={close} message={error}>
+      {data && editor && <SettingsEditDialog title={t('歌词处理')} size="medium" busy={busy} onClose={close} message={error}>
         <form className="space-y-4" onSubmit={save}>
-          <SettingsToggle label={t('联网获取歌词')} checked={editor.value.onlineEnabled} disabled={busy}
-            onChange={event => change({ onlineEnabled: event.target.checked })} />
-          <SettingsToggle label={t('启用歌词 AI')} checked={editor.value.completionEnabled} disabled={busy}
-            onChange={event => change({ completionEnabled: event.target.checked })} />
+          <div className="settings-form-group">
+            <SettingsToggle label={t('联网获取歌词')} checked={editor.value.onlineEnabled} disabled={busy}
+              onChange={event => change({ onlineEnabled: event.target.checked })} />
+            <SettingsToggle label={t('启用歌词 AI')} checked={editor.value.completionEnabled} disabled={busy}
+              onChange={event => change({ completionEnabled: event.target.checked })} />
+          </div>
           <div>
             <span className="settings-field-label">{t('AI 模型方案')}</span>
             {plans && <SelectControl className="settings-field" aria-label={t('AI 模型方案')} value={selection(editor.value)} disabled={busy}
@@ -111,11 +113,13 @@ export default function LyricWorkbenchSettings({ session, policyResource = null 
                 {plan.name + ' · ' + plan.model + (!plan.enabled || !plan.hasKey ? ' · ' + t('来源暂不可用') : '')}
               </option>)}
             </SelectControl>}
-            {!plans && plansLoading && <p role="status">{t('正在加载…')}</p>}
+            {!plans && plansLoading && <p role="status" className="text-sm text-[var(--muted)]">{t('正在加载…')}</p>}
             {plansError && <LoadError retry={() => void refreshPlans().catch(() => {})} />}
           </div>
-          <SettingsActions><SettingsButton closeDialog disabled={busy}>{t('取消')}</SettingsButton>
-            <SettingsButton type="submit" variant="primary" disabled={busy}>{t(busy ? '正在保存…' : '保存')}</SettingsButton></SettingsActions>
+          <SettingsActions className="settings-actions--footer">
+            <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
+            <SettingsButton type="submit" variant="primary" disabled={busy}>{t(busy ? '正在保存…' : '保存')}</SettingsButton>
+          </SettingsActions>
         </form>
       </SettingsEditDialog>}
     </SettingsSection>
@@ -189,20 +193,20 @@ function LyricSourcesSettings({ options, onlineEnabled }) {
         {atLimit && <p className="text-xs text-[var(--muted)]">{t('最多添加 {count} 个歌词源。', { count: MAX_LYRIC_SOURCES })}</p>}
       </>}
     </SettingsSection>
-    {data && editor && <SettingsEditDialog title={t(editor.record ? '配置歌词源' : '添加源')} busy={locked} onClose={close} message={error}>
-      {editor.confirmDelete ? <div className="space-y-4">
-        <p>{t('移除“{p0}”歌词源？已保存的歌词不会删除。', { p0: editor.draft.name })}</p>
-        <SettingsActions>
-          <SettingsButton disabled={locked} onClick={() => setEditor(current => ({ ...current, confirmDelete: false }))}>{t('取消')}</SettingsButton>
+    {data && editor && <SettingsEditDialog title={t(editor.record ? '配置歌词源' : '添加源')} size={editor.confirmDelete ? 'small' : 'medium'} busy={locked} onClose={close} message={error}>
+      {editor.confirmDelete ? <div>
+        <p className="text-sm leading-relaxed text-[var(--muted)]">{t('移除“{p0}”歌词源？已保存的歌词不会删除。', { p0: editor.draft.name })}</p>
+        <SettingsActions className="settings-actions--footer">
+          <SettingsButton variant="quiet" disabled={locked} onClick={() => setEditor(current => ({ ...current, confirmDelete: false }))}>{t('取消')}</SettingsButton>
           <SettingsButton variant="danger" disabled={locked} onClick={() => void save(true)}>{t('删除')}</SettingsButton>
         </SettingsActions>
       </div> : <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(false); }}>
         <SourceFields draft={editor.draft} edit={edit} locked={locked} />
         <SourceProbe draft={editor.draft} options={options} disabled={busy || !onlineEnabled} setParentBusy={setTesting} />
-        <SettingsActions>
-          {editor.record && <SettingsButton variant="danger" disabled={locked}
+        <SettingsActions className="settings-actions--footer">
+          {editor.record && <SettingsButton className="settings-actions__start" variant="danger" disabled={locked}
             onClick={() => { setError(''); setEditor(current => ({ ...current, confirmDelete: true })); }}>{t('删除')}</SettingsButton>}
-          <SettingsButton closeDialog disabled={locked}>{t('取消')}</SettingsButton>
+          <SettingsButton closeDialog variant="quiet" disabled={locked}>{t('取消')}</SettingsButton>
           <SettingsButton type="submit" variant="primary" disabled={locked}>{t(busy ? '正在保存…' : '保存')}</SettingsButton>
         </SettingsActions>
       </form>}
@@ -213,24 +217,28 @@ function LyricSourcesSettings({ options, onlineEnabled }) {
 function SourceFields({ draft, edit, locked }) {
   const locale = useLocale();
   return <>
-    <label className="block"><span className="settings-field-label">{t('名称')}</span>
-      <SettingsInput className="settings-field" required maxLength={80} disabled={locked} value={draft.name}
-        onChange={event => edit('name', event.target.value)} /></label>
+    <div className="settings-form-grid">
+      <label className="block min-w-0"><span className="settings-field-label">{t('名称')}</span>
+        <SettingsInput className="settings-field" required maxLength={80} disabled={locked} value={draft.name}
+          onChange={event => edit('name', event.target.value)} /></label>
+      <div className="min-w-0"><span className="settings-field-label">{t('来源译文语言')}</span>
+        <SelectControl className="settings-field" aria-label={t('来源译文语言')} disabled={locked} value={draft.translationLanguage}
+          onChange={event => edit('translationLanguage', event.target.value)}>
+          {LYRIC_TRANSLATION_TARGETS.map(code => <option key={code} value={code}>{translationTargetLabel(code, locale)}</option>)}
+        </SelectControl>
+      </div>
+    </div>
     {Object.entries({ searchUrl: '搜索接口地址', downloadUrl: '下载接口地址' }).map(([field, label]) =>
       <label key={field} className="block"><span className="settings-field-label">{t(label)}</span>
         <SettingsInput className="settings-field" type="url" required={draft.enabled} maxLength={2048} disabled={locked}
           value={draft[field]} onChange={event => edit(field, event.target.value)} /></label>)}
-    <div><span className="settings-field-label">{t('来源译文语言')}</span>
-      <SelectControl className="settings-field" aria-label={t('来源译文语言')} disabled={locked} value={draft.translationLanguage}
-        onChange={event => edit('translationLanguage', event.target.value)}>
-        {LYRIC_TRANSLATION_TARGETS.map(code => <option key={code} value={code}>{translationTargetLabel(code, locale)}</option>)}
-      </SelectControl>
-    </div>
     <label className="block"><span className="settings-field-label">{t('备注')}</span>
       <SettingsTextarea className="settings-field" rows={2} maxLength={500} disabled={locked} value={draft.note}
         onChange={event => edit('note', event.target.value)} /></label>
-    <SettingsToggle label={t('启用歌词源')} checked={draft.enabled} disabled={locked}
-      onChange={event => edit('enabled', event.target.checked)} />
+    <div className="settings-form-group">
+      <SettingsToggle label={t('启用歌词源')} checked={draft.enabled} disabled={locked}
+        onChange={event => edit('enabled', event.target.checked)} />
+    </div>
   </>;
 }
 

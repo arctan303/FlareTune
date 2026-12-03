@@ -362,12 +362,12 @@ export default function AdminCatalogSection() {
 
       {/* 编辑歌曲弹窗 */}
       {editor && <SettingsEditDialog title={t('编辑歌曲')} busy={busy} onClose={closeEditor} closeOnBackdrop size="medium">
-            <form onSubmit={handleSave} className="space-y-5">
+            <form onSubmit={handleSave} className="space-y-4">
               {/* 歌曲特有字段 */}
               {(
                 <>
-                  <div className="space-y-1.5">
-                    <label htmlFor={`${editorId}-title`} className="block text-xs font-semibold text-[var(--ink)]">{t("歌曲标题")}<span className="text-rose-500 ml-1">*</span>
+                  <div>
+                    <label htmlFor={`${editorId}-title`} className="settings-field-label">{t("歌曲标题")}<span className="text-rose-500 ml-1">*</span>
                     </label>
                     <SettingsInput
                       id={`${editorId}-title`}
@@ -376,38 +376,38 @@ export default function AdminCatalogSection() {
                       value={editor.draft.title || ''}
                       onChange={(e) => setDraft('title', e.target.value)}
                       placeholder={t("歌曲名称")}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
+                      className="settings-field"
                     />
                   </div>
 
                   <div className="settings-form-grid">
-                    <div className="space-y-1.5">
-                      <label htmlFor={`${editorId}-artist`} className="block text-xs font-semibold text-[var(--ink)]">{t("歌手")}</label>
+                    <div className="min-w-0">
+                      <label htmlFor={`${editorId}-artist`} className="settings-field-label">{t("歌手")}</label>
                       <SettingsInput
                         id={`${editorId}-artist`}
                         type="text"
                         value={editor.draft.artist || ''}
                         onChange={(e) => setDraft('artist', e.target.value)}
                         placeholder={t("主要艺术家")}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
+                        className="settings-field"
                       />
                     </div>
-                    <div className="space-y-1.5">
-                      <label htmlFor={`${editorId}-album`} className="block text-xs font-semibold text-[var(--ink)]">{t("专辑")}</label>
+                    <div className="min-w-0">
+                      <label htmlFor={`${editorId}-album`} className="settings-field-label">{t("专辑")}</label>
                       <SettingsInput
                         id={`${editorId}-album`}
                         type="text"
                         value={editor.draft.album || ''}
                         onChange={(e) => setDraft('album', e.target.value)}
                         placeholder={t("所属专辑名称")}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
+                        className="settings-field"
                       />
                     </div>
                   </div>
 
                   <div className="settings-form-grid">
-                    <div className="space-y-1.5">
-                      <label htmlFor={`${editorId}-duration`} className="block text-xs font-semibold text-[var(--ink)]">{t("时长（秒）")}</label>
+                    <div className="min-w-0">
+                      <label htmlFor={`${editorId}-duration`} className="settings-field-label">{t("时长（秒）")}</label>
                       <SettingsInput
                         id={`${editorId}-duration`}
                         type="number"
@@ -415,15 +415,15 @@ export default function AdminCatalogSection() {
                         value={editor.draft.duration || ''}
                         onChange={(e) => setDraft('duration', e.target.value)}
                         placeholder={t("如 215")}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)] font-mono"
+                        className="settings-field font-mono"
                       />
                     </div>
-                    <div className="space-y-1.5">
-                      <label htmlFor={`${editorId}-language`} className="block text-xs font-semibold text-[var(--ink)]">{t("歌曲语言")}</label>
+                    <div className="min-w-0">
+                      <label htmlFor={`${editorId}-language`} className="settings-field-label">{t("歌曲语言")}</label>
                       <SelectControl id={`${editorId}-language`} aria-label={t("歌曲语言")}
                         value={editor.draft.language || ''}
                         onChange={(e) => setDraft('language', e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
+                        className="settings-field"
                       >
                         <option value="">{t("未设置")}</option>
                         {ALL_LANGUAGES.map(({ code, label }) => (
@@ -437,23 +437,23 @@ export default function AdminCatalogSection() {
               )}
 
               {/* 封面地址与上传 */}
-              <div className="space-y-2 pt-2 border-t border-[var(--line)]">
-                <label className="block text-xs font-semibold text-[var(--ink)]">{t("封面图片")}</label>
-                <div className="flex items-start gap-3">
+              <div className="space-y-2 pt-3 border-t border-[var(--line)]">
+                <label className="settings-field-label">{t("封面图片")}</label>
+                <div className="flex items-center gap-3.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
                   {editor.draft.cover_url ? (
                     <PrivateCoverImage
                       src={resolveCoverUrl(editor.draft.cover_url)}
                       alt={t("预览")}
-                      className="w-14 h-14 rounded-xl object-cover border border-[var(--line)] shrink-0 bg-[var(--surface)]"
+                      className="w-14 h-14 rounded-lg object-cover border border-[var(--line)] shrink-0 bg-[var(--surface-raised)]"
                     />
                   ) : (
-                    <div className="w-14 h-14 rounded-xl border border-dashed border-[var(--line)] flex items-center justify-center shrink-0 text-[var(--muted)] bg-[var(--surface)]">
+                    <div className="w-14 h-14 rounded-lg border border-dashed border-[var(--line)] flex items-center justify-center shrink-0 text-[var(--muted)] bg-[var(--surface-raised)]">
                       <Disc size={20} />
                     </div>
                   )}
-                  <div className="flex-1 space-y-2">
-                    <label className="inline-flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer transition-colors focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--accent)]">
-                      <Upload size={13} />
+                  <div className="flex-1 min-w-0">
+                    <label className="settings-button cursor-pointer">
+                      <Upload size={14} />
                       <span>{editor.draft.cover_url ? t("替换封面") : t("上传封面")}</span>
                       <SettingsInput
                         type="file"
@@ -472,14 +472,14 @@ export default function AdminCatalogSection() {
 
               {/* 上传反馈 */}
               {uploadNotice && (
-                <div className="text-[11px] px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--line)] text-[var(--accent)]">
+                <div className="text-xs px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--line)] text-[var(--accent)]">
                   {t(uploadNotice)}
                 </div>
               )}
-              {message && <div role="alert" className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]">{t(message)}</div>}
+              {message && <div role="alert" className="rounded-xl border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-sm text-[var(--danger)]">{t(message)}</div>}
 
               {/* 底部提交栏 */}
-              <SettingsActions className="pt-4 border-t border-[var(--line)]">
+              <SettingsActions className="settings-actions--footer">
                 <SettingsButton
                   type="button"
                   variant="quiet"

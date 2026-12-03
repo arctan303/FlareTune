@@ -78,11 +78,11 @@ export default function NativeAiSettings({ session }) {
       </div>
       <SettingsButton onClick={() => open(plan)} aria-label={plan.name + ' · ' + t('配置')}>{t('配置')}</SettingsButton>
     </li>)}</ul>}
-    {editor && <SettingsEditDialog title={t(editor.plan ? '配置方案' : '添加方案')} busy={busy} onClose={close} message={error}>
-      {editor.confirmDelete ? <div className="space-y-4">
-        <p>{t('确定删除此 AI 方案？')}</p>
-        <SettingsActions>
-          <SettingsButton disabled={busy} onClick={() => setEditor(current => ({ ...current, confirmDelete: false }))}>{t('取消')}</SettingsButton>
+    {editor && <SettingsEditDialog title={t(editor.plan ? '配置方案' : '添加方案')} size={editor.confirmDelete ? 'small' : 'medium'} busy={busy} onClose={close} message={error}>
+      {editor.confirmDelete ? <div>
+        <p className="text-sm leading-relaxed text-[var(--muted)]">{t('确定删除此 AI 方案？')}</p>
+        <SettingsActions className="settings-actions--footer">
+          <SettingsButton variant="quiet" disabled={busy} onClick={() => setEditor(current => ({ ...current, confirmDelete: false }))}>{t('取消')}</SettingsButton>
           <SettingsButton variant="danger" disabled={busy} onClick={() => void save(true)}>{t('删除')}</SettingsButton>
         </SettingsActions>
       </div> : <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(false); }}>
@@ -90,10 +90,10 @@ export default function NativeAiSettings({ session }) {
           fetchModels={(body, signal) => instanceRequest(path + '/models', {
             method: 'POST', body, signal, csrfToken: session.csrfToken, expectedAccountId: accountId,
           })} />
-        <SettingsActions>
-          {editor.plan && <SettingsButton variant="danger" disabled={busy}
+        <SettingsActions className="settings-actions--footer">
+          {editor.plan && <SettingsButton className="settings-actions__start" variant="danger" disabled={busy}
             onClick={() => { setError(''); setEditor(current => ({ ...current, confirmDelete: true })); }}>{t('删除')}</SettingsButton>}
-          <SettingsButton closeDialog disabled={busy}>{t('取消')}</SettingsButton>
+          <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
           <SettingsButton variant="primary" type="submit" disabled={busy}>{t(busy ? '正在保存…' : '保存')}</SettingsButton>
         </SettingsActions>
       </form>}
@@ -143,18 +143,20 @@ function AiPlanFields({ draft, plan, edit, busy, fetchModels }) {
   return <>
     <label className="block">{fieldLabel('名称')}<SettingsInput className="settings-field" value={draft.name} maxLength={80} required
       disabled={busy} onChange={event => edit({ name: event.target.value })} /></label>
-    <div>{fieldLabel('供应商')}
-      <SelectControl className="settings-field" aria-label={t('供应商')} value={draft.kind} disabled={busy}
-        onChange={event => changeConnection({ kind: event.target.value, protocol: AI_SOURCES[event.target.value].protocol,
-          baseUrl: '', apiKey: '', model: '' })}>
-        {Object.entries(AI_SOURCES).map(([id, item]) => <option key={id} value={id}>{t(item.name)}</option>)}
-      </SelectControl>
-    </div>
-    <div>{fieldLabel('请求协议')}
-      <SelectControl className="settings-field" aria-label={t('请求协议')} value={draft.protocol} disabled={busy}
-        onChange={event => changeConnection({ protocol: event.target.value, baseUrl: '', apiKey: '', model: '' })}>
-        {Object.entries(AI_PROTOCOLS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-      </SelectControl>
+    <div className="settings-form-grid">
+      <div className="min-w-0">{fieldLabel('供应商')}
+        <SelectControl className="settings-field" aria-label={t('供应商')} value={draft.kind} disabled={busy}
+          onChange={event => changeConnection({ kind: event.target.value, protocol: AI_SOURCES[event.target.value].protocol,
+            baseUrl: '', apiKey: '', model: '' })}>
+          {Object.entries(AI_SOURCES).map(([id, item]) => <option key={id} value={id}>{t(item.name)}</option>)}
+        </SelectControl>
+      </div>
+      <div className="min-w-0">{fieldLabel('请求协议')}
+        <SelectControl className="settings-field" aria-label={t('请求协议')} value={draft.protocol} disabled={busy}
+          onChange={event => changeConnection({ protocol: event.target.value, baseUrl: '', apiKey: '', model: '' })}>
+          {Object.entries(AI_PROTOCOLS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </SelectControl>
+      </div>
     </div>
     <label className="block">{fieldLabel('服务地址')}<SettingsInput className="settings-field" type="url" value={draft.baseUrl}
       placeholder={effectiveAiBaseUrl(draft.kind, '', draft.protocol)} required={!effectiveAiBaseUrl(draft.kind, '', draft.protocol)}
@@ -162,24 +164,28 @@ function AiPlanFields({ draft, plan, edit, busy, fetchModels }) {
     <label className="block">{fieldLabel('API Key')}<SettingsInput className="settings-field" type="password" autoComplete="new-password"
       value={draft.apiKey} required={keyRequired} disabled={busy}
       onChange={event => changeConnection({ apiKey: event.target.value })} /></label>
-    <div className="flex items-center justify-between gap-3">
-      <label className="settings-field-label mb-0" htmlFor="native-ai-plan-model">{t('模型 ID')}</label>
-      <SettingsButton disabled={busy || loading || (keyRequired && !draft.apiKey.trim())} onClick={() => void readModels()}>
-        {t(loading ? '正在获取模型…' : '获取模型')}
-      </SettingsButton>
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-3">
+        <label className="settings-field-label mb-0" htmlFor="native-ai-plan-model">{t('模型 ID')}</label>
+        <SettingsButton disabled={busy || loading || (keyRequired && !draft.apiKey.trim())} onClick={() => void readModels()}>
+          {t(loading ? '正在获取模型…' : '获取模型')}
+        </SettingsButton>
+      </div>
+      <div className="model-input" ref={modelField}>
+        <SettingsInput id="native-ai-plan-model" className={'settings-field' + (models.length ? ' pr-11' : '')} value={draft.model}
+          placeholder={t('获取模型后选择，或手动填写模型 ID')} maxLength={160} required disabled={busy}
+          onChange={event => edit({ model: event.target.value })} />
+        {!!models.length && <SelectControl aria-label={t('选择模型')} className="model-input__choices" menuAnchorRef={modelField}
+          value={models.includes(draft.model) ? draft.model : ''} disabled={busy}
+          onChange={event => edit({ model: event.target.value })}>
+          <option disabled value="">{t('选择模型')}</option>{models.map(model => <option key={model} value={model}>{model}</option>)}
+        </SelectControl>}
+      </div>
+      {listMessage && <p role="status" className="text-xs text-[var(--muted)]">{t(listMessage)}</p>}
     </div>
-    <div className="model-input" ref={modelField}>
-      <SettingsInput id="native-ai-plan-model" className={'settings-field' + (models.length ? ' pr-12' : '')} value={draft.model}
-        placeholder={t('获取模型后选择，或手动填写模型 ID')} maxLength={160} required disabled={busy}
-        onChange={event => edit({ model: event.target.value })} />
-      {!!models.length && <SelectControl aria-label={t('选择模型')} className="model-input__choices" menuAnchorRef={modelField}
-        value={models.includes(draft.model) ? draft.model : ''} disabled={busy}
-        onChange={event => edit({ model: event.target.value })}>
-        <option disabled value="">{t('选择模型')}</option>{models.map(model => <option key={model} value={model}>{model}</option>)}
-      </SelectControl>}
+    <div className="settings-form-group">
+      <SettingsToggle label={t('启用方案')} checked={draft.enabled} disabled={busy}
+        onChange={event => edit({ enabled: event.target.checked })} />
     </div>
-    {listMessage && <p role="status" className="text-sm">{t(listMessage)}</p>}
-    <SettingsToggle label={t('启用方案')} checked={draft.enabled} disabled={busy}
-      onChange={event => edit({ enabled: event.target.checked })} />
   </>;
 }

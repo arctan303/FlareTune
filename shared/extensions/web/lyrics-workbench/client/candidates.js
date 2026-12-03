@@ -145,21 +145,21 @@ export function sortLyricsCandidates(candidates, inspections = {}, { targetLangu
   if (!Array.isArray(candidates)) return [];
   const candidateKey = (c) => `${c?.source || ''}:${c?.providerLyricId || ''}`;
   const indexed = candidates.map((candidate, index) => ({ candidate, index }));
+  const useServerRanking = Boolean(targetLanguage) || Object.values(inspections).some(item => item?.ranking);
   indexed.sort((a, b) => {
     const keyA = candidateKey(a.candidate);
     const keyB = candidateKey(b.candidate);
     const inspectionA = inspections[keyA];
     const inspectionB = inspections[keyB];
-    const matchDifference = getCandidateMatchTier(b.candidate, inspectionB, Boolean(targetLanguage))
-      - getCandidateMatchTier(a.candidate, inspectionA, Boolean(targetLanguage));
-    if (targetLanguage) {
-      return nativeCandidateScore(b.candidate, inspectionB) - nativeCandidateScore(a.candidate, inspectionA)
+    if (useServerRanking) {
+      return compareWorkbenchCandidates(a.candidate, inspectionA, b.candidate, inspectionB)
         || candidateDurationDelta(a.candidate, inspectionA) - candidateDurationDelta(b.candidate, inspectionB)
         || a.index - b.index;
     }
     // User-configured sources are the primary choices; built-in LRCLIB follows.
     const sourceDifference = Number(a.candidate?.source === 'lrclib') - Number(b.candidate?.source === 'lrclib');
     if (sourceDifference) return sourceDifference;
+    const matchDifference = getCandidateMatchTier(b.candidate, inspectionB) - getCandidateMatchTier(a.candidate, inspectionA);
     if (matchDifference) return matchDifference;
     const scoreA = Number(a.candidate?.score);
     const scoreB = Number(b.candidate?.score);
@@ -180,11 +180,22 @@ export function sortLyricsCandidates(candidates, inspections = {}, { targetLangu
   return indexed.map((item) => item.candidate);
 }
 
-function nativeCandidateScore(candidate, inspection) {
-  if (inspection?.ranking) return inspection.ranking.score ?? 0;
-  const version = getCandidateMatchTier(candidate, inspection, true);
-  const sync = { word: 3, line: 2, none: 1 }[inspection?.syncMode] ?? 0;
-  return version ? version * 10 + sync * 2 + Number(Boolean(inspection?.targetTranslationAvailable)) : 0;
+function compareWorkbenchCandidates(candidateA, inspectionA, candidateB, inspectionB) {
+  const rankingA = inspectionA?.ranking;
+  const rankingB = inspectionB?.ranking;
+  const groupA = workbenchCandidateGroup(candidateA, inspectionA);
+  const groupB = workbenchCandidateGroup(candidateB, inspectionB);
+  if (groupA !== groupB) return groupB - groupA;
+  if (groupA === 2) return rankingB.score - rankingA.score || (rankingB.version ?? 0) - (rankingA.version ?? 0);
+  return getCandidateMatchTier(candidateB, inspectionB, true) - getCandidateMatchTier(candidateA, inspectionA, true);
+}
+
+function workbenchCandidateGroup(candidate, inspection) {
+  if (inspection?.ranking) {
+    return inspection.ranking.eligible !== false && Number.isFinite(inspection.ranking.score) ? 2 : 0;
+  }
+  // Pick which summary to inspect first without presenting an uninspected score.
+  return Number(inspection?.state !== 'error' && getCandidateMatchTier(candidate, inspection, true) > 0);
 }
 
 function candidateDurationDelta(candidate, inspection) {
@@ -195,8 +206,8 @@ function candidateDurationDelta(candidate, inspection) {
 export function getCandidateMatchTier(candidate, inspection, native = false) {
   if (candidate?.versionMismatch || candidate?.warnings?.includes('version_mismatch')
     || inspection?.warnings?.includes('version_mismatch')) return 0;
-  if (candidate?.durationDelta !== null && candidate?.durationDelta !== undefined
-    && Number(candidate.durationDelta) > 15) return native ? 0 : 1;
+  // Only a completed inspection can make a final decision about workbench eligibility.
+  if (!native && Number(candidate?.durationDelta) > 15) return 1;
   if (!native) return 2;
   if (candidate?.versionMatch === 'exact') return 4;
   if (!Number.isFinite(candidate?.durationDelta)) return 2;

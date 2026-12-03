@@ -19,7 +19,7 @@ import { showToast, useUIStore } from '../store/useUIStore.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { authenticatedFetch } from '../services/authenticatedFetch.js';
 import { readArtist, resolveArtistByName } from '../services/catalogRead.js';
-import { useCatalogPage } from '../hooks/useCatalogPage.js';
+import { invalidateArtistCatalog, useCatalogPage } from '../hooks/useCatalogPage.js';
 import { usePrivateMediaImage } from '../hooks/usePrivateMediaSource.js';
 import SongColumnShelf from './catalog/SongColumnShelf.jsx';
 import AlbumPreviewGrid from './catalog/AlbumPreviewGrid.jsx';
@@ -97,13 +97,19 @@ export default function ArtistDetailView({
   const isYouTubeArtist = isYouTubeEntity({ id: artistId, source: artistSource });
   const [remoteArtist, setRemoteArtist] = useState(null);
   const profile = remoteArtist?.key === artistKey && (!isYouTubeArtist || remoteArtist.revision === sourceRevision) ? remoteArtist.data : null;
+  const artistAliases = profile?.artistAliases || [];
+  const hasArtistLinks = artistAliases.length > 1;
+  const primaryArtist = artistAliases.find(alias => alias.id === profile?.canonicalArtistId);
+  const photoArtistId = hasArtistLinks
+    ? (primaryArtist?.source === 'local' ? primaryArtist.id : null)
+    : (isYouTubeArtist ? null : artistId);
   const artistName = profile?.name || identified?.name || (routeName && routeName !== artistId ? routeName : t('歌手'));
   const fallbackCover = profile?.photoUrl || profile?.coverUrl || identified?.coverUrl || artist?.coverUrl || '';
   const [artistPhoto, setArtistPhoto] = useState(null);
   const [isPhotoLoading, setIsPhotoLoading] = useState(false);
   const photoReadVersion = useRef(0);
   const photoOwner = useRef(null);
-  const currentPhotoOwner = artistId && session?.user?.accountId ? `${session.user.accountId}:${artistId}` : null;
+  const currentPhotoOwner = photoArtistId && session?.user?.accountId ? `${session.user.accountId}:${photoArtistId}` : null;
   photoOwner.current = currentPhotoOwner;
 
   const [fetchedSongs, setFetchedSongs] = useState([]);
@@ -114,8 +120,8 @@ export default function ArtistDetailView({
   const retryArtist = () => setRetryVersion(value => value + 1);
   const [artistPage, setArtistPage] = useState({ hasMore: false, total: 0, loadingMore: false });
   const localAlbumResults = useCatalogPage('albums', { artist: artistId || '',
-    limit: currentSubView === 'albums' ? 50 : 10, enabled: !isYouTubeArtist && Boolean(artistId), recoverable: true });
-  const albumResults = !artistId || isYouTubeArtist
+    limit: currentSubView === 'albums' ? 50 : 10, enabled: !isYouTubeArtist && !hasArtistLinks && Boolean(artistId), recoverable: true });
+  const albumResults = !artistId || isYouTubeArtist || hasArtistLinks
     ? { items: profile?.albums || [], status: songsStatus, hasMore: false, total: profile?.albums?.length ?? 0, retry: retryArtist }
     : localAlbumResults;
 
@@ -146,12 +152,13 @@ export default function ArtistDetailView({
     songsOwnerRef.current = owner;
     setArtistPage(previous => ({ ...(changedArtist ? { hasMore: false, total: 0 } : previous), error: false, loadingMore: false }));
     setSongsStatus('loading');
-    readArtist(id, { signal: controller.signal })
+    readArtist(id, { signal: controller.signal, visit: true })
       .then((data) => {
         if (controller.signal.aborted || (generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
         setRemoteArtist({ key: artistKey, data, revision: sourceRevision });
         setFetchedSongs(data.songs);
-        setArtistPage({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total, loadingMore: false });
+        setArtistPage({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total,
+          sourceWarnings: data.sourceWarnings, loadingMore: false });
         setSongsStatus('ready');
       })
       .catch((error) => { if (error.name !== 'AbortError' && !controller.signal.aborted && generation === artistGenerationRef.current && (!isYouTubeArtist || sourceRevision === getMusicSourcesRevision())) { console.warn('获取歌手歌曲失败:', error); setSongsStatus('error'); } });
@@ -166,7 +173,8 @@ export default function ArtistDetailView({
       const data = await readArtist(artistId, { cursor: artistPage.nextCursor });
       if ((generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
       setFetchedSongs((previous) => [...previous, ...data.songs]);
-      setArtistPage({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total, loadingMore: false });
+      setArtistPage(previous => ({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total,
+        sourceWarnings: [...(previous.sourceWarnings || []), ...(data.sourceWarnings || [])], loadingMore: false }));
     } catch {
       if ((generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
       setArtistPage((previous) => ({ ...previous, loadingMore: false, error: true }));
@@ -186,6 +194,11 @@ export default function ArtistDetailView({
   }, [artist?.songs, fetchedSongs, isYouTubeArtist, profile]);
 
   const albums = albumResults.items;
+  const partialSources = Boolean(artistPage.sourceWarnings?.length);
+  const sourceWarning = partialSources && <div role="status" className="app-inline-notice mb-4">
+    <span>{t('部分音源暂不可用。')}</span>
+    <button type="button" className="app-section-link" onClick={retryArtist} disabled={songsStatus === 'loading'}>{t('重试')}</button>
+  </div>;
   const songFailure = (songsStatus === 'error' || artistPage.error) && <div role="alert" className="app-inline-notice mb-4">
     <span>{artistId ? t('歌曲加载失败') : t('{p0}加载失败', { p0: t('歌手') })}</span>
     <button type="button" className="app-section-link" onClick={artistPage.error ? loadMoreArtistSongs : retryArtist} disabled={artistPage.loadingMore}>{t('重试')}</button>
@@ -196,16 +209,16 @@ export default function ArtistDetailView({
 
   // 获取歌手高清写真
   useEffect(() => {
-    if (!session?.authenticated || isYouTubeArtist || !artistId) {
+    if (!session?.authenticated || !currentPhotoOwner) {
       setArtistPhoto(null);
       setIsPhotoLoading(false);
       return;
     }
 
-    if (ARTIST_PHOTO_CACHE.has(artistId)) {
-      const cached = ARTIST_PHOTO_CACHE.get(artistId);
+    if (ARTIST_PHOTO_CACHE.has(photoArtistId)) {
+      const cached = ARTIST_PHOTO_CACHE.get(photoArtistId);
       if (Array.isArray(cached) && cached.length > 0 && cached[0]?.url) {
-        setArtistPhoto(cached[0]);
+        setArtistPhoto({ owner: currentPhotoOwner, photo: cached[0] });
         setIsPhotoLoading(false);
         preloadAndDecodeImage(cached[0].url);
         return;
@@ -218,18 +231,18 @@ export default function ArtistDetailView({
     setIsPhotoLoading(true);
 
     const apiBase = getArtistPhotoApiBase();
-    const query = new URLSearchParams({ id: artistId });
+    const query = new URLSearchParams({ id: photoArtistId });
     authenticatedFetch(`${apiBase}/api/artist-photo?${query}`, { credentials: 'include' })
       .then((res) => res.json())
       .then(async (data) => {
         if (isCancelled || version !== photoReadVersion.current) return;
         const photos = data?.data?.photos || [];
-        ARTIST_PHOTO_CACHE.set(artistId, photos);
+        ARTIST_PHOTO_CACHE.set(photoArtistId, photos);
         if (photos.length > 0 && photos[0]?.url) {
           const photoUrl = photos[0].url;
           await preloadAndDecodeImage(photoUrl);
           if (!isCancelled && version === photoReadVersion.current) {
-            setArtistPhoto(photos[0]);
+            setArtistPhoto({ owner: currentPhotoOwner, photo: photos[0] });
           }
         }
       })
@@ -243,14 +256,20 @@ export default function ArtistDetailView({
     return () => {
       isCancelled = true;
     };
-  }, [artistId, isYouTubeArtist, session?.authenticated]);
+  }, [photoArtistId, currentPhotoOwner, session?.authenticated]);
 
   // 视觉大片兜底：写真优先 -> 外部传入封面 -> 第一首歌曲专辑封面
   const firstSongCover = songs.length > 0 ? (songs[0].cover_url || songs[0].coverUrl) : '';
-  const displayAvatar = artistPhoto?.url || fallbackCover || firstSongCover;
-  const canManagePhotos = session?.authenticated && !session.mustChangePassword && !isYouTubeArtist && Boolean(artistId);
+  const currentPhoto = artistPhoto?.owner === currentPhotoOwner ? artistPhoto?.photo : null;
+  const displayAvatar = currentPhoto?.url || fallbackCover || firstSongCover;
+  const canManagePhotos = session?.authenticated && !session.mustChangePassword && Boolean(currentPhotoOwner);
   const libraryRef = session?.authenticated && !session.mustChangePassword
     ? libraryEntityReference('artist', profile || (artistId && { ...artist, id: artistId })) : null;
+  const linkArtist = artistAliases.find(alias => alias.id === profile?.id) || profile;
+  const onArtistLinksSaved = libraryRef && linkArtist ? () => {
+    invalidateArtistCatalog();
+    retryArtist();
+  } : undefined;
   const { url: resolvedAvatar, onError: onAvatarError } = usePrivateMediaImage(displayAvatar);
 
   const firstPlayableSong = songs.find(isPlayableSong);
@@ -360,6 +379,9 @@ export default function ArtistDetailView({
               artist={{ id: artistId, name: artistName }}
               session={session}
               libraryRef={libraryRef}
+              linkArtist={linkArtist}
+              artistAliases={artistAliases}
+              onArtistLinksSaved={onArtistLinksSaved}
               canManagePhotos={false}
               onHero={false}
               extraItems={[
@@ -389,6 +411,7 @@ export default function ArtistDetailView({
           )}
 
           {/* 全量歌曲列表 */}
+          {sourceWarning}
           {songs.length > 0 && songFailure}
           {songs.length > 0 ? (
             <div className="full-song-grid">
@@ -416,7 +439,7 @@ export default function ArtistDetailView({
             <CatalogSkeleton type="songs" overview={false} trackGridClassName="full-song-grid" />
           ) : songsStatus === 'error' ? (
             songFailure
-          ) : (
+          ) : !partialSources && (
             <div className="theme-empty text-xs py-14 rounded-2xl border-0 bg-[var(--surface)] text-[var(--muted)] flex flex-col items-center justify-center gap-2 shadow-xs">
               <span>{t("该歌手暂无可播放歌曲")}</span>
             </div>
@@ -444,7 +467,8 @@ export default function ArtistDetailView({
           </div>
 
           {/* 全量专辑网格 */}
-          {!artistId && songsStatus === 'error' ? songFailure : <CatalogReadState resource={albumResults} type="albums" emptyLabel={t('该歌手暂无收录专辑')}>
+          {sourceWarning}
+          {!artistId && songsStatus === 'error' ? songFailure : (!partialSources || albums.length > 0) && <CatalogReadState resource={albumResults} type="albums" emptyLabel={t('该歌手暂无收录专辑')}>
             <>
               <AlbumPreviewGrid albums={albums} maxRows={Infinity} onOpen={openAlbum} />
               {albumResults.hasMore && <button type="button" className="secondary-button mt-6 px-4 py-2" onClick={albumResults.loadMore} disabled={albumResults.loadingMore || albumResults.refreshing}>{albumResults.loadingMore ? t("加载中…") : t("加载更多")}</button>}
@@ -517,9 +541,12 @@ export default function ArtistDetailView({
           </div>
           <ArtistPhotoMenu
             key={currentPhotoOwner || artistKey}
-            artist={{ id: artistId, name: artistName }}
+            artist={{ id: photoArtistId, name: artistName }}
             session={session}
             libraryRef={libraryRef}
+            linkArtist={linkArtist}
+            artistAliases={artistAliases}
+            onArtistLinksSaved={onArtistLinksSaved}
             canManagePhotos={canManagePhotos}
             onHero={!isScrolled}
             extraItems={[
@@ -532,8 +559,8 @@ export default function ArtistDetailView({
               if (photoOwner.current !== currentPhotoOwner) return;
               const photos = value.photos || [];
               photoReadVersion.current += 1;
-              publishArtistPhotoUpdate(artistName, photos, artistId);
-              setArtistPhoto(photos[0] || null);
+              publishArtistPhotoUpdate(artistName, photos, photoArtistId);
+              setArtistPhoto({ owner: currentPhotoOwner, photo: photos[0] || null });
               setIsPhotoLoading(false);
             }}
           />
@@ -619,6 +646,7 @@ export default function ArtistDetailView({
 
       {/* 3. 下方内容主体 (清爽通透，在当前主题背景上舒展呈现，不再有死黑长条挤压) */}
       <div className="relative z-20 w-full mx-auto px-6 sm:px-10 lg:px-12 space-y-12 pt-6">
+        {sourceWarning}
         {/* 歌曲预览按列排列，超过 20 首可进入完整列表。 */}
         <section aria-labelledby="artist-tracks-title" className="space-y-4">
           <div className="flex items-center justify-between pb-1">
@@ -653,7 +681,7 @@ export default function ArtistDetailView({
             <CatalogSkeleton type="songs" />
           ) : songsStatus === 'error' ? (
             songFailure
-          ) : (
+          ) : !partialSources && (
             <div className="theme-empty text-xs py-14 rounded-2xl border-0 bg-[var(--surface)] text-[var(--muted)] flex flex-col items-center justify-center gap-2 shadow-xs">
               <span>{t("该歌手暂无可播放歌曲")}</span>
             </div>
