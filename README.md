@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="client/public/favicon.svg" alt="FlareTune" width="112" height="112">
+  <img src="client/public/favicon.png?v=1641930fbb2b" alt="FlareTune" width="112" height="112">
 </p>
 
 <h1 align="center">FlareTune</h1>
