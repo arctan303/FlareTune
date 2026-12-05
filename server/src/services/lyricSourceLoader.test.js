@@ -1,8 +1,7 @@
-import { TEST_LYRIC_SOURCES } from '../test/lyricSourceConfigFixtures.js';
+import { encodeKrc, encodeKrcLanguage, TEST_LYRIC_SOURCES } from '../test/lyricSourceConfigFixtures.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import packageMetadata from '../../../package.json' with { type: 'json' };
-import { deflateSync } from 'node:zlib';
 import { createLyricDocument } from '../utils/lyricDocument.js';
 import {
   LyricSourceError,
@@ -20,19 +19,6 @@ import {
 } from './lyricSourceLoader.js';
 
 const SONG = { id: 'song-1', title: '夜航', artist: '歌手甲、歌手乙', album: '夜航集', duration: 200 };
-const KRC_KEY = Uint8Array.from([64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105]);
-
-const encodeKrc = (text) => {
-  const compressed = deflateSync(Buffer.from(text, 'utf8'));
-  const encrypted = Uint8Array.from(compressed, (byte, index) => byte ^ KRC_KEY[index % KRC_KEY.length]);
-  return Buffer.concat([Buffer.from('krc1'), Buffer.from(encrypted)]).toString('base64');
-};
-
-const encodeKrcLanguage = (content) => Buffer.from(JSON.stringify({
-  version: 1,
-  content,
-}), 'utf8').toString('base64');
-
 const jsonResponse = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
   headers: { 'content-type': 'application/json' },
@@ -88,6 +74,14 @@ test('KRC parser aligns type=1 translations to canonical lines and ignores type=
   assert.equal(document.syncMode, 'word');
   assert.deepEqual(document.lines.map((line) => line.tlyric), ['现在我们', '脱下鞋子']);
   assert.equal(JSON.stringify(document).includes('Bokura wa ima'), false);
+});
+
+test('KuGou does not mark a translation that only belonged to a discarded empty original line', () => {
+  const language = encodeKrcLanguage([{ type: 1, lyricContent: [['间奏'], ['']] }]);
+  const document = parseKrcLyrics([`[language:${language}]`, '[0,1000]', '[1500,1000]<0,1000,0>First sung line'].join('\n'),
+    { kugou: true });
+  assert.deepEqual(document.lines.map(({ text, tlyric }) => [text, tlyric]), [['First sung line', undefined]]);
+  assert.equal(document.providerMeta?.translationProvider, undefined);
 });
 
 test('KRC parser exempts leading metadata and credit lines from requiring translation', () => {

@@ -1,11 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AccountPlaylistRequestError, createAccountPlaylistStore, isAccountPlaylistStaleError } from './accountPlaylists.js';
+import { AccountPlaylistRequestError, createAccountPlaylistStore, isAccountPlaylistStaleError, refreshAccountBrowsing } from './accountPlaylists.js';
 import { useUIStore } from './store/useUIStore.js';
+import { createBrowseSync, readBrowseSnapshot } from './services/accountBrowseSync.js';
 
 const response = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
   headers: { 'Content-Type': 'application/json' },
+});
+
+test('a stalled playlist read times out so an explicit retry can start a new request', async t => {
+  const deadlines = [];
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    assert.equal(ms, 10_000);
+    const controller = new AbortController();
+    deadlines.push(controller);
+    return controller.signal;
+  });
+  let stall = true;
+  const favorite = { id: 'fav', kind: 'favorite', revision: 1, tracks: [] };
+  const store = createAccountPlaylistStore({ apiBase: '', fetchImpl: async (url, { signal }) => {
+    if (stall) return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    return response({ ok: true, data: url.endsWith('/fav') ? { playlist: favorite } : { playlists: [favorite] } });
+  } });
+  store.getState().setSubject('member');
+
+  const stalledIndex = store.getState().refresh();
+  assert.strictEqual(store.getState().refresh(), stalledIndex);
+  deadlines[0].abort();
+  await assert.rejects(stalledIndex, /音乐库连接超时/u);
+  assert.equal(store.getState().status, 'error');
+  stall = false;
+  await store.getState().refresh();
+  assert.equal(store.getState().status, 'ready');
+
+  stall = true;
+  const stalledDetail = store.getState().loadDetail('fav');
+  deadlines[2].abort();
+  await assert.rejects(stalledDetail, /音乐库连接超时/u);
+  assert.equal(store.getState().status, 'error');
+  stall = false;
+  await refreshAccountBrowsing({}, store);
+  assert.equal(store.getState().status, 'ready');
+  assert.equal(store.getState().details.fav.revision, 1);
 });
 
 test('an initially unavailable library recovers favorites on retry without creating playlists', async () => {
@@ -54,6 +91,81 @@ test('account playlist requests include credentials and new local-session CSRF',
   assert.equal(write.init.headers['X-Requested-With'], 'FlareTune');
   assert.equal(write.init.headers['X-CSRF-Token'], 'local-csrf-test');
   assert.equal(write.init.headers['Content-Type'], 'application/json');
+});
+
+test('a playlist snapshot request remains bound to its captured subject during account change', async () => {
+  const originalAuth = useUIStore.getState().authSession;
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const snapshots = new Map();
+  const base = 'https://account-isolation.example';
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => snapshots.get(key), setItem: (key, value) => snapshots.set(key, value),
+  } });
+  try {
+    useUIStore.setState({ authSession: { authenticated: true, user: { accountId: 'member-b' } } });
+    const headers = [];
+    const store = createAccountPlaylistStore({ cacheSnapshots: true, apiBase: base, fetchImpl: async (_url, init) => {
+      const expected = init.headers['X-FlareTune-Expected-Account'];
+      headers.push(expected);
+      return expected === 'member-b'
+        ? response({ ok: true, data: { playlists: [{ id: 'private-b', kind: 'regular' }] } })
+        : response({ ok: false, error: 'ACCOUNT_MISMATCH' }, 403);
+    } });
+    store.getState().setSubject('member-a');
+    await assert.rejects(store.getState().refresh(), error => error.code === 'ACCOUNT_MISMATCH');
+    assert.deepEqual(headers, ['member-a']);
+    assert.deepEqual(store.getState().playlists, []);
+    assert.equal(readBrowseSnapshot(base, 'member-a', 'playlists'), null);
+
+    store.getState().setSubject('member-b');
+    await store.getState().refresh();
+    assert.equal(readBrowseSnapshot(base, 'member-b', 'playlists').playlists[0].id, 'private-b');
+    assert.equal(readBrowseSnapshot(base, 'member-a', 'playlists'), null);
+  } finally {
+    useUIStore.setState({ authSession: originalAuth });
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('a new library revision waits for reads started after the sync probe', async () => {
+  const pending = [];
+  const store = createAccountPlaylistStore({ apiBase: '', fetchImpl: url => new Promise(resolve => {
+    pending.push({ url, resolve });
+  }) });
+  const summary = revision => ({ id: 'fav', kind: 'favorite', revision });
+  const list = revision => response({ ok: true, data: { playlists: [summary(revision)] } });
+  const detail = revision => response({ ok: true, data: { playlist: { ...summary(revision), tracks: [] } } });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  store.getState().setSubject('alpha');
+  store.setState({ playlists: [summary(1)] });
+  const oldList = store.getState().refresh();
+  const oldDetail = store.getState().loadDetail('fav');
+  let acknowledged = { catalogRevision: 1, libraryRevision: 1 };
+  const check = createBrowseSync({ subject: 'alpha', read: () => ({ catalogRevision: 1, libraryRevision: 2 }),
+    openSnapshot: () => acknowledged, saveSnapshot: value => { acknowledged = value; },
+    refreshLibrary: () => refreshAccountBrowsing({ afterCurrent: true }, store) });
+  const reconcile = check();
+  assert.strictEqual(check(), reconcile);
+  await flush();
+  assert.equal(pending.length, 2);
+  pending[0].resolve(list(1));
+  await oldList;
+  await flush();
+  assert.equal(pending[2].url, '/api/account/playlists');
+  assert.equal(acknowledged.libraryRevision, 1);
+  pending[2].resolve(list(2));
+  await flush();
+  assert.equal(pending.length, 3, 'a pre-probe detail is still in flight');
+  pending[1].resolve(detail(1));
+  await oldDetail;
+  await flush();
+  assert.equal(pending[3].url, '/api/account/playlists/fav');
+  assert.equal(acknowledged.libraryRevision, 1);
+  pending[3].resolve(detail(2));
+  await reconcile;
+  assert.equal(acknowledged.libraryRevision, 2);
+  assert.equal(store.getState().details.fav.revision, 2);
 });
 
 test('the account library stays ready when an explicit shelf request fails', async () => {
@@ -230,6 +342,22 @@ test('a successful batch add remains successful when the authoritative refresh f
   const result = await store.getState().addSongs([{ playlistId: 'fav', expectedRevision: 1 }], ['s1']);
   assert.equal(result.outcome, 'applied');
   assert.equal(result.refreshFailed, true);
+});
+
+test('a complete add receipt updates its own playlist without reading lists or details again', async () => {
+  const calls = [];
+  const store = createAccountPlaylistStore({ apiBase: '', fetchImpl: async (url, init) => {
+    calls.push([url, init.method]);
+    return response({ ok: true, data: { outcome: 'applied', addedTrackIds: ['song'], playlist: {
+      id: 'fav', kind: 'favorite', revision: 2, songCount: 1, tracks: [{ id: 'song', title: 'Local song' }],
+    } } });
+  } });
+  store.getState().setSubject('user-a');
+  const result = await store.getState().addSongs([{ playlistId: 'fav', expectedRevision: 1 }], ['song']);
+  assert.equal(result.outcome, 'applied');
+  assert.deepEqual(calls, [['/api/account/playlists/fav/items', 'POST']]);
+  assert.equal(store.getState().playlists[0].songCount, 1);
+  assert.deepEqual(store.getState().details.fav.songs.map(song => song.id), ['song']);
 });
 
 test('authoritative list refresh removes cached details for playlists deleted elsewhere', async () => {

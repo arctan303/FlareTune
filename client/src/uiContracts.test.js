@@ -565,7 +565,7 @@ test('playlist requests live in the DOM-free payload loader while MainContent ke
 
   assert.match(main, /import PlaylistDetailView from '.\/PlaylistDetailView\.jsx'/);
   assert.match(home, /import TrackRow from '.\/TrackRow\.jsx'/);
-  assert.match(main, /import \{ createMemberPlaylistInfo, loadPlaylistPayload \} from '\.\.\/services\/playlistPayloadLoader\.js'/);
+  assert.match(main, /import \{[^}]*\bcreateMemberPlaylistInfo\b[^}]*\bloadPlaylistPayload\b[^}]*\} from '\.\.\/services\/playlistPayloadLoader\.js'/);
   assert.match(main, /createLatestRequestGuard/);
   assert.match(main, /loadPlaylistPayload/);
   assert.doesNotMatch(main, /const loadPlaylistPayload|playlistDataCache|revalidateExpiringCache/);
@@ -735,12 +735,12 @@ test('protected pages rely on the app auth gate without shipping visitor UI bran
 
 test('Explore library section is gated for authenticated members only on client and server', () => {
   const main = readSource('./components/MainContent.jsx');
-  const languageCounts = readSource('./hooks/useSongLanguageCounts.js');
+  const categories = readSource('./components/DiscoverView.jsx');
   const worker = readSource('../../server/src/instance/httpRouter.js');
 
   // Catalog browsing remains in the authenticated host, independently of roam.
   assert.match(main, /<CatalogBrowserView route=\{activeRoute\}/);
-  assert.match(languageCounts, /if \(!isAuthenticated\) return undefined;[\s\S]*\/api\/tracks\?counts=language/);
+  assert.doesNotMatch(categories, /counts=language|useSongLanguageCounts|discover-pill__count/);
   // Server applies one session gate before all Tune business routes.
   assert.match(worker, /decideApiAccess\(/);
   assert.match(worker, /if \(!session && access\.category !== 'setup'/);

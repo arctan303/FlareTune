@@ -26,7 +26,9 @@ import { readLyricSourceSettings, testLyricSourceSettings, writeLyricSourceSetti
 import { readPlaybackEvents, recordPlaybackEvents } from './freshPlayEvents.js';
 import { archivePlayedYouTubeAlbums } from './freshPlayedAlbums.js';
 import { readArtistCatalog, withLinkedArtistCards } from './freshArtistCatalog.js';
-import { findArtistLinkCandidates, updateArtistLink } from './freshArtistLinks.js';
+import { findArtistLinkCandidates, readArtistLinks, updateArtistLink } from './freshArtistLinks.js';
+import { isD1ReadQuotaError, isTransientD1Error, retryAfterDailyD1Reset } from './freshD1Errors.js';
+import { readFreshSyncState } from './freshSyncState.js';
 import { registerVisitedYouTubeArtist, withStoredYouTubeArtwork } from './freshVisitedArtists.js';
 import { acquireVisitedArtistPhoto, chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotos, readArtistPhotoWorkspace,
   resolveArtistPhotoIdentity, selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto } from './freshArtistPhotos.js';
@@ -329,12 +331,13 @@ async function handleAdmin(request, url, context, session) {
   }
   if (path === '/api/admin/catalog/tracks' && request.method === 'GET') {
     const query = url.searchParams.get('q');
+    const includeTotal = url.searchParams.get('includeTotal') === '1';
     if (query?.trim()) {
       return success(await local.search(context, { query, type: 'tracks',
-        cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit'), signal: request.signal }));
+        cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit'), signal: request.signal, includeTotal }));
     }
     return success(await local.listTracks(context, {
-      cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit'), includeUnavailable: true,
+      cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit'), includeUnavailable: true, includeTotal,
     }));
   }
   if (path === '/api/admin/catalog/tracks' && request.method === 'POST') {
@@ -405,14 +408,6 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
   const path = url.pathname;
   const db = env.DB;
   try {
-    const instance = await readFreshInstance(db);
-    if (request.method === 'GET' && path === '/api/instance/status') {
-      return success({ ...instance, targetVersion: FRESH_SCHEMA_VERSION });
-    }
-    if (request.method === 'GET' && path === '/api/health') {
-      return instance.state === 'recovery_required'
-        ? failure('INTERNAL_ERROR', 503, 'Instance unavailable') : success({ state: instance.state });
-    }
     const method = request.method;
     if (method === 'OPTIONS') return new Response(null, { status: 204, headers: {
       'Cache-Control': 'no-store',
@@ -421,6 +416,14 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
         'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With, X-CSRF-Token, X-FlareTune-Expected-Account, X-FlareTune-Offline-Device, X-FlareTune-Media-Size',
       } : {}),
     } });
+    const instance = await readFreshInstance(db);
+    if (method === 'GET' && path === '/api/instance/status') {
+      return success({ ...instance, targetVersion: FRESH_SCHEMA_VERSION });
+    }
+    if (method === 'GET' && path === '/api/health') {
+      return instance.state === 'recovery_required'
+        ? failure('INTERNAL_ERROR', 503, 'Instance unavailable') : success({ state: instance.state });
+    }
     const isMutation = !['GET', 'HEAD'].includes(method);
     const isSetup = method === 'POST' && ['/api/auth/verify-setup', '/api/auth/setup'].includes(path);
     if (isSetup) {
@@ -479,6 +482,9 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
     }
     if (session.mode !== 'normal') return failure('FORBIDDEN', 403, 'Change the temporary password first');
     const context = { db, env, executionContext, session, cors, accountId: session.account.accountId, youtube, signal: request.signal };
+    if (method === 'GET' && path === '/api/account/sync-state') {
+      return success(await readFreshSyncState(db, context.accountId));
+    }
     if (method === 'PATCH' && ['/api/account/profile', '/api/account/ui-language'].includes(path)) {
       return await handleFreshProfile(request, url, context, success);
     }
@@ -532,6 +538,9 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
       return success(await resolveArtistPhotoIdentity(context, url.searchParams));
     }
     if (path === '/api/artists/links') {
+      if (method === 'GET' && url.searchParams.size === 1 && url.searchParams.get('includeCandidates') === '0') {
+        return success(await readArtistLinks(context));
+      }
       if (method === 'GET') return success(await findArtistLinkCandidates(context, url.searchParams));
       if (method === 'PUT') return success(await updateArtistLink(context, await readBoundedJson(request)));
     }
@@ -582,6 +591,14 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
     }
     return await handleCatalog(request, url, context) ?? failure('NOT_FOUND', 404, 'Unknown endpoint');
   } catch (error) {
+    if (isD1ReadQuotaError(error)) {
+      return failure('D1_READ_QUOTA_EXCEEDED', 503, 'Database temporarily unavailable', {
+        'Retry-After': String(retryAfterDailyD1Reset()),
+      });
+    }
+    if (isTransientD1Error(error)) {
+      return failure('D1_TEMPORARILY_UNAVAILABLE', 503, 'Database temporarily unavailable');
+    }
     if (error instanceof RequestBodyError) return failure('INVALID_REQUEST', 400, 'Invalid JSON request');
     if (error instanceof YouTubeError) {
       const retryAfter = error.details?.retryAfter;

@@ -69,14 +69,16 @@ export async function readFreshLyricSettings(db) {
 }
 
 export async function writeFreshLyricSettings(db, session, { value, expectedRevision }) {
-  const { onlineEnabled, completionEnabled, targetLanguage, aiProfileId } = value || {};
+  const { onlineEnabled, completionEnabled, targetLanguage, aiProfileId, thinkingEnabled } = value || {};
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || typeof onlineEnabled !== 'boolean'
     || typeof completionEnabled !== 'boolean' || !isValidLyricTranslationTarget(targetLanguage)
+    || (thinkingEnabled !== undefined && typeof thinkingEnabled !== 'boolean')
     || (aiProfileId !== undefined && aiProfileId !== null && !isLyricAiProfileId(aiProfileId))) {
     throw invalid('Invalid lyric settings');
   }
   const current = await readFreshLyricSettings(db);
   const next = { ...current.value, onlineEnabled, completionEnabled, targetLanguage,
+    ...(thinkingEnabled !== undefined && { thinkingEnabled }),
     ...(aiProfileId !== undefined && { aiProfileId }) };
   const now = new Date().toISOString();
   const { results } = await db.prepare(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)

@@ -7,9 +7,10 @@ import { useShallow } from 'zustand/react/shallow';
 import {
     createLatestRequestGuard,
 } from '../utils/expiringAsyncCache';
-import { accountPlaylistsStore, isAccountPlaylistStaleError, useAccountPlaylists } from '../accountPlaylists.js';
+import { isAccountPlaylistStaleError, refreshAccountBrowsing, useAccountPlaylists } from '../accountPlaylists.js';
 import { resolveVisibleShelfPlaylists } from '../accountPlaylistOrdering.js';
-import { createMemberPlaylistInfo, loadPlaylistPayload } from '../services/playlistPayloadLoader.js';
+import { createMemberPlaylistInfo, invalidateLibraryPayloadCache, loadPlaylistPayload } from '../services/playlistPayloadLoader.js';
+import { CATALOG_REVISION_EVENT } from '../services/accountBrowseSync.js';
 import { useRandomSongs } from '../hooks/useRandomSongs';
 import SearchView from './SearchView.jsx';
 import { createSearchPageCache } from '../utils/searchPageCache.js';
@@ -96,16 +97,10 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
         authenticated: true,
     }), [accountPlaylists, accountShelf]);
     const retryAccountPlaylists = React.useCallback(() => {
-        void accountPlaylistsStore.getState().refresh().catch((error) => {
+        void refreshAccountBrowsing({ playlistId: useUIStore.getState().viewingPlaylistData?.id }).catch((error) => {
             if (!isAccountPlaylistStaleError(error)) console.warn('账号歌单重试失败:', error);
         });
     }, []);
-    useEffect(() => {
-        if (activePage !== 'library' || !isAuthenticated) return;
-        const { subject, status } = accountPlaylistsStore.getState();
-        // Retry once on entering Library; a failed retry stays visible for manual recovery.
-        if (subject && (status === 'idle' || status === 'error')) retryAccountPlaylists();
-    }, [activePage, isAuthenticated, retryAccountPlaylists]);
     const {
         songs: randomSongs,
         isLoading: isRandomLoading,
@@ -134,51 +129,60 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
         randomRoam.actions.toggleFromCatalog?.({ songs: randomSongs });
     }, [randomRoam, randomSongs]);
 
-    const handleLoadMoreLibrarySongs = React.useCallback(async () => {
+    const requestGuardRef = useRef(null);
+    if (!requestGuardRef.current) requestGuardRef.current = createLatestRequestGuard();
+    const manualLibraryRequestRef = useRef(null);
+    const pendingLibraryRefreshRef = useRef(null);
+
+    const readLibraryPage = React.useCallback(async (activePlaylist, options, append = false) => {
+        const guard = requestGuardRef.current;
+        const request = guard.next();
+        manualLibraryRequestRef.current = request;
+        const isCurrent = () => guard.isCurrent(request) && useUIStore.getState().viewingPlaylistData === activePlaylist;
+        try {
+            const payload = await loadPlaylistPayload({ ...activePlaylist, ...options }, authUser, { revalidate: true });
+            if (!isCurrent()) return;
+            const { playlistSongs, playlistInfo } = useUIStore.getState();
+            setViewingPlaylist(payload.playlist, append ? [...playlistSongs, ...payload.songs] : payload.songs,
+                payload.info || playlistInfo);
+        } catch (error) {
+            if (!isCurrent()) return;
+            console.error(append ? '加载更多失败:' : '切换排序失败:', error);
+            showToast(append ? t("加载更多歌曲失败，请稍后重试") : t("切换排序失败，请稍后重试"));
+        } finally {
+            if (manualLibraryRequestRef.current === request) {
+                manualLibraryRequestRef.current = null;
+                pendingLibraryRefreshRef.current?.();
+            }
+        }
+    }, [authUser, setViewingPlaylist]);
+
+    const handleLoadMoreLibrarySongs = React.useCallback(() => {
         const activePlaylist = useUIStore.getState().viewingPlaylistData;
         const pagination = activePlaylist?.pagination;
         if (!pagination || !pagination.hasMore) return;
-        const nextPage = (pagination.page || 1) + 1;
+        const manualRequest = manualLibraryRequestRef.current;
+        if (manualRequest !== null && requestGuardRef.current.isCurrent(manualRequest)) return;
+        return readLibraryPage(activePlaylist, {
+            langKey: pagination.langKey || activePlaylist.langKey || activePlaylist.id.replace('lang-', ''),
+            sort: pagination.sort || 'desc',
+            page: (pagination.page || 1) + 1,
+            cursor: pagination.nextCursor,
+            limit: pagination.pageSize || 30,
+        }, true);
+    }, [readLibraryPage]);
 
-        try {
-            const payload = await loadPlaylistPayload({
-                ...activePlaylist,
-                langKey: pagination.langKey || activePlaylist.langKey || activePlaylist.id.replace('lang-', ''),
-                sort: pagination.sort || 'desc',
-                page: nextPage,
-                cursor: pagination.nextCursor,
-                limit: pagination.pageSize || 30,
-            }, authUser, { revalidate: true });
-            const currentSongs = useUIStore.getState().playlistSongs;
-            setViewingPlaylist(
-                { ...activePlaylist, ...payload.playlist },
-                [...currentSongs, ...payload.songs],
-                payload.info || useUIStore.getState().playlistInfo,
-            );
-        } catch (error) {
-            console.error('加载更多失败:', error);
-            showToast(t("加载更多歌曲失败，请稍后重试"));
-        }
-    }, [authUser, setViewingPlaylist]);
-
-    const handleChangeLibrarySort = React.useCallback(async (newSort) => {
+    const handleChangeLibrarySort = React.useCallback((newSort) => {
         const activePlaylist = useUIStore.getState().viewingPlaylistData;
         if (!activePlaylist) return;
-
-        try {
-            const payload = await loadPlaylistPayload({
-                ...activePlaylist,
-                langKey: activePlaylist.langKey || activePlaylist.id.replace('lang-', ''),
-                sort: newSort,
-                page: 1,
-                limit: 30,
-            }, authUser, { revalidate: true });
-            setViewingPlaylist(payload.playlist, payload.songs, payload.info);
-        } catch (error) {
-            console.error('切换排序失败:', error);
-            showToast(t("切换排序失败，请稍后重试"));
-        }
-    }, [authUser, setViewingPlaylist]);
+        return readLibraryPage(activePlaylist, {
+            langKey: activePlaylist.langKey || activePlaylist.id.replace('lang-', ''),
+            sort: newSort,
+            page: 1,
+            cursor: null,
+            limit: 30,
+        });
+    }, [readLibraryPage]);
     const [leaving, setLeaving] = useState(false);
     const [playlistLoadState, setPlaylistLoadState] = useState({ status: 'idle', playlist: null, error: null });
 
@@ -195,8 +199,6 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
     const originPageRef = useRef(activeRoute?.id === 'daily-recommend' ? 'home' : (activePage || 'home'));
     const detailHeadingRef = useRef(null);
     const skeletonTimerRef = useRef(null);
-    const requestGuardRef = useRef(null);
-    if (!requestGuardRef.current) requestGuardRef.current = createLatestRequestGuard();
     const viewerKey = authUser?.accountId || '';
     const isIngestActive = activePage === 'settings' && activeRoute?.section === 'admin-add-song'
         && authUser?.role === 'admin';
@@ -210,18 +212,50 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
     const previousViewerKeyRef = useRef(viewerKey);
 
     useEffect(() => {
+        const refreshCategory = (event) => {
+            if (event.type === CATALOG_REVISION_EVENT && (event.detail?.subject !== viewerKey || !event.detail.changed)) return;
+            invalidateLibraryPayloadCache();
+            const { viewingPlaylistData: initial, isViewingPlaylist: viewing } = useUIStore.getState();
+            if (!viewing || initial?.type !== 'library') return;
+            const reconcile = () => {
+                const category = useUIStore.getState().viewingPlaylistData;
+                const guard = requestGuardRef.current;
+                if (manualLibraryRequestRef.current !== null && guard.isCurrent(manualLibraryRequestRef.current)) return;
+                // A refreshed first page cannot safely replace part of an already expanded cursor range.
+                if (category?.id !== initial.id || (category.pagination?.page ?? 1) > 1) {
+                    pendingLibraryRefreshRef.current = null;
+                    return;
+                }
+                const request = guard.next();
+                void loadPlaylistPayload({ ...category, page: 1, cursor: null }, authUser, { revalidate: true })
+                    .then(payload => {
+                        if (guard.isCurrent(request) && useUIStore.getState().viewingPlaylistData === category) {
+                            setViewingPlaylist(payload.playlist, payload.songs, payload.info);
+                        }
+                    }).catch(() => {}).finally(() => {
+                        if (guard.isCurrent(request) && pendingLibraryRefreshRef.current === reconcile) {
+                            pendingLibraryRefreshRef.current = null;
+                        }
+                    });
+            };
+            pendingLibraryRefreshRef.current = reconcile;
+            reconcile();
+        };
+        window.addEventListener(CATALOG_REVISION_EVENT, refreshCategory);
+        window.addEventListener('flaretune:catalog-song-updated', refreshCategory);
+        return () => {
+            pendingLibraryRefreshRef.current = null;
+            window.removeEventListener(CATALOG_REVISION_EVENT, refreshCategory);
+            window.removeEventListener('flaretune:catalog-song-updated', refreshCategory);
+        };
+    }, [authUser, setViewingPlaylist, viewerKey]);
+
+    useEffect(() => {
         if (!isViewingPlaylist && activePage) {
             originPageRef.current = activePage;
         }
     }, [activePage, isViewingPlaylist]);
 
-    useEffect(() => {
-        if (!isAuthenticated || !favoritePlaylist || favoriteDetail) return;
-        void accountPlaylistsStore.getState().loadDetail(favoritePlaylist.id).catch((error) => {
-            if (isAccountPlaylistStaleError(error)) return;
-            console.warn('我的收藏加载失败:', error);
-        });
-    }, [favoriteDetail, favoritePlaylist, isAuthenticated]);
 
     useEffect(() => {
         if (previousViewerKeyRef.current === viewerKey) return;
@@ -410,6 +444,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
 
     const renderHome = () => (
         <HomeOverview
+            active={isHomeActive}
             playlists={shelfPlaylists}
             songsMap={songsMap}
             favoritePlaylist={favoritePlaylist}

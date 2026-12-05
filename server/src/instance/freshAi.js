@@ -519,15 +519,21 @@ export async function hasLyricsAi({ db, env }, profileId) {
   }
 }
 
-export async function prepareLyricsAi({ db, env, services }, profileId) {
+export async function prepareLyricsAi({ db, env, services }, profileId, { thinkingEnabled = false } = {}) {
   const { selected, provider, profile } = await loadLyricsAi(db, profileId);
   const apiKey = await openProviderKey(env, provider, selected.api_key_enc, selected.api_key_iv);
-  return (_context, input, { signal, timeoutMs } = {}) => {
+  const benchmark = env?.LYRIC_AI_BENCHMARK;
+  return (_context, input, { signal, timeoutMs, stage } = {}) => {
     signal?.throwIfAborted();
     if (!Array.isArray(input) || !input.length || input.length > 20 || input.some(message =>
       !['system', 'user', 'assistant'].includes(message?.role) || typeof message?.content !== 'string')) throw invalid('Invalid AI lyrics input');
     const messages = input.map(({ role, content }) => ({ role, content }));
     if (new TextEncoder().encode(JSON.stringify(messages)).byteLength > 96 * 1024) throw invalid('AI lyrics input is too large');
-    return requestProviderText(provider, profile, messages, apiKey, { signal, timeoutMs, fetcher: services?.fetchAi });
+    const lyricProfile = provider.kind === 'deepseek' ? { ...profile, enableThinking: thinkingEnabled && stage !== 'detect' } : profile;
+    const onTiming = benchmark === 'stream' || benchmark === 'buffered' ? timing =>
+      console.info(JSON.stringify({ event: 'lyrics.ai.timing', stage, thinking: lyricProfile.enableThinking, ...timing })) : undefined;
+    return requestProviderText(provider, lyricProfile, messages, apiKey, {
+      signal, timeoutMs, fetcher: services?.fetchAi, allowStreaming: benchmark !== 'buffered', onTiming,
+    });
   };
 }

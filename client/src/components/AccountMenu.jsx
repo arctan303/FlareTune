@@ -4,6 +4,7 @@ import { useUIStore } from '../store/useUIStore.js';
 import { getSession } from '../instance/api.js';
 import AccountAvatar from './AccountAvatar.jsx';
 import { toShellAuthSession } from '../instance/state.js';
+import { D1_QUOTA_CODE, quotaRetryAt } from '../services/d1Quota.js';
 import {
   AUTH_SESSION_CHECK_FAILED_EVENT,
   AUTH_SESSION_INVALIDATED_EVENT,
@@ -15,8 +16,10 @@ export default function AccountMenu({ onNavigate }) {
   const authSession = useUIStore((state) => state.authSession);
   const setAuthSession = useUIStore((state) => state.setAuthSession);
   const authRequestRef = React.useRef(0);
+  const lastFocusCheckAt = React.useRef(Date.now());
 
   const checkAuthSession = React.useCallback(async () => {
+    if (globalThis.navigator?.onLine === false || quotaRetryAt('/api/auth/session')) return;
     const requestId = ++authRequestRef.current;
     try {
       const data = await getSession();
@@ -30,22 +33,27 @@ export default function AccountMenu({ onNavigate }) {
         return;
       }
       setAuthSession(toShellAuthSession(data));
-    } catch {
-      if (requestId === authRequestRef.current) {
+    } catch (error) {
+      if (requestId === authRequestRef.current && error?.code !== D1_QUOTA_CODE) {
         window.dispatchEvent(new Event(AUTH_SESSION_CHECK_FAILED_EVENT));
       }
     }
   }, [setAuthSession]);
 
   React.useEffect(() => {
-    void checkAuthSession();
-    const onFocus = () => void checkAuthSession();
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusCheckAt.current < 7 * 60_000) return;
+      lastFocusCheckAt.current = now;
+      void checkAuthSession();
+    };
+    const explicitCheck = () => void checkAuthSession();
     window.addEventListener('focus', onFocus);
-    window.addEventListener('tune-auth-check-requested', onFocus);
+    window.addEventListener('tune-auth-check-requested', explicitCheck);
     return () => {
       authRequestRef.current += 1;
       window.removeEventListener('focus', onFocus);
-      window.removeEventListener('tune-auth-check-requested', onFocus);
+      window.removeEventListener('tune-auth-check-requested', explicitCheck);
     };
   }, [checkAuthSession]);
 

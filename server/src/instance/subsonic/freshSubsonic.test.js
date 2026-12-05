@@ -41,7 +41,7 @@ function fixture(t) {
       try {
         const results = [];
         for (const statement of statements) {
-          results.push(/^\s*SELECT\b/u.test(statement.sql) ? await statement.all() : await statement.run());
+          results.push(/^\s*SELECT\b|\bRETURNING\b/u.test(statement.sql) ? await statement.all() : await statement.run());
         }
         sqlite.exec('COMMIT');
         return results;

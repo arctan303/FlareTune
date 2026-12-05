@@ -13,6 +13,7 @@ import AlbumPreviewGrid from './catalog/AlbumPreviewGrid.jsx';
 import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 import PageBackButton from './PageBackButton.jsx';
 import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
+import { CatalogRefreshStatus } from './catalog/CatalogReadState.jsx';
 
 const TYPES = [
   { key: 'songs', label: '歌曲' },
@@ -65,9 +66,10 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
         {selected === 'overview' && <SectionHeading title={localizedTitle} onViewAll={hasPreviewOverflow({
           renderedCount: items.length,
           visibleCount: key === 'artists' ? artistVisibleCount : key === 'albums' ? albumVisibleCount : items.length,
-          totalCount: data.total ?? data.items.length, hasMore: data.hasMore,
+          totalCount: data.items.length, hasMore: data.hasMore,
           scrollOverflow: key === 'songs' && songScrollOverflow,
         }) ? () => navigate(key) : null} />}
+        {data.status === 'ready' && <CatalogRefreshStatus resource={data} type={key} />}
         {data.status === 'loading' ? <CatalogSkeleton type={key} overview={selected === 'overview'} />
           : data.status === 'error' ? <p role="alert" className="text-sm text-[var(--muted)]">{t("{p0}加载失败", { p0: localizedTitle })}</p>
             : items.length ? <div className="catalog-results">{renderItems(key, items)}</div>

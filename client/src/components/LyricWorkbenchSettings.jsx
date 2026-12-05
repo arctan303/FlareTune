@@ -15,6 +15,7 @@ import { SettingsInput, SettingsTextarea } from './SettingsReadOnly.jsx';
 const policyPath = 'admin/lyrics/settings';
 const sourcePath = 'admin/lyrics/sources';
 const conflictMessage = '配置已更新，请刷新后确认再保存。';
+const thinkingHelpId = 'lyrics-ai-thinking-help';
 const probeFormats = { word: '逐字', line: '逐行', none: '纯文本' };
 const probeStages = { search: '搜索', download: '下载', parse: '解析' };
 const probeErrors = {
@@ -61,6 +62,7 @@ export default function LyricWorkbenchSettings({ session, policyResource = null 
   const selection = value => value.aiProfileId === undefined
     ? plans?.find(plan => plan.isDefault)?.id ?? '' : value.aiProfileId ?? '';
   const selected = data && plans?.find(plan => plan.id === selection(data.value));
+  const editorPlan = editor && plans?.find(plan => plan.id === selection(editor.value));
 
   async function save(event) {
     event.preventDefault();
@@ -89,9 +91,10 @@ export default function LyricWorkbenchSettings({ session, policyResource = null 
     }}>{t('配置')}</SettingsButton>}>
       {!data && loading && <SettingsSkeleton compact rows={1} />}
       {loadError && <LoadError retry={reload} />}
-      {data && <dl className="grid gap-3 text-sm sm:grid-cols-3">
+      {data && <dl className={selected?.kind === 'deepseek' ? 'grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4' : 'grid gap-3 text-sm sm:grid-cols-3'}>
         <div><dt className="text-[var(--muted)]">{t('联网获取歌词')}</dt><dd>{t(data.value.onlineEnabled ? '已启用' : '已停用')}</dd></div>
         <div><dt className="text-[var(--muted)]">{t('启用歌词 AI')}</dt><dd>{t(data.value.completionEnabled ? '已启用' : '已停用')}</dd></div>
+        {selected?.kind === 'deepseek' && <div><dt className="text-[var(--muted)]">{t('思考模式')}</dt><dd>{t(data.value.thinkingEnabled ? '已启用' : '已停用')}</dd></div>}
         <div className="min-w-0 break-words"><dt className="text-[var(--muted)]">{t('AI 模型方案')}</dt>
           <dd>{selected?.name || t(plans ? '未设置' : plansLoading ? '正在加载…' : '暂时无法验证')}</dd></div>
       </dl>}
@@ -116,6 +119,11 @@ export default function LyricWorkbenchSettings({ session, policyResource = null 
             {!plans && plansLoading && <p role="status" className="text-sm text-[var(--muted)]">{t('正在加载…')}</p>}
             {plansError && <LoadError retry={() => void refreshPlans().catch(() => {})} />}
           </div>
+          {editorPlan?.kind === 'deepseek' && <div className="settings-form-group">
+            <SettingsToggle label={t('思考模式')} checked={editor.value.thinkingEnabled ?? false} disabled={busy}
+              description={<span id={thinkingHelpId}>{t('开启后可能改善歌词翻译效果，但会增加补译耗时。')}</span>}
+              aria-describedby={thinkingHelpId} onChange={event => change({ thinkingEnabled: event.target.checked })} />
+          </div>}
           <SettingsActions className="settings-actions--footer">
             <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
             <SettingsButton type="submit" variant="primary" disabled={busy}>{t(busy ? '正在保存…' : '保存')}</SettingsButton>

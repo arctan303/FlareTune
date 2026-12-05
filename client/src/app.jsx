@@ -24,7 +24,9 @@ import { useCoverAccent } from './hooks/useCoverAccent';
 import { useVisualMotionProfile } from './hooks/useVisualMotionProfile';
 import { useWakeLock } from './hooks/useWakeLock';
 import { clearFullscreenRootScrollLock, setFullscreenRootScrollLock } from './utils/fullscreenRootScroll.js';
-import { accountPlaylistsStore } from './accountPlaylists.js';
+import { accountPlaylistsStore, refreshAccountBrowsing } from './accountPlaylists.js';
+import { personalLibraryStore } from './personalLibrary.js';
+import { createBrowseSync } from './services/accountBrowseSync.js';
 import { usePlayStatsStore } from './store/usePlayStatsStore.js';
 import { usePlaybackPresentation } from './hooks/usePlaybackPresentation.js';
 import { selectHasRenderableWallpaper, useWallpaperStore } from './store/useWallpaperStore.js';
@@ -240,23 +242,66 @@ export default function App({ validatedSession }) {
         if (authInitialized && authenticated) setPlaybackSessionReady(true);
     }, [authInitialized, authenticated]);
 
+    const browseSyncRef = useRef(null);
     useEffect(() => {
         if (!authInitialized) return;
         const subject = authenticated ? accountId : null;
         accountPlaylistsStore.getState().setSubject(subject);
         const playStats = usePlayStatsStore.getState();
         playStats.setSubject(subject);
-        if (subject) {
-            void accountPlaylistsStore.getState().refresh().catch((error) => {
-                console.warn('账号歌单加载失败:', error);
-            });
-            void playStats.synchronizeListeningPreview().then((result) => {
-                if (!result.ok && result.reason !== 'identity-changed') {
-                    console.warn('账号播放统计初始化失败:', result.error || result.reason || result.stage);
-                }
-            });
-        }
+        if (!subject) return undefined;
+        const generation = accountPlaylistsStore.getState().generation;
+        let active = true;
+        const isCurrent = () => active && accountPlaylistsStore.getState().generation === generation
+            && useUIStore.getState().authSession.authenticated
+            && useUIStore.getState().authSession.user?.accountId === subject;
+        const viewingPlaylistId = () => useUIStore.getState().viewingPlaylistData?.id;
+        const check = createBrowseSync({
+            subject,
+            isCurrent,
+            refreshLibrary: async () => {
+                const library = personalLibraryStore.getState();
+                const refreshPersonal = library.subject === subject && library.status !== 'idle';
+                await Promise.all([
+                    refreshAccountBrowsing({ afterCurrent: true, playlistId: viewingPlaylistId() }),
+                    refreshPersonal ? library.refresh({ fresh: true }) : null,
+                ]);
+                const currentAccount = accountPlaylistsStore.getState();
+                const currentLibrary = personalLibraryStore.getState();
+                return currentAccount.status === 'ready' && !currentAccount.error
+                    && (!refreshPersonal || (currentLibrary.subject === subject && currentLibrary.status === 'ready'));
+            },
+        });
+        browseSyncRef.current = check;
+        const checkWhileActive = () => {
+            if (document.visibilityState !== 'hidden' && navigator.onLine !== false) void check();
+        };
+        void check().finally(() => {
+            if (isCurrent() && accountPlaylistsStore.getState().status !== 'error') {
+                void refreshAccountBrowsing({ reuse: true, playlistId: viewingPlaylistId() }).catch(() => {});
+            }
+        });
+        document.addEventListener('visibilitychange', checkWhileActive);
+        window.addEventListener('focus', checkWhileActive);
+        window.addEventListener('online', checkWhileActive);
+        return () => {
+            active = false;
+            browseSyncRef.current = null;
+            document.removeEventListener('visibilitychange', checkWhileActive);
+            window.removeEventListener('focus', checkWhileActive);
+            window.removeEventListener('online', checkWhileActive);
+        };
     }, [accountId, authInitialized, authenticated]);
+
+    useEffect(() => {
+        if (document.visibilityState !== 'hidden' && navigator.onLine !== false) void browseSyncRef.current?.();
+    }, [accountId, authInitialized, authenticated, activeRoute]);
+
+    useEffect(() => {
+        if (authenticated && accountId && activePage === 'home') {
+            void usePlayStatsStore.getState().synchronizeListeningPreview(50, { reuse: true });
+        }
+    }, [accountId, activePage, authenticated]);
 
     const handleNavigate = React.useCallback((page, section) => {
         const targetPage = SUPPORTED_PAGES.includes(page) ? page : 'home';

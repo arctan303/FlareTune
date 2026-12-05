@@ -2,7 +2,6 @@ import React from 'react';
 import { CheckSquare, Play, Search, X } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
-import { useSongLanguageCounts } from '../hooks/useSongLanguageCounts.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
@@ -13,18 +12,19 @@ import AlbumPreviewGrid from './catalog/AlbumPreviewGrid.jsx';
 import SectionHeading from './catalog/SectionHeading.jsx';
 import SongColumnShelf from './catalog/SongColumnShelf.jsx';
 import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
+import { CatalogRefreshStatus } from './catalog/CatalogReadState.jsx';
 import PageBackButton from './PageBackButton.jsx';
 import BatchSongBar from './catalog/BatchSongBar.jsx';
 import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 
 const LANGUAGE_PILLS = [
-  { key: 'all', label: '全部', always: true },
-  { key: 'zh', label: '中文', always: true },
-  { key: 'en', label: '英语', always: true },
-  { key: 'ja', label: '日语', always: true },
-  { key: 'ko', label: '韩语', always: false },
-  { key: 'instrumental', label: '纯音乐', always: true },
-  { key: 'other', label: '其他语言', always: false },
+  { key: 'all', label: '全部' },
+  { key: 'zh', label: '中文' },
+  { key: 'en', label: '英语' },
+  { key: 'ja', label: '日语' },
+  { key: 'ko', label: '韩语' },
+  { key: 'instrumental', label: '纯音乐' },
+  { key: 'other', label: '其他语言' },
 ];
 
 export default function DiscoverView({
@@ -37,8 +37,6 @@ export default function DiscoverView({
   onToggleLiked,
   isSongLiked,
 }) {
-  const isAuthenticated = useUIStore((state) => Boolean(state.authSession?.authenticated));
-  const languageCounts = useSongLanguageCounts(isAuthenticated);
   const language = route?.language || 'all';
   const view = ['songs', 'artists', 'albums'].includes(route?.view) ? route.view : 'overview';
 
@@ -54,11 +52,6 @@ export default function DiscoverView({
     setIsSelecting(false);
     setSelectedIds(new Set());
   }, [language, view, songSort]);
-
-  const visibleLanguages = React.useMemo(
-    () => LANGUAGE_PILLS.filter((item) => item.always || item.key === language || (languageCounts?.[item.key] || 0) > 0),
-    [language, languageCounts],
-  );
 
   const artists = useCatalogPage('artists', {
     language,
@@ -112,11 +105,10 @@ export default function DiscoverView({
     });
   };
 
-  const languagePillBar = (showCounts = false) => (
+  const languagePillBar = () => (
     <div className="discover-pills" role="tablist" aria-label={t('语种筛选')}>
-      {visibleLanguages.map((item) => {
+      {LANGUAGE_PILLS.map((item) => {
         const active = language === item.key;
-        const count = showCounts && languageCounts ? languageCounts[item.key] : null;
         return (
           <button
             key={item.key}
@@ -127,7 +119,6 @@ export default function DiscoverView({
             onClick={() => navigateDiscover(view, item.key, { replace: true })}
           >
             <span>{t(item.label)}</span>
-            {count != null && count > 0 && <span className="discover-pill__count">{count}</span>}
           </button>
         );
       })}
@@ -168,7 +159,7 @@ export default function DiscoverView({
         </header>
 
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-          {languagePillBar(true)}
+          {languagePillBar()}
           <div className="discover-sort-group" role="group" aria-label={t('排序方式')}>
             <button
               type="button"
@@ -198,6 +189,7 @@ export default function DiscoverView({
           />
         )}
 
+        {songs.status === 'ready' && <CatalogRefreshStatus resource={songs} type="songs" />}
         {songs.status === 'loading' ? (
           <CatalogSkeleton type="songs" overview={false} />
         ) : songs.status === 'error' ? (
@@ -270,7 +262,8 @@ export default function DiscoverView({
             )}
           </div>
         </header>
-        <div className="mb-6">{languagePillBar(true)}</div>
+        <div className="mb-6">{languagePillBar()}</div>
+        {artists.status === 'ready' && <CatalogRefreshStatus resource={artists} type="artists" />}
         {artists.status === 'loading' ? (
           <CatalogSkeleton type="artists" overview={false} />
         ) : artists.status === 'error' ? (
@@ -312,7 +305,8 @@ export default function DiscoverView({
         <header className="discover-subpage-header">
           <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{t('全部专辑')}</h1>
         </header>
-        <div className="mb-6">{languagePillBar(true)}</div>
+        <div className="mb-6">{languagePillBar()}</div>
+        {albums.status === 'ready' && <CatalogRefreshStatus resource={albums} type="albums" />}
         {albums.status === 'loading' ? (
           <CatalogSkeleton type="albums" overview={false} />
         ) : albums.status === 'error' ? (
@@ -348,7 +342,7 @@ export default function DiscoverView({
       <header className="app-page-heading">
         <h1>{t('发现')}</h1>
       </header>
-      <div className="mb-8">{languagePillBar(false)}</div>
+      <div className="mb-8">{languagePillBar()}</div>
 
       <div className="space-y-11">
         {/* 1. 歌手信息流 */}
@@ -360,11 +354,12 @@ export default function DiscoverView({
               onViewAll={hasPreviewOverflow({
                 renderedCount: artists.items.length,
                 visibleCount: artistVisibleCount,
-                totalCount: artists.total ?? artists.items.length,
+                totalCount: artists.items.length,
                 hasMore: artists.hasMore,
               }) ? () => navigateDiscover('artists') : null}
             />
           </div>
+          {artists.status === 'ready' && <CatalogRefreshStatus resource={artists} type="artists" />}
           {artists.status === 'loading' ? (
             <CatalogSkeleton type="artists" overview />
           ) : artists.status === 'error' ? (
@@ -388,11 +383,12 @@ export default function DiscoverView({
               onViewAll={hasPreviewOverflow({
                 renderedCount: albums.items.length,
                 visibleCount: albumVisibleCount,
-                totalCount: albums.total ?? albums.items.length,
+                totalCount: albums.items.length,
                 hasMore: albums.hasMore,
               }) ? () => navigateDiscover('albums') : null}
             />
           </div>
+          {albums.status === 'ready' && <CatalogRefreshStatus resource={albums} type="albums" />}
           {albums.status === 'loading' ? (
             <CatalogSkeleton type="albums" overview />
           ) : albums.status === 'error' ? (
@@ -416,7 +412,7 @@ export default function DiscoverView({
               onViewAll={hasPreviewOverflow({
                 renderedCount: songs.items.length,
                 visibleCount: songs.items.length,
-                totalCount: songs.total ?? songs.items.length,
+                totalCount: songs.items.length,
                 hasMore: songs.hasMore,
                 scrollOverflow: songScrollOverflow,
               }) ? () => navigateDiscover('songs') : null}
@@ -432,6 +428,7 @@ export default function DiscoverView({
               </button>
             )}
           </div>
+          {songs.status === 'ready' && <CatalogRefreshStatus resource={songs} type="songs" />}
           {songs.status === 'loading' ? (
             <CatalogSkeleton type="songs" overview />
           ) : songs.status === 'error' ? (

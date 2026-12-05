@@ -107,6 +107,8 @@ export default Object.freeze({
   '上传歌曲': 'Upload songs',
   ...generated,
   ...database,
+  "思考模式": "Thinking mode",
+  "开启后可能改善歌词翻译效果，但会增加补译耗时。": "May improve lyrics translation quality, but takes longer.",
   "歌词源": "Lyric sources",
   "配置歌词源": "Configure lyric sources",
   "未启用歌词源": "No lyric sources enabled",

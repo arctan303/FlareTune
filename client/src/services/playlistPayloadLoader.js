@@ -35,7 +35,7 @@ export const createPlaylistPayloadLoader = ({
   getAuthenticated = () => Boolean(useUIStore.getState().authSession?.authenticated),
   getAccountId = () => useUIStore.getState().authSession?.user?.accountId || null,
   hydrateSong: hydrate = hydrateSong,
-  loadMemberDetail = (id) => accountPlaylistsStore.getState().loadDetail(id),
+  loadMemberDetail = (id, options) => accountPlaylistsStore.getState().loadDetail(id, options),
   fetchImpl = runtimeFetch,
   cache = libraryPayloadCache,
 } = {}) => async (
@@ -44,7 +44,7 @@ export const createPlaylistPayloadLoader = ({
   { revalidate = false, staleWhileRevalidate = false, onRefresh = null } = {},
 ) => {
   if (playlist.source === 'member') {
-    const detail = await loadMemberDetail(playlist.id);
+    const detail = await loadMemberDetail(playlist.id, { reuse: staleWhileRevalidate || !revalidate });
     return {
       playlist: { ...playlist, ...detail, source: 'member' },
       songs: (detail.songs || []).map((song) => hydrate(song)).filter(Boolean),
@@ -64,7 +64,10 @@ export const createPlaylistPayloadLoader = ({
     const apiBase = resolveApiBase();
     const cacheKey = JSON.stringify([apiBase, getAccountId(), langKey, sort, cursor, limit]);
     const loader = async () => {
-      const params = new URLSearchParams({ language: langKey, limit: String(limit), sort });
+      const params = new URLSearchParams();
+      if (langKey !== 'all') params.set('language', langKey);
+      params.set('limit', String(limit));
+      params.set('sort', sort);
       if (cursor) params.set('cursor', cursor);
       const apiUrl = `${apiBase}/api/tracks?${params}`;
       const response = await authenticatedFetch(apiUrl, { credentials: 'include', cache: 'no-store' }, fetchImpl);
@@ -74,7 +77,6 @@ export const createPlaylistPayloadLoader = ({
       const songs = json.data.tracks.map(trackToSong).filter(Boolean);
       const langLabelMap = { zh: '中文', en: '英语', ja: '日语', ko: '韩语', instrumental: '纯音乐', other: '其他' };
       const label = t(langLabelMap[langKey] || langKey);
-      const total = playlist.songCount ?? null;
       const nextCursor = json.data.nextCursor ?? null;
       return {
         playlist: {
@@ -86,7 +88,6 @@ export const createPlaylistPayloadLoader = ({
           cover_url: songs[0]?.cover_url || playlist.cover_url,
           previewCovers: songs.slice(0, 4).map((song) => song.cover_url).filter(Boolean),
           pagination: {
-            total,
             page,
             pageSize: limit,
             hasMore: Boolean(nextCursor),
@@ -97,7 +98,7 @@ export const createPlaylistPayloadLoader = ({
         },
         songs,
         info: {
-          description: total == null ? '' : t("全库共收录 {p0} 首{p1}歌曲 · 支持新旧排序与单曲收听", { p0: total, p1: label }),
+          description: '',
           creator: '官方曲库',
           createdAt: sort === 'desc' ? '按最新收录' : '按最早收录',
         },

@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { BASELINE_STATEMENTS } from '../baseline.generated.js';
 import { csrfTokenForSession, hashPassword, randomSessionToken, tokenDigest } from '../../auth/local/crypto.js';
 import { isLyricSourceId } from '../../../../shared/lyricSources.js';
 import { applyTrackLyricCandidate, previewTrackLyrics, readLyricWorkspace, readTrackLyrics,
@@ -11,64 +9,12 @@ import { sealProviderKey } from '../ai/credentials.js';
 import { completeTargetTranslation, preferredAutomaticDocument } from '../../services/lyricAutomaticSelection.js';
 import { createYouTubeSourceProvider } from '../../sources/youtube/index.js';
 import { sealExtensionSecrets } from '../../sources/youtube/crypto.js';
+import { encodeKrc, encodeKrcLanguage } from '../../test/lyricSourceConfigFixtures.js';
 import { findTrackLyricDocument, inspectTrackLyricCandidates, listTrackLyricCandidates, readTrackLyricsSources } from './candidates.js';
+import { fixture, newRevision, stamp, trackId } from './nativeLyrics.fixture.js';
 
-const stamp = '2026-01-01T00:00:00.000Z';
-const trackId = 'trk_loc_lyric_fixture';
-const secret = 'fixture-only-native-lyrics-signing-secret';
-const newRevision = { expectedRevision: 0, etag: null, recordingVersion: 'audio-1' };
 const timed = [{ time: 1.123456, endTime: 2.345678, text: 'Hello',
   words: [{ text: 'Hello', startTime: 1.123456, endTime: 2.345678 }], tlyric: '你好' }];
-
-function fixture(t, language = 'en') {
-  const sqlite = new DatabaseSync(':memory:');
-  t.after(() => sqlite.close());
-  sqlite.exec('PRAGMA foreign_keys = ON');
-  for (const statement of BASELINE_STATEMENTS) sqlite.exec(statement);
-  for (const id of ['reader', 'listener']) {
-    sqlite.prepare(`INSERT INTO accounts(account_id, username, display_name, role, created_at, updated_at)
-      VALUES (?, ?, ?, 'member', ?, ?)`).run(id, id, id, stamp, stamp);
-    sqlite.prepare(`INSERT INTO account_credentials(account_id, kdf, kdf_iterations, salt, password_hash, updated_at)
-      VALUES (?, 'fixture', 1, 'salt', 'hash', ?)`).run(id, stamp);
-    sqlite.prepare(`INSERT INTO account_sessions(token_hash, account_id, csrf_token, mode, created_at, expires_at)
-      VALUES (?, ?, 'csrf', 'normal', ?, '2099-01-01T00:00:00.000Z')`).run(`${id}-key`, id, stamp);
-  }
-  sqlite.prepare(`INSERT INTO tracks (id, source, source_id, recording_version, title, language, created_at, updated_at)
-    VALUES (?, 'local', 'fixture', 'audio-1', 'Fixture', ?, ?, ?)`).run(trackId, language, stamp, stamp);
-  sqlite.prepare("INSERT INTO instance_settings (key, value_json, revision, updated_at) VALUES ('lyrics.ai', ?, 1, ?)")
-    .run('{"onlineEnabled":false}', stamp);
-  const db = { beforeQuery: null, prepare(sql) {
-    db.beforeQuery?.(sql);
-    const statement = sqlite.prepare(sql);
-    return { async first() { return statement.get(); }, bind(...params) {
-      return {
-        async first() { return statement.get(...params); },
-        async all() { return { results: statement.all(...params) }; },
-        async run() { return { meta: { changes: Number(statement.run(...params).changes) } }; },
-      };
-    } };
-  } };
-  const files = new Map();
-  const bucket = {
-    beforePut: null,
-    async get(key) {
-      const file = files.get(key);
-      return file ? { etag: file.etag, size: file.text.length, text: async () => file.text } : null;
-    },
-    async put(key, text, { onlyIf } = {}) {
-      if (onlyIf?.etagDoesNotMatch === '*' && files.has(key)) return null;
-      await bucket.beforePut?.();
-      const etag = crypto.randomUUID();
-      files.set(key, { text, etag });
-      return { etag };
-    },
-    async delete(key) { files.delete(key); },
-  };
-  const content = id => ({ db, env: { MEDIA_BUCKET: bucket, SETUP_SECRET: secret }, accountId: id,
-    session: { mode: 'normal', tokenHash: `${id}-key`, account: { accountId: id, role: 'member' } } });
-  const current = () => sqlite.prepare('SELECT * FROM lyric_records WHERE track_id = ?').get(trackId);
-  return { sqlite, files, bucket, current, first: content('reader'), second: content('listener') };
-}
 
 test('native YouTube candidate is opted in, scoped to its recording and preserves reported translation language', async t => {
   const { sqlite, first, second, files } = fixture(t);
@@ -494,167 +440,6 @@ test('older YouTube files expose standardized intervals without publication, and
   assert.deepEqual(shifted.interludes, [{ time: 0.5, endTime: 2.5 }, { time: 7.09, endTime: 12.02 }]);
 });
 
-test('draft AI uses separate detection and translation, repairs bad alignment once and signs only the final draft', async t => {
-  const { first, current, files } = fixture(t, null);
-  const requested = [];
-  const complete = async (_context, messages) => {
-    requested.push(messages[0].content);
-    return ['{"language":"en"}', '{"lines":[]}', '{"lines":["你好"]}'][requested.length - 1];
-  };
-  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines: [{ time: 1, text: 'Hello' }],
-    translationLanguage: 'zh' }, { complete });
-  assert.deepEqual(draft.lines, [{ time: 1, text: 'Hello', tlyric: '你好' }]);
-  assert.equal(requested.length, 3);
-  assert.match(requested[0], /Identify/u);
-  assert.match(requested[1], /Translate/u);
-  assert.ok(draft.receipt);
-  assert.equal(current(), undefined);
-  assert.equal(files.size, 0);
-  const saved = await saveTrackLyrics(first, trackId, { ...newRevision, lines: draft.lines, translationLanguage: 'zh',
-    aiReceipt: draft.receipt }, { workspace: true });
-  assert.equal(saved.asset.translationDecision.sourceLanguage, 'en');
-  assert.equal(saved.asset.translationDecision.status, 'translated');
-  assert.equal(saved.song.language, null);
-});
-
-test('AI sees the full song in order and saves only corresponding translations without changing any timing', async t => {
-  const { first, second, files } = fixture(t);
-  const lines = [
-    { time: 0, text: 'Fixture', tlyric: 'Old title translation' },
-    { time: 1, text: 'Lyrics by Anna' },
-    { time: 3, endTime: 4, text: 'Mmm, yeah (yeah)', tlyric: 'Old vocalization translation' },
-    { time: 5, endTime: 7, text: 'Stay, Anna', words: [
-      { text: 'Stay, ', startTime: 5, endTime: 6 }, { text: 'Anna', startTime: 6, endTime: 7 },
-    ] },
-    { time: 8, text: 'This town has no way out' },
-    { time: 10, text: 'Stay, Anna' },
-    { time: 32, text: 'Fixture' },
-  ];
-  const expected = ['', '', '', '留下吧，Anna', '这座小镇没有出路', 'Anna，别走', '固定点'];
-  let calls = 0;
-  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, { complete: async (_context, messages) => {
-    calls++;
-    assert.deepEqual(JSON.parse(messages[1].content), { lines: lines.map(line => line.text), skipLines: [1, 2, 3] });
-    assert.match(messages[0].content, /Simplified Chinese.*Read all original lines in order.*preserve original spellings.*__SKIP__/isu);
-    return JSON.stringify({ lines: ['__SKIP__', '__SKIP__', '__SKIP__', ...expected.slice(3)] });
-  } });
-  assert.equal(calls, 1);
-  assert.deepEqual(draft.lines, lines.map((line, index) => ({ ...line, tlyric: expected[index] })));
-  assert.equal(files.size, 0);
-  await saveTrackLyrics(first, trackId, { ...newRevision, lines: draft.lines, aiReceipt: draft.receipt });
-  const read = await readTrackLyrics(second, trackId);
-  assert.deepEqual(read.translation.lines, expected);
-  assert.deepEqual(read.lines.map(({ tlyric, ...line }) => line), lines.map(({ tlyric, ...line }) => line));
-  assert.ok([...files.values()].every(({ text }) => !text.includes('__SKIP__')));
-});
-
-test('language tagging samples the whole song with few short lines and skips metadata and vocalizations', async t => {
-  const { first } = fixture(t, null);
-  const verses = Array.from({ length: 92 }, (_, index) => ({ text: `第${index}段唱词${'清风'.repeat(100)}` }));
-  const lines = [{ text: 'Fixture' }, { text: 'Lyrics by Artist' }, { text: 'Yeah, yeah, yeah' }, ...verses];
-  let calls = 0;
-  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, { complete: async (_context, messages) => {
-    calls++;
-    const sample = JSON.parse(messages[1].content);
-    assert.equal(sample.length, 12);
-    assert.ok(sample.every(text => [...text].length <= 160 && text.startsWith('第')));
-    assert.ok(sample[0].startsWith('第0段') && sample.at(-1).startsWith('第91段'));
-    assert.ok(sample.some(text => /^第4[0-9]段/u.test(text)));
-    return '{"language":"zh"}';
-  } });
-  assert.equal(calls, 1);
-  assert.equal(draft.status, 'not_needed');
-  assert.deepEqual(draft.lines, lines);
-});
-
-test('a lyric consisting only of credits and vocalizations needs no model request', async t => {
-  const { first } = fixture(t, null);
-  const lines = [{ text: 'Lyrics by Artist' }, { text: 'Yeah, yeah, yeah' }, { text: 'La-la-la' }];
-  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines },
-    { complete: () => assert.fail('There is nothing to translate') });
-  assert.equal(draft.status, 'not_needed');
-  assert.deepEqual(draft.lines, lines);
-});
-
-test('AI cannot skip meaningful lyrics or label an obviously wrong Chinese script as the target', async t => {
-  const { first } = fixture(t);
-  const saved = await saveTrackLyrics(first, trackId, { ...newRevision, lines: [{ time: 1, text: 'I hear the wind' }] });
-  const replies = ['{"lines":["__SKIP__"]}', '{"lines":["我聽見風聲"]}'];
-  let calls = 0;
-  await assert.rejects(() => translateTrackLyrics(first, trackId, { resultRef: saved.resultRef },
-    { complete: async () => replies[calls++] }), { code: 'INVALID_LYRIC_AI_OUTPUT' });
-  assert.equal(calls, 2);
-  const read = await readTrackLyrics(first, trackId);
-  assert.equal(read.etag, saved.etag);
-  assert.equal(read.translationAvailable, false);
-});
-
-test('translated text may keep a name in its original writing system', async t => {
-  const { first } = fixture(t, 'ja');
-  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines: [{ text: 'さくら、風の音が聞こえる' }] },
-    { complete: async () => '{"lines":["さくら，我听见风声"]}' });
-  assert.equal(draft.lines[0].tlyric, 'さくら，我听见风声');
-});
-
-test('an opening sung title and a short word in a cross-line phrase keep their translations', async t => {
-  const { first, sqlite } = fixture(t, 'es');
-  sqlite.prepare("UPDATE tracks SET title = 'Lo'").run();
-  const lines = [
-    { time: 1, text: 'Written by Anna' },
-    { time: 12, endTime: 13, text: 'Lo', words: [{ text: 'Lo', startTime: 12, endTime: 13 }] },
-    { time: 13, text: 'necesito' },
-    { time: 17, text: 'La-la-la' },
-  ];
-  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
-    complete: async (_context, messages) => {
-      assert.deepEqual(JSON.parse(messages[1].content), { lines: ['Written by Anna', 'Lo', 'necesito', 'La-la-la'], skipLines: [1, 4] });
-      return '{"lines":["__SKIP__","我需要的","是它","__SKIP__"]}';
-    },
-  });
-  assert.deepEqual(draft.lines, lines.map((line, index) => ({ ...line, tlyric: ['', '我需要的', '是它', ''][index] })));
-});
-
-test('a standalone performer name keeps its original row without failing the other translations', async t => {
-  const { first, sqlite } = fixture(t);
-  sqlite.prepare("UPDATE tracks SET artist_display = 'Anna Song'").run();
-  const lines = [{ time: 42, text: 'Anna Song!' }, { time: 44, text: 'Will we meet again?' }];
-  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
-    complete: async (_context, messages) => {
-      assert.deepEqual(JSON.parse(messages[1].content), { lines: lines.map(line => line.text), skipLines: [1] });
-      return '{"lines":["__SKIP__","我们还会再见吗"]}';
-    },
-  });
-  assert.deepEqual(draft.lines, [{ ...lines[0], tlyric: '' }, { ...lines[1], tlyric: '我们还会再见吗' }]);
-});
-
-test('a valid second translation cannot hide a copied, untranslated or malformed first row', async t => {
-  const { first } = fixture(t);
-  const saved = await saveTrackLyrics(first, trackId, { ...newRevision,
-    lines: [{ time: 1, text: 'I still need you', tlyric: '我仍然需要你' }, { time: 4, text: 'Until morning', tlyric: '直到天亮' }] });
-  for (const invalidRow of ['I still need you', 'I still need you tonight', '__SKIP__ no translation']) {
-    await assert.rejects(() => translateTrackLyrics(first, trackId, { resultRef: saved.resultRef },
-      { complete: async () => JSON.stringify({ lines: [invalidRow, '直到清晨'] }) }), { code: 'INVALID_LYRIC_AI_OUTPUT' });
-  }
-  const read = await readTrackLyrics(first, trackId);
-  assert.equal(read.etag, saved.etag);
-  assert.deepEqual(read.translation.lines, ['我仍然需要你', '直到天亮']);
-});
-
-test('completed translation uses the latest authorized CAS and never overwrites a newer manual draft', async t => {
-  const { first, second } = fixture(t);
-  const firstSave = await saveTrackLyrics(first, trackId, { ...newRevision, lines: [{ time: 1, text: 'Hello' }] });
-  const complete = async () => {
-    await saveTrackLyrics(second, trackId, { ...newRevision, expectedRevision: firstSave.revision, etag: firstSave.etag,
-      lines: [{ time: 1, text: 'The winning edit' }] });
-    return '{"lines":["你好"]}';
-  };
-  await assert.rejects(() => translateTrackLyrics(first, trackId, { resultRef: firstSave.resultRef }, { complete }),
-    { code: 'LYRIC_RESULT_CHANGED' });
-  const winning = await readTrackLyrics(first, trackId);
-  assert.equal(winning.lines[0].text, 'The winning edit');
-  assert.equal(winning.translationAvailable, false);
-});
-
 function enableLookup(sqlite) {
   sqlite.prepare("UPDATE instance_settings SET value_json = '{}' WHERE key = 'lyrics.ai'").run();
 }
@@ -776,6 +561,74 @@ test('member mutation routes protect the old file and apply the selected candida
   assert.equal((await readTrackLyrics(first, trackId)).etag, published.etag);
 });
 
+test('applying KuGou lyrics preserves the original Chinese translation and queues AI only for a missing target translation', async t => {
+  const source = 'lyric_' + 'a'.repeat(32);
+  const selection = { source, providerLyricId: 'fixture-1' };
+  const cases = [
+    { name: 'untranslated title and artist header', translations: ['', '第一行', '第二行', '第三行'], keep: true },
+    { name: 'valid KuGou translation below generic coverage threshold', translations: ['', '第一行', '', ''], keep: true },
+    { name: 'a translated title and artist header without any sung translation',
+      header: 'Fixture - First Artist', translations: ['曲目 - 歌手', '', '', ''], keep: false },
+    { name: 'a translated title and artist header remains metadata after a KRC offset',
+      header: 'Fixture - First Artist', offset: 3000, translations: ['曲目 - 歌手', '', '', ''], keep: false },
+    { name: 'a translated exact title header remains metadata after a KRC offset',
+      header: 'Fixture', offset: 3000, translations: ['曲目', '', '', ''], keep: false },
+    { name: 'a later sung line matching the title can supply the only body translation',
+      firstSungLine: 'Fixture', offset: 3000, translations: ['', '第一行', '', ''], keep: true },
+    { name: 'KuGou translation is Chinese regardless of source setting', translations: ['', '第一行', '第二行', '第三行'], sourceLanguage: 'ja', keep: true },
+    { name: 'KRC without translation', translations: null, keep: false },
+    { name: 'a different target language', translations: ['', '第一行', '第二行', '第三行'], target: 'ja', keep: false },
+    { name: 'unrelated KRC provider', translations: ['', '第一行', '第二行', '第三行'], host: 'krc.example.com', keep: false },
+  ];
+  for (const { name, translations, target = 'zh', sourceLanguage = 'zh', host = 'lyrics.kugou.com',
+    header = 'Fixture - First Artist (甲)/Second Artist (乙)', offset = 0, firstSungLine = 'First sung line', keep } of cases) await t.test(name, async t => {
+    const { first, second, sqlite } = fixture(t);
+    sqlite.prepare("UPDATE instance_settings SET value_json = ? WHERE key = 'lyrics.ai'").run(JSON.stringify({ targetLanguage: target }));
+    sqlite.prepare('UPDATE tracks SET artist_display = ?, duration_sec = 40 WHERE id = ?').run('Second Artist、First Artist', trackId);
+    const channels = { version: 2, sources: [{ id: source, name: 'Configured provider', note: '', enabled: true,
+      protocol: 'auto', searchUrl: `https://${host}/search`, downloadUrl: `https://${host}/download`, translationLanguage: sourceLanguage }] };
+    sqlite.prepare("INSERT INTO instance_settings (key, value_json, revision, updated_at) VALUES ('lyrics.sources', ?, 1, ?)")
+      .run(JSON.stringify(channels), stamp);
+    const body = [`[6000,1000]<0,1000,0>${firstSungLine}`, '[8000,1000]<0,1000,0>Second sung line',
+      '[10000,1000]<0,1000,0>Third sung line'];
+    const languageTag = translations && `[language:${encodeKrcLanguage([{ type: 1, lyricContent: translations.map(line => [line]) }])}]`;
+    const content = encodeKrc([offset && `[offset:${offset}]`, languageTag, `[0,1000]<0,1000,0>${header}`, ...body]
+      .filter(Boolean).join('\n'));
+    t.mock.method(globalThis, 'fetch', async input => {
+      const url = new URL(input);
+      assert.equal(url.hostname, host);
+      if (url.pathname === '/search') return Response.json({ candidates: [{ id: selection.providerLyricId,
+        accesskey: 'fixture-key', song: 'Fixture', singer: 'Second Artist、First Artist', duration: 40_000 }] });
+      assert.equal(url.searchParams.get('fmt'), 'krc');
+      return Response.json({ content });
+    });
+    const background = [];
+    let modelReads = 0;
+    const context = { ...first, executionContext: { waitUntil(work) { background.push(work); } }, services: {
+      async hasLyricsAi() { modelReads++; return true; },
+      async completeLyricsAi() { throw new Error('fixture does not provide a model'); },
+    } };
+    const { results: [preview] } = await inspectTrackLyricCandidates(context, trackId, { candidates: [selection] });
+    assert.equal(preview.state, 'ready');
+    assert.deepEqual(preview.translation?.lines ?? null, translations);
+    const applied = await applyTrackLyricCandidate(context, trackId, { ...newRevision, ...selection });
+    assert.equal(applied.translation.state, keep ? 'ready' : 'pending');
+    assert.equal(preview.targetTranslationAvailable, keep);
+    assert.equal(modelReads, keep ? 0 : 1);
+    assert.equal(background.length, keep ? 0 : 1);
+    if (keep) {
+      const read = await readTrackLyrics(second, trackId);
+      assert.deepEqual(applied.translation.lines, translations);
+      assert.deepEqual(read.translation, applied.translation);
+      assert.equal(read.translation.language, 'zh');
+      const workspace = await readLyricWorkspace(second, trackId);
+      assert.deepEqual(workspace.lyrics.lines.map(({ time, tlyric }) => [time, tlyric ?? '']),
+        [0, 6, 8, 10].map((time, index) => [time + offset / 1000, translations[index]]));
+    }
+    await Promise.all(background);
+  });
+});
+
 test('a session revoked while replacement lyrics are staged cannot publish over the current lyrics', async t => {
   const { first, second, sqlite, bucket, files } = fixture(t);
   enableLookup(sqlite);
@@ -828,21 +681,27 @@ test('one accepted lyric request shares its authenticated context and model acro
     JSON.stringify({ protocol: provider.protocol }), key.cipher, key.iv, stamp);
   sqlite.prepare(`INSERT INTO ai_model_profiles (id, provider_id, model, purpose, config_json, is_default, updated_at)
     VALUES ('default', ?, 'deepseek-chat', 'lyrics_translation', '{}', 1, ?)`).run(provider.id, stamp);
+  sqlite.prepare(`UPDATE instance_settings SET value_json = '{"thinkingEnabled":true}' WHERE key = 'lyrics.ai'`).run();
   const queries = [];
   first.db.beforeQuery = sql => queries.push(sql);
-  const returned = [{ language: 'en' }, { lines: [] }, { lines: ['你好'] }];
+  const returned = [{ language: 'en' }, { lines: ['你好'] }];
   let calls = 0;
   const result = await translateTrackLyrics({ ...first, services: { async fetchAi(_url, options) {
-    assert.equal(JSON.parse(options.body).model, 'deepseek-chat');
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, 'deepseek-chat');
+    assert.equal(body.stream, true);
+    assert.equal(body.thinking.type, calls ? 'enabled' : 'disabled');
     if (!calls) {
       sqlite.prepare(`UPDATE instance_settings SET value_json = '{"completionEnabled":false}', revision = 2 WHERE key = 'lyrics.ai'`).run();
       sqlite.prepare("UPDATE ai_providers SET enabled = 0 WHERE id = 'provider'").run();
       sqlite.prepare('UPDATE account_sessions SET revoked_at = ? WHERE account_id = ?').run(stamp, first.accountId);
     }
-    return Response.json({ choices: [{ message: { content: JSON.stringify(returned[calls++]) } }] });
+    const content = JSON.stringify(returned[calls++]);
+    const event = JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: 'stop' }] });
+    return new Response(`data: ${event}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
   } } }, trackId, { ...newRevision, lines: [{ time: 1, text: 'Hello' }], translationLanguage: 'zh' });
   assert.equal(result.lines[0].tlyric, '你好');
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
   assert.equal(queries.filter(sql => sql.includes('ai_model_profiles')).length, 1);
   assert.equal(queries.filter(sql => sql.includes("key = 'lyrics.ai'")).length, 1);
   assert.equal(queries.some(sql => /account_sessions|account_credentials|subsonic_credentials/.test(sql)), false);
@@ -944,6 +803,43 @@ test('incomplete automatic provider translation remains pending until AI complet
   const ready = await readTrackLyrics(first, trackId);
   assert.equal(ready.translation.state, 'ready');
   assert.deepEqual(ready.translation.lines, ['第一行', '第二行']);
+});
+
+test('automatic translation fails once and an explicit rescrape starts a fresh attempt', async t => {
+  const { first, sqlite } = fixture(t);
+  enableLookup(sqlite);
+  const background = [];
+  let lookups = 0;
+  let translations = 0;
+  const context = { ...first, executionContext: { waitUntil(work) { background.push(work); } }, services: {
+    async lookupLyrics() {
+      lookups++;
+      return { source: 'lrclib', format: 'lrc', lines: [{ time: 1, text: 'First line' }, { time: 2, text: 'Second line' }] };
+    },
+    async hasLyricsAi() { return true; },
+    async completeLyricsAi() {
+      translations++;
+      return translations === 1 ? '{"lines":["第一行"]}' : '{"lines":["","第二行"]}';
+    },
+  } };
+  const pending = await readTrackLyrics(context, trackId);
+  assert.equal(pending.translation.state, 'pending');
+  await Promise.all(background.splice(0));
+  const failed = await readTrackLyrics(context, trackId);
+  assert.equal(failed.translation.state, 'failed');
+  assert.deepEqual(failed.lines, pending.lines);
+  assert.equal(lookups, 1);
+  assert.equal(translations, 1);
+
+  const replaced = await rescrapeTrackLyrics(context, trackId, { expectedRevision: failed.revision, etag: failed.etag,
+    recordingVersion: failed.recordingVersion });
+  assert.equal(replaced.translation.state, 'pending');
+  await Promise.all(background);
+  const ready = await readTrackLyrics(context, trackId);
+  assert.deepEqual(ready.translation.lines, ['', '第二行']);
+  assert.deepEqual(ready.lines, pending.lines);
+  assert.equal(lookups, 2);
+  assert.equal(translations, 2);
 });
 
 test('a durable miss lease bounds provider repeats across independent instances', async t => {

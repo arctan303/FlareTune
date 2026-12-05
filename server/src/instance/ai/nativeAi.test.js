@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { BASELINE_STATEMENTS } from '../baseline.generated.js';
-import { writeFreshLyricSettings } from '../freshSettings.js';
+import { readFreshLyricSettings, writeFreshLyricSettings } from '../freshSettings.js';
 import {
   createAiPlan, createAiProfile, createAiProvider, deleteAiPlan, deleteAiProfile, deleteAiProvider, hasLyricsAi, listAiPlans,
   listAiPlanModels, listAiProfiles, listAiProviderModels, listAiProviders, prepareLyricsAi, updateAiPlan, updateAiProfile, updateAiProvider,
@@ -12,6 +12,11 @@ const fixtureApiKey = 'fixture-key-only-abcdef';
 const messages = [{ role: 'system', content: 'Return a JSON object.' }, { role: 'user', content: 'Translate hello.' }];
 const json = value => Response.json(value);
 const requestLyricsAi = async (context, input) => (await prepareLyricsAi(context))(context, input);
+const streamed = text => new Response([
+  { choices: [{ index: 0, delta: { content: text }, finish_reason: null }] },
+  { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] },
+].map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n',
+{ headers: { 'Content-Type': 'text/event-stream' } });
 
 function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
@@ -216,7 +221,9 @@ test('the DeepSeek preset uses its implicit destination, exact configured model 
     assert.equal(body.model, 'deepseek-chat');
     assert.equal(body.max_tokens, 1200);
     assert.deepEqual(body.response_format, { type: 'json_object' });
-    return json({ choices: [{ message: { content: 'translated result' }, finish_reason: 'stop' }] });
+    assert.equal(body.stream, true);
+    assert.equal(new Headers(init.headers).get('Accept'), 'text/event-stream');
+    return streamed('translated result');
   };
   const transport = { ...admin, services: { fetchAi } };
   const version = { expectedUpdatedAt: provider.updatedAt };
@@ -233,6 +240,41 @@ test('the DeepSeek preset uses its implicit destination, exact configured model 
   } } }, provider.id, version), { code: 'CONFLICT' });
   await assert.rejects(() => listAiProviderModels(transport, provider.id, version), { code: 'CONFLICT' });
   assert.equal(calls, 2);
+});
+
+test('DeepSeek streams both lyric thinking modes and uses the lyric setting instead of the AI profile', async t => {
+  const { admin } = fixture(t);
+  const provider = await createAiProvider(admin, { name: 'DeepSeek lyrics', kind: 'deepseek', apiKey: fixtureApiKey });
+  const profile = await createAiProfile(admin, { providerId: provider.id, model: 'deepseek-flash', enableThinking: true });
+  let sent;
+  const context = { ...admin, services: { fetchAi: async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return streamed('translated result');
+  } } };
+  for (const scenario of [
+    { label: 'unspecified', thinking: 'disabled' },
+    { label: 'lyric setting on', thinkingEnabled: true, stage: 'translate', thinking: 'enabled' },
+    { label: 'lyric setting off', thinkingEnabled: false, stage: 'translate', thinking: 'disabled' },
+    { label: 'language detection', thinkingEnabled: true, stage: 'detect', thinking: 'disabled' },
+  ]) {
+    const complete = await prepareLyricsAi(context, profile.id, { thinkingEnabled: scenario.thinkingEnabled });
+    assert.equal(await complete(context, messages, { stage: scenario.stage }), 'translated result');
+    assert.equal(sent.thinking?.type, scenario.thinking, scenario.label);
+    assert.equal(sent.stream, true, scenario.label);
+  }
+});
+
+test('the lyric thinking setting defaults to off and is preserved when older callers save settings', async t => {
+  const { admin } = fixture(t);
+  const value = { onlineEnabled: true, completionEnabled: true, targetLanguage: 'zh' };
+  assert.equal((await readFreshLyricSettings(admin.db)).value.thinkingEnabled, false);
+  await assert.rejects(() => writeFreshLyricSettings(admin.db, admin.session,
+    { value: { ...value, thinkingEnabled: 'true' }, expectedRevision: 0 }), { code: 'INVALID_REQUEST' });
+  const enabled = await writeFreshLyricSettings(admin.db, admin.session,
+    { value: { ...value, thinkingEnabled: true }, expectedRevision: 0 });
+  assert.equal(enabled.value.thinkingEnabled, true);
+  await writeFreshLyricSettings(admin.db, admin.session, { value, expectedRevision: enabled.revision });
+  assert.equal((await readFreshLyricSettings(admin.db)).value.thinkingEnabled, true);
 });
 
 const planVersion = plan => ({ expectedUpdatedAt: plan.updatedAt, expectedProviderUpdatedAt: plan.providerUpdatedAt });
@@ -265,8 +307,9 @@ test('unified plans project existing records, complete provider-only drafts, and
   assert.deepEqual(counts(), [3, 3]);
   const usedModels = [];
   const context = { ...member, services: { fetchAi: async (_url, init) => {
-    usedModels.push(JSON.parse(init.body).model);
-    return json({ choices: [{ message: { content: 'ok' } }] });
+    const body = JSON.parse(init.body);
+    usedModels.push(body.model);
+    return body.stream ? streamed('ok') : json({ choices: [{ message: { content: 'ok' } }] });
   } } };
   await (await prepareLyricsAi(context))(context, messages);
   await (await prepareLyricsAi(context, next.id))(context, messages);

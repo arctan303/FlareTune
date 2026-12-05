@@ -28,7 +28,7 @@ export default { async fetch(request, env) {
 } };`;
 
 test('local Workerd preserves a native Xiaomi R2 Range and rejects the revoked D1 session', { timeout: 30_000 }, async t => {
-  const dependencies = ['instance/freshXiaomi.js', 'instance/freshAuth.js', 'instance/baseline.generated.js',
+  const dependencies = ['instance/freshXiaomi.js', 'instance/freshAuth.js', 'instance/freshD1Errors.js', 'instance/baseline.generated.js',
     'instance/httpSecurity.js', 'instance/credentialFormat.js', 'instance/xiaomi/adapter.js',
     'instance/xiaomi/store.js', 'instance/xiaomi/media.js', 'auth/local/crypto.js', 'sources/local/mediaStream.js'];
   const modules = [{ type: 'ESModule', path: fileURLToPath(new URL('speaker-fixture.mjs', srcRoot)), contents: script },

@@ -110,14 +110,17 @@ export async function buildReadyLyricArtifact(song, document, {
         updatedAt,
       }
     : null;
+  const selectedTargetLanguage = targetLanguage || translation?.language || null;
+  const useKugouTranslation = canonical.providerMeta?.translationProvider === 'kugou'
+    && lyricTranslationLanguageMatches(translation?.language, selectedTargetLanguage);
   return {
     artifact: {
       schemaVersion: 1,
       songId: song.id,
       status: 'ready',
       original,
-      translation: projectLyricTranslation(original, translation, { song,
-        targetLanguage: targetLanguage || translation?.language || null }),
+      translation: useKugouTranslation ? translation
+        : projectLyricTranslation(original, translation, { song, targetLanguage: selectedTargetLanguage }),
       aiCompletion: null,
       offsetMs,
       textHash,
@@ -128,7 +131,7 @@ export async function buildReadyLyricArtifact(song, document, {
 }
 
 export async function buildEditedLyricArtifact(song, lines, {
-  now = Date.now(), targetLanguage = 'zh', translationLanguage = targetLanguage, interludes,
+  now = Date.now(), targetLanguage = 'zh', translationLanguage = targetLanguage, interludes, verifyAiDraft,
 } = {}) {
   if (!isValidLyricTranslationTarget(translationLanguage) && !['zh-CN', 'zh-TW'].includes(translationLanguage)) {
     throw new RangeError('translation language is invalid');
@@ -144,7 +147,7 @@ export async function buildEditedLyricArtifact(song, lines, {
   const textHash = await computeHash(lyricTextForHash(originalLines));
   const translations = canonical.lines.map((line) => String(line.tlyric || '').trim());
   const updatedAt = nowIso(now);
-  return {
+  const artifact = {
     schemaVersion: 1,
     songId: song.id,
     status: 'ready',
@@ -152,16 +155,24 @@ export async function buildEditedLyricArtifact(song, lines, {
       source: 'manual', format: canonical.format, syncMode: canonical.syncMode, lines: originalLines,
       ...(canonical.interludes ? { interludes: canonical.interludes } : {}),
     },
-    translation: projectLyricTranslation({ lines: originalLines }, translations.some(Boolean) ? {
+    translation: translations.some(Boolean) ? {
       source: 'manual', originalTextHash: textHash, lines: translations,
       language: translationLanguage, updatedAt,
-    } : null, { song, targetLanguage: translationLanguage }),
+    } : null,
     aiCompletion: null,
     offsetMs: 0,
     textHash,
     provenance: {},
     updatedAt,
   };
+  const verified = await verifyAiDraft?.(artifact);
+  if (!verified?.matchesTranslation) {
+    artifact.translation = projectLyricTranslation(artifact.original, artifact.translation, { song, targetLanguage: translationLanguage });
+  }
+  if (verified && (verified.decision.status === 'not_needed' || artifact.translation)) {
+    artifact.translationDecision = verified.decision;
+  }
+  return artifact;
 }
 
 export function buildNotFoundLyricArtifact(songId, now = Date.now()) {

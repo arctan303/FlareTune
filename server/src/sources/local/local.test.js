@@ -34,7 +34,9 @@ class InstrumentedStatement {
   async run() {
     this.counter.writes += 1;
     this.counter.queries.push(this.sql);
-    const info = this.sqlite.prepare(this.sql).run(...this.params);
+    const statement = this.sqlite.prepare(this.sql);
+    if (/\bRETURNING\b/u.test(this.sql)) return { results: statement.all(...this.params) };
+    const info = statement.run(...this.params);
     return { meta: { changes: Number(info.changes ?? 0) } };
   }
 }
@@ -309,34 +311,59 @@ test('language browse selects and paginates available songs, artists, and albums
 
   const zhArtists = await local.listArtists(ctx, { language: 'zh', limit: 1 });
   assert.deepEqual(zhArtists.artists.map(artist => artist.name), ['Mika']);
-  assert.equal(zhArtists.total, 2);
+  assert.equal(zhArtists.total, undefined);
   assert.ok(zhArtists.nextCursor);
   const zhArtistsNext = await local.listArtists(ctx, { language: 'zh', limit: 1, cursor: zhArtists.nextCursor });
   assert.deepEqual(zhArtistsNext.artists.map(artist => artist.name), ['Zeta']);
-  assert.equal(zhArtistsNext.total, 2);
+  assert.equal(zhArtistsNext.total, undefined);
   assert.equal(zhArtistsNext.nextCursor, null);
 
   const zhAlbums = await local.listAlbums(ctx, { language: 'zh', limit: 1 });
   assert.deepEqual(zhAlbums.albums.map(album => album.title), ['Mixed Album']);
-  assert.equal(zhAlbums.total, 2);
+  assert.equal(zhAlbums.total, undefined);
   assert.ok(zhAlbums.nextCursor);
   const zhAlbumsNext = await local.listAlbums(ctx, { language: 'zh', limit: 1, cursor: zhAlbums.nextCursor });
   assert.deepEqual(zhAlbumsNext.albums.map(album => album.title), ['Zeta Album']);
-  assert.equal(zhAlbumsNext.total, 2);
+  assert.equal(zhAlbumsNext.total, undefined);
   assert.equal(zhAlbumsNext.nextCursor, null);
   assert.deepEqual((await local.listAlbums(ctx, { artistId: zhArtists.artists[0].id, language: 'ja' })).albums, []);
 
-  assert.deepEqual((await local.listArtists(ctx, { language: 'other' })).artists.map(artist => artist.name), ['Mika', 'Yuki']);
-  assert.deepEqual((await local.listAlbums(ctx, { language: 'other' })).albums.map(album => album.title), ['French Album', 'Mixed Album']);
-  const otherTracks = await local.listTracks(ctx, { language: 'other', limit: 1 });
+  assert.deepEqual((await local.listArtists(ctx, { language: 'other' })).artists.map(artist => artist.name), ['Mika', 'Unknown', 'Yuki']);
+  assert.deepEqual((await local.listAlbums(ctx, { language: 'other' })).albums.map(album => album.title), ['French Album', 'Mixed Album', 'Untagged Album']);
+  db.resetCounter();
+  const otherTracks = await local.listTracks(ctx, { language: 'other', limit: 2 });
   assert.ok(otherTracks.nextCursor);
-  assert.equal(otherTracks.total, 2);
-  const otherTracksNext = await local.listTracks(ctx, { language: 'other', limit: 1, cursor: otherTracks.nextCursor });
-  assert.deepEqual([...otherTracks.tracks, ...otherTracksNext.tracks].map(track => track.language).sort(), ['fr', 'yue']);
-  assert.equal(otherTracksNext.total, 2);
+  assert.equal(otherTracks.total, undefined);
+  const otherTracksNext = await local.listTracks(ctx, { language: 'other', limit: 2, cursor: otherTracks.nextCursor });
+  assert.deepEqual([...otherTracks.tracks, ...otherTracksNext.tracks].map(track => track.language ?? '').sort(), ['', 'fr', 'yue']);
+  assert.equal(otherTracksNext.total, undefined);
   assert.equal(otherTracksNext.nextCursor, null);
+  assert.equal(db.counter.reads, 3);
   assert.deepEqual((await local.listArtists(ctx, { language: 'all' })).artists.map(artist => artist.name),
     ['Abe', 'Hidden Artist', 'Mika', 'Unknown', 'Yuki', 'Zeta']);
+});
+
+test('recently added pages use actual instance admission time for external tracks', async t => {
+  const db = createInstrumentedD1(t);
+  const local = new LocalSourceProvider();
+  const add = db.sqlite.prepare(`INSERT INTO tracks
+    (id, source, source_id, title, created_at, updated_at, cataloged_at, source_verified_at, availability)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const seed = (id, source, created, cataloged = null, verified = null, state = 'available') =>
+    add.run(id, source, id, id, created, created, cataloged, verified, state);
+  seed('trk_local_a', 'local', '2026-12-03');
+  seed('trk_local_b', 'local', '2026-12-03');
+  seed('trk_external_a', 'youtube', '2026-11-01', '2026-12-04', '2026-11-01');
+  seed('trk_external_pending', 'youtube', '2026-12-05', null, '2026-12-05');
+  seed('trk_external_retired', 'youtube', '2026-11-01', '2026-12-06', '2026-11-01', 'deleted');
+
+  const options = { includeExternal: true, sort: 'recently_added', limit: 2 };
+  const first = await local.listTracks({ db }, options);
+  assert.deepEqual(first.tracks.map(track => track.id), ['trk_external_a', 'trk_local_a']);
+  const next = await local.listTracks({ db }, { ...options, cursor: first.nextCursor });
+  assert.deepEqual(next.tracks.map(track => track.id), ['trk_local_b']);
+  assert.equal(next.nextCursor, null);
+  assert.equal((await local.listTracks({ db }, { includeTotal: true })).total, 2);
 });
 
 test('streamMedia serves R2 GET/HEAD 200/206 Range and strong ETag If-Match with ZERO D1 queries', async (t) => {

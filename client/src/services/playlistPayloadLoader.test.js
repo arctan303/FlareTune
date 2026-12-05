@@ -115,7 +115,6 @@ test('library and lang playlists keep the login gate, request shape, hydration, 
     cover_url: '/media/covers/one.jpg',
     previewCovers: ['/media/covers/one.jpg'],
     pagination: {
-      total: 12,
       page: 2,
       pageSize: 15,
       hasMore: true,
@@ -125,7 +124,7 @@ test('library and lang playlists keep the login gate, request shape, hydration, 
     },
   });
   assert.deepEqual(payload.info, {
-    description: '全库共收录 12 首zh Hans歌曲 · 支持新旧排序与单曲收听',
+    description: '',
     creator: '官方曲库',
     createdAt: '按最早收录',
   });

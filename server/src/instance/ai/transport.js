@@ -1,7 +1,9 @@
 import { InstanceRequestError } from '../freshAuth.js';
 import { readBoundedJson } from '../httpSecurity.js';
+import { readDeepSeekStream } from './deepSeekStream.js';
 
 const responseLimit = 512 * 1024;
+const streamLimit = 8 * 1024 * 1024;
 const fail = (code, status = 502) => new InstanceRequestError(code, status, 'AI provider is unavailable');
 const textBlocks = (parts, type) => Array.isArray(parts) ? parts.filter(part => part?.type === type)
   .map(part => typeof part.text === 'string' ? part.text : '').join('') : '';
@@ -80,26 +82,29 @@ function protocolRequest(provider, profile, messages) {
   } };
 }
 
-async function providerJson(provider, apiKey, path, { method, body, signal, timeoutMs, limit, fetcher = fetch }) {
-  const headers = { 'Content-Type': 'application/json', Accept: 'application/json',
+async function providerPayload(provider, apiKey, path, {
+  method, body, signal, timeoutMs, limit, fetcher = fetch, read = readBoundedJson, accept = 'application/json',
+}) {
+  const headers = { 'Content-Type': 'application/json', Accept: accept,
     ...(provider.protocol === 'gemini_native' ? { 'x-goog-api-key': apiKey }
       : provider.protocol === 'anthropic_messages' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
         : { Authorization: `Bearer ${apiKey}` }),
   };
   const deadline = AbortSignal.timeout(timeoutMs);
+  const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {
     signal?.throwIfAborted();
     const response = await fetcher(provider.baseUrl + path, { method, headers,
       ...(body !== undefined && { body: JSON.stringify(body) }), redirect: 'manual', credentials: 'omit',
-      signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+      signal: requestSignal });
     if (response.status !== 200 || Number(response.headers.get('Content-Length')) > limit) {
       await response.body?.cancel().catch(() => {});
       if (response.status === 429) throw fail('AI_UPSTREAM_RATE_LIMITED', 429);
       if (response.status === 503) throw fail('AI_UPSTREAM_UNAVAILABLE', 503);
       throw fail('AI_UPSTREAM_FAILURE');
     }
-    const payload = await readBoundedJson(response, limit);
-    signal?.throwIfAborted();
+    const payload = await read(response, limit, requestSignal);
+    requestSignal.throwIfAborted();
     return payload;
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
@@ -109,17 +114,44 @@ async function providerJson(provider, apiKey, path, { method, body, signal, time
   }
 }
 
-export async function requestProviderText(provider, profile, messages, apiKey, { signal, timeoutMs, fetcher } = {}) {
+export async function requestProviderText(provider, profile, messages, apiKey, {
+  signal, timeoutMs, fetcher, allowStreaming = true, onTiming,
+} = {}) {
   const { path, body, read } = protocolRequest(provider, profile, messages);
-  const payload = await providerJson(provider, apiKey, path, { method: 'POST', body, signal, fetcher,
-    limit: responseLimit, timeoutMs: Number.isSafeInteger(timeoutMs) ? Math.min(120_000, Math.max(1, timeoutMs)) : 75_000 });
-  const text = read(payload);
-  if (typeof text !== 'string' || !text.trim() || text.includes(apiKey)) throw fail('AI_UPSTREAM_INVALID_RESPONSE');
-  return text;
+  const stream = allowStreaming && provider.kind === 'deepseek' && provider.protocol === 'chat_completions';
+  const started = onTiming ? Date.now() : 0;
+  let firstContentMs = null;
+  let result = 'ok';
+  const request = { method: 'POST', body, signal, fetcher, limit: responseLimit,
+    timeoutMs: Number.isSafeInteger(timeoutMs) ? Math.min(120_000, Math.max(1, timeoutMs)) : 75_000 };
+  if (stream) {
+    body.stream = true;
+    request.limit = streamLimit;
+    request.accept = 'text/event-stream';
+    request.read = async (response, limit, streamSignal) => {
+      try {
+        return await readDeepSeekStream(response, { limit, signal: streamSignal,
+          onContent: onTiming && (() => { firstContentMs = Date.now() - started; }) });
+      } catch {
+        throw fail('AI_UPSTREAM_INVALID_RESPONSE');
+      }
+    };
+  }
+  try {
+    const payload = await providerPayload(provider, apiKey, path, request);
+    const text = stream ? payload : read(payload);
+    if (typeof text !== 'string' || !text.trim() || text.includes(apiKey)) throw fail('AI_UPSTREAM_INVALID_RESPONSE');
+    return text;
+  } catch (error) {
+    result = error instanceof InstanceRequestError ? error.code : 'aborted';
+    throw error;
+  } finally {
+    onTiming?.({ stream, firstContentMs, durationMs: Date.now() - started, result });
+  }
 }
 
 export async function fetchProviderModels(provider, apiKey, { signal, fetcher } = {}) {
-  const payload = await providerJson(provider, apiKey, '/models', {
+  const payload = await providerPayload(provider, apiKey, '/models', {
     method: 'GET', signal, fetcher, limit: 1024 * 1024, timeoutMs: 10_000,
   });
   const native = provider.protocol === 'gemini_native';

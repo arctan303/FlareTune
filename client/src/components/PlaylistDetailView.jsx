@@ -87,7 +87,7 @@ export default function PlaylistDetailView({
     const [isSorting, setIsSorting] = React.useState(false);
 
     const handleLoadMore = async () => {
-        if (!onLoadMoreLibrarySongs || isLoadingMore) return;
+        if (!onLoadMoreLibrarySongs || isLoadingMore || isSorting) return;
         setIsLoadingMore(true);
         try {
             await onLoadMoreLibrarySongs();
@@ -370,8 +370,8 @@ export default function PlaylistDetailView({
                                     )}
 
                                     <p className="mt-2 text-xs text-[var(--muted)]">
-                                        {playlistInfo?.createdAt ? `${playlistInfo.createdAt} • ` : ''}
-                                        {isEditing ? (
+                                        {playlistInfo?.createdAt && <>{playlistInfo.createdAt}{!isLibraryCategory && ' • '}</>}
+                                        {!isLibraryCategory && (isEditing ? (
                                             <span>
                                                 {t("当前")}{draftSongs.length}{t("首歌")}
                                                 {playlist.kind !== 'favorite' && draftSongs.length !== playlistSongs.length && (
@@ -380,7 +380,7 @@ export default function PlaylistDetailView({
                                             </span>
                                         ) : (
                                             t("{p0} 首歌", { p0: (playlistSongs.length + invalidSongCount) })
-                                        )}
+                                        ))}
                                     </p>
 
                                     {/* 外部高频控制区：查看态只留大播放+小随机两个纯图标圆钮 */}
@@ -513,7 +513,7 @@ export default function PlaylistDetailView({
                                                 <button
                                                     type="button"
                                                     onClick={handleLoadMore}
-                                                    disabled={isLoadingMore}
+                                                    disabled={isLoadingMore || isSorting}
                                                     className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-raised)] text-[var(--ink)] transition-all cursor-pointer disabled:opacity-60"
                                                 >
                                                     {isLoadingMore ? (
