@@ -551,6 +551,7 @@ export default function AdminSongCreatePage() {
         }
       }
       const remainingTargets = targets.slice(pausedAt);
+      if (completed) window.dispatchEvent(new Event('flaretune:catalog-song-updated'));
       if (remainingTargets.length) setPausedKeys(remainingTargets.map((entry) => entry.key));
       setMessage(t('本次已入库 {count} 首', { count: completed })
         + (skipped ? t('，跳过疑似重复 {count} 首', { count: skipped }) : '')

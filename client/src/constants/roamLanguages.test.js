@@ -29,7 +29,7 @@ test('cached system playlist labels change with language while personal content 
         await setUiLanguage('en');
         const english = localizeLibraryPlaylist(playlist, info);
         assert.match(english.playlist.name, /English/);
-        assert.match(english.info.description, /23/);
+        assert.equal(english.info.description, '');
         await setUiLanguage('ko');
         const korean = localizeLibraryPlaylist(playlist, info);
         assert.notEqual(korean.playlist.name, english.playlist.name);

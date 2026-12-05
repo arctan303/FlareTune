@@ -47,8 +47,14 @@ Disabling or removing a source does not delete lyrics that have already been sav
 
 ## Uploads and deletion
 
-- **Web small-batch upload**: select local audio files under **Add Music**, inspect per-file results and retry failed uploads.
-- **Deleting tracks**: deletion in Library Management requires confirmation and is rejected if a track is still referenced by playlists, playback history or lyrics.
+### Upload your first tracks
+
+1. As an administrator, open **Settings → Site Management → Add Music** and select a few local audio files. Start with one track if you want to check the full path from upload to playback.
+2. Check the title, artist, album, and cover in the upload form. Correct missing or inaccurate tags before uploading so you can find the track by that information later.
+3. Start the upload and check the result for each track. If a track needs a retry, read its error message, correct the problem, and retry that item.
+4. Confirm the upload in **Library Management**. Search for the track on the regular **Search** page and play it to check the audio and track details.
+
+Deleting a track in Library Management requires confirmation. The app rejects deletion if playlists, playback history, or lyrics still reference the track.
 
 ## User images and private storage
 

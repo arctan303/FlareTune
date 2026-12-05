@@ -5,6 +5,7 @@ import { getApiBaseUrl } from './apiBase.js';
 import { isPlayableSong, trackToSong } from '../utils.js';
 import { isYouTubeEntity } from '../utils/musicSource.js';
 import { AUTH_SESSION_INVALIDATED_EVENT, AUTH_SESSION_UPDATED_EVENT } from '../authNavigation.js';
+import { quotaRetryAt, D1_QUOTA_CODE } from './d1Quota.js';
 
 const ALBUM_DETAIL_TTL_MS = 5 * 60_000;
 const ALBUM_DETAIL_CACHE_LIMIT = 40;
@@ -25,7 +26,9 @@ if (typeof window !== 'undefined') {
 }
 
 async function read(path, signal, sourceRevision, headers) {
-  const response = await authenticatedFetch(`${getApiBaseUrl()}${path}`, { credentials: 'include', signal, headers });
+  const url = `${getApiBaseUrl()}${path}`;
+  if (quotaRetryAt(url)) throw Object.assign(new Error(t('服务暂时不可用，请稍后重试。')), { status: 503, code: D1_QUOTA_CODE });
+  const response = await authenticatedFetch(url, { credentials: 'include', signal, headers });
   if (!response.ok) throw Object.assign(new Error(t("曲库请求失败（{p0}）", { p0: (response.status) })), { status: response.status });
   const body = await response.json();
   if (sourceRevision !== undefined) assertMusicSourcesRevision(sourceRevision);
@@ -33,7 +36,7 @@ async function read(path, signal, sourceRevision, headers) {
   return body.data;
 }
 
-export async function readCatalog(type, { query = '', language = '', artist = '', sort = '', source, cursor, limit = 20, signal } = {}) {
+export async function readCatalog(type, { query = '', language = '', artist = '', sort = '', source, cursor, limit = 20, signal, accountId } = {}) {
   const sourceRevision = getMusicSourcesRevision();
   const resource = type === 'songs' ? 'tracks' : type;
   const params = new URLSearchParams({ limit: String(limit) });
@@ -47,7 +50,8 @@ export async function readCatalog(type, { query = '', language = '', artist = ''
   if (artist.trim()) params.set('artist', artist.trim());
   if (language && language !== 'all') params.set('language', language);
   if (!searching && sort) params.set('sort', sort);
-  const data = await read(`/api/${searching ? 'tracks/search' : resource}?${params}`, signal, sourceRevision);
+  const headers = accountId ? { 'X-FlareTune-Expected-Account': accountId } : undefined;
+  const data = await read(`/api/${searching ? 'tracks/search' : resource}?${params}`, signal, sourceRevision, headers);
   const rows = data[resource] || [];
   const items = resource === 'tracks' ? rows.map(trackToSong).filter(isPlayableSong) : rows;
   return { items, hasMore: Boolean(data.nextCursor), total: data.total ?? null,

@@ -8,6 +8,7 @@ export function normalizeLyricPolicy(policy = {}) {
     onlineEnabled: policy.onlineEnabled !== false,
     completionEnabled: policy.completionEnabled !== false,
     automaticCompletionEnabled: policy.automaticCompletionEnabled !== false,
+    thinkingEnabled: policy.thinkingEnabled === true,
     targetLanguage: isValidLyricTranslationTarget(policy.targetLanguage) ? policy.targetLanguage : 'zh',
     ...(Object.hasOwn(policy, 'aiProfileId') && { aiProfileId: isLyricAiProfileId(policy.aiProfileId) ? policy.aiProfileId : null }),
   };

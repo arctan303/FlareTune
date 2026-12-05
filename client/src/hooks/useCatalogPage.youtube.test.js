@@ -2,6 +2,7 @@ import * as musicSources from '../services/musicSources.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBackgroundModuleHarness, flushBackgroundAsync } from '../test/fullscreenBackgroundHarness.js';
+const useUIStore = select => select({ authSession: { authenticated: true, user: { accountId: 'browser-member' } } });
 
 test('artist pagination deduplicates a repeated stable ID without grouping a separate same-name artist', async () => {
   const ids = ['art_loc_jay', 'art_youtube_UCother'];
@@ -15,6 +16,7 @@ test('artist pagination deduplicates a repeated stable ID without grouping a sep
         return { items: [{ id: ids[1], name: 'Jay' }], hasMore: false, nextCursor: null };
       } },
       '../services/apiBase.js': { getApiBaseUrl: () => 'stable-artist-page-id' },
+      '../store/useUIStore.js': { useUIStore },
     },
     globals: { AbortController }, render: (exports, props) => exports.useCatalogPage('artists', props),
   });
@@ -43,6 +45,7 @@ test('merged local and YouTube pages follow the server cursor rather than the me
           : { items:[{id:'last-local'}], hasMore:false, nextCursor:null, sourceWarnings:[{source:'youtube',code:'unavailable'}] };
       } },
       '../services/apiBase.js': { getApiBaseUrl: () => 'test-merged-pages' },
+      '../store/useUIStore.js': { useUIStore },
     },
     globals:{ AbortController }, render: (exports, props) => exports.useCatalogPage('artists',props),
   });
@@ -67,6 +70,7 @@ test('source change immediately retains local results, refreshes, and rejects an
     modules:{
       '../services/musicSources.js':musicSources,
       '../services/apiBase.js':{getApiBaseUrl:()=> 'source-revision-pages'},
+      '../store/useUIStore.js': { useUIStore },
       '../services/catalogRead.js':{readCatalog:(_type,options)=>new Promise(resolve=>requests.push({options,resolve}))},
     },globals:{AbortController},render:(exports,props)=>exports.useCatalogPage('artists',props),
   });
@@ -81,5 +85,41 @@ test('source change immediately retains local results, refreshes, and rejects an
   await oldMore;page=fixture.render();assert.deepEqual(Array.from(page.items,item=>item.id),['local']);
   requests[2].resolve({items:[local],hasMore:false,nextCursor:null});
   await flushBackgroundAsync();page=fixture.render();assert.deepEqual(Array.from(page.items,item=>item.id),['local']);
+  fixture.unmount();
+});
+
+test('source changes invalidate a catalog page restored from persistent storage before the first fetch', async () => {
+  const base = 'persistent-source-revision-pages';
+  const accountId = 'browser-member';
+  const key = JSON.stringify([base, 'artists', '', '', '', '', 20, accountId]);
+  const sourceRevision = musicSources.getMusicSourcesRevision();
+  const local = { id: 'local', name: 'Local' };
+  const oldSource = { id: 'yt:artist:UCold', source: 'youtube' };
+  let snapshots = { [key]: { page: { items: [local, oldSource], status: 'ready', sourceRevision }, revision: 42 } };
+  const requests = [];
+  const fixture = createBackgroundModuleHarness({ file: new URL('./useCatalogPage.js', import.meta.url), exportName: 'useCatalogPage',
+    modules: {
+      '../services/musicSources.js': musicSources,
+      '../services/apiBase.js': { getApiBaseUrl: () => base },
+      '../store/useUIStore.js': { useUIStore },
+      '../services/accountBrowseSync.js': {
+        currentCatalogRevision: () => 42,
+        readBrowseSnapshot: () => snapshots,
+        clearBrowseSnapshot: () => { snapshots = {}; },
+        writeBrowseSnapshot: (_base, _account, _kind, value) => { snapshots = value; },
+      },
+      '../services/catalogRead.js': { readCatalog: () => new Promise(resolve => requests.push(resolve)) },
+    }, globals: { AbortController }, render: (exports, props) => exports.useCatalogPage('artists', props),
+  });
+  const initial = fixture.render({ allowAll: true });
+  assert.deepEqual(Array.from(initial.items, item => item.id), [local.id, oldSource.id]);
+  assert.equal(requests.length, 0);
+
+  musicSources.notifyMusicSourcesChanged('youtube-music');
+  assert.deepEqual(Array.from(fixture.render().items, item => item.id), [local.id]);
+  assert.equal(requests.length, 1);
+  requests[0]({ items: [local] });
+  await flushBackgroundAsync();
+  assert.deepEqual(Array.from(fixture.render().items, item => item.id), [local.id]);
   fixture.unmount();
 });

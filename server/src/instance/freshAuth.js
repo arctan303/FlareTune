@@ -1,4 +1,5 @@
 import { BASELINE_STATEMENTS } from './baseline.generated.js';
+import { isD1ReadQuotaError, isMissingInstanceTable, isTransientD1Error } from './freshD1Errors.js';
 import {
   csrfTokenForSession, hashPassword, normalizeUsername, randomSessionToken, samePasswordInput,
   tokenDigest, validatePassword, verifyPassword,
@@ -71,11 +72,14 @@ export async function readFreshInstance(db) {
         AND length(c.salt) = 22 AND c.salt NOT GLOB '*[^A-Za-z0-9_-]*'
         AND length(c.password_hash) = 43 AND c.password_hash NOT GLOB '*[^A-Za-z0-9_-]*') AS has_admin
       FROM ft_instance WHERE id = 1`).bind(PASSWORD_KDF, PASSWORD_KDF_MIN_ITERATIONS).first();
-  } catch {
+  } catch (error) {
+    if (isD1ReadQuotaError(error) || isTransientD1Error(error)) throw error;
+    if (!isMissingInstanceTable(error)) return unhealthy;
     // Only initial provisioning inspects the inventory, to fail closed on foreign data.
     try {
       return await isUnprovisioned(db) ? { state: 'setup_required', schemaVersion: 0 } : unhealthy;
-    } catch {
+    } catch (error) {
+      if (isD1ReadQuotaError(error) || isTransientD1Error(error)) throw error;
       return unhealthy;
     }
   }

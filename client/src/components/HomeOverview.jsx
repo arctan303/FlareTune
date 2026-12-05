@@ -15,6 +15,7 @@ import { getPlaylistCoverUrls } from '../utils/playlistCover.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { usePlayHistoryStore, formatRelativeTime } from '../store/usePlayHistoryStore.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
+import { CatalogRefreshStatus } from './catalog/CatalogReadState.jsx';
 import { useUIStore } from '../store/useUIStore.js';
 import { loadRecentSearchEntities } from '../utils/searchHistory.js';
 import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
@@ -83,6 +84,7 @@ function FeaturedCardShelf({ children }) {
 }
 
 export default function HomeOverview({
+  active = true,
   playlists = [],
   songsMap = {},
   favoritePlaylist,
@@ -119,12 +121,16 @@ export default function HomeOverview({
   const collectionHistory = usePlayHistoryStore((s) => s.collectionHistory);
   const accountId = useUIStore((s) => s.authSession?.user?.accountId || null);
   const isAuthenticated = useUIStore((s) => Boolean(s.authSession?.authenticated));
+  const [libraryOverflow, setLibraryOverflow] = React.useState(false);
 
   const librarySongs = useCatalogPage('songs', {
     language: 'all',
+    sort: 'recently_added',
     allowAll: true,
     limit: 16,
-    enabled: isAuthenticated,
+    enabled: isAuthenticated && active,
+    retainWhileDisabled: true,
+    recoverable: true,
   });
 
   // 主打歌单（我的收藏）
@@ -608,7 +614,7 @@ export default function HomeOverview({
             id="home-library-songs-title"
             title={t('来自你的曲库')}
             className="text-[clamp(22px,2vw,27px)] font-bold text-[var(--ink)]"
-            onViewAll={librarySongs.items.length > 0 ? onOpenAllSongs : null}
+            onViewAll={librarySongs.hasMore || libraryOverflow ? onOpenAllSongs : null}
           />
           {librarySongs.items.length > 0 && (
             <button
@@ -621,6 +627,7 @@ export default function HomeOverview({
             </button>
           )}
         </div>
+        {librarySongs.status === 'ready' && <CatalogRefreshStatus resource={librarySongs} type="songs" />}
         {librarySongs.status === 'loading' ? (
           <CatalogSkeleton type="songs" overview />
         ) : librarySongs.status === 'error' ? (
@@ -629,7 +636,7 @@ export default function HomeOverview({
             <button type="button" className="app-section-link" onClick={librarySongs.retry}>{t('重试')}</button>
           </div>
         ) : librarySongs.items.length > 0 ? (
-          <SongColumnShelf label={t('来自你的曲库')}>
+          <SongColumnShelf label={t('来自你的曲库')} onOverflowChange={setLibraryOverflow}>
             {librarySongs.items.map((song) => (
               <TrackRow
                 key={`lib-${song.id}`}

@@ -322,6 +322,13 @@ export function createLyricDocument({
       || ['zh-CN', 'zh-TW'].includes(providerMeta.translationLanguage)) {
       safeMeta.translationLanguage = providerMeta.translationLanguage;
     }
+    if (format === 'krc' && safeMeta.translationLanguage === 'zh' && providerMeta.translationProvider === 'kugou'
+      && normalizedLines.some(line => SEMANTIC_LYRIC_CHARACTER.test(line.tlyric || ''))) {
+      safeMeta.translationProvider = 'kugou';
+      if (Number.isSafeInteger(providerMeta.krcOffsetMs) && Math.abs(providerMeta.krcOffsetMs) <= MAX_TIME_SECONDS * 1_000) {
+        safeMeta.krcOffsetMs = providerMeta.krcOffsetMs;
+      }
+    }
     if (providerMeta.providerLyricId !== undefined) {
       safeMeta.providerLyricId = normalizeText(String(providerMeta.providerLyricId), 256, 'provider lyric id');
     }

@@ -2,6 +2,8 @@ import { canReferenceAccountSong, songSourceMetadata } from '../utils/musicSourc
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { createResilientStorage } from '../utils/browserStorage.js';
+import { getApiBaseUrl } from '../services/apiBase.js';
+import { D1_QUOTA_CODE, quotaRetryAt } from '../services/d1Quota.js';
 import {
   fetchAccountPlayStats,
   submitAccountPlayStats,
@@ -27,6 +29,7 @@ let nextAllowedSyncTime = 0;
 let nextRetryTime = 0;
 let consecutiveRefreshFailures = 0;
 let nextRefreshTime = 0;
+let previewLoadedFor = null;
 let acknowledgedUploadEpoch = 0;
 const volatilePending = new Map();
 const statsStorage = createResilientStorage();
@@ -37,6 +40,7 @@ export function resetSyncBackoff() {
   nextRetryTime = 0;
   consecutiveRefreshFailures = 0;
   nextRefreshTime = 0;
+  previewLoadedFor = null;
   if (scheduledFlushTimer) clearTimeout(scheduledFlushTimer);
   if (scheduledRefreshTimer) clearTimeout(scheduledRefreshTimer);
   scheduledFlushTimer = null;
@@ -531,6 +535,11 @@ export const usePlayStatsStore = create(
           if (!initial.ownerSubject || initial.pendingQueue.length === 0) {
             return { ok: true, submitted: 0, remaining: initial.pendingQueue.length };
           }
+          const quotaRetry = quotaRetryAt(getApiBaseUrl());
+          if (quotaRetry) {
+            nextRetryTime = Math.max(nextRetryTime, quotaRetry);
+            return { ok: false, submitted: 0, remaining: initial.pendingQueue.length, reason: D1_QUOTA_CODE };
+          }
 
           const syncSubject = initial.ownerSubject;
           let submitted = 0;
@@ -686,6 +695,11 @@ export const usePlayStatsStore = create(
             return { ok: false, reason: 'identity-changed' };
           }
           if (requireDetailView && !get().detailViewActive) return { ok: false, reason: 'detail-hidden' };
+          const quotaRetry = quotaRetryAt(getApiBaseUrl());
+          if (quotaRetry) {
+            nextRefreshTime = Math.max(nextRefreshTime, quotaRetry);
+            return { ok: false, reason: D1_QUOTA_CODE };
+          }
           try {
             const fetchEpoch = acknowledgedUploadEpoch;
             let data = await fetchAccountPlayStats({ limit, summaryOnly, expectedSubject: subject });
@@ -724,6 +738,7 @@ export const usePlayStatsStore = create(
               }), listeningPreview };
             });
             consecutiveRefreshFailures = 0;
+            previewLoadedFor = subject;
             nextRefreshTime = Date.now() + STATS_REFRESH_INTERVAL_MS;
             scheduleNextRefresh();
             return { ok: true, data };
@@ -755,7 +770,10 @@ export const usePlayStatsStore = create(
       },
 
       synchronizeAccountStats: (limit = 50) => get().refreshRemoteStats(limit),
-      synchronizeListeningPreview: (limit = 50) => get().refreshRemoteStats(limit, { summaryOnly: true }),
+      synchronizeListeningPreview: (limit = 50, { reuse = false } = {}) => {
+        if (reuse && previewLoadedFor === get().ownerSubject && Date.now() < nextRefreshTime) return Promise.resolve({ ok: true });
+        return get().refreshRemoteStats(limit, { summaryOnly: true });
+      },
     }),
     {
       name: 'music-play-stats-v2',

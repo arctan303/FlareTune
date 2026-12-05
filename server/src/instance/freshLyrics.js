@@ -276,16 +276,18 @@ export async function saveTrackLyrics(context, trackId, body, { workspace = fals
           interludes = standardizeStoredYoutube(await readPublishedLyric(context.env, record))?.original.interludes;
         }
         artifact = await buildEditedLyricArtifact(record, body.lines, { targetLanguage: policy.targetLanguage,
-          translationLanguage: body.translationLanguage, interludes });
+          translationLanguage: body.translationLanguage, interludes,
+          verifyAiDraft: body.aiReceipt ? candidate => verifiedLyricDecision(context, record, body.aiReceipt, candidate) : undefined });
       } catch (error) {
         if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
         throw invalid();
       }
       artifact.offsetMs = body.offsetMs ?? 0;
       artifact.provenance = { evaluation: 'manual' };
+    } else {
+      const verified = await verifiedLyricDecision(context, record, body.aiReceipt, artifact);
+      if (verified) artifact.translationDecision = verified.decision;
     }
-    const decision = await verifiedLyricDecision(context, record, body.aiReceipt, artifact);
-    if (decision) artifact.translationDecision = decision;
   }
   const { artifact: saved, ...version } = await publishLyric(context, record, artifact);
   return workspace ? workspaceData(record, saved, version, await canTranslate(context, policy))
@@ -304,7 +306,8 @@ export async function translateTrackLyrics(context, trackId, body, { signal, com
     if (body.expectedRevision !== undefined || body.recordingVersion !== undefined) assertExpected(record, body);
     else if (body.etag !== version.etag) throw conflict();
     const { decision, ...draft } = await completeLyricLines(context, record, body.lines,
-      policy.targetLanguage, { signal, complete, aiProfileId: policy.aiProfileId, onModelStart, cleanDirtyLyrics: body.cleanDirtyLyrics });
+      policy.targetLanguage, { signal, complete, aiProfileId: policy.aiProfileId, thinkingEnabled: policy.thinkingEnabled,
+        onModelStart, cleanDirtyLyrics: body.cleanDirtyLyrics });
     await assertLyricDraftCurrent(context, record);
     signal?.throwIfAborted();
     return draft;
@@ -316,7 +319,7 @@ export async function translateTrackLyrics(context, trackId, body, { signal, com
   if (isFreshLyricAiPending(published.aiCompletion)) return projectLyrics(published, version);
   const artifact = await standardizeYoutubeForWrite(published);
   const translated = await completePublishedLyric(context, record, artifact, policy.targetLanguage,
-    { signal, complete, aiProfileId: policy.aiProfileId, onModelStart });
+    { signal, complete, aiProfileId: policy.aiProfileId, thinkingEnabled: policy.thinkingEnabled, onModelStart });
   const { artifact: saved, ...updated } = await publishLyric(context, record, translated);
   return projectLyrics(saved, updated);
 }

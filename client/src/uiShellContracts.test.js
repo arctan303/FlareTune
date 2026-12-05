@@ -115,7 +115,7 @@ test('sidebar account entry revalidates local session and opens account settings
   assert.doesNotMatch(accountMenu, /\/api\/ai\/auth|beginAuthLogin|sso_attempted|yifang_error/);
 });
 
-test('identity-sensitive music data waits for session discovery and forces revalidation', () => {
+test('identity-sensitive music data uses the current account cache and forces identity revalidation', () => {
   const store = readSource('./store/useUIStore.js');
   const musicData = readSource('./hooks/useMusicData.js');
   const main = readSource('./components/MainContent.jsx');
@@ -127,12 +127,10 @@ test('identity-sensitive music data waits for session discovery and forces reval
   assert.match(store, /authSession: \{ authenticated: false, user: null, initialized: false \}/);
   assert.match(store, /accountPlaylistsStore\.getState\(\)\.setSubject\(nextAccountId\)/);
   assert.match(store, /previousAccountId !== nextAccountId/);
-  assert.match(musicData, /if \(!authInitialized \|\| !authenticated \|\| !accountId\) \{/);
-  assert.match(musicData, /setMyPlaylists\(\[\]\)[\s\S]{0,180}setIsLoading\(false\)/);
-  assert.doesNotMatch(musicData, /inspectMusicDataCache|localStorage/);
-  assert.match(musicData, /credentials: 'include',[\s\S]{0,80}cache: 'no-store'/);
+  assert.match(musicData, /account\.subject === accountId/);
+  assert.doesNotMatch(musicData, /authenticatedFetch|localStorage/);
   assert.match(app, /accountPlaylistsStore\.getState\(\)\.setSubject\(subject\)/);
-  assert.match(app, /accountPlaylistsStore\.getState\(\)\.refresh\(\)/);
+  assert.match(app, /refreshAccountBrowsing\(\{ reuse: true,/);
   assert.match(playlistLoader, /apiUrl, \{ credentials: 'include', cache: 'no-store' \}/);
   assert.match(playlistLoader, /revalidateExpiringCache\(cache, cacheKey, loader/);
   assert.match(playlistLoader, /const cacheKey = JSON\.stringify\(\[apiBase, getAccountId\(\), langKey, sort, cursor, limit\]\)/);

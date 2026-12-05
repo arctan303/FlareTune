@@ -110,3 +110,13 @@ test('song search is encoded in the admin request', async () => {
   assert.equal(requestedUrl, '/api/admin/catalog/tracks?limit=30&q=Morning+%26+jazz&cursor=cursor%2F2');
   assert.deepEqual(result, { songs: [], nextCursor: 'cursor/3' });
 });
+
+test('the admin list explicitly opts into the exact filtered count', async () => {
+  let requestedUrl;
+  const result = await listCatalogSongs({ q: 'morning', includeTotal: true }, async url => {
+    requestedUrl = url;
+    return respond({ tracks: [], nextCursor: null, total: 0 });
+  });
+  assert.equal(requestedUrl, '/api/admin/catalog/tracks?limit=30&q=morning&includeTotal=1');
+  assert.deepEqual(result, { songs: [], nextCursor: null, total: 0 });
+});

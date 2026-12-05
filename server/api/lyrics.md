@@ -18,11 +18,15 @@
 | POST | `/api/tracks/{id}/lyrics/rescrape` | 重新查词与自动择优，成功时发布并返回新歌词 |
 | POST | `/api/tracks/{id}/lyrics/preview` | 预览当前时间轴草稿 |
 | PUT | `/api/tracks/{id}/lyrics` | 保存工作台草稿，或对已保存歌词整体调时 |
-| GET / PUT | `/api/admin/lyrics/settings` | 管理员读取或修改联网查词、补译与目标语言的实例策略 |
+| GET / PUT | `/api/admin/lyrics/settings` | 管理员读取或修改联网查词、补译、DeepSeek 思考模式与目标语言的实例策略 |
 | GET / PUT | `/api/admin/lyrics/sources` | 管理员读取或按修订号保存自定义歌词源 |
 | POST | `/api/admin/lyrics/sources/test` | 管理员试查草稿来源，返回候选数、阶段、解析结果与耗时 |
 
 请求均使用有效会话。写操作沿用 `Origin`、`X-Requested-With: FlareTune`、`X-CSRF-Token` 与 JSON 正文。客户端可带 `X-FlareTune-Expected-Account` 关联当前会话上下文。来源试查不保存配置或歌词。
+
+歌词设置的 `value.thinkingEnabled` 默认为 `false`。更新设置时可以传布尔值，省略时保留已保存值。它控制 DeepSeek 翻译的思考模式，语种识别使用非思考模式。DeepSeek Chat Completions 的上游以流式接收，本站只在完整译文通过对齐校验后返回结果。
+
+翻译请求按原顺序提交整首原文。模型按翻译提示决定原样保留或留空的行。Worker 检查 JSON、单行字符串、与原词相同的行数和至少一项非空内容。每次请求最多执行一次翻译。结构无效时返回 `INVALID_LYRIC_AI_OUTPUT`，用户可发起新的手动补译或重新挂削。此结果不会覆盖已保存的原词或译文。
 
 按曲目检查候选时响应含 `targetLanguage`。检查成功的候选返回 `ranking`，包括 `score`（最高 25）、`version`（0、2、3、10、11 或 12）、`sync`（无时间轴 0、逐行 5、逐字 12）、`translation`（0 或 1）、`eligible`、`versionEvidence` 和 `durationDelta`（秒，未知为 `null`）。总分相同时先比较录音版本分，再比较时长差。明确错版、整曲时长差超过 25 秒、时间轴逐渐偏离或没有可用正文时，`eligible` 为 `false`、`score` 为 `null`，仍可预览已返回的内容。检查失败不返回 `ranking`。列表的 `score` 衡量搜索匹配度，手动改写歌名或歌手时，第三方来源的匹配证据来自提交的搜索条件。
 

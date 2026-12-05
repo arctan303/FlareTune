@@ -6,7 +6,9 @@ const setup = (name, recoverable) => {
   const requests = [];
   const harness = createBackgroundModuleHarness({ file: new URL('./useCatalogPage.js', import.meta.url), exportName: 'useCatalogPage',
     modules: { '../services/catalogRead.js': { readCatalog: (_type, options) => new Promise((resolve, reject) => requests.push({ options, resolve, reject })) },
-      '../services/apiBase.js': { getApiBaseUrl: () => name } }, globals: { AbortController },
+      '../services/apiBase.js': { getApiBaseUrl: () => name },
+      '../store/useUIStore.js': { useUIStore: select => select({ authSession: { authenticated: true, user: { accountId: 'browser-member' } } }) },
+    }, globals: { AbortController },
     render: (exports, props) => exports.useCatalogPage('artists', props) });
   harness.render({ query: 'artist', recoverable });
   return { harness, requests };

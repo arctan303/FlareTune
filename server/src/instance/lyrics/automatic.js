@@ -22,12 +22,12 @@ function databaseFlight(db) {
   return request;
 }
 
-async function automaticCompletion(context, profileId) {
-  if (profileId === null) return null;
+async function automaticCompletion(context, { aiProfileId, thinkingEnabled }) {
+  if (aiProfileId === null) return null;
   if (context.services?.completeLyricsAi) {
     return (await context.services.hasLyricsAi?.(context)) ? context.services.completeLyricsAi : null;
   }
-  return prepareLyricsAi(context, profileId).catch(() => null);
+  return prepareLyricsAi(context, aiProfileId, { thinkingEnabled }).catch(() => null);
 }
 
 function queueTranslation(context, claimed, published, policy, complete) {
@@ -55,7 +55,7 @@ export async function publishAcquiredLyrics(context, record, document, policy, o
     && lyricTranslationLanguageMatches(storedLyricTranslationLanguage(artifact.translation), policy.targetLanguage);
   const needsTranslation = resolveLyricTranslationNeed(artifact.original, record, policy).state !== 'not_needed';
   const complete = policy.completionEnabled && policy.automaticCompletionEnabled && !hasTargetTranslation && needsTranslation
-    && typeof context.executionContext?.waitUntil === 'function' && await automaticCompletion(context, policy.aiProfileId).catch(() => null);
+    && typeof context.executionContext?.waitUntil === 'function' && await automaticCompletion(context, policy).catch(() => null);
   if (complete) {
     // An incomplete new source layer must not hide the pending completion.
     artifact.translation = null;

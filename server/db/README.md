@@ -1,6 +1,9 @@
 # 数据库目录用途
 
-FlareTune 1.0.0 采用单份全新空库基线：
+FlareTune 1.0.0 的实例库迁移按 `migrations-flaretune/` 文件编号执行。
 
-- `migrations-flaretune/0001_baseline.sql`：唯一权威基线 DDL（包含实例配置、内置扩展、账号认证、统一多源资料库、`tracks_fts` 全文索引、个人库与歌单、播放事件统计与结构化歌词记录）。
-- 不再保留历史增量迁移或旧版兼容脚本。
+- `0001_baseline.sql` 建立新实例结构。初始化使用按编号从同一目录生成的 Worker SQL。
+- `0002_browse_read_indexes.sql` 新增曲库语种和入库时间索引。
+- `0003_sync_revisions.sql` 为现有 1.0.0 实例增加曲库和个人资料库修订跟踪，保留现有记录。
+
+已有实例先核对结构和迁移记录，备份后仅执行缺少的增量。先启用包含 `RETURNING` 写入确认的兼容 Worker，再启用 `0003` 的触发器。D1 的 `meta.changes` 会包含触发器写入，旧 Worker 直接回退可能将已成功的曲目、歌单和音源写入误报为冲突。回退先选择已验证的兼容版本，恢复旧 Worker 时先按该次部署的复核方案处理触发器。

@@ -11,7 +11,7 @@ import { useSettingsResource } from '../hooks/useSettingsResource.js';
 
 export default function SubsonicSettings({ session }) {
   const locale = useLocale();
-  const guideUrl = `https://github.com/arctan303/FlareTune/blob/dev/guide/subsonic${locale === 'zh' ? '' : '.en'}.md`;
+  const guideUrl = `https://flaretune.arcinks.com${locale === 'zh' ? '' : '/en'}/docs/subsonic/`;
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   const [open, setOpen] = React.useState(false);

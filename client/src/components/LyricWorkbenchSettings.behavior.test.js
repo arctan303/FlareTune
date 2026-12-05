@@ -50,6 +50,54 @@ test('editing lyric policy survives a same-account session refresh and saves wit
   harness.unmount();
 });
 
+test('DeepSeek thinking starts off and shares the lyric settings draft and save lifecycle', async () => {
+  const mutations = [];
+  const plans = [
+    { id: 'deepseek', kind: 'deepseek', model: 'deepseek-flash', name: 'DeepSeek', isDefault: true, enabled: true, hasKey: true },
+    { id: 'other', kind: 'openai', model: 'gpt-example', name: 'Other', enabled: true, hasKey: true },
+  ];
+  const harness = settingsHarness(async (path, options) => {
+    if (path === 'admin/ai/plans') return { plans };
+    if (options.method === 'PUT') {
+      mutations.push(options.body);
+      return { revision: 5, value: options.body.value };
+    }
+    return { revision: 4, value: { onlineEnabled: true, completionEnabled: true, targetLanguage: 'zh' } };
+  });
+  const view = () => flatten(harness.render());
+  const open = () => view().find(node => node.type === 'section').props.action.props.onClick();
+  const thinking = () => view().find(node => node.type === 'toggle' && node.props.label === '思考模式');
+  const select = value => view().find(node => node.type === 'select').props.onChange({ target: { value } });
+  const summaryState = () => text(view().filter(node => node.type === 'dd')[2]);
+  harness.render({ session: { user: { accountId: 'admin' }, csrfToken: 'csrf' } });
+  await flushBackgroundAsync();
+
+  assert.equal(summaryState(), '已停用');
+  open();
+  assert.equal(thinking().props.checked, false);
+  assert.equal(thinking().props['aria-describedby'], thinking().props.description.props.id);
+  assert.match(text(thinking().props.description), /可能改善歌词翻译效果.*增加补译耗时/);
+  thinking().props.onChange({ target: { checked: true } });
+  select('other');
+  assert.equal(thinking(), undefined);
+  select('deepseek');
+  assert.equal(thinking().props.checked, true);
+  assert.equal(summaryState(), '已停用');
+  view().find(node => node.type === 'dialog').props.onClose();
+  assert.equal(mutations.length, 0);
+
+  open();
+  assert.equal(thinking().props.checked, false);
+  thinking().props.onChange({ target: { checked: true } });
+  view().find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await flushBackgroundAsync();
+  assert.equal(mutations.length, 1);
+  assert.equal(mutations[0].value.thinkingEnabled, true);
+  assert.equal(mutations[0].expectedRevision, 4);
+  assert.equal(summaryState(), '已启用');
+  harness.unmount();
+});
+
 test('source probe uses the current track, shows the failed stage and allows a fresh lookup without saving', async () => {
   let playing = { title: 'First track', artist: 'First artist', duration: 190 };
   const calls = [], busy = [];

@@ -11,6 +11,7 @@ const targetOf = language => ['zh-CN', 'zh-Hans'].includes(language) ? 'zh'
   : ['zh-TW', 'zh-HK'].includes(language) ? 'zh-Hant' : language;
 const vocalization = /^(?:ye+a+h+|o+h+|o+o+h+|wo+a+h+|wo+w+|a+h+|u+h+|h+u+h+|m+m+|h+m+|h+a+|h+e+y+|d+o{2,}|[啊呀哦喔噢嗯呜嗚哇啦哈唔]+|あ{2,}|ラ{2,}|아{2,}|라{2,})$/u;
 const chantSyllable = /^(?:la|na|da|du|lo)$/u;
+const productionName = /^(?:[\p{Lu}\p{N}][\p{L}\p{N}.'’-]*\s+){1,3}(?:Sound|Music|Records|Entertainment|Productions?|Studios?)$/u;
 
 function isVocalizationLine(text) {
   const tokens = text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}]+|\p{N}+/gu);
@@ -39,10 +40,21 @@ export function meaningfulLyricLines(original, song = {}) {
 
 const nameKey = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 
+function isOpeningProductionCredit({ line, index, text }, lines, artistNames) {
+  const gap = lines[index + 1]?.time - line.endTime;
+  if (index >= 5 || !Number.isFinite(line.time) || line.time > 15 || !Number.isFinite(gap) || gap < 2) return false;
+  const parts = text.normalize('NFKC').split(/\s+(?:and|&|×)\s+/iu);
+  if (parts.length !== 2) return false;
+  const [left, right] = parts;
+  return productionName.test(left) && artistNames.has(nameKey(right))
+    || productionName.test(right) && artistNames.has(nameKey(left));
+}
+
 export function translatableLyricLines(original, song) {
   const artist = song?.matchedArtist || song?.artist || '';
   const artistNames = new Set([artist, ...artist.split(/[/／,，&、+]|\bfeat\.?\s+/iu)].map(nameKey).filter(Boolean));
-  return meaningfulLyricLines(original, song).filter(({ text }) => !artistNames.has(nameKey(text)) && !isVocalizationLine(text));
+  return meaningfulLyricLines(original, song).filter(entry => !artistNames.has(nameKey(entry.text))
+    && !isVocalizationLine(entry.text) && !isOpeningProductionCredit(entry, original.lines, artistNames));
 }
 
 // A valid catalog tag identifies the song's dominant language. Foreign inserts

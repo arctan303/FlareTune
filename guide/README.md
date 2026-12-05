@@ -2,24 +2,32 @@
 
 [简体中文](README.md) · [English](README.en.md)
 
-此目录面向使用者和实例管理员。根目录的 [README](../README.md) 是项目概览。
+FlareTune 是自建的个人音乐服务。管理员部署一个实例，成员通过 Web 或 Android 访问该实例的曲库和功能。
 
-FlareTune 是个人流媒体服务中心。按[部署与初始化](deployment.md)从空 D1 安装自己的实例。
+## 快速开始
 
-| 文档 | 内容 |
-| --- | --- |
-| [使用 FlareTune](using-flaretune.md) | 多源搜索、播放、跨来源歌单、歌词工作台与个人设置 |
-| [部署与初始化](deployment.md) | 首次安装、免费额度、资源绑定、密钥与备份恢复 |
-| [管理与维护](administration.md) | 外部音源、AI 设置、歌词设置、曲库上传、账号与系统设置 |
-| [歌词源配置](lyric-sources.md) | 自定义歌词源、快速测试与请求限制 |
-| [Google 登录](google-login.md) | OAuth 配置、已有账号绑定与免密登录 |
-| [第三方客户端](subsonic.md) | Subsonic 开关、连接方式与兼容范围 |
-| [小爱音箱输出](xiaomi-speaker.md) | 小米账号连接、L05B 播放与授权边界 |
-| [Android 客户端](https://github.com/arctan303/FlareTune-Client) | 安装包、连接实例与本地构建 |
-| [1.0.0 首发介绍](../RELEASE-INTRO.md) | 曲库、播放器和部署概览 |
+- **我想搭建自己的音乐站**。从[部署与初始化](deployment.md)开始，了解 Cloudflare 免费额度、资源绑定、首次创建管理员和备份恢复。部署完成后，按[曲库上传与删除](administration.md#曲库上传与删除)加入第一批歌曲。
+- **我已有实例地址**。从[第一次登录和播放](using-flaretune.md#第一次登录和播放)开始，也可以[下载 Android 客户端](https://github.com/arctan303/FlareTune-Client/releases)。客户端介绍见 [FlareTune Client](https://github.com/arctan303/FlareTune-Client)。
 
-希望协助完善项目，可先看[参与贡献](../CONTRIBUTING.md)；开发环境见[本地开发指南](local-development.md)。
+## 使用指南
 
-本目录只收录面向使用者和实例管理员的指南。内部 `docs/` 不进入公开仓库，也不作为用户手册使用。
+- [使用 FlareTune](using-flaretune.md)涵盖多源搜索、跨来源歌单、播放器、个人资料库和设置。
+- [使用歌词工作台](lyric-workbench.md)介绍搜索与预览候选、更换歌词、调校时间轴和清除歌词。
 
-其他语言快速入门：[繁體中文](quickstart.zh-Hant.md) · [日本語](quickstart.ja.md) · [한국어](quickstart.ko.md)
+## 管理与维护
+
+- [管理与维护](administration.md)涵盖曲库上传、成员账号、外部音源与系统设置。[备份与恢复](deployment.md#备份与恢复)说明要保存和恢复哪些数据。
+- [歌词源配置](lyric-sources.md)涵盖自定义来源、快速测试、接口格式与限流处理。
+- [Google 登录](google-login.md)、[Subsonic 客户端](subsonic.md)和[小爱音箱](xiaomi-speaker.md)有各自的配置指南。
+
+## 工作原理
+
+- [歌词工作台如何选择歌词](lyric-workbench-principles.md)解释录音匹配、逐行和逐字时间轴、译文以及实例内共享。
+
+## 开发与项目资料
+
+- [项目概览](../README.md)与 [1.0.0 首发介绍](../RELEASE-INTRO.md)
+- [本地开发](local-development.md)与[参与贡献](../CONTRIBUTING.md)
+- [服务端 HTTP API](../server/API.md)与[歌词 API](../server/api/lyrics.md)
+
+其他语言快速入门见 [繁體中文](quickstart.zh-Hant.md)、[日本語](quickstart.ja.md)和[한국어](quickstart.ko.md)。

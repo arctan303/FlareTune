@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBackgroundModuleHarness } from '../../test/fullscreenBackgroundHarness.js';
 
-const flatten = tree => tree && typeof tree === 'object' ? [tree, ...(tree.props?.children || []).flat(Infinity).flatMap(flatten)] : [];
+const flatten = tree => {
+  if (!tree || typeof tree !== 'object') return [];
+  if (typeof tree.type === 'function') return flatten(tree.type(tree.props));
+  return [tree, ...(tree.props?.children || []).flat(Infinity).flatMap(flatten)];
+};
 test('catalog states distinguish cold loading, failure, empty and retained results with the correct retry action', () => {
   const harness = createBackgroundModuleHarness({ file: new URL('./CatalogReadState.jsx', import.meta.url),
     modules: { '../../i18n/index.js': { t: value => value }, './CatalogSkeleton.jsx': 'skeleton' }, globals: {} });

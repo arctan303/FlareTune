@@ -1,5 +1,6 @@
 import { runtimeFetch } from '../services/runtimeFetch.js';
 import { normalizeInstanceStatus, normalizeSession } from './state.js';
+import { D1_QUOTA_CODE, observeD1Quota, quotaRetryAt } from '../services/d1Quota.js';
 
 export class InstanceApiError extends Error {
   constructor(status, code = 'request_failed') {
@@ -12,6 +13,8 @@ export class InstanceApiError extends Error {
 
 export async function instanceRequest(path, { method = 'GET', body, csrfToken, expectedAccountId, signal,
   fetchImpl = runtimeFetch } = {}) {
+  const url = `/api/${path}`;
+  if (method === 'GET' && quotaRetryAt(url)) throw new InstanceApiError(503, D1_QUOTA_CODE);
   const headers = { Accept: 'application/json' };
   if (expectedAccountId) headers['X-FlareTune-Expected-Account'] = expectedAccountId;
   if (method !== 'GET') {
@@ -21,7 +24,7 @@ export async function instanceRequest(path, { method = 'GET', body, csrfToken, e
   }
   let response;
   try {
-    response = await fetchImpl(`/api/${path}`, {
+    response = await fetchImpl(url, {
       method,
       credentials: 'same-origin',
       cache: 'no-store',
@@ -39,6 +42,7 @@ export async function instanceRequest(path, { method = 'GET', body, csrfToken, e
     throw new InstanceApiError(response.status, 'invalid_response');
   }
   if (!response.ok || payload?.ok !== true) {
+    observeD1Quota(url, response, payload);
     const status = response.ok && payload?.ok === false && Number.isInteger(payload.code) && payload.code >= 400 && payload.code <= 599
       ? payload.code : response.status;
     throw new InstanceApiError(status, typeof payload?.error === 'string' ? payload.error : 'request_failed');

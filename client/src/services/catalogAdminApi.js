@@ -43,12 +43,14 @@ function catalogTrackPayload(value) {
   };
 }
 
-export async function listCatalogSongs({ cursor, q = '', limit = 30 } = {}, fetchImpl) {
+export async function listCatalogSongs({ cursor, q = '', limit = 30, includeTotal = false } = {}, fetchImpl) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (q) params.set('q', q);
   if (cursor) params.set('cursor', cursor);
+  if (includeTotal) params.set('includeTotal', '1');
   const result = await catalog(`tracks?${params}`, {}, fetchImpl);
-  return { songs: result.tracks.map(editableTrack), nextCursor: result.nextCursor ?? null };
+  return { songs: result.tracks.map(editableTrack), nextCursor: result.nextCursor ?? null,
+    ...(includeTotal && Number.isSafeInteger(result.total) ? { total: result.total } : {}) };
 }
 export async function getCatalogSong(id, fetchImpl) {
   return { song: editableTrack(await catalog(`tracks/${encodeURIComponent(id)}`, {}, fetchImpl)) };

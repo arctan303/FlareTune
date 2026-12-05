@@ -137,7 +137,7 @@ export async function decodeKrcContent(encodedContent) {
   }
 }
 
-export function parseKrcLyrics(krcText, { providerMeta } = {}) {
+export function parseKrcLyrics(krcText, { providerMeta, kugou = false } = {}) {
   const text = String(krcText || '').replace(/\r\n?/g, '\n');
   if (!text.trim() || text.length > MAX_KRC_DECOMPRESSED_BYTES) {
     throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC text is empty or exceeds safe size');
@@ -230,7 +230,7 @@ export function parseKrcLyrics(krcText, { providerMeta } = {}) {
     const coverage = totalSingable > 0 ? (translatedSingable / totalSingable) : 0;
     const hasCompleteTranslation = totalSingable > 0 && translatedSingable > 0 && coverage >= 0.7;
 
-    if (hasCompleteTranslation) {
+    if (kugou || hasCompleteTranslation) {
       for (let index = 0; index < lines.length; index += 1) {
         const tlyric = String(translations[index] || '').trim();
         if (tlyric) lines[index].tlyric = tlyric;
@@ -238,6 +238,11 @@ export function parseKrcLyrics(krcText, { providerMeta } = {}) {
     }
   }
   const meta = { ...(providerMeta || {}) };
+  if (kugou && translations) {
+    meta.translationProvider = 'kugou';
+    meta.translationLanguage = 'zh';
+    if (globalOffsetMs) meta.krcOffsetMs = globalOffsetMs;
+  }
   const embeddedTitleMatch = text.match(/^\[ti:(.+?)]/mi);
   const embeddedTitle = embeddedTitleMatch ? embeddedTitleMatch[1].trim() : '';
   const firstLineText = lines[0]?.text || '';
@@ -534,8 +539,12 @@ export const createLyricSourceLoader = ({
     try {
       const krcDownload = await download('krc');
       const krcText = await decodeKrcContent(krcDownload?.content);
-      const krcDocument = parseKrcLyrics(krcText, { providerMeta });
-      if (documentQuality(krcDocument) > 0) return createLyricDocument({ ...krcDocument, providerMeta: { ...krcDocument.providerMeta, translationLanguage: config.custom_krc.translationLanguage } });
+      const kugou = new URL(config.custom_krc.downloadUrl).origin === 'https://lyrics.kugou.com';
+      const krcDocument = parseKrcLyrics(krcText, { providerMeta, kugou });
+      if (documentQuality(krcDocument) > 0) {
+        const translationLanguage = krcDocument.providerMeta?.translationLanguage ?? config.custom_krc.translationLanguage;
+        return createLyricDocument({ ...krcDocument, providerMeta: { ...krcDocument.providerMeta, translationLanguage } });
+      }
     } catch (error) {
       krcError = asSourceError(error, 'custom_krc', 'krc');
       if (krcError.kind === 'aborted' || krcError.stage === 'budget') throw krcError;

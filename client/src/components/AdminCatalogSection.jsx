@@ -39,7 +39,7 @@ export default function AdminCatalogSection() {
   const cursor = pageCursors[page - 1];
   const [query, setQuery] = React.useState('');
   const [search, setSearch] = React.useState('');
-  const [list, setList] = React.useState({ songs: [], total: 0, limit: 30 });
+  const [list, setList] = React.useState({ songs: [], total: null });
   const [editor, setEditor] = React.useState(null); // { version, draft }
   const [itemToDelete, setItemToDelete] = React.useState(null); // song
   const [busy, setBusy] = React.useState(false);
@@ -50,6 +50,7 @@ export default function AdminCatalogSection() {
   const [uploadNotice, setUploadNotice] = React.useState('');
 
   const listRequest = React.useRef(createLatestRequest());
+  const lastCount = React.useRef(null);
   const editRequest = React.useRef(createLatestRequest());
   const editorId = React.useId();
 
@@ -58,13 +59,18 @@ export default function AdminCatalogSection() {
     setLoading(true);
   }
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async ({ refreshTotal = false } = {}) => {
     const isCurrent = listRequest.current.begin();
     setLoading(true);
     setListError('');
     try {
-      const result = await listCatalogSongs({ cursor, q: search });
-      if (isCurrent()) { setList(result); setLoaded(true); }
+      const includeTotal = refreshTotal || lastCount.current?.search !== search;
+      const result = await listCatalogSongs({ cursor, q: search, includeTotal });
+      if (isCurrent()) {
+        if (includeTotal) lastCount.current = { search, total: result.total ?? null };
+        setList({ ...result, search, total: lastCount.current?.total ?? null });
+        setLoaded(true);
+      }
     } catch (error) {
       if (isCurrent()) setListError(error.message || '曲库数据加载失败，请重试。');
     } finally {
@@ -109,9 +115,10 @@ export default function AdminCatalogSection() {
       const { draft } = editor;
       const value = catalogSongBody(draft, false);
       await updateCatalogSong(draft.id, { ...value, audio_url: draft.audio_url, expectedVersion: editor.version });
+      window.dispatchEvent(new Event('flaretune:catalog-song-updated'));
       setEditor(null);
       setMessage(t("歌曲已成功保存到曲库。"));
-      await load();
+      await load({ refreshTotal: true });
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -127,9 +134,10 @@ export default function AdminCatalogSection() {
     setMessage('');
     try {
       await deleteCatalogSong(item.id, item.version);
+      window.dispatchEvent(new Event('flaretune:catalog-song-updated'));
       setMessage(t("{p0}元数据已删除；关联媒体文件已安全保留。", { p0: (label) }));
       setItemToDelete(null);
-      await load();
+      await load({ refreshTotal: true });
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -165,7 +173,10 @@ export default function AdminCatalogSection() {
     <div className="admin-catalog space-y-6">
       {/* 分类切换与搜索栏 */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <span className="text-xs font-semibold text-[var(--muted)]">{t('单曲')}</span>
+        <span className="text-xs font-semibold text-[var(--muted)]">
+          {t('单曲')}
+          {list.search === search && list.total != null && <> · {t('{p0} 首歌曲', { p0: list.total })}</>}
+        </span>
 
         {/* 搜索框 */}
         <form
@@ -175,7 +186,7 @@ export default function AdminCatalogSection() {
             setPage(1);
             setPageCursors([null]);
             setSearch(query.trim());
-            if (page === 1 && search === query.trim()) void load();
+            if (page === 1 && search === query.trim()) void load({ refreshTotal: true });
           }}
           className="relative flex-1 max-w-xs"
         >

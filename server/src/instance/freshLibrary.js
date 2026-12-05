@@ -154,7 +154,8 @@ export async function createAccountPlaylist(db, session, body, { protocolScope, 
     db.prepare(`INSERT INTO member_playlists (id, account_id, name, description, created_at, updated_at)
       SELECT ?, ?, ?, ?, ?, ? WHERE ${authority.predicate} AND ${references.predicate}
       AND (SELECT COUNT(*) FROM member_playlists WHERE account_id = ? AND kind = 'regular') < 50
-      AND NOT EXISTS (SELECT 1 FROM member_playlist_create_receipts WHERE account_id = ? AND request_id = ?)`)
+      AND NOT EXISTS (SELECT 1 FROM member_playlist_create_receipts WHERE account_id = ? AND request_id = ?)
+      RETURNING id`)
       .bind(id, accountId, name, description, time, time, ...authority.bindings(time), ...references.bindings, accountId, accountId, key ?? null),
     ...registrationStatements(db, plan, time, {
       predicate: 'EXISTS (SELECT 1 FROM member_playlists WHERE id = ? AND account_id = ?)', bindings: [id, accountId],
@@ -169,7 +170,8 @@ export async function createAccountPlaylist(db, session, body, { protocolScope, 
     WHERE EXISTS (SELECT 1 FROM member_playlists WHERE id = ? AND account_id = ?)`)
     .bind(accountId, key, id, fingerprint, id, accountId));
   const results = await db.batch([...statements, ...playlistDetailStatements(db, accountId, id)]);
-  if (results[0].meta.changes === 1) return { ...await playlistDetail(results.slice(statements.length), sourceContext), outcome: 'applied' };
+  // D1 reports trigger side effects in meta.changes, so use the inserted playlist row.
+  if (results[0].results[0]) return { ...await playlistDetail(results.slice(statements.length), sourceContext), outcome: 'applied' };
   await assertWriteAuthority(db, authority);
   const concurrent = await replay();
   if (concurrent) return concurrent;
@@ -263,10 +265,10 @@ export async function updateAccountPlaylist(db, session, id, mode, body, { proto
   }
   const updateIndex = statements.length;
   statements.push(db.prepare(`UPDATE member_playlists SET name = ?, description = ?, revision = revision + 1, updated_at = ?
-    WHERE ${scope} AND ${authority.predicate} AND ${references.predicate}`)
+    WHERE ${scope} AND ${authority.predicate} AND ${references.predicate} RETURNING id`)
     .bind(name, description, time, ...guardArgs));
   const results = await db.batch([...statements, ...playlistDetailStatements(db, accountId, id)]);
-  if (results[updateIndex].meta.changes !== 1) {
+  if (!results[updateIndex].results[0]) {
     await assertWriteAuthority(db, authority);
     const live = results[updateIndex + 1].results[0];
     if (!live) throw notFound();

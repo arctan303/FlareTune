@@ -1,4 +1,4 @@
-import { isSingableLineText } from '../utils/lyricDocument.js';
+import { isLeadingProviderMetadata, isSingableLineText } from '../utils/lyricDocument.js';
 import { lyricTranslationLanguageMatches } from '../../../shared/lyricSources.js';
 import { meaningfulLyricLines, translatableLyricLines } from './lyricTranslationPolicy.js';
 
@@ -39,6 +39,21 @@ export function lyricLanguageScript(language) {
 export function completeTargetTranslation(document, song, targetLanguage) {
   if (!document?.providerMeta?.translationLanguage || !targetLanguage
     || !lyricTranslationLanguageMatches(document.providerMeta.translationLanguage, targetLanguage)) return false;
+  // KuGou can leave parts of a song untranslated. A translated title or credit alone still needs AI completion.
+  if (document.providerMeta.translationProvider === 'kugou') {
+    const offsetMs = document.providerMeta.krcOffsetMs ?? 0;
+    const sourceTime = value => Number.isFinite(value) ? (Math.round(value * 1_000) - offsetMs) / 1_000 : value;
+    const sourceLyrics = offsetMs ? { lines: document.lines.map(line => ({ ...line,
+      time: sourceTime(line.time), endTime: sourceTime(line.endTime),
+    })) } : document;
+    const title = { matchedTitle: document.providerMeta.matchedTitle || song?.title };
+    return translatableLyricLines(sourceLyrics, song).some(({ line, index }) => {
+      if (!isSingableLineText(line.tlyric)) return false;
+      if (!isLeadingProviderMetadata(line, index, document.providerMeta)) return true;
+      // A sung title can count when it starts later in the source timing.
+      return line.time > 2 && isLeadingProviderMetadata(line, index, title);
+    });
+  }
   const lines = translatableLyricLines(document, song);
   if (!lines.length || lines.some(({ line }) => !normalized(line.tlyric))) return false;
   const changed = lines.filter(({ line, text }) => normalized(line.tlyric) !== normalized(text))

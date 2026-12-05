@@ -14,12 +14,16 @@
 | 接口 | 用途 |
 | --- | --- |
 | `GET /api/tracks/search` | 搜索曲目、歌手和专辑，使用 `q`、`type`、`cursor`，可按来源或语种筛选 |
-| `GET /api/tracks`、`/api/artists`、`/api/albums` | 浏览曲库，采用响应给出的统一 ID 和媒体地址 |
+| `GET /api/tracks`、`/api/artists`、`/api/albums` | 浏览曲库，使用 `nextCursor` 继续分页。省略 `language` 浏览全部。`other` 包含五个主要语种之外及未标语种的条目。曲目请求可用 `sort=recently_added` 按实际入库时间浏览。 |
 | `GET /api/tracks/{id}`、`/api/artists/{id}`、`/api/albums/{id}` | 读取曲目、歌手或专辑详情 |
+| `GET /api/artists/links?includeCandidates=0` | 只读实例歌手关联映射与修订。打开合并界面后由原候选入口查找歌手。 |
 | `/api/account/playlists`、`/api/account/library` | 操作当前账号的歌单、收藏和个人资料库 |
+| `GET /api/account/sync-state` | 正常会话读取 `catalogRevision` 和本账号 `libraryRevision`。用它们判断对应缓存是否需要重读。 |
 | `GET /media/tracks/{id}` | 按曲目详情返回的媒体地址取流，支持 HTTP Range |
 | [原生歌词](api/lyrics.md) | 读取、查词、选用候选、调时和补译 |
-| `/api/admin/catalog/tracks`、`/api/admin/extensions/youtube` | 管理员维护实例曲库及 YouTube Music，Web 操作见[管理指南](../guide/administration.md) |
+| `/api/admin/catalog/tracks`、`/api/admin/extensions/youtube` | 管理员维护实例曲库及 YouTube Music。曲库列表可显式传 `includeTotal=1` 取得精确总数。Web 操作见[管理指南](../guide/administration.md)。 |
 | [Subsonic 接入](api/subsonic.md) | 兼容客户端的认证、媒体、歌单和歌词 |
+
+D1 达到账号日读行限制时，普通业务入口返回 HTTP 503、`D1_READ_QUOTA_EXCEEDED` 和距 UTC 日界的 `Retry-After` 秒数。客户端可沿用现有缓存和待传操作，并推迟自动探测。
 
 日志和反馈应省略会话 Cookie、CSRF 令牌和包含凭据的链接。

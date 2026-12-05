@@ -235,7 +235,8 @@ export async function saveExtensionRow(ctx, {
          id, kind, enabled, epoch, status, config_json, secrets_enc, secrets_iv, revision, updated_at, updated_by
        )
        SELECT ?, 'source', ?, ?, ?, ?, ?, ?, 1, ?, ?
-       WHERE NOT EXISTS (SELECT 1 FROM extensions WHERE id = ?) ${authorization}`,
+       WHERE NOT EXISTS (SELECT 1 FROM extensions WHERE id = ?) ${authorization}
+       RETURNING id`,
     ).bind(
       YOUTUBE_EXTENSION_ID,
       enabledInt,
@@ -248,8 +249,8 @@ export async function saveExtensionRow(ctx, {
       actorId,
       YOUTUBE_EXTENSION_ID,
       ...actorBindings,
-    ).run();
-    if (Number(res?.meta?.changes) !== 1) {
+    ).first();
+    if (!res) {
       throw new YouTubeError('CONFLICT', 409, 'YouTube extension state changed concurrently');
     }
     return readExtensionRow(db);
@@ -267,7 +268,8 @@ export async function saveExtensionRow(ctx, {
             updated_at = ?,
             updated_by = ?
       WHERE id = ?
-        AND revision = ? ${authorization}`,
+        AND revision = ? ${authorization}
+      RETURNING id`,
   ).bind(
     enabledInt,
     epoch,
@@ -280,8 +282,8 @@ export async function saveExtensionRow(ctx, {
     YOUTUBE_EXTENSION_ID,
     expectedRevision,
     ...actorBindings,
-  ).run();
-  if (Number(res?.meta?.changes) !== 1) {
+  ).first();
+  if (!res) {
     throw new YouTubeError('CONFLICT', 409, 'YouTube extension state changed concurrently');
   }
   return readExtensionRow(db);
