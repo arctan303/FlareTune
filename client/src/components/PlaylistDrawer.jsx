@@ -1,8 +1,17 @@
 import { t } from '../i18n/index.js';
 import React from 'react';
-import { X, Trash2, ListMusic, Compass, Loader2, GripVertical, Disc, MoreVertical } from 'lucide-react';
+import { X, Trash2, ListMusic, Compass, Loader2, GripVertical, Disc, MoreVertical, ListPlus } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
-import { useUIStore } from '../store/useUIStore';
+import { showToast, useUIStore } from '../store/useUIStore';
+import { accountPlaylistsStore } from '../accountPlaylists.js';
+import {
+    MAX_QUEUE_PLAYLIST_NAME_LENGTH,
+    MAX_QUEUE_PLAYLIST_TRACKS,
+    extractSaveableQueueTrackIds,
+    formatDefaultQueueTimestamp,
+    saveQueueAsPlaylist,
+    validateQueuePlaylistName,
+} from '../utils/saveQueueAsPlaylist.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import { insertNextWithFeedback } from '../services/playerActions.js';
 import SongActionsMenu from './catalog/SongActionsMenu.jsx';
@@ -48,6 +57,13 @@ export default function PlaylistDrawer() {
     const { favoriteSongIds, toggleFavorite } = useFavoriteSongAction();
     const [openMenuSongId, setOpenMenuSongId] = React.useState(null);
     const activeMenuAnchorRef = React.useRef(null);
+    const [saveFormOpen, setSaveFormOpen] = React.useState(false);
+    const [savePlaylistName, setSavePlaylistName] = React.useState('');
+    const [savingPlaylist, setSavingPlaylist] = React.useState(false);
+    const [savePlaylistError, setSavePlaylistError] = React.useState('');
+    const saveInputRef = React.useRef(null);
+    const saveRequestKeyRef = React.useRef('');
+    const saveableQueue = React.useMemo(() => extractSaveableQueueTrackIds(playlist), [playlist]);
 
     const { mounted, visible, onPanelTransitionEnd } = useDrawerTransition(isPlaylistOpen);
     const closeButtonRef = React.useRef(null);
@@ -100,8 +116,58 @@ export default function PlaylistDrawer() {
         if (!isPlaylistOpen) {
             clearDrag();
             setOpenMenuSongId(null);
+            setSaveFormOpen(false);
+            setSavePlaylistError('');
         }
     }, [clearDrag, isPlaylistOpen]);
+
+    React.useEffect(() => {
+        if (saveFormOpen) {
+            requestAnimationFrame(() => {
+                saveInputRef.current?.focus();
+                saveInputRef.current?.select?.();
+            });
+        }
+    }, [saveFormOpen]);
+
+    const openSaveQueueForm = () => {
+        setSavePlaylistName(t("播放队列 {p0}", { p0: formatDefaultQueueTimestamp() }).slice(0, MAX_QUEUE_PLAYLIST_NAME_LENGTH));
+        setSavePlaylistError('');
+        saveRequestKeyRef.current = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? `queue_${crypto.randomUUID().replaceAll('-', '')}`
+            : `queue_${Date.now().toString(36)}`;
+        setSaveFormOpen(true);
+    };
+
+    const handleSaveQueueSubmit = async (event) => {
+        event.preventDefault();
+        if (savingPlaylist) return;
+        if (!validateQueuePlaylistName(savePlaylistName)) {
+            setSavePlaylistError(t("请输入歌单名称"));
+            return;
+        }
+        if (saveableQueue.trackIds.length === 0) {
+            setSavePlaylistError(t("当前队列没有可保存的曲目"));
+            return;
+        }
+        setSavingPlaylist(true);
+        setSavePlaylistError('');
+        try {
+            const saved = await saveQueueAsPlaylist({
+                name: savePlaylistName,
+                playlist,
+                idempotencyKey: saveRequestKeyRef.current,
+                createPlaylist: (input) => accountPlaylistsStore.getState().createPlaylist(input),
+            });
+            setSaveFormOpen(false);
+            setSavePlaylistName('');
+            showToast(t("已存为歌单「{p0}」（{p1} 首）", { p0: saved.name, p1: saved.savedCount }));
+        } catch (error) {
+            setSavePlaylistError(error?.message || t("保存歌单失败，请稍后重试"));
+        } finally {
+            setSavingPlaylist(false);
+        }
+    };
     React.useEffect(() => {
         if (isPlaylistOpen && mounted) {
             previousFocusRef.current = document.activeElement;
@@ -116,6 +182,11 @@ export default function PlaylistDrawer() {
         if (!isPlaylistOpen) return undefined;
         const handleEscape = (event) => {
             if (event.key !== 'Escape') return;
+            if (saveFormOpen) {
+                setSaveFormOpen(false);
+                setSavePlaylistError('');
+                return;
+            }
             if (openMenuSongId) {
                 setOpenMenuSongId(null);
                 return;
@@ -124,7 +195,7 @@ export default function PlaylistDrawer() {
         };
         window.addEventListener('keydown', handleEscape);
         return () => window.removeEventListener('keydown', handleEscape);
-    }, [isPlaylistOpen, openMenuSongId, setIsPlaylistOpen]);
+    }, [isPlaylistOpen, openMenuSongId, saveFormOpen, setIsPlaylistOpen]);
 
     React.useEffect(() => {
         if (!isPlaylistOpen) {
@@ -436,21 +507,99 @@ export default function PlaylistDrawer() {
                             )}
                         </div>
 
-                        {/* 底部 - 队尾续播与清空按钮 */}
-                        <div className="theme-drawer__footer px-4 py-3.5 pb-[max(16px,env(safe-area-inset-bottom))] flex items-center justify-between gap-3 min-h-[64px] bg-[var(--surface-raised)]/90 backdrop-blur-md border-t border-[var(--line)]">
+                        {/* 队列一键存为歌单内联表单 */}
+                        {saveFormOpen && authenticated && playlist.length > 0 && (
+                            <form
+                                onSubmit={handleSaveQueueSubmit}
+                                className="px-4 py-3 border-t border-[var(--line)] bg-[var(--surface-raised)]/95 space-y-2"
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                    <label htmlFor="queue-save-playlist-name" className="text-xs font-semibold text-[var(--ink)]">
+                                        {t("将当前播放队列存为个人歌单")}
+                                    </label>
+                                    <span className="text-[11px] text-[var(--muted)]">
+                                        {saveableQueue.trackIds.length}
+                                    </span>
+                                </div>
+                                <input
+                                    id="queue-save-playlist-name"
+                                    ref={saveInputRef}
+                                    type="text"
+                                    value={savePlaylistName}
+                                    maxLength={MAX_QUEUE_PLAYLIST_NAME_LENGTH}
+                                    disabled={savingPlaylist}
+                                    onChange={(e) => {
+                                        setSavePlaylistName(e.target.value);
+                                        if (savePlaylistError) setSavePlaylistError('');
+                                    }}
+                                    placeholder={t("输入新歌单名称")}
+                                    className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+                                />
+                                {saveableQueue.truncatedCount > 0 && (
+                                    <p className="text-[11px] text-[var(--muted)]">
+                                        {t("队列超出上限，将保存前 {p0} 首不重复曲目", { p0: MAX_QUEUE_PLAYLIST_TRACKS })}
+                                    </p>
+                                )}
+                                {savePlaylistError && (
+                                    <p role="alert" className="text-[11px] text-red-400">
+                                        {savePlaylistError}
+                                    </p>
+                                )}
+                                <div className="flex items-center justify-end gap-2 pt-0.5">
+                                    <button
+                                        type="button"
+                                        disabled={savingPlaylist}
+                                        onClick={() => {
+                                            setSaveFormOpen(false);
+                                            setSavePlaylistError('');
+                                        }}
+                                        className="px-3 py-1.5 rounded-lg text-xs text-[var(--muted)] hover:text-[var(--ink)] hover:bg-current/10 transition-colors cursor-pointer disabled:opacity-50"
+                                    >
+                                        {t("取消")}
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={savingPlaylist || saveableQueue.trackIds.length === 0}
+                                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-contrast,white)] text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
+                                    >
+                                        {savingPlaylist && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+                                        <span>{savingPlaylist ? t("正在保存…") : t("保存")}</span>
+                                    </button>
+                                </div>
+                            </form>
+                        )}
+
+                        {/* 底部 - 队尾续播、存为歌单与清空按钮 */}
+                        <div className="theme-drawer__footer px-4 py-3.5 pb-[max(16px,env(safe-area-inset-bottom))] flex items-center justify-between gap-2 min-h-[64px] bg-[var(--surface-raised)]/90 backdrop-blur-md border-t border-[var(--line)]">
                             {/* 续播漫游开关 */}
                             {QueueFooter && <QueueFooter authenticated={authenticated} actions={randomRoam.actions} />}
 
-                            {/* 清空列表按钮 */}
-                            <button
-                                type="button"
-                                onClick={clearPlaylist}
-                                aria-label={t("清空当前播放队列")}
-                                className="theme-drawer__danger ml-auto flex h-11 w-11 items-center justify-center cursor-pointer shrink-0"
-                                title={t("清空当前播放队列")}
-                            >
-                                <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" focusable="false" />
-                            </button>
+                            <div className="ml-auto flex items-center gap-2 shrink-0">
+                                {authenticated && saveableQueue.trackIds.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => (saveFormOpen ? setSaveFormOpen(false) : openSaveQueueForm())}
+                                        aria-expanded={saveFormOpen}
+                                        aria-label={t("将当前播放队列存为个人歌单")}
+                                        title={t("将当前播放队列存为个人歌单")}
+                                        className="inline-flex items-center gap-1.5 h-11 px-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--accent)]/50 text-xs font-medium text-[var(--ink)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+                                    >
+                                        <ListPlus size={15} strokeWidth={1.85} aria-hidden="true" focusable="false" />
+                                        <span>{t("存为歌单")}</span>
+                                    </button>
+                                )}
+
+                                {/* 清空列表按钮 */}
+                                <button
+                                    type="button"
+                                    onClick={clearPlaylist}
+                                    aria-label={t("清空当前播放队列")}
+                                    className="theme-drawer__danger flex h-11 w-11 items-center justify-center cursor-pointer shrink-0"
+                                    title={t("清空当前播放队列")}
+                                >
+                                    <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" focusable="false" />
+                                </button>
+                            </div>
                         </div>
                 </>
             </>

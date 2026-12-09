@@ -1,15 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
+import { BASELINE_STATEMENTS } from '../../instance/baseline.generated.js';
 import { LocalSourceProvider } from './index.js';
 import { SourceRegistry } from '../registry.js';
-
-const BASELINE_SQL = readFileSync(
-  new URL('../../../db/migrations-flaretune/0001_baseline.sql', import.meta.url),
-  'utf8',
-);
 
 class InstrumentedStatement {
   constructor(sqlite, counter, sql, params = []) {
@@ -45,7 +40,7 @@ function createInstrumentedD1(t) {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
   sqlite.exec('PRAGMA foreign_keys = ON');
-  sqlite.exec(BASELINE_SQL);
+  for (const statement of BASELINE_STATEMENTS) sqlite.exec(statement);
   const counter = { reads: 0, writes: 0, queries: [] };
   const db = {
     sqlite,

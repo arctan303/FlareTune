@@ -18,6 +18,7 @@
     "ingest:verify-package": "node tooling/ingest-agent/smoke-package.mjs",
     "ingest:agent": "node --experimental-sqlite tooling/ingest-agent/cli.mjs start",
     "ingest:backfill": "node tooling/ingest-agent/cli.mjs backfill",
+    "loudness:backfill": "node tooling/loudness/backfill-loudness.mjs",
     "plugins:lock": "node tooling/plugins/verify.mjs --update",
     "updates:runtime": "node tooling/build/system-update-runtime.mjs generate",
     "updates:build": "node tooling/updates/bootstrap.mjs run",

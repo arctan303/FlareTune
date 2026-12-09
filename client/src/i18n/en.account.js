@@ -1,4 +1,13 @@
 export default {
+  '存为歌单': 'Save as playlist',
+  '将当前播放队列存为个人歌单': 'Save current playback queue as a personal playlist',
+  '播放队列 {p0}': 'Queue {p0}',
+  '输入新歌单名称': 'Enter new playlist name',
+  '请输入歌单名称': 'Please enter a playlist name',
+  '当前队列没有可保存的曲目': 'No tracks in the current queue can be saved',
+  '队列超出上限，将保存前 {p0} 首不重复曲目': 'Queue exceeds the limit; the first {p0} unique tracks will be saved',
+  '已存为歌单「{p0}」（{p1} 首）': 'Saved as playlist “{p0}” ({p1} tracks)',
+  '保存歌单失败，请稍后重试': 'Could not save playlist. Please try again later.',
   '临时密码需在首次登录后修改；最后一位可用管理员不可停用或降权。': 'Temporary passwords must be changed after first sign-in. The last active administrator cannot be disabled or demoted.',
   '已选择 {p0} 首': '{p0} songs selected',
   '{p0} 首歌曲暂时无法播放。': '{p0} songs are currently unavailable for playback.',

@@ -95,8 +95,8 @@ function catalogBody(body) {
     || !/^[a-z0-9_-]{1,128}$/iu.test(body.clientRequestId))) {
     throw new InstanceRequestError('INVALID_REQUEST', 400, 'Invalid upload request ID');
   }
-  const { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId } = body;
-  return { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId };
+  const { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId, trackGainDb, trackPeak } = body;
+  return { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId, trackGainDb, trackPeak };
 }
 
 async function handleMedia(request, path, context) {
@@ -337,7 +337,11 @@ async function handleAdmin(request, url, context, session) {
         cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit'), signal: request.signal, includeTotal }));
     }
     return success(await local.listTracks(context, {
-      cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit'), includeUnavailable: true, includeTotal,
+      cursor: url.searchParams.get('cursor'),
+      limit: url.searchParams.get('limit'),
+      includeUnavailable: true,
+      includeTotal,
+      missingLoudness: url.searchParams.get('missingLoudness') === '1',
     }));
   }
   if (path === '/api/admin/catalog/tracks' && request.method === 'POST') {
@@ -345,6 +349,19 @@ async function handleAdmin(request, url, context, session) {
     if (!body.mediaRef || !body.clientRequestId) return failure('INVALID_REQUEST', 400, 'An uploaded file and request ID are required');
     const result = await local.createTrackIdempotent(context, body);
     return success(result, result.created ? 201 : 200);
+  }
+  const trackLoudness = /^\/api\/admin\/catalog\/tracks\/(trk_loc_[A-Za-z0-9_-]+)\/loudness$/u.exec(path)?.[1];
+  if (trackLoudness && request.method === 'PUT') {
+    const input = await readBoundedJson(request, 4096);
+    if (typeof input.expectedRecordingVersion !== 'string' || !input.expectedRecordingVersion.trim()) {
+      return failure('INVALID_REQUEST', 400, 'A track recording version is required');
+    }
+    const value = await local.updateTrackLoudness(context, trackLoudness, {
+      trackGainDb: input.trackGainDb,
+      trackPeak: input.trackPeak,
+      expectedRecordingVersion: input.expectedRecordingVersion,
+    });
+    return value ? success(value) : failure('NOT_FOUND', 404, 'Track not found');
   }
   const track = /^\/api\/admin\/catalog\/tracks\/(trk_loc_[A-Za-z0-9_-]+)$/u.exec(path)?.[1];
   if (track && request.method === 'GET') {

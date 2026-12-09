@@ -37,6 +37,7 @@ import DrawerFallbackSurface from './components/drawers/DrawerFallbackSurface.js
 import { musicOverviewNeedsBootstrap } from './utils/musicPageState.js';
 import { useNativeSpeakerHost } from './instance/speakerHost.js';
 import { mountSpeakerOutput } from '../../shared/extensions/web/xiaomi-speaker/client/useSpeakerOutput.js';
+import { createLoudnessController } from './utils/loudnessGain.js';
 
 const retryDynamicImport = (importer, retries = 2, delayMs = 600) => async () => {
     try {
@@ -158,6 +159,10 @@ export default function App({ validatedSession }) {
     const hasOpenedAccountPlaylistDrawer = useOpenedOnce(isAccountPlaylistOpen);
 
     const audioRef = useRef(null);
+    const loudnessControllerRef = useRef(null);
+    if (!loudnessControllerRef.current) {
+        loudnessControllerRef.current = createLoudnessController();
+    }
     const speakerHost = useNativeSpeakerHost(audioRef);
     useEffect(() => {
         if (speakerHost?.isCurrent() && audioRef.current) return mountSpeakerOutput(speakerHost);
@@ -583,6 +588,23 @@ export default function App({ validatedSession }) {
 
     // === 播放控制 ===
     useEffect(() => { if (audioRef.current) audioRef.current.volume = volume; }, [volume]);
+    useEffect(() => {
+        const audio = audioRef.current;
+        const controller = loudnessControllerRef.current;
+        if (!audio || !controller) return undefined;
+        controller.sync({ audio, song: currentSong, enabled: true, speakerOutputEnabled });
+        const handlePlayResume = () => {
+            controller.sync({ audio, song: currentSong, enabled: true, speakerOutputEnabled });
+            controller.resumeIfNeeded();
+        };
+        audio.addEventListener('play', handlePlayResume);
+        audio.addEventListener('playing', handlePlayResume);
+        return () => {
+            audio.removeEventListener('play', handlePlayResume);
+            audio.removeEventListener('playing', handlePlayResume);
+        };
+    }, [currentSong, speakerOutputEnabled]);
+    useEffect(() => () => loudnessControllerRef.current?.dispose(), []);
 
     usePlaybackPresentation(currentSong, isPlaying);
 

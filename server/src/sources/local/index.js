@@ -10,6 +10,11 @@ import {
   formatUnifiedTrack,
 } from '../registry.js';
 import { normalizeStrongEtag, resolveLocalMediaKey, streamLocalMedia } from './mediaStream.js';
+import {
+  parseLoudnessPair,
+  updateLocalTrackLoudness,
+  upsertTrackAudioPropertiesStatement,
+} from './loudness.js';
 import { decodeCursor, encodeCursor } from '../cursor.js';
 import { buildSongLanguageFilter, PRIMARY_SONG_LANGUAGES } from '../../utils/songLanguage.js';
 
@@ -299,7 +304,7 @@ export class LocalSourceProvider {
 
   async listTracks(ctx, {
     limit = 50, cursor = null, artistId = null, albumId = null, includeUnavailable = false, language = null, sort = 'desc',
-    includeExternal = false, includeTotal = false,
+    includeExternal = false, includeTotal = false, missingLoudness = false,
   } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
@@ -316,6 +321,9 @@ export class LocalSourceProvider {
       where.push('availability = \'available\'');
     } else {
       where.push('availability <> \'deleted\'');
+    }
+    if (missingLoudness) {
+      where.push('(replaygain_track_db IS NULL OR replaygain_track_peak IS NULL)');
     }
     if (artistId) {
       where.push('artist_id = ?');
@@ -539,6 +547,7 @@ export class LocalSourceProvider {
     }
 
     const mediaType = payload.mediaType === 'video' ? 'video' : 'audio';
+    const loudness = parseLoudnessPair(payload);
     const { recordingVersion, fileSize, mimeType } = await readMediaProperties(ctx, mediaRef);
     const durationSec = Number.isFinite(Number(payload.duration ?? payload.durationSec))
       ? Number(payload.duration ?? payload.durationSec)
@@ -561,6 +570,7 @@ export class LocalSourceProvider {
         title, artist_display, album_display, artist_id, album_id,
         track_number, disc_number, duration_sec, language,
         mime_type, file_size, media_ref, cover_ref,
+        replaygain_track_db, replaygain_track_peak,
         capabilities_json, availability, metadata_json,
         title_norm, artist_norm, album_norm, romanized_norm, search_grams,
         created_at, updated_at
@@ -569,6 +579,7 @@ export class LocalSourceProvider {
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?, ?, ?,
+        ?, ?,
         ?, 'available', ?,
         ?, ?, ?, ?, ?,
         ?, ?
@@ -591,6 +602,8 @@ export class LocalSourceProvider {
       fileSize,
       mediaRef,
       coverRef,
+      loudness.trackGainDb,
+      loudness.trackPeak,
       capabilitiesJson,
       metadataJson,
       ftsFields.title_norm,
@@ -601,6 +614,17 @@ export class LocalSourceProvider {
       now,
       now,
     ));
+
+    if (loudness.provided && !loudness.clear) {
+      statements.push(upsertTrackAudioPropertiesStatement(
+        db,
+        trackId,
+        loudness.trackGainDb,
+        loudness.trackPeak,
+        recordingVersion,
+        now,
+      ));
+    }
 
     if (clientRequestId) {
       statements.push(db.prepare(`
@@ -707,15 +731,36 @@ export class LocalSourceProvider {
 
     const ftsFields = buildTrackSearchFields({ title, artist: artistDisplay, album: albumDisplay });
     const mediaRef = patch.mediaRef !== undefined ? patch.mediaRef : existing.media_ref;
+    const mediaChanged = patch.mediaRef !== undefined && patch.mediaRef !== existing.media_ref;
+    const loudness = parseLoudnessPair(patch);
     const media = patch.mediaRef !== undefined
       ? await readMediaProperties(ctx, mediaRef)
       : { recordingVersion: existing.recording_version, fileSize: existing.file_size, mimeType: existing.mime_type };
+    const nextTrackGainDb = loudness.provided
+      ? loudness.trackGainDb
+      : (mediaChanged ? null : existing.replaygain_track_db ?? null);
+    const nextTrackPeak = loudness.provided
+      ? loudness.trackPeak
+      : (mediaChanged ? null : existing.replaygain_track_peak ?? null);
     const capabilitiesJson = patch.capabilities !== undefined
       ? JSON.stringify(patch.capabilities)
       : existing.capabilities_json;
     const metadataJson = patch.metadata !== undefined
       ? JSON.stringify(patch.metadata)
       : existing.metadata_json;
+
+    if (loudness.provided && !loudness.clear) {
+      statements.push(upsertTrackAudioPropertiesStatement(
+        db,
+        id,
+        nextTrackGainDb,
+        nextTrackPeak,
+        media.recordingVersion,
+        now,
+      ));
+    } else if (loudness.clear || mediaChanged) {
+      statements.push(db.prepare('DELETE FROM track_audio_properties WHERE track_id = ?').bind(id));
+    }
 
     statements.push(db.prepare(`
       UPDATE tracks SET
@@ -734,6 +779,8 @@ export class LocalSourceProvider {
         file_size = ?,
         media_ref = ?,
         cover_ref = ?,
+        replaygain_track_db = ?,
+        replaygain_track_peak = ?,
         capabilities_json = ?,
         availability = ?,
         metadata_json = ?,
@@ -763,6 +810,8 @@ export class LocalSourceProvider {
       media.fileSize,
       mediaRef,
       patch.coverRef !== undefined ? patch.coverRef : existing.cover_ref,
+      nextTrackGainDb,
+      nextTrackPeak,
       capabilitiesJson,
       patch.availability ?? existing.availability,
       metadataJson,
@@ -788,6 +837,10 @@ export class LocalSourceProvider {
 
     const updated = await db.prepare('SELECT * FROM tracks WHERE id = ?').bind(id).first();
     return formatUnifiedTrack(updated);
+  }
+
+  async updateTrackLoudness(ctx, id, payload = {}) {
+    return updateLocalTrackLoudness(ctx, id, payload);
   }
 
   async deleteTrack(ctx, id, { hard = false, expectedUpdatedAt } = {}) {
