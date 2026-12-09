@@ -38,6 +38,9 @@ import { musicOverviewNeedsBootstrap } from './utils/musicPageState.js';
 import { useNativeSpeakerHost } from './instance/speakerHost.js';
 import { mountSpeakerOutput } from '../../shared/extensions/web/xiaomi-speaker/client/useSpeakerOutput.js';
 import { createLoudnessController } from './utils/loudnessGain.js';
+import { useFavoriteSongAction } from './hooks/useFavoriteSongAction.js';
+import { canReferenceAccountSong } from './utils/musicSource.js';
+import { usePlaybackCheckpointStore } from './store/usePlaybackCheckpointStore.js';
 
 const retryDynamicImport = (importer, retries = 2, delayMs = 600) => async () => {
     try {
@@ -252,6 +255,7 @@ export default function App({ validatedSession }) {
         if (!authInitialized) return;
         const subject = authenticated ? accountId : null;
         accountPlaylistsStore.getState().setSubject(subject);
+        usePlaybackCheckpointStore.getState().setSubject(subject);
         const playStats = usePlayStatsStore.getState();
         playStats.setSubject(subject);
         if (!subject) return undefined;
@@ -264,6 +268,9 @@ export default function App({ validatedSession }) {
         const check = createBrowseSync({
             subject,
             isCurrent,
+            onPlaybackCheckpoint: (summary) => {
+                if (isCurrent()) usePlaybackCheckpointStore.getState().ingestSyncSummary(summary);
+            },
             refreshLibrary: async () => {
                 const library = personalLibraryStore.getState();
                 const refreshPersonal = library.subject === subject && library.status !== 'idle';
@@ -281,18 +288,30 @@ export default function App({ validatedSession }) {
         const checkWhileActive = () => {
             if (document.visibilityState !== 'hidden' && navigator.onLine !== false) void check();
         };
+        const syncCheckpointOnHide = () => {
+            if (document.visibilityState === 'hidden') {
+                void usePlaybackCheckpointStore.getState().syncCurrentPlayback({ keepalive: true, silent: true });
+            }
+        };
+        const syncCheckpointOnPageHide = () => {
+            void usePlaybackCheckpointStore.getState().syncCurrentPlayback({ keepalive: true, silent: true });
+        };
         void check().finally(() => {
             if (isCurrent() && accountPlaylistsStore.getState().status !== 'error') {
                 void refreshAccountBrowsing({ reuse: true, playlistId: viewingPlaylistId() }).catch(() => {});
             }
         });
         document.addEventListener('visibilitychange', checkWhileActive);
+        document.addEventListener('visibilitychange', syncCheckpointOnHide);
+        window.addEventListener('pagehide', syncCheckpointOnPageHide);
         window.addEventListener('focus', checkWhileActive);
         window.addEventListener('online', checkWhileActive);
         return () => {
             active = false;
             browseSyncRef.current = null;
             document.removeEventListener('visibilitychange', checkWhileActive);
+            document.removeEventListener('visibilitychange', syncCheckpointOnHide);
+            window.removeEventListener('pagehide', syncCheckpointOnPageHide);
             window.removeEventListener('focus', checkWhileActive);
             window.removeEventListener('online', checkWhileActive);
         };
@@ -530,15 +549,47 @@ export default function App({ validatedSession }) {
         });
     }, [handleNavigate]);
 
+    const { toggleFavorite } = useFavoriteSongAction();
+
+    const handleSeekBy = React.useCallback((deltaSeconds) => {
+        const audio = audioRef.current;
+        const state = usePlayerStore.getState();
+        if (!audio || !state.currentSong) return false;
+        const duration = Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : (Number.isFinite(state.duration) && state.duration > 0 ? state.duration : Infinity);
+        const nextTime = Math.max(0, Math.min(duration, (audio.currentTime || 0) + deltaSeconds));
+        audio.currentTime = nextTime;
+        state.setProgress(nextTime);
+        persistSeekPosition();
+        return true;
+    }, [persistSeekPosition]);
+
+    const handleToggleLyricsView = React.useCallback(() => {
+        const player = usePlayerStore.getState();
+        if (!player.currentSong) return;
+        const ui = useUIStore.getState();
+        ui.setIsFullScreen(!ui.isFullScreen);
+    }, []);
+
+    const handleToggleFavoriteShortcut = React.useCallback(() => {
+        const song = usePlayerStore.getState().currentSong;
+        if (!song || !canReferenceAccountSong(song)) return;
+        void toggleFavorite(song);
+    }, [toggleFavorite]);
+
     useGlobalKeyboardShortcuts({ 
         togglePlay, 
         isPlaying, 
         playPrev, 
         playNext, 
+        seekBy: handleSeekBy,
         volume: playbackVolume.volume,
         setVolume: playbackVolume.setVolume,
         showToast,
-        onOpenSearch: handleOpenSearch
+        onOpenSearch: handleOpenSearch,
+        onToggleLyrics: handleToggleLyricsView,
+        onToggleFavorite: handleToggleFavoriteShortcut,
     });
 
     useMediaSession({ 

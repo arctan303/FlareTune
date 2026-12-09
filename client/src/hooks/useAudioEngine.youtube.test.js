@@ -17,6 +17,9 @@ function engine(song,duration=200) {
       '../store/useUIStore.js':{useUIStore:{getState:()=>({authSession:{authenticated:true}})},showToast(){}},
       '../components/fullscreen/audioAnalyserResource.js':{invalidateAudioAnalyser(){},markAudioAnalyserPlaying(){}},
       '../services/lyricPlaybackClock.js':{lyricPlaybackClock:{attach(){},detach(){},sample(){},subscribe:()=>()=>{}}},
+      '../store/useSleepTimerStore.js':{useSleepTimerStore:{getState:()=>({consumeEndOfTrack:()=>false})}},
+      '../store/usePlaybackCheckpointStore.js':{usePlaybackCheckpointStore:{getState:()=>({syncCurrentPlayback:async()=>false,consumePendingSeek:()=>null})}},
+      './useMediaSession.js':{syncMediaSessionPositionState:()=>false},
     },globals:{navigator:{},HTMLMediaElement:{HAVE_CURRENT_DATA:2},setTimeout,clearTimeout},
   });
   const props={audioRef:{current:audio},claimPlayback(){},persistPosition(){},persistPositionThrottled(){},persistSeekPosition(){},restorePosition(){}};

@@ -11,6 +11,9 @@ import {
 } from '../components/fullscreen/audioAnalyserResource.js';
 import { lyricPlaybackClock } from '../services/lyricPlaybackClock.js';
 import { findActiveLyricLineIndex, getNextLyricBoundary } from '../utils/lyricTimeline.js';
+import { useSleepTimerStore } from '../store/useSleepTimerStore.js';
+import { usePlaybackCheckpointStore } from '../store/usePlaybackCheckpointStore.js';
+import { syncMediaSessionPositionState } from './useMediaSession.js';
 
 const HAVE_CURRENT_DATA = 2;
 
@@ -107,14 +110,12 @@ export function useAudioEngine({
         }
         lastTimeRef.current = currentTime;
 
-        if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && state.duration > 0) {
-            try {
-                navigator.mediaSession.setPositionState({
-                    duration: state.duration,
-                    playbackRate: audio.playbackRate,
-                    position: currentTime
-                });
-            } catch (e) { console.warn('setPositionState failed:', e); }
+        if ('mediaSession' in navigator && state.duration > 0) {
+            syncMediaSessionPositionState(navigator.mediaSession, {
+                duration: state.duration,
+                playbackRate: audio.playbackRate,
+                position: currentTime,
+            });
         }
 
         // 有效收听统计（30秒有效收听判定与防误触防刷）
@@ -216,6 +217,9 @@ export function useAudioEngine({
             lastTime: 0,
             recorded: false,
         };
+        if (useSleepTimerStore.getState().consumeEndOfTrack()) {
+            return;
+        }
         playNext(e);
     }, [playNext]);
 
@@ -242,6 +246,10 @@ export function useAudioEngine({
     const handlePause = useCallback(() => {
         setPlaying(false);
         persistPosition();
+        const checkpointState = usePlaybackCheckpointStore.getState();
+        if (!checkpointState.restoring && !checkpointState.pendingSeek) {
+            void checkpointState.syncCurrentPlayback({ silent: true });
+        }
     }, [persistPosition, setPlaying]);
 
     const handlePlaying = useCallback((e) => {
@@ -277,7 +285,21 @@ export function useAudioEngine({
         onTimeUpdate: handleTimeUpdate,
         onLoadStart: handleLoadStart,
         onEmptied: handleEmptied,
-        onLoadedMetadata: (e) => restorePosition(e.currentTarget),
+        onLoadedMetadata: (e) => {
+            const audio = e.currentTarget;
+            const activeSong = usePlayerStore.getState().currentSong;
+            const checkpointPos = activeSong?.id
+                ? usePlaybackCheckpointStore.getState().consumePendingSeek(activeSong.id)
+                : null;
+            if (checkpointPos !== null && Number.isFinite(checkpointPos)) {
+                const maxDuration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : checkpointPos;
+                const clamped = Math.max(0, Math.min(maxDuration, checkpointPos));
+                audio.currentTime = clamped;
+                usePlayerStore.getState().setProgress(clamped);
+                return;
+            }
+            restorePosition(audio);
+        },
         onEnded: handleEnded,
         onWaiting: handleWaiting,
         onStalled: handleWaiting,

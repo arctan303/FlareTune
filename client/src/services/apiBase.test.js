@@ -36,13 +36,11 @@ test('local frontend uses the same-origin Worker proxy without OAuth defaults', 
 test('production consumers use the single no-strategy API base contract', () => {
   const sources = [
     '../accountPlaylists.js',
-    './localLyricsWorkspaceApi.js',
     '../hooks/useArtistPhotos.js',
     '../hooks/useRandomSongs.js',
     '../hooks/useMusicData.js',
     '../components/SearchView.jsx',
     '../components/AccountMenu.jsx',
-    '../components/AssistantView.jsx',
     './songApi.js',
     '../resolveSongs.js',
   ].map(readSource);

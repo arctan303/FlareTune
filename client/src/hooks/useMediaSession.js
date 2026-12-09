@@ -6,10 +6,89 @@ import { usePrivateMediaSource } from './usePrivateMediaSource.js';
 import { imageLoadRegistry } from '../utils/imageLoadRegistry.js';
 import { localizeUnknownArtist, t, useLocale } from '../i18n/index.js';
 
+export const MEDIA_SESSION_ACTIONS = Object.freeze([
+    'play',
+    'pause',
+    'previoustrack',
+    'nexttrack',
+    'seekto',
+    'seekforward',
+    'seekbackward',
+    'stop',
+]);
+
 export function selectMediaSessionArtwork(coverUrl, resolvedCoverUrl, registry = imageLoadRegistry) {
     if (!registry.isPrivateMediaUrl(coverUrl)) return coverUrl || '/favicon.png';
     return resolvedCoverUrl?.startsWith('blob:') && registry.getReadySource(coverUrl) === resolvedCoverUrl
         ? resolvedCoverUrl : '/favicon.png';
+}
+
+export function buildMediaSessionMetadata(
+    currentSong,
+    {
+        coverUrl = currentSong?.cover_url || '',
+        resolvedCoverUrl = '',
+        registry = imageLoadRegistry,
+        MediaMetadataImpl = globalThis.MediaMetadata,
+        translate = t,
+        formatArtist = localizeUnknownArtist,
+    } = {},
+) {
+    if (!currentSong || typeof MediaMetadataImpl !== 'function') return null;
+    const cover = selectMediaSessionArtwork(coverUrl, resolvedCoverUrl, registry);
+    return new MediaMetadataImpl({
+        title: currentSong.title || translate('未知歌曲'),
+        artist: formatArtist(currentSong.artist),
+        album: currentSong.album || '',
+        artwork: [
+            { src: cover, sizes: '96x96', type: 'image/png' },
+            { src: cover, sizes: '128x128', type: 'image/png' },
+            { src: cover, sizes: '192x192', type: 'image/png' },
+            { src: cover, sizes: '256x256', type: 'image/png' },
+            { src: cover, sizes: '384x384', type: 'image/png' },
+            { src: cover, sizes: '512x512', type: 'image/png' },
+        ],
+    });
+}
+
+export function syncMediaSessionPositionState(mediaSession, { duration, position = 0, playbackRate = 1 } = {}) {
+    if (!mediaSession || typeof mediaSession.setPositionState !== 'function') return false;
+    if (!Number.isFinite(duration) || duration <= 0) return false;
+    const clampedPosition = Math.max(0, Math.min(duration, Number.isFinite(position) ? position : 0));
+    const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+    try {
+        mediaSession.setPositionState({
+            duration,
+            playbackRate: safeRate,
+            position: clampedPosition,
+        });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function registerMediaSessionActionHandlers(mediaSession, handlers = {}) {
+    if (!mediaSession || typeof mediaSession.setActionHandler !== 'function') return () => {};
+    const setHandler = (action, handler) => {
+        try {
+            mediaSession.setActionHandler(action, handler);
+        } catch {
+            // 部分旧浏览器可能不支持特定 action
+        }
+    };
+
+    for (const action of MEDIA_SESSION_ACTIONS) {
+        if (typeof handlers[action] === 'function') {
+            setHandler(action, handlers[action]);
+        }
+    }
+
+    return () => {
+        for (const action of MEDIA_SESSION_ACTIONS) {
+            setHandler(action, null);
+        }
+    };
 }
 
 export function useMediaSession({ currentSong, isPlaying }) {
@@ -35,22 +114,12 @@ export function useMediaSession({ currentSong, isPlaying }) {
 
         if (currentSong && hasPlayedInSession.current) {
             try {
-                const cover = selectMediaSessionArtwork(coverUrl, resolvedCoverUrl);
-                navigator.mediaSession.metadata = new MediaMetadata({
-                    title: currentSong.title || t('未知歌曲'),
-                    artist: localizeUnknownArtist(currentSong.artist),
-                    album: currentSong.album || '',
-                    artwork: [
-                        { src: cover, sizes: '96x96', type: 'image/png' },
-                        { src: cover, sizes: '128x128', type: 'image/png' },
-                        { src: cover, sizes: '192x192', type: 'image/png' },
-                        { src: cover, sizes: '256x256', type: 'image/png' },
-                        { src: cover, sizes: '384x384', type: 'image/png' },
-                        { src: cover, sizes: '512x512', type: 'image/png' },
-                    ]
+                navigator.mediaSession.metadata = buildMediaSessionMetadata(currentSong, {
+                    coverUrl,
+                    resolvedCoverUrl,
                 });
             } catch (err) {
-                console.error("MediaSession metadata error:", err);
+                console.error('MediaSession metadata error:', err);
             }
         } else {
             navigator.mediaSession.metadata = null;
@@ -63,72 +132,78 @@ export function useMediaSession({ currentSong, isPlaying }) {
         navigator.mediaSession.playbackState = currentSong && hasPlayedInSession.current
             ? (isPlaying ? 'playing' : 'paused')
             : 'none';
+
+        if (currentSong && hasPlayedInSession.current) {
+            const state = usePlayerStore.getState();
+            const audio = state.audioRef?.current;
+            syncMediaSessionPositionState(navigator.mediaSession, {
+                duration: state.duration || audio?.duration,
+                position: audio?.currentTime ?? state.progress,
+                playbackRate: audio?.playbackRate || 1,
+            });
+        }
     }, [isPlaying, currentSong]);
 
     useEffect(() => {
-        if (!('mediaSession' in navigator)) return;
+        if (!('mediaSession' in navigator)) return undefined;
+        if (!hasPlayedInSession.current) return undefined;
 
-        if (!hasPlayedInSession.current) return;
-        const setHandler = (action, handler) => {
-            try {
-                navigator.mediaSession.setActionHandler(action, handler);
-            } catch (e) {
-                // 部分旧浏览器可能不支持特定 action
-            }
+        const applySeek = (target) => {
+            const state = usePlayerStore.getState();
+            const audio = state.audioRef?.current;
+            if (!audio) return;
+            const duration = Number.isFinite(audio.duration) && audio.duration > 0
+                ? audio.duration
+                : (state.duration || Infinity);
+            const clamped = Math.max(0, Math.min(duration, target));
+            audio.currentTime = clamped;
+            state.setProgress(clamped);
+            syncMediaSessionPositionState(navigator.mediaSession, {
+                duration: Number.isFinite(duration) ? duration : state.duration,
+                position: clamped,
+                playbackRate: audio.playbackRate || 1,
+            });
         };
 
-        setHandler('play', () => {
-            const state = usePlayerStore.getState();
-            if (!state.isPlaying) state.togglePlay();
+        return registerMediaSessionActionHandlers(navigator.mediaSession, {
+            play: () => {
+                const state = usePlayerStore.getState();
+                if (!state.isPlaying) state.togglePlay();
+            },
+            pause: () => {
+                const state = usePlayerStore.getState();
+                if (state.isPlaying) state.togglePlay();
+            },
+            previoustrack: () => usePlayerStore.getState().playPrev(),
+            nexttrack: () => usePlayerStore.getState().playNext(),
+            seekto: (details) => {
+                if (details && Number.isFinite(details.seekTime)) {
+                    applySeek(details.seekTime);
+                }
+            },
+            seekforward: (details) => {
+                const audio = usePlayerStore.getState().audioRef?.current;
+                if (audio) {
+                    const offset = Number.isFinite(details?.seekOffset) ? details.seekOffset : 10;
+                    applySeek(audio.currentTime + offset);
+                }
+            },
+            seekbackward: (details) => {
+                const audio = usePlayerStore.getState().audioRef?.current;
+                if (audio) {
+                    const offset = Number.isFinite(details?.seekOffset) ? details.seekOffset : 10;
+                    applySeek(audio.currentTime - offset);
+                }
+            },
+            stop: () => {
+                const audio = usePlayerStore.getState().audioRef?.current;
+                if (audio) {
+                    audio.pause();
+                    audio.currentTime = 0;
+                }
+                usePlayerStore.getState().setIsPlaying(false);
+                usePlayerStore.getState().setProgress(0);
+            },
         });
-        setHandler('pause', () => {
-            const state = usePlayerStore.getState();
-            if (state.isPlaying) state.togglePlay();
-        });
-        setHandler('previoustrack', () => usePlayerStore.getState().playPrev());
-        setHandler('nexttrack', () => usePlayerStore.getState().playNext());
-
-        setHandler('seekto', (details) => {
-            const audio = usePlayerStore.getState().audioRef?.current;
-            if (audio && details.seekTime !== undefined) {
-                audio.currentTime = details.seekTime;
-                usePlayerStore.getState().setProgress(details.seekTime);
-            }
-        });
-
-        setHandler('seekforward', (details) => {
-            const audio = usePlayerStore.getState().audioRef?.current;
-            if (audio) {
-                const offset = details.seekOffset || 10;
-                const target = Math.min(audio.duration || Infinity, audio.currentTime + offset);
-                audio.currentTime = target;
-                usePlayerStore.getState().setProgress(target);
-            }
-        });
-
-        setHandler('seekbackward', (details) => {
-            const audio = usePlayerStore.getState().audioRef?.current;
-            if (audio) {
-                const offset = details.seekOffset || 10;
-                const target = Math.max(0, audio.currentTime - offset);
-                audio.currentTime = target;
-                usePlayerStore.getState().setProgress(target);
-            }
-        });
-
-        setHandler('stop', () => {
-            const audio = usePlayerStore.getState().audioRef?.current;
-            if (audio) {
-                audio.pause();
-                audio.currentTime = 0;
-            }
-            usePlayerStore.getState().setIsPlaying(false);
-            usePlayerStore.getState().setProgress(0);
-        });
-
-        return () => {
-            const actions = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto', 'seekforward', 'seekbackward', 'stop'];
-            actions.forEach((action) => setHandler(action, null));
-        };
     }, [isPlaying]);
 }

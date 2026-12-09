@@ -23,6 +23,10 @@ import useVerticalReorderDrag from '../hooks/useVerticalReorderDrag.js';
 import DrawerFrame from './drawers/DrawerFrame';
 import { useDrawerTransition } from './drawers/useDrawerTransition';
 import { usePluginContribution } from '../plugins/contributions.js';
+import {
+    PlaybackCheckpointBanner,
+    PlaybackCheckpointSyncButton,
+} from './playerbar/PlaybackCheckpointBanner.jsx';
 
 const inactiveQueueControls = Object.freeze({ available: false, actions: Object.freeze({}) });
 
@@ -261,16 +265,20 @@ export default function PlaylistDrawer() {
                         <h2 id="playlist-drawer-title" className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
                             <ListMusic size={17} aria-hidden="true" />{' '}{t("当前播放")}{' '}<span className="text-xs text-[var(--muted)]">({playlist.length})</span>
                         </h2>
-                        <button
-                            ref={closeButtonRef}
-                            aria-label={t("关闭播放列表")}
-                            onClick={() => setIsPlaylistOpen(false)}
-                            className="theme-drawer__close !w-8 !h-8 !min-w-[32px] !min-h-[32px] !rounded-xl !border-transparent !bg-transparent flex items-center justify-center text-[var(--muted)] hover:text-[var(--ink)] hover:!bg-current/10 transition-all shrink-0 cursor-pointer"
-                        >
-                            <X size={15} strokeWidth={2.2} />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                            {authenticated && currentSong && <PlaybackCheckpointSyncButton />}
+                            <button
+                                ref={closeButtonRef}
+                                aria-label={t("关闭播放列表")}
+                                onClick={() => setIsPlaylistOpen(false)}
+                                className="theme-drawer__close !w-8 !h-8 !min-w-[32px] !min-h-[32px] !rounded-xl !border-transparent !bg-transparent flex items-center justify-center text-[var(--muted)] hover:text-[var(--ink)] hover:!bg-current/10 transition-all shrink-0 cursor-pointer"
+                            >
+                                <X size={15} strokeWidth={2.2} />
+                            </button>
+                        </div>
                     </div>
                 </div>
+                {authenticated && <PlaybackCheckpointBanner />}
 
                 <>
                         {/* 歌曲列表 */}
