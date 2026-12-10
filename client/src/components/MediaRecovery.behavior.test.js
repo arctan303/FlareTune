@@ -94,6 +94,7 @@ test('queue exposes keyboard-activatable songs and bounded arrow-key reordering 
   const harness = createBackgroundModuleHarness({ file: new URL('./PlaylistDrawer.jsx', import.meta.url),
     modules: { '../i18n/index.js': { t: (value, vars = {}) => value.replace(/\{(\w+)\}/g, (_all, key) => vars[key] ?? key) },
       'lucide-react': {}, '../store/usePlayerStore': { usePlayerStore },
+      '../store/usePlaybackCheckpointStore.js': { usePlaybackCheckpointStore: selector => selector({ syncedSourceLabel: 'Android' }) },
       '../store/useUIStore': { showToast() {}, useUIStore: selector => selector({ isPlaylistOpen: true, setIsPlaylistOpen() {}, openAddToPlaylist() {}, authSession: { authenticated: true } }) },
       '../accountPlaylists.js': { accountPlaylistsStore: { getState: () => ({ createPlaylist: async () => ({ outcome: 'applied', playlist: { id: 'pl_q', name: 'Queue' } }) }) } },
       '../utils/saveQueueAsPlaylist.js': {
@@ -113,6 +114,7 @@ test('queue exposes keyboard-activatable songs and bounded arrow-key reordering 
       '../plugins/contributions.js': { usePluginContribution: () => ({ available: false }) },
     }, globals: { ...scheduler, document: { activeElement: null }, window: { addEventListener() {}, removeEventListener() {} }, HTMLElement: class {} } });
   const tree = harness.render(); const buttons = flatten(tree).filter(node => node.type === 'button');
+  assert.ok(flatten(tree).some(node => node.type === 'p' && node.props.children[0] === '来自你的 Android 队列'));
   const song = buttons.find(node => node.props['aria-label'] === '播放 Two - Artist');
   assert.ok(song, 'playing a queue item is exposed as a native button'); song.props.onClick(); assert.deepEqual(played, ['two']);
   const handle = buttons.find(node => node.props['aria-label'] === '调整 One 排序，使用上下方向键移动');
