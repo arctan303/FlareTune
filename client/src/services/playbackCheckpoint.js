@@ -31,12 +31,7 @@ export function getOrCreatePlaybackDeviceId(storage = globalThis.localStorage) {
   }
 }
 
-export function detectPlaybackDeviceLabel(navigatorLike = globalThis.navigator) {
-  const ua = typeof navigatorLike?.userAgent === 'string' ? navigatorLike.userAgent : '';
-  if (/Edg\//i.test(ua)) return 'Web · Edge';
-  if (/Firefox\//i.test(ua)) return 'Web · Firefox';
-  if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) return 'Web · Chrome';
-  if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) return 'Web · Safari';
+export function detectPlaybackDeviceLabel() {
   return 'Web';
 }
 
@@ -89,7 +84,6 @@ export function checkpointFingerprint(payload) {
   if (!payload || !payload.trackId) return '';
   return [
     payload.trackId,
-    Math.floor(Number(payload.positionSec) || 0),
     payload.queueIndex ?? 0,
     Array.isArray(payload.queueTrackIds) ? payload.queueTrackIds.join(',') : '',
   ].join('|');

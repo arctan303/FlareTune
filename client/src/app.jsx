@@ -318,6 +318,21 @@ export default function App({ validatedSession }) {
     }, [accountId, authInitialized, authenticated]);
 
     useEffect(() => {
+        if (!authInitialized || !authenticated || !accountId || !isPlayerContextReady) return undefined;
+        void usePlaybackCheckpointStore.getState().tryEntryAutoSync();
+        const getQueueSig = (list) => (Array.isArray(list) ? list.map((s) => s?.id || '').join(',') : '');
+        return usePlayerStore.subscribe((state, previous) => {
+            const checkpoint = usePlaybackCheckpointStore.getState();
+            if (checkpoint.restoring || checkpoint.subject !== accountId) return;
+            const songChanged = state.currentSong?.id !== previous.currentSong?.id;
+            const queueChanged = getQueueSig(state.playlist) !== getQueueSig(previous.playlist);
+            if (!songChanged && !queueChanged) return;
+            if (!songChanged && !state.currentSong && previous.playlist.length === 0) return;
+            checkpoint.noteLocalQueueOrTrackChange({ songChanged, queueChanged });
+        });
+    }, [accountId, authInitialized, authenticated, isPlayerContextReady]);
+
+    useEffect(() => {
         if (document.visibilityState !== 'hidden' && navigator.onLine !== false) void browseSyncRef.current?.();
     }, [accountId, authInitialized, authenticated, activeRoute]);
 

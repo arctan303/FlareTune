@@ -23,10 +23,7 @@ import useVerticalReorderDrag from '../hooks/useVerticalReorderDrag.js';
 import DrawerFrame from './drawers/DrawerFrame';
 import { useDrawerTransition } from './drawers/useDrawerTransition';
 import { usePluginContribution } from '../plugins/contributions.js';
-import {
-    PlaybackCheckpointBanner,
-    PlaybackCheckpointSyncButton,
-} from './playerbar/PlaybackCheckpointBanner.jsx';
+import { usePlaybackCheckpointStore } from '../store/usePlaybackCheckpointStore.js';
 
 const inactiveQueueControls = Object.freeze({ available: false, actions: Object.freeze({}) });
 
@@ -59,6 +56,7 @@ export default function PlaylistDrawer() {
         openAddToPlaylist: state.openAddToPlaylist,
     })));
     const { favoriteSongIds, toggleFavorite } = useFavoriteSongAction();
+    const syncedSourceLabel = usePlaybackCheckpointStore((state) => state.syncedSourceLabel);
     const [openMenuSongId, setOpenMenuSongId] = React.useState(null);
     const activeMenuAnchorRef = React.useRef(null);
     const [saveFormOpen, setSaveFormOpen] = React.useState(false);
@@ -262,11 +260,17 @@ export default function PlaylistDrawer() {
                 {/* 当前播放队列 */}
                 <div className="theme-drawer__header px-4 py-3 border-b border-current/10">
                     <div className="w-full flex items-center justify-between gap-2">
-                        <h2 id="playlist-drawer-title" className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-                            <ListMusic size={17} aria-hidden="true" />{' '}{t("当前播放")}{' '}<span className="text-xs text-[var(--muted)]">({playlist.length})</span>
-                        </h2>
+                        <div className="min-w-0">
+                            <h2 id="playlist-drawer-title" className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                                <ListMusic size={17} aria-hidden="true" />{' '}{t("当前播放")}{' '}<span className="text-xs text-[var(--muted)]">({playlist.length})</span>
+                            </h2>
+                            {authenticated && syncedSourceLabel && (
+                                <p className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
+                                    {t("来自你的 {p0} 队列", { p0: syncedSourceLabel })}
+                                </p>
+                            )}
+                        </div>
                         <div className="flex items-center gap-1 shrink-0">
-                            {authenticated && currentSong && <PlaybackCheckpointSyncButton />}
                             <button
                                 ref={closeButtonRef}
                                 aria-label={t("关闭播放列表")}
@@ -278,7 +282,6 @@ export default function PlaylistDrawer() {
                         </div>
                     </div>
                 </div>
-                {authenticated && <PlaybackCheckpointBanner />}
 
                 <>
                         {/* 歌曲列表 */}

@@ -16,7 +16,6 @@ import VolumeControl from './playerbar/VolumeControl';
 import PlayModeToggle from './playerbar/PlayModeToggle';
 import SleepTimerControl from './playerbar/SleepTimerControl.jsx';
 import DocumentPipButton from './playerbar/DocumentPipButton.jsx';
-import { PlaybackCheckpointDockButton } from './playerbar/PlaybackCheckpointBanner.jsx';
 import CoinFlipCover from './playerbar/CoinFlipCover';
 import PlayerBarLyricPreview from './playerbar/PlayerBarLyricPreview.jsx';
 import ScrollingText from './playerbar/ScrollingText.jsx';
@@ -351,7 +350,6 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                             <PlayModeToggle isExpanded={true} />
                             <SleepTimerControl isExpanded={true} />
                             <DocumentPipButton isExpanded={true} />
-                            <PlaybackCheckpointDockButton isExpanded={true} />
                             <VolumeControl isExpanded={true} />
                             {canReferenceAccountSong(currentSong) && <button
                                 type="button"
@@ -450,7 +448,6 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                                 <PlayModeToggle isExpanded={false} />
                                 <SleepTimerControl isExpanded={false} />
                                 <DocumentPipButton isExpanded={false} />
-                                <PlaybackCheckpointDockButton isExpanded={false} />
                             </div>
                             {canReferenceAccountSong(currentSong) && <button
                                 type="button"
