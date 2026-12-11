@@ -48,7 +48,7 @@ function isReleaseTest(path) {
   }
   if (path.startsWith('tooling/verify/')) return !legacyWorkerChecks.has(name);
   return nativeWorkerSuites.some(pattern => pattern.test(path))
-    || path.startsWith('tooling/dev/') || path.startsWith('tooling/release/')
+    || path.startsWith('tooling/dev/') || path.startsWith('tooling/release/') || path.startsWith('tooling/loudness/')
     || path.startsWith('tests/');
 }
 

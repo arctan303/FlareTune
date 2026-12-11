@@ -107,6 +107,21 @@ test('release publication rejects a moved remote tag instead of publishing the v
   assert.notEqual(candidate.run(stages[1]).status, 0);
 });
 
+test('Server 1.0 patch releases use the native runtime suite, and later release lines retain the full suite', () => {
+  const step = workflow.jobs.validate.steps.find(({ name }) => name === 'Test release runtime');
+  const stub = 'npm() { printf "%s\\n" "$*"; }\n';
+  for (const [releaseTag, expected] of [
+    ['v1.0.0', 'run test:release'], ['1.0.1', 'run test:release'], ['1.0.12', 'run test:release'],
+    ['1.1.4', 'test'], ['1.2.0', 'test'], ['1.3.0', 'test'], ['2.0.0', 'test'],
+  ]) {
+    const result = spawnSync(bash, ['-e', '-c', stub + step.run], {
+      encoding: 'utf8', env: { ...process.env, RELEASE_TAG: releaseTag },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), expected);
+  }
+});
+
 test('PR validation cannot start the publication job and recovery checks out the original validated commit', () => {
   assert.equal(workflow.permissions.contents, 'read');
   assert.equal(workflow.jobs.publish.permissions.contents, 'write');

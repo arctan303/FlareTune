@@ -73,7 +73,7 @@ npm.cmd run verify:worker
 npm.cmd run verify:worker:preview
 ```
 
-Choose checks appropriate to the change. `npm run test:release` runs the 1.0.0 release suites for the web app, native Worker, tooling, and publishing. `npm test` runs all discovered Node tests, including tests useful for investigating historical contracts. Use `node --experimental-sqlite --test <test-file>` for focused tests and add `--test-concurrency=1` when serial execution is needed. `build` builds the client and verifies Worker assets. `verify:i18n` checks catalogs and public documentation links. `verify:dist-css` checks CSS in an existing build.
+Choose checks appropriate to the change. `npm run test:release` runs the Server 1.0 release suites for the web app, native Worker, tooling, and publishing. `npm test` runs all discovered Node tests, including tests useful for investigating historical contracts. Use `node --experimental-sqlite --test <test-file>` for focused tests and add `--test-concurrency=1` when serial execution is needed. `build` builds the client and verifies Worker assets. `verify:i18n` checks catalogs and public documentation links. `verify:dist-css` checks CSS in an existing build.
 
 `verify:worker` builds and performs a dry run with the standard configuration. `verify:worker:preview` builds and runs an isolated local Worker HTTP smoke test, then cleans up its temporary state. `preview:worker` starts a local full-site preview. `verify:worker-http` checks an already running preview Worker at `http://127.0.0.1:8790` by default. Pass another local address with `npm.cmd run verify:worker-http -- http://127.0.0.1:PORT`. See the [diagnostic scripts](../tooling/diagnostics/README.md) for targeted checks.
 
