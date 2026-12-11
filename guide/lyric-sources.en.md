@@ -1,53 +1,120 @@
-# Lyric sources
+# Lyric Sources
 
 [简体中文](lyric-sources.md) · [English](lyric-sources.en.md)
 
-Administrators manage lyric sources under **Settings → Feature Settings → Lyrics Settings**. The built-in LRCLIB source is always enabled. Choose **Add source**, then enter a name, an optional note, the search and download URLs, and the source translation language. The workbench detects the interface and the available timing. For the same candidate, it prefers word timing, then line timing, then plain text. You can add up to eight sources and edit, enable, disable or delete each one. Names appear in candidate lists, and only administrators can see notes. Disabling a source preserves its configuration. Saved lyrics remain available after disabling or deleting a source. Saving applies changes to the current source, and Cancel discards the draft. Refresh the page and reopen the dialog after a revision conflict.
+FlareTune includes **LRCLIB** out of the box. To improve hit rates for Chinese, Japanese, Korean, or word-by-word lyrics, admins can add up to **8 custom lyric sources** under **Settings → Feature Settings → Lyric Settings**.
 
-Customization covers endpoint URLs and source details; requests and responses must follow the formats below. There is no arbitrary request-header or script editor. Use HTTPS search and download endpoint URLs you are entitled to access. The domains below are examples. URLs cannot include credentials, query strings or fragments; IP literals, local hostnames, nonstandard ports and redirects are unsupported. Requests contain song metadata and candidate identifiers, without application login credentials. Only administrators receive endpoint URLs; members can read enabled source IDs, names and lyrics.
+---
 
-## Quick test
+## Adding a Custom Lyric Source
 
-Enter the endpoint URLs in the Add or Edit source dialog, then run the quick test. When a current song is available, its title, artist and available duration are filled in automatically. You can use the current song again or enter a title and artist yourself. The test uses the current unsaved draft; you do not need to save or enable the source first.
+Click **Add Source** and fill in:
 
-The test searches, then downloads and parses up to the first three candidates. Results show the candidate count, search/download/parsing stages and elapsed time. A successful parse shows the actual lyric type, line count and whether a translation is available. No candidates means this search found no match and downloading remains unverified; it does not establish that the service is broken or fully usable. Network, timeout, download and parsing failures show a reason and can be retried after editing the inputs. Test again after changing the source or test song.
+- **Name**: Displayed in the Lyric Workbench candidate list so members know where a candidate came from.
+- **Note** (optional): Visible only to admins for maintenance notes.
+- **Search URL & Download URL**: Full HTTPS endpoints that you have the right to use.
+- **Source Translation Language**: Tells FlareTune which language this source's built-in translations use (e.g. Simplified Chinese), so the workbench can reuse matching translations without calling AI.
 
-The quick test returns a summary. Endpoint URLs, raw lyrics and candidate access tokens stay on the server. After testing, an administrator can select **Save** to apply the configuration.
+> **Security boundaries for custom sources**
+> - Endpoints must be complete **HTTPS** URLs with no query parameters, fragments, or embedded URL credentials. IP literals, loopback/local hosts, non-standard ports, and redirects are blocked.
+> - FlareTune sends only search metadata (title, artist, duration, candidate ID)—**never** site accounts or login credentials.
+> - Endpoint URLs are visible only to admins; members query enabled sources through the server.
+> - Disabling or deleting a source keeps previously saved lyrics intact.
 
-## Search and download endpoints
+---
 
-To configure KuGou manually, enter `https://lyrics.kugou.com/search` as the search URL and `https://lyrics.kugou.com/download` as the download URL. Select Simplified Chinese as the source translation language.
+## Use Quick Test Before Saving
 
-Example endpoints: `https://lyrics.example.com/search` and `https://lyrics.example.com/download`. Search uses GET with `keyword` (title and artist), `duration` (milliseconds, when available), `ver=1`, `man=yes` and `client=pc`:
+You don't have to guess whether an endpoint works—fill in the URLs and click **Quick Test** directly inside the dialog (no need to save or enable first):
 
+1. If a song is currently playing, Quick Test pre-fills its title, artist, and duration; you can also type any well-known track manually.
+2. The server runs a search using your unsaved draft, then downloads and parses up to the first 3 candidates.
+3. You'll see candidate count, search/download/parse timings, detected precision (word-level, line-level, or plain text), line count, and whether a translation was found.
+
+> Seeing 0 candidates simply means that specific song wasn't found and download wasn't exercised yet—try a popular track before assuming the endpoint is broken. Click **Save** once you're happy with the test.
+
+---
+
+## Supported Endpoint Formats
+
+Custom sources don't require scripting or custom headers. Any service implementing **either** of the two formats below is detected automatically (for other APIs, adapt the response in your own lightweight proxy).
+
+### Format 1: Separate KRC / LRC Download (Kugou-style)
+
+For example, Kugou's endpoints use Search URL `https://lyrics.kugou.com/search` and Download URL `https://lyrics.kugou.com/download`, with Source Translation Language set to Simplified Chinese.
+
+**1. Search request (`GET`)**
+Query params: `keyword` (title + artist), `duration` (ms, when available), `ver=1`, `man=yes`, `client=pc`.
+
+Example response:
 ```json
-{"candidates":[{"id":"track-1","accesskey":"candidate-token","song":"Example Song","singer":"Example Artist","album":"Example Album","duration":200000}]}
+{
+  "candidates": [
+    {
+      "id": "track-1",
+      "accesskey": "candidate-token",
+      "song": "Example Song",
+      "singer": "Example Artist",
+      "album": "Example Album",
+      "duration": 200000
+    }
+  ]
+}
 ```
 
-Download uses GET with `id`, `accesskey` from search, `fmt=krc`, `charset=utf8`, `ver=1` and `client=pc`. Return `{"content":"BASE64_CONTENT"}`. KRC content contains the `krc1` header and the format's compressed/encrypted payload; the app decodes word timing and available translations. If KRC is unavailable, it requests `fmt=lrc` with Base64-encoded UTF-8 LRC content. Word timestamps produce word-timed lyrics, line timestamps produce line-timed lyrics, and content without timing produces plain text. The app does not invent higher timing precision.
+**2. Download request (`GET`)**
+Requests word-level format first: `id`, `accesskey`, `fmt=krc`, `charset=utf8`, `ver=1`, `client=pc`, expecting `{"content": "BASE64_CONTENT"}`.
+- Standard `krc1`-prefixed KRC payloads are decoded into **word-level timestamps** and built-in translations.
+- If KRC is unavailable, FlareTune falls back to `fmt=lrc` (Base64 UTF-8 LRC).
 
-## Alternate search and download format
+### Format 2: Single Endpoint Returning Timed Lyrics & Translation (NetEase-style)
 
-The workbench also detects the following search and download format.
+**1. Search request (`GET`)**
+Query params: `s` (title + artist), `type=1`, `offset=0`, `limit=10`.
 
-Example endpoints: `https://lines.example.com/search` and `https://lines.example.com/download`. Search GET parameters are `s` (title and artist), `type=1`, `offset=0` and `limit=10`:
-
+Example response:
 ```json
-{"code":200,"result":{"songs":[{"id":"track-1","name":"Example Song","artists":[{"name":"Example Artist"}],"album":{"name":"Example Album"},"duration":200000}]}}
+{
+  "code": 200,
+  "result": {
+    "songs": [
+      {
+        "id": "track-1",
+        "name": "Example Song",
+        "artists": [{ "name": "Example Artist" }],
+        "album": { "name": "Example Album" },
+        "duration": 200000
+      }
+    ]
+  }
+}
 ```
 
-Download GET parameters are `id`, `lv=1`, `kv=1` and `tv=1`. The workbench also sends `yv=1` to request word timing when available. A source can return word timing in `yrc` or `klyric`. Each line starts with `[lineStartMs,lineDurationMs]`, and each text segment starts with `(wordStartMs,wordDurationMs,flag)`. A line-timed response looks like this.
+**2. Download request (`GET`)**
+Query params: `id`, `lv=1`, `kv=1`, `tv=1`, `yv=1`.
 
+Example response:
 ```json
-{"code":200,"lrc":{"lyric":"[00:01.000]Example lyric"},"tlyric":{"lyric":"[00:01.000]Example translation"}}
+{
+  "code": 200,
+  "lrc": { "lyric": "[00:01.000]Example lyric" },
+  "tlyric": { "lyric": "[00:01.000]Example translation" }
+}
 ```
 
-`tlyric` is optional and aligned by timestamp. Set **Source translation language** to identify supplied translations correctly when comparing the lyrics AI target language. Each source stores its own endpoint pair. Services using another response shape need their own server-side adapter.
+- If `yrc` or `klyric` word-level lines are present (`[lineStartMs,lineDuration]` followed by `(wordStartMs,wordDuration,flag)`), FlareTune parses them into word-by-word lyrics.
+- `tlyric` is optional and aligned by timestamp.
+- **No fabricated precision**: Word-level displays as word-level, line-level as line-level, and plain text as plain text.
 
-Source requests and tests have timeout, response-size and decoding limits. Failures retain existing lyrics. Matching considers title, artist, version and duration. Members can preview and import candidates in the workbench. New searches use enabled sources.
+---
 
-Queries across sources share a bounded request budget while preserving built-in LRCLIB fallback capacity. Searching many sources can reach the operation's request limit; the interface distinguishes this from upstream throttling. Completed lyrics and candidates remain available. Select fewer sources and retry if the operation reaches its limit.
+## Request Budgets, Rate Limits & Safeguards
 
-Duplicate LRCLIB requests are coalesced, successful candidate summaries are briefly reused and outgoing calls are paced; preview inspection and import still perform fresh validation. Upstream rate limits honor Retry-After, with a 30-second cooldown when no wait is provided. Candidate search and preview failures show a reason and countdown, followed by an explicit retry. Retrying one source retains other candidates and does not start an automatic retry loop. Third-party services may still refuse requests, and the displayed wait does not guarantee recovery.
+- **Bounded budget with LRCLIB reserve**: Multi-source searches share a bounded request budget while always reserving fallback capacity for built-in LRCLIB. If too many sources hit the budget cap, the UI distinguishes that clearly from upstream rate limits.
+- **Deduplication & cooldowns**: Duplicate LRCLIB requests are coalesced and summaries briefly reused. Upstream rate limits honor `Retry-After` (defaulting to a 30-second cooldown) with a visible countdown for manual retry—no background retry loops, and candidates from other sources stay intact.
+- **Timeouts & size caps**: Every fetch and decode step has strict limits so upstream errors never corrupt existing saved lyrics.
 
-[Back to administration](administration.en.md)
+---
+
+Curious how FlareTune scores and picks the best candidate across sources? Read [How Lyric Matching Works](lyric-workbench-principles.en.md) · [Back to Administration](administration.en.md)
+

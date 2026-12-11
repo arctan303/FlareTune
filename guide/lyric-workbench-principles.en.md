@@ -1,39 +1,104 @@
-# How the lyrics workbench chooses lyrics
+# How Lyric Matching Works
 
 [简体中文](lyric-workbench-principles.md) · [English](lyric-workbench-principles.en.md)
 
-A studio recording and a live recording can have the same title and different timing. The workbench saves lyrics against a specific recording. It looks at recording version, duration, and available timing detail when evaluating a candidate.
+Lyrics are one of the trickiest parts of any self-hosted music player: a studio track gets matched to a live recording, word-by-word lyrics drift halfway through the song, or AI translation wastes tokens translating instrumental tracks and songs already in your native language.
 
-## From saved lyrics to candidates
+This guide explains how FlareTune's Lyric Workbench avoids those traps.
 
-The player first reads the lyrics saved for the current recording. If lyrics are missing and the instance allows online lookup, the workbench can search enabled sources. You can also search manually, starting with the current track's title and artist. Editing the terms can surface candidates with other names or spellings. Applying a candidate still updates the recording you opened in the player.
+---
 
-### Search matches and recording matches
+## Core Rule: Bind Lyrics to the Recording, Not the Title
 
-Search looks for entries in each source that might be the song, so titles, artists, and aliases affect the results. Opening a candidate lets the workbench read the lyrics and available source details to check whether it fits the recording. A result near the top of search can still turn out to be a different version. When you edit the search terms, match scores for third-party results use those terms, so listen to the preview before applying one.
+A single song often exists as a studio track, a live performance, an acoustic version, and a radio edit—same title, completely different intros and durations.
 
-## Timing detail and recording matches
+In FlareTune, every saved lyric asset is bound to a **specific recording (`track_id` + `recording_version`)** rather than reused globally by title and artist. Even if you edit the search query in the workbench to find alternate spellings or translations, saving always attaches the result to the exact recording you opened the workbench from.
 
-The workbench identifies the timing mode from the timestamps the source supplies.
+---
 
-| Timing mode | What the player can do |
-| --- | --- |
-| Word timing | Finer timestamps let the highlight move within a line as the vocals progress. |
-| Line timing | Each line has a start time, so the highlight moves as playback reaches the next line. |
-| Plain text | The player can display the lyrics for reading. |
+## End-to-End Resolution Flow
 
-Automatic selection considers the recording version, timing detail, and target-language translation. Known versions and durations help establish a match. When there are reference lyrics, the workbench can also compare matching lines from different points in the track. It skips candidates with a clear version mismatch, detectable timing drift, or unusable lyrics, even when a preview is available.
+When a player requests lyrics for a track, the server follows this pipeline:
 
-For example, a live recording might have an extra intro. A line-synced candidate for that live recording will usually align better than word-synced lyrics for the studio recording. Use the workbench to adjust the offset when the lyrics have a small, consistent delay or lead.
+```text
+Player requests lyrics
+  │
+  ├─ 1. Marked as Instrumental? ──▶ Short-circuit immediately (0 network, 0 AI)
+  │
+  ├─ 2. Saved instance-shared lyrics in R2?
+  │     └─ Yes ──▶ Return original + timing + translation immediately
+  │                (0 upstream calls, 0 AI, 0 writes — works even if external source is down)
+  │
+  └─ 3. Missing / Explicit Re-Fetch
+        └─ Multi-source search (built-in LRCLIB + enabled custom sources)
+              │
+              ├─ Filter wrong versions & score (recording version / duration / anchor lines / precision)
+              ├─ Save structured lyrics to R2 (shared across the instance)
+              └─ Need translation?
+                    ├─ Source already provides target translation ──▶ Reuse directly (0 AI)
+                    ├─ Primary language already matches target    ──▶ Cache "not needed" (0 AI)
+                    └─ Translation needed & AI enabled            ──▶ Return original immediately,
+                                                                      translate asynchronously in background
+```
 
-## Translation and sharing
+For any track that already has saved lyrics, normal playback hits R2 directly—zero third-party requests and zero AI calls.
 
-The instance can specify a target language for lyric translations. The workbench can use source translations that match the target language. If the target translation is missing and AI translation is enabled, the player can show the original lyrics first. The workbench aligns the new translation to the original lines and keeps the original timing.
+---
 
-A translation has a corresponding place for each original line. Credits or humming can have blank translations, and the following translations still line up with the right original lines. The original timestamps determine when the player highlights the lyrics.
+## Search Match vs. Recording Match
 
-Search and preview are for inspection. A successful apply, save, or renewed lookup updates the shared lyrics for the recording. Web and Android players connected to the same instance read those lyrics from the server. Existing lyrics remain available when a source fails or a save conflicts.
+The workbench splits matching into two distinct steps:
 
-For example, two members may open lyrics for the same track. If one saves while the other still has an older version open, the workbench asks the second member to reload the current version before submitting. That protects the edits that were just saved.
+1. **Search match (casting the net)**: Answers *"which entries on a lyric provider might be this song?"* using title, artist, and aliases.
+2. **Recording match (verifying fit)**: When previewing or auto-selecting, the workbench inspects the actual lyric payload and checks:
+   - **Recording version & duration**: Studio vs. live tags and duration gaps weigh heavily.
+   - **Anchor-line alignment**: When reference lines are available, the workbench compares timestamps of matching lines spread across the song to catch candidates that align at the intro but drift in later verses.
+   - **Skip clear mismatches**: Auto-selection skips candidates with obvious version mismatches, severe timing drift, or unusable bodies—even if they remain previewable manually.
 
-[Using the lyrics workbench](lyric-workbench.en.md) · [Lyric source configuration](lyric-sources.en.md) · [Lyrics API (Chinese)](../server/api/lyrics.md)
+### Timing Precision: Best Available, Never Fabricated
+
+| Precision | Data Shape | Player Behavior |
+| --- | --- | --- |
+| **Word-level** | Per-word start/end ms inside each line (e.g., KRC, `yrc`/`klyric`) | Highlight sweeps smoothly across words as sung |
+| **Line-level** | Start timestamp per line (standard LRC) | Highlight advances line by line |
+| **Plain text** | No timestamps | Static readable lyrics |
+
+**Precision never overrides recording accuracy**: if a live version has a 20-second extra intro, a line-level lyric matching that live recording beats a word-level lyric from the studio album.
+
+---
+
+## Multi-Source Budgets & Rate-Limit Protection
+
+With built-in LRCLIB plus up to 8 custom sources, FlareTune protects both your UX and upstream services:
+
+- **Bounded request budget with LRCLIB reserve**: Searches share a bounded budget while always reserving fallback capacity for LRCLIB. Budget limits are surfaced separately from upstream rate limits.
+- **Coalescing & cooldowns**: Duplicate LRCLIB requests are merged and summaries briefly reused. Upstream `Retry-After` headers are respected (defaulting to 30 seconds) with a UI countdown for manual retry—never endless background retries.
+- **Strict timeouts & payload caps**: Upstream failures never corrupt existing saved lyrics.
+
+---
+
+## AI Translation: Fast, Affordable & Timing-Safe
+
+Rather than blocking playback or asking an LLM to rewrite timestamps, FlareTune uses three safeguards:
+
+1. **Three gates to eliminate wasted calls**
+   - **Instrumental short-circuit**: Zero lyric lookup, zero AI.
+   - **Native translation first**: If the lyric source already includes a valid translation in your target language, FlareTune saves it directly with zero AI calls.
+   - **Whole-song primary language check**: Uses existing language tags when available, or a lightweight classification pass when missing. If the song is already primarily in your target language (even with a few foreign chorus lines), FlareTune caches *"not needed"* permanently—zero future AI calls.
+2. **Original lyrics first, background translation second**
+   When translation is needed, the player receives the original lyrics immediately while a deduplicated background task translates them once for all devices.
+3. **Strict line-ID alignment**
+   The model outputs only `lineId → translation` pairs. The server validates line count and alignment before saving: credits or hummed lines can stay blank without shifting subsequent translations, and original text plus word-by-word timestamps remain completely untouched.
+
+---
+
+## Instance Sharing & Concurrency Protection
+
+Lyrics are stored as structured assets in private R2 (indexed in D1 `lyric_records`) and shared across Web, Android, and Subsonic clients on the same instance:
+- **Read-only preview**: Searching and previewing never modify shared lyrics or catalog un-saved external tracks.
+- **Optimistic locking (ETag / revision)**: Saving checks the track version and lyric ETag. If someone else saved an update while you were editing, the server rejects the stale write and asks you to reload first. Background tasks never overwrite manually saved edits.
+
+---
+
+Related: [Lyric Workbench](lyric-workbench.en.md) · [Lyric Sources](lyric-sources.en.md) · [Architecture & Design](architecture.en.md) · [Lyrics API](../server/api/lyrics.md)
+

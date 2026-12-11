@@ -1,72 +1,100 @@
-# Using FlareTune
+# User Guide
 
 [简体中文](using-flaretune.md) · [English](using-flaretune.en.md)
 
-FlareTune is a personal streaming media hub. After an administrator deploys an instance, uploads local music and optionally enables external sources (such as YouTube Music), members sign in to the same instance URL on the web or the [Android client](https://github.com/arctan303/FlareTune-Client) to search across sources, save favorites, build playlists and listen.
+FlareTune brings your private music library and external sources (such as YouTube Music) into one unified player. Whether you listen in a browser or the [Android app](https://github.com/arctan303/FlareTune-Client), your favorites, playlists, lyrics, and playback queue stay with your account.
 
-## Sign in and play your first track
+---
 
-1. Ask your instance administrator for the site address and an account. Open the address in a browser. In the Android app, enter the instance's HTTPS root URL, such as `https://music.example.com`.
-2. After signing in, pick a track on **Home**, or enter a title or artist in **Search**. Search covers the instance library and enabled external sources.
-3. Start playback and open the player to see the current track and queue. To find the track later, favorite it or use its menu to add it to a personal playlist.
-4. Sign in to the same instance and account on another device. Open **Library** to find your favorites and playlists. To pick up the queue, refresh the web player while it is idle, or open the Android app or use its sidebar refresh.
+## First Sign-In and Playback
 
-If Home is empty, check whether the administrator has uploaded music or enabled an external source. Administrators can start with [uploads and deletion](administration.en.md#uploads-and-deletion).
+1. **Get your instance URL and account**: Ask your instance admin for the site address and login credentials. On Web, open the URL directly; on Android, enter the full HTTPS root URL (such as `https://music.example.com`, with no extra path).
+2. **Play a track**: Pick something from **Home** (Recently Added or Random Picks), or open **Search** to find songs and artists across your library and any enabled external sources.
+3. **Save what you like**: Tap the heart to favorite a track, or use the track menu to add it to a personal playlist.
+4. **Pick up on another device**: Build a queue on your computer, then open Android (or refresh an idle Web tab on another device)—your recent queue is pulled automatically and ready to play with one tap.
 
-## Browse, search and play
+> **Is the Home screen empty?**
+> A brand-new instance starts with no music. If you're the admin, head to [Upload Your First Tracks](administration.en.md#upload-your-first-tracks) or enable an external source in Settings.
 
-- **Home**: quick entries, continue listening, shuffle picks and recently added tracks.
-- **Discover**: browse your library by music language, artists and albums.
-- **Search**: query your uploaded library and enabled external sources at once. If one source fails, results from the other sources are still returned.
-- **Library**: manage Favorites, personal playlists, and artists or albums you have pinned to your personal library (from both local and external sources), with custom ordering.
-- **Player**: queue, repeat and shuffle, desktop and mobile fullscreen layouts, cover or artist-photo view, and synchronized lyrics when available.
+---
 
-The web player and compatible Android clients share favorites, personal playlists, and pinned items. Opening or refreshing an idle player can load the latest queue for your account. The player shows where the queue came from and waits for you to press play. A different track starts at the beginning. If the track is the same, the current device keeps its position. The Android client also supports background and lock screen controls plus offline downloads for your library.
+## Key Screens at a Glance
 
-### Find the right version of a song
+- **Home**: Quick shortcuts, Continue Listening, Random Picks, and Recently Added tracks.
+- **Discover**: Browse the library by language (Chinese, English, Japanese, Korean, Instrumental, Other), artist, or album.
+- **Search**: Searches your local library and enabled external sources at once. If one external source hiccups, results from other sources still appear normally.
+- **Library**: Your personal space—Favorites, personal playlists, and pinned artists or albums (from both local and external sources), with customizable order.
+- **Player**: Full-screen layouts on desktop and mobile, switchable between album cover and artist photo views, with synchronized lyrics.
 
-Search for the title and artist together, then compare the source, album and duration. When results include live versions, re-recordings or songs with the same title, listen before saving one. Queue a result to hear it next, or add it to a personal playlist to come back to it later.
+### How Cross-Device Queue Handoff Feels
 
-## Cross-source playlists and source outages
+When you open or refresh an **idle** player on another device, FlareTune loads your account's latest queue and waits for you to press play (it never starts blasting audio unexpectedly):
+- If handoff loads a **different track**, playback starts from the beginning.
+- If it's the **same track** already paused on that device, your local position is preserved.
 
-- **Mixed playlists**: put uploaded tracks and external-source tracks into the same playlist; both web and Android play them in order.
-- **Shared instance library**: valid playback, favoriting or adding to a playlist records an external track into the instance library, while favorites, personal playlists and listening statistics remain isolated per account.
-- **When a source is unavailable**: if an external source has a temporary error, loses authorization or is disabled by an administrator, saved tracks, favorites, playlist order, pinned items and existing lyrics stay intact. Playback reports the specific reason, and the same items play again once the source recovers.
+---
 
-### Build a playlist across sources
+## Searching & Cross-Source Playlists
 
-1. Create a personal playlist in **Library**, or choose an existing one.
-2. Find an uploaded track and a track from an external source in **Search**. Use the track menus to add both to the same playlist.
-3. Open the playlist on the web or on Android under the same account. If one track fails to play, check its source and the player's message before picking another playable result.
+### Choosing Between Multiple Versions
 
-### Listen offline on Android
+Search with `"title artist"` to narrow results, then check the source badge, album, and duration. Preview live, remastered, or alternate recordings before saving them. Use **Play Next** to queue a track immediately, or add it to a playlist for later.
 
-Before going offline, download songs, albums or playlists from the instance library in the Android app and wait for the tracks you want to finish downloading. External tracks in mixed playlists still depend on their source. Favoriting or adding an external track saves its entry. Its audio still comes from the external source.
+### Mixing Sources in One Playlist
 
-## Lyrics workbench
+You never have to split your playlists by music provider:
 
-The player displays the shared lyrics for the current recording, with line or word synchronization and translation when available. After signing in, you can open the [lyrics workbench](lyric-workbench.en.md) to find, preview, apply, or adjust lyrics for tracks you can access. [How the workbench chooses lyrics](lyric-workbench-principles.en.md) explains recording matches, translations, and sharing across the instance.
+1. Create or open a playlist in **Library**.
+2. Find uploaded local tracks and external tracks in **Search**, and add them all to the same playlist.
+3. Play the list seamlessly in order on both Web and Android.
 
-## Personal settings and connections
+When you play, favorite, or add an external track to a playlist, FlareTune catalogs it into the instance library for faster access and shared lyrics—while keeping your favorites, personal playlists, and listening history strictly private to your account.
 
-Open **Settings** from the sidebar. Members see:
+### What Happens If an External Source Goes Down?
 
-- **General & Appearance**: follow system, light or dark theme, background and player preferences, and interface language (follow browser, 简体中文, English, 繁體中文, 日本語 or 한국어), synced with your account across devices.
-- **Account & Security**: view account details, upload an avatar, update display name and change password.
-- **Connections & Devices**: manage personal integrations including [Google sign-in](google-login.en.md) linking, the [Subsonic third-party client](subsonic.en.md) toggle, and [Xiaomi speaker](xiaomi-speaker.en.md) account linking.
+Your playlists stay safe. Even if an external source is temporarily unavailable, loses authorization, or is turned off by the admin:
+- Your favorites, playlist order, pinned items, and saved lyrics remain intact.
+- Tapping an affected track explains clearly why it can't play instead of making it vanish.
+- Once the source comes back, your original items play again without any cleanup.
 
-Administrators also see **Feature Settings** (Lyrics, AI, External Sources) and site management sections; see [Administration](administration.en.md).
+---
 
-## Common questions
+## Android App & Offline Listening
 
-| What you see | What to check |
+The [Android app](https://github.com/arctan303/FlareTune-Client/releases) connects to the same instance and adds:
+- Background playback and lock-screen controls;
+- **Offline downloads for local library tracks**: Download songs, albums, or playlists from your own library before a flight or commute and listen without a connection.
+
+> External-source tracks inside a mixed playlist still require an internet connection—only **uploaded local library tracks** can be downloaded offline.
+
+---
+
+## Lyrics & the Lyric Workbench
+
+The player displays shared lyrics for the current recording—with line-by-line or word-by-word highlighting and translations when available.
+
+If a track has missing, mistimed, or wrong-version lyrics, open the **[Lyric Workbench](lyric-workbench.en.md)** from the player menu to pick a better candidate or adjust timing. Curious how matching and AI translation work behind the scenes? See [How Lyric Matching Works](lyric-workbench-principles.en.md).
+
+---
+
+## Personal Settings & Connections
+
+Open **Settings** from the sidebar to customize your experience:
+
+- **General & Appearance**: Choose Light, Dark, or System theme, customize backgrounds and player options, and pick your UI language (Simplified Chinese, English, Traditional Chinese, Japanese, or Korean)—your choice syncs across devices.
+- **Account & Security**: Update your avatar, display name, or password.
+- **Connections & Devices**: Link [Google Sign-In](google-login.en.md), enable [Subsonic third-party clients](subsonic.en.md), or connect a [Xiaomi speaker](xiaomi-speaker.en.md).
+
+Admins also see **Feature Settings** and **Site Management**; see [Administration](administration.en.md).
+
+---
+
+## Troubleshooting
+
+| Issue | Where to Check |
 | --- | --- |
-| Android sign-in fails | Check that you entered the instance's HTTPS root URL. Open the same address in a browser and try the same account to check that both work. |
-| A track appears in search but fails to play | Check the track's source and the playback message. If several tracks from that source fail, ask your administrator to check [External Sources](administration.en.md#external-sources). |
-| Favorites, playlists, or the latest queue are missing on another device | Check that you signed in to the same account on the same instance. Pause the receiving player, then refresh the web page or use the Android sidebar refresh. |
-| Lyrics drift further as the song plays | Check the recording in the [lyrics workbench](lyric-workbench.en.md#adjust-timing-or-clear-lyrics) before adjusting the timing. |
+| **Can't sign in on Android** | Make sure you entered the full HTTPS root URL (e.g. `https://music.example.com`) with no extra path. Test the same URL and account in your mobile browser first. |
+| **Track shows in search, fails to play** | Check the track's source badge and player message. If every track from an external source fails, ask your admin to check [External Sources](administration.en.md#external-sources). |
+| **Missing latest favorites or queue on another device** | Confirm both devices use the same instance and account. Pause playback on the receiving device, then refresh Web or tap Global Refresh in the Android sidebar. |
+| **Lyrics drift further out of sync as the song plays** | That usually means a mismatched recording (e.g. live vs studio). Switch candidates in the [Lyric Workbench](lyric-workbench.en.md#adjusting-timing-or-clearing-lyrics) rather than forcing a flat offset. |
 
-## Installation and clients
-
-- Deploy your own instance: [Deployment and setup](deployment.en.md).
-- Download the Android client: [FlareTune-Client Releases](https://github.com/arctan303/FlareTune-Client/releases).

@@ -1,43 +1,102 @@
-# Deployment and Setup
+# Deployment & Setup
 
 [简体中文](deployment.md) · [English](deployment.en.md)
 
-> **Start with an empty D1 database.** Prepare a Worker, an empty D1 database, a private R2 bucket, and a YouTube KV namespace. Complete initial setup in the browser after deployment.
+FlareTune runs entirely on Cloudflare—no VPS to rent, no database server to patch. If you already have a Cloudflare account, you can have your own music hub running in about ten minutes.
 
-## Free allowances and costs
+> **Two things to prepare before you start:**
+> 1. A Cloudflare account with **R2** enabled (Cloudflare requires a payment method to activate R2, though usage within the free tier is not charged).
+> 2. A high-entropy random string of at least 32 characters for your `SETUP_SECRET` (explained below).
 
-FlareTune's core only needs Workers, D1 and private R2—no VPS—and is optimized for Cloudflare's free plan. Reference allowances below are per Cloudflare account and shared with your other apps:
+---
 
-| Service | Free allowance and boundaries |
-| --- | --- |
-| [R2 Standard](https://developers.cloudflare.com/r2/pricing/) | 10 GB-month storage, 1M Class A and 10M Class B operations per month; no egress fees for direct R2 reads. Storage is averaged over daily peaks and includes artwork and lyrics; overages are billed, and Infrequent Access is not included |
-| [Workers Free](https://developers.cloudflare.com/workers/platform/pricing/) | 100,000 dynamic requests/day and 10 ms CPU time per request; large uploads can still approach limits |
-| [D1 Free](https://developers.cloudflare.com/d1/platform/pricing/) | 5M rows read/day, 100k rows written/day, 5 GB total storage across the account |
-| [Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) | Static asset requests are free; private audio requires authentication through the Worker and does not count as free static requests |
+## Free Allowances and Costs
 
-Staying at zero cost depends on actual usage. Enabling R2 requires completing Cloudflare's billing onboarding, and free allowances are not hard spending caps—monitor usage and configure alerts. AI models, custom domains and optional external services may have separate costs.
+FlareTune is heavily optimized for the Cloudflare Free Tier. For personal listening or sharing with a few close friends, everyday usage typically stays well within the free allowances.
 
-## Deployment method
+Here are Cloudflare's published free allowances for reference (note that allowances are counted **per Cloudflare account**, shared across all apps on that account):
 
-The root `wrangler.toml` declares the Worker, Static Assets, D1, private R2, plus `YTM_KV` and the same-Worker SQLite Durable Object `YTM_MEDIA_RUNTIME` (`ytm-media-v1` migration) used by built-in YouTube Music. Keep these bindings and migrations when customizing your Wrangler configuration.
+| Cloudflare Service | Role in FlareTune | Free Allowance Reference | Practical Notes |
+| --- | --- | --- | --- |
+| **[R2 Standard](https://developers.cloudflare.com/r2/pricing/)** | Stores uploaded audio, covers, lyrics, and user images | 10 GB-month storage, 1M Class A ops, 10M Class B ops, **$0 egress** | Covers and lyrics count toward storage; Infrequent Access is not covered by these free allowances |
+| **[Workers Free](https://developers.cloudflare.com/workers/platform/pricing/)** | Runs the backend API and authenticates media streams | 100,000 dynamic requests/day, 10 ms CPU per request | Plenty for daily listening; upload very large libraries in smaller batches |
+| **[D1 Free](https://developers.cloudflare.com/d1/platform/pricing/)** | Stores accounts, catalog index, playlists, and settings | 5M row reads/day, 100k row writes/day, 5 GB total storage | FlareTune uses low-read indexing and cache reconciliation to keep reads tiny |
+| **[Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/)** | Serves the Web frontend bundle | Unlimited free static requests | Private audio requires auth through the Worker and counts as Worker requests |
+
+> **A note on billing**
+> Free allowances are not hard spending caps—usage above them is billed by Cloudflare. Consider enabling usage alerts in your Cloudflare dashboard. Third-party AI translation models or custom domains are billed separately by their providers.
+
+---
+
+## One-Click Deploy to Cloudflare
+
+The easiest way to get started is to deploy directly into your own Cloudflare account:
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)
 
-Default names and empty IDs in `wrangler.toml` are placeholders for your own account. New instances start with an empty D1 database; initial schema setup runs inside the app, so you do not need to run `wrangler d1 migrations apply`. For manual CLI deployment, verify your target account and bindings, then run `npm run deploy`. See [Cloudflare Wrangler configuration](https://developers.cloudflare.com/workers/wrangler/configuration/).
+Cloudflare reads the repository's `wrangler.toml` and provisions the bindings automatically—no manual SQL setup required:
 
-## First installation
+- **Worker & Static Assets**: Hosts the Web UI and backend API.
+- **Empty D1 Database**: The first-run setup wizard creates all tables automatically.
+- **Private R2 Bucket**: Stores your music, covers, lyrics, and avatars (**keep public access disabled**).
+- **KV (`YTM_KV`) & Durable Object (`YTM_MEDIA_RUNTIME`)**: Used by the built-in YouTube Music source when enabled. Even if you only plan to host local files, keep these default bindings in place.
 
-1. Start deployment from the public repository and create or bind a Worker, empty D1 database, private R2 bucket, YouTube KV namespace and Static Assets in your own account. Set a random `SETUP_SECRET` of at least 32 characters (see `.dev.vars.example`).
-2. Open the deployed URL to start the setup wizard. Verify `SETUP_SECRET` first (this step does not write to D1; the verification token stays in page memory and expires after 10 minutes).
-3. Create the first administrator username and a password of at least 8 characters. Submitting initializes the 1.0.0 schema and initial administrator in a D1 transaction. Sign in, upload music, and optionally enable external sources under **Settings → Feature Settings → External Sources**.
+### Setting `SETUP_SECRET`
 
-`SETUP_SECRET` is not your daily login password. It also serves as the root material for deriving encryption keys for AI model keys, optional Google Client Secret, user-enabled Subsonic password copies and Xiaomi speaker credentials. Rotating `SETUP_SECRET` requires re-entering those secrets and re-enabling Subsonic / re-linking Xiaomi accounts; it cannot reset administrator accounts. See [Google sign-in](google-login.en.md) for OAuth setup.
+During deployment, Cloudflare asks for a `SETUP_SECRET` environment variable. Generate a random string of **at least 32 characters** (for example `openssl rand -hex 32`), store it safely in a password manager, and **do not lose it**.
 
-## Backups and recovery
+> **Why `SETUP_SECRET` matters**
+> It is not your everyday login password—it is your instance's master key:
+> 1. **First-run claim**: Prevents anyone else from claiming admin access before you finish setup.
+> 2. **Secret encryption**: Derives encryption keys for your AI API keys, optional Google Client Secret, Subsonic password copies, and Xiaomi speaker tokens.
+>
+> If you rotate `SETUP_SECRET` later, you will need to re-enter those external secrets and re-enable Subsonic / re-link Xiaomi speaker accounts. It **cannot** be used to reset a forgotten admin password.
 
-1. Record your code version, resource bindings and `SETUP_SECRET`. Pause uploads and writes so your D1 and R2 backups come from the same time window.
-2. Export full SQL using [D1 import/export](https://developers.cloudflare.com/d1/best-practices/import-export-data/), e.g. `npx wrangler d1 export YOUR_DATABASE --remote --output=backup.sql`. Backups contain accounts and settings—never commit them to a public repository.
-3. Copy all objects from your R2 bucket via the [R2 S3-compatible API](https://developers.cloudflare.com/r2/api/s3/api/), preserving object keys, content and MIME types (audio, lyrics, artwork and `users/` private images). A D1 backup alone cannot restore audio files.
-4. Rehearse recovery against a separate empty D1 and private R2 first: import SQL, restore objects, and deploy the same code version and `SETUP_SECRET` to the new bindings. Sign in directly without re-running initial setup, verify favorites, playlists, playback, lyrics and user images, then switch traffic.
+### Deploying from the CLI
 
-FlareTune does not provide one-click full backups or atomic cross-D1/R2 snapshots.
+If you prefer the command line, clone the repository, verify that `wrangler.toml` points to your own account's resources, and run `npm run deploy`. See [Cloudflare Wrangler Configuration](https://developers.cloudflare.com/workers/wrangler/configuration/) for details.
+
+> Always bind a **fresh, empty D1 database** for a new instance—do not run `wrangler d1 migrations apply` manually.
+
+---
+
+## First-Run Setup
+
+Once deployed, open your instance URL (either `*.workers.dev` or your custom domain) to launch the setup wizard:
+
+1. **Verify `SETUP_SECRET`**
+   Enter the `SETUP_SECRET` you configured during deployment. Verification stays in browser memory for 10 minutes and does not write to D1 yet.
+2. **Create the Initial Admin**
+   Choose an admin username and a password (at least 8 characters). Submitting creates the full 1.0 schema in a single D1 transaction along with your admin account.
+3. **Start Listening**
+   Sign in right away, then:
+   - Go to **Settings → Site Management → Upload Music** to [upload your first tracks](administration.en.md#upload-your-first-tracks);
+   - Or go to **Settings → Feature Settings → External Sources** to enable YouTube Music;
+   - Optionally configure [Google Sign-In](google-login.en.md) for easier logins.
+
+---
+
+## Backup and Recovery
+
+Your instance data lives in two places—both are needed for a complete backup:
+- **D1 Database**: Accounts, playlists, favorites, play history, catalog metadata, and settings.
+- **Private R2 Bucket**: Audio files, covers, lyrics, and user images under `users/`.
+
+### Creating a Backup
+
+1. **Record your baseline**: Note your deployed code version, resource bindings, and `SETUP_SECRET`. Pause uploads so D1 and R2 stay consistent.
+2. **Export D1**: Follow [Cloudflare D1 Import/Export](https://developers.cloudflare.com/d1/best-practices/import-export-data/) to dump full SQL:
+   ```bash
+   npx wrangler d1 export YOUR_DATABASE --remote --output=backup.sql
+   ```
+   > `backup.sql` contains account records and settings. Store it privately and **never commit it to a public repository**.
+3. **Copy all R2 objects**: Use the [R2 S3-compatible API](https://developers.cloudflare.com/r2/api/s3/api/) (e.g., `rclone` or AWS CLI) to copy every object while preserving keys, contents, and content types.
+
+### Restoring a Backup
+
+Practice recovery on a separate empty D1 and R2 pair before switching live traffic:
+
+1. Import `backup.sql` into the empty D1 database and restore all R2 objects to their original keys.
+2. Deploy the same code version with your **original `SETUP_SECRET`** (changing it prevents previously encrypted secrets from decrypting).
+3. Open the site and sign in directly with an existing account—**do not** run the first-time setup wizard. Verify playlists, favorites, playback, lyrics, and user images before cutting over traffic.
+
