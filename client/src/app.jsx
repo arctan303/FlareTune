@@ -37,6 +37,11 @@ import DrawerFallbackSurface from './components/drawers/DrawerFallbackSurface.js
 import { musicOverviewNeedsBootstrap } from './utils/musicPageState.js';
 import { useNativeSpeakerHost } from './instance/speakerHost.js';
 import { mountSpeakerOutput } from '../../shared/extensions/web/xiaomi-speaker/client/useSpeakerOutput.js';
+import { createLoudnessController } from './utils/loudnessGain.js';
+import { useFavoriteSongAction } from './hooks/useFavoriteSongAction.js';
+import { canReferenceAccountSong } from './utils/musicSource.js';
+import { usePlaybackCheckpointStore } from './store/usePlaybackCheckpointStore.js';
+import { useListeningPreferences } from './store/useListeningPreferences.js';
 
 const retryDynamicImport = (importer, retries = 2, delayMs = 600) => async () => {
     try {
@@ -55,7 +60,8 @@ const closeFullScreenPlayer = () => {
     state.setIsFullScreenClosing(false);
     state.setIsFullScreen(false);
 };
-const PlaylistDrawer = React.lazy(retryDynamicImport(() => import('./components/PlaylistDrawer.jsx')));
+const loadPlaylistDrawer = retryDynamicImport(() => import('./components/PlaylistDrawer.jsx'));
+const PlaylistDrawer = React.lazy(loadPlaylistDrawer);
 const AccountPlaylistDrawer = React.lazy(retryDynamicImport(() => import('./components/AccountPlaylistDrawer.jsx')));
 const BackgroundDrawer = React.lazy(retryDynamicImport(() => import('./components/BackgroundDrawer.jsx')));
 
@@ -157,7 +163,32 @@ export default function App({ validatedSession }) {
     const hasOpenedBackgroundDrawer = useOpenedOnce(isBackgroundDrawerOpen);
     const hasOpenedAccountPlaylistDrawer = useOpenedOnce(isAccountPlaylistOpen);
 
+    useEffect(() => {
+        if (hasOpenedPlaylistDrawer) return undefined;
+        let cancelled = false;
+        const preload = () => {
+            if (cancelled) return;
+            loadPlaylistDrawer().catch(() => {});
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            const idleId = window.requestIdleCallback(preload, { timeout: 2000 });
+            return () => {
+                cancelled = true;
+                window.cancelIdleCallback?.(idleId);
+            };
+        }
+        const timer = window.setTimeout(preload, 800);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [hasOpenedPlaylistDrawer]);
+
     const audioRef = useRef(null);
+    const loudnessControllerRef = useRef(null);
+    if (!loudnessControllerRef.current) {
+        loudnessControllerRef.current = createLoudnessController();
+    }
     const speakerHost = useNativeSpeakerHost(audioRef);
     useEffect(() => {
         if (speakerHost?.isCurrent() && audioRef.current) return mountSpeakerOutput(speakerHost);
@@ -243,10 +274,15 @@ export default function App({ validatedSession }) {
     }, [authInitialized, authenticated]);
 
     const browseSyncRef = useRef(null);
+    const initializingFallbackQueue = useRef(false);
+    useLayoutEffect(() => {
+        if (authInitialized) void useListeningPreferences.getState().load(useUIStore.getState().authSession);
+    }, [authInitialized, authenticated, accountId, csrfToken]);
     useEffect(() => {
         if (!authInitialized) return;
         const subject = authenticated ? accountId : null;
         accountPlaylistsStore.getState().setSubject(subject);
+        usePlaybackCheckpointStore.getState().setSubject(subject);
         const playStats = usePlayStatsStore.getState();
         playStats.setSubject(subject);
         if (!subject) return undefined;
@@ -274,24 +310,55 @@ export default function App({ validatedSession }) {
         });
         browseSyncRef.current = check;
         const checkWhileActive = () => {
-            if (document.visibilityState !== 'hidden' && navigator.onLine !== false) void check();
+            if (document.visibilityState === 'hidden' || navigator.onLine === false) return;
+            void check();
+            if (isCurrent()) void usePlaybackCheckpointStore.getState().checkEntryCheckpoint();
         };
+        const syncCheckpointOnHide = () => {
+            if (document.visibilityState === 'hidden') {
+                void usePlaybackCheckpointStore.getState().syncCurrentPlayback({ keepalive: true, silent: true });
+            }
+        };
+        const syncCheckpointOnPageHide = () => {
+            void usePlaybackCheckpointStore.getState().syncCurrentPlayback({ keepalive: true, silent: true });
+        };
+        if (document.visibilityState !== 'hidden' && navigator.onLine !== false) {
+            void usePlaybackCheckpointStore.getState().checkEntryCheckpoint();
+        }
         void check().finally(() => {
             if (isCurrent() && accountPlaylistsStore.getState().status !== 'error') {
                 void refreshAccountBrowsing({ reuse: true, playlistId: viewingPlaylistId() }).catch(() => {});
             }
         });
         document.addEventListener('visibilitychange', checkWhileActive);
+        document.addEventListener('visibilitychange', syncCheckpointOnHide);
+        window.addEventListener('pagehide', syncCheckpointOnPageHide);
         window.addEventListener('focus', checkWhileActive);
         window.addEventListener('online', checkWhileActive);
         return () => {
             active = false;
             browseSyncRef.current = null;
             document.removeEventListener('visibilitychange', checkWhileActive);
+            document.removeEventListener('visibilitychange', syncCheckpointOnHide);
+            window.removeEventListener('pagehide', syncCheckpointOnPageHide);
             window.removeEventListener('focus', checkWhileActive);
             window.removeEventListener('online', checkWhileActive);
         };
     }, [accountId, authInitialized, authenticated]);
+
+    useEffect(() => {
+        if (!authInitialized || !authenticated || !accountId || !isPlayerContextReady) return undefined;
+        void usePlaybackCheckpointStore.getState().tryEntryAutoSync();
+        const getQueueSig = (list) => (Array.isArray(list) ? list.map((s) => s?.id || '').join(',') : '');
+        return usePlayerStore.subscribe((state, previous) => {
+            const checkpoint = usePlaybackCheckpointStore.getState();
+            if (initializingFallbackQueue.current || !state.queueContextReady || checkpoint.subject !== accountId) return;
+            const songChanged = state.currentSong?.id !== previous.currentSong?.id;
+            const queueChanged = getQueueSig(state.playlist) !== getQueueSig(previous.playlist);
+            const playbackStarted = state.isPlaying && !previous.isPlaying;
+            if (songChanged || queueChanged || playbackStarted) checkpoint.noteLocalQueueOrTrackChange({ songChanged });
+        });
+    }, [accountId, authInitialized, authenticated, isPlayerContextReady]);
 
     useEffect(() => {
         if (document.visibilityState !== 'hidden' && navigator.onLine !== false) void browseSyncRef.current?.();
@@ -484,7 +551,9 @@ export default function App({ validatedSession }) {
         if (isPlayerContextReady && !hasInitializedPlaylist.current && likedSongs.length > 0) {
             hasInitializedPlaylist.current = true;
             if (playlist.length === 0) {
-                setPlaylist(likedSongs);
+                initializingFallbackQueue.current = true;
+                try { setPlaylist(likedSongs); }
+                finally { initializingFallbackQueue.current = false; }
             }
         }
     }, [isPlayerContextReady, likedSongs, playlist.length, setPlaylist]);
@@ -525,15 +594,47 @@ export default function App({ validatedSession }) {
         });
     }, [handleNavigate]);
 
+    const { toggleFavorite } = useFavoriteSongAction();
+
+    const handleSeekBy = React.useCallback((deltaSeconds) => {
+        const audio = audioRef.current;
+        const state = usePlayerStore.getState();
+        if (!audio || !state.currentSong) return false;
+        const duration = Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : (Number.isFinite(state.duration) && state.duration > 0 ? state.duration : Infinity);
+        const nextTime = Math.max(0, Math.min(duration, (audio.currentTime || 0) + deltaSeconds));
+        audio.currentTime = nextTime;
+        state.setProgress(nextTime);
+        persistSeekPosition();
+        return true;
+    }, [persistSeekPosition]);
+
+    const handleToggleLyricsView = React.useCallback(() => {
+        const player = usePlayerStore.getState();
+        if (!player.currentSong) return;
+        const ui = useUIStore.getState();
+        ui.setIsFullScreen(!ui.isFullScreen);
+    }, []);
+
+    const handleToggleFavoriteShortcut = React.useCallback(() => {
+        const song = usePlayerStore.getState().currentSong;
+        if (!song || !canReferenceAccountSong(song)) return;
+        void toggleFavorite(song);
+    }, [toggleFavorite]);
+
     useGlobalKeyboardShortcuts({ 
         togglePlay, 
         isPlaying, 
         playPrev, 
         playNext, 
+        seekBy: handleSeekBy,
         volume: playbackVolume.volume,
         setVolume: playbackVolume.setVolume,
         showToast,
-        onOpenSearch: handleOpenSearch
+        onOpenSearch: handleOpenSearch,
+        onToggleLyrics: handleToggleLyricsView,
+        onToggleFavorite: handleToggleFavoriteShortcut,
     });
 
     useMediaSession({ 
@@ -583,6 +684,23 @@ export default function App({ validatedSession }) {
 
     // === 播放控制 ===
     useEffect(() => { if (audioRef.current) audioRef.current.volume = volume; }, [volume]);
+    useEffect(() => {
+        const audio = audioRef.current;
+        const controller = loudnessControllerRef.current;
+        if (!audio || !controller) return undefined;
+        controller.sync({ audio, song: currentSong, enabled: true, speakerOutputEnabled });
+        const handlePlayResume = () => {
+            controller.sync({ audio, song: currentSong, enabled: true, speakerOutputEnabled });
+            controller.resumeIfNeeded();
+        };
+        audio.addEventListener('play', handlePlayResume);
+        audio.addEventListener('playing', handlePlayResume);
+        return () => {
+            audio.removeEventListener('play', handlePlayResume);
+            audio.removeEventListener('playing', handlePlayResume);
+        };
+    }, [currentSong, speakerOutputEnabled]);
+    useEffect(() => () => loudnessControllerRef.current?.dispose(), []);
 
     usePlaybackPresentation(currentSong, isPlaying);
 

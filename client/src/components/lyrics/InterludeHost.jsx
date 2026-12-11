@@ -24,11 +24,12 @@ export default function InterludeHost({
     isActive,
     isUserScrolling,
     surfaceVisible = true,
+    showIndicator = true,
     syncMode = 'line',
     onSeekTime,
     children,
 }) {
-    const isCandidate = surfaceVisible
+    const isCandidate = showIndicator && surfaceVisible
         && (isActive || (lineIndex === 0 && currentLyricIndex === 0));
     // Read the shared snapshot during render so a mounted inactive line that
     // becomes the active candidate cannot paint one stale lyrics-visible frame.

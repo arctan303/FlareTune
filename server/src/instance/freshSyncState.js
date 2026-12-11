@@ -1,8 +1,9 @@
 import { InstanceRequestError } from './freshAuth.js';
+import { readPlaybackCheckpointSummary } from './freshPlaybackCheckpoint.js';
 
 const missingSyncTable = /\bno such table:\s*(?:main\.)?(?:catalog_sync|member_library_sync)\b/iu;
 
-export async function readFreshSyncState(db, accountId) {
+export async function readFreshSyncState(db, accountId, { includePlaybackCheckpoint = false } = {}) {
   let state;
   try {
     state = await db.prepare(`SELECT revision AS catalogRevision,
@@ -15,5 +16,7 @@ export async function readFreshSyncState(db, accountId) {
     throw error;
   }
   if (!state) throw new InstanceRequestError('INTERNAL_ERROR', 503, 'Sync state unavailable');
-  return state;
+  if (!includePlaybackCheckpoint) return state;
+  const playbackCheckpoint = await readPlaybackCheckpointSummary(db, accountId);
+  return { ...state, playbackCheckpoint };
 }

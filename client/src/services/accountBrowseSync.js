@@ -37,7 +37,7 @@ function publishCatalogRevision(base, subject, revision, changed) {
 
 export function createBrowseSync({ subject, base = getApiBaseUrl(), now = Date.now,
   read = async () => {
-    const response = await authenticatedFetch(`${base}/api/account/sync-state`, {
+    const response = await authenticatedFetch(`${base}/api/account/sync-state?includePlaybackCheckpoint=0`, {
       credentials: 'include', cache: 'no-store',
       signal: AbortSignal.timeout(8_000),
       headers: { 'X-FlareTune-Expected-Account': subject },

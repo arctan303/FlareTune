@@ -9,6 +9,7 @@ import pluginCatalog from './pluginCatalog.js';
 import pluginOverview from './pluginOverview.js';
 import systemUpdate from './systemUpdate.js';
 import speakerOutput from './speakerOutput.js';
+import desktopListening from './desktopListening.js';
 
 // Chinese source copy is the stable key until every screen has migrated.
 // Feature catalogs share the same Chinese source keys and translation rules.
@@ -81,6 +82,7 @@ export default Object.freeze({
   "站点尚未安装可用插件，请联系管理员。": "No plugins are installed on this site. Contact your administrator.",
   "插件内容加载失败，请重试。": "Could not load this plugin. Please try again.",
   ...speakerOutput,
+  ...desktopListening,
   "上游暂时限制了请求，请稍后重试。": "The lyric service is temporarily limiting requests. Try again later.",
   "本次检索已达到请求上限，请减少来源后重试。": "This search reached its request limit. Select fewer sources and try again.",
   "{seconds} 秒后可重试": "Retry in {seconds}s",
@@ -893,6 +895,9 @@ export default Object.freeze({
   "取消收藏": "Unfavorite",
   "复制失败，请手动复制": "Copy failed, please copy manually",
   "复制歌曲信息": "Copy song info",
+  "歌曲信息": "Song information",
+  "复制歌曲 ID": "Copy song ID",
+  "已复制歌曲 ID": "Song ID copied",
   "多选": "Select",
   "已从播放历史移除": "Removed from play history",
   "已从歌单移出 {p0} 首歌曲": "Removed {p0} songs from playlist",

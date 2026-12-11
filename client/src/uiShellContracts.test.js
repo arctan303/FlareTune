@@ -75,6 +75,7 @@ test('application sidebar uses labeled desktop navigation and a focus-managed mo
   const css = readSource('./index.css');
   const sidebar = readSource('./components/AppSidebar.jsx');
   const wordmark = readSource('./components/TuneWordmark.jsx');
+  const favicon = readSource('../public/favicon.svg');
   const queue = readSource('./components/PlaylistDrawer.jsx');
 
   assert.match(sidebar, /PRIMARY_ITEMS[\s\S]*主页[\s\S]*搜索[\s\S]*资料库/);
@@ -86,8 +87,18 @@ test('application sidebar uses labeled desktop navigation and a focus-managed mo
   assert.match(sidebar, /data-tooltip=\{t\(label\)\}/);
   assert.match(sidebar, /<TuneWordmark \/>/);
   assert.match(wordmark, /<span className=\{`tune-wordmark/);
+  const note = wordmark.match(/<svg\b[^>]*className="tune-wordmark__icon"[^>]*>[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(note, 'the wordmark has an inline note icon');
+  assert.match(note, /fill="currentColor"/);
+  assert.match(note, /aria-hidden="true"/);
+  assert.match(note, /focusable="false"/);
+  const pathData = (source) => [...source.matchAll(/<path\b[^>]*\bd="([^"]+)"/g)].map(([, d]) => d);
+  const faviconPaths = pathData(favicon);
+  assert.equal(faviconPaths.length, 1);
+  assert.deepEqual(pathData(note), faviconPaths, 'the wordmark uses the same single note as the favicon');
+  assert.doesNotMatch(note, /<(?:rect|circle|ellipse|line|polyline|polygon)\b/);
+  assert.match(wordmark, /<\/svg>\s*<span className="tune-wordmark__text">Tune<\/span>/);
   assert.match(css, /\.app-nav-item \{[\s\S]*min-height: 44px/);
-  assert.doesNotMatch(wordmark, /<path\b/);
   assert.match(css, /\.app-nav-item\[data-tooltip\]:focus-visible::after/);
   assert.match(css, /@media \(max-width: 639px\)[\s\S]*\.app-mobile-header \{[\s\S]*display: flex/);
   assert.match(css, /\.app-sidebar\.is-mobile-open \{[\s\S]*visibility: visible/);

@@ -4,6 +4,7 @@ import React from 'react';
 import { Play, Pause, Menu, Star, Languages } from 'lucide-react';
 import { SolidRoundedSkipBack, SolidRoundedSkipForward } from './icons/SolidSkipIcons';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { useSyncedPlaybackSourceLabel } from '../store/usePlaybackCheckpointStore.js';
 import { showToast, useUIStore } from '../store/useUIStore';
 import { useThemeStore } from '../store/useThemeStore';
 import LazyImage from './LazyImage';
@@ -14,6 +15,7 @@ import { usePlayerBarThemeColors } from '../hooks/useCoverAccent.js';
 import ProgressBar from './playerbar/ProgressBar';
 import VolumeControl from './playerbar/VolumeControl';
 import PlayModeToggle from './playerbar/PlayModeToggle';
+import DocumentPipButton from './playerbar/DocumentPipButton.jsx';
 import CoinFlipCover from './playerbar/CoinFlipCover';
 import PlayerBarLyricPreview from './playerbar/PlayerBarLyricPreview.jsx';
 import ScrollingText from './playerbar/ScrollingText.jsx';
@@ -132,6 +134,7 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
     }, []);
     const playerColors = usePlayerBarThemeColors();
     const [showBuffering, setShowBuffering] = React.useState(false);
+    const sourceLabel = useSyncedPlaybackSourceLabel();
 
     React.useEffect(() => {
         let timer;
@@ -214,26 +217,30 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                 data-player-interaction={isExpanded ? 'controls' : undefined}
                 aria-hidden={isHidden || !immersiveControlsShown ? true : undefined}
                 inert={isHidden || !immersiveControlsShown ? '' : undefined}
-                className={`player-dock ${isExpanded ? 'player-dock--immersive' : ''} fixed left-1/2 z-[60] flex -translate-x-1/2 justify-center transition-[transform,width,max-width,opacity] duration-500 ease-[cubic-bezier(0.25,1,0.5,1)] ${
-                    (isHidden || !immersiveControlsShown) ? 'translate-y-12 opacity-0 scale-[0.96] pointer-events-none' : 'translate-y-0 opacity-100 scale-100'
+                className={`player-dock ${isExpanded ? 'player-dock--immersive' : ''} fixed left-1/2 z-[60] flex -translate-x-1/2 justify-center transition-[transform,width,max-width] duration-500 ease-[cubic-bezier(0.25,1,0.5,1)] ${
+                    (isHidden || !immersiveControlsShown) ? 'translate-y-12 scale-[0.96] pointer-events-none' : 'translate-y-0 scale-100'
                 } ${isExpanded ? 'w-[92%] md:w-[88%] lg:w-[80%] max-w-[960px]' : 'w-[95%] md:w-[70%] max-w-3xl'}`}
                 style={{
-                    contain: 'layout style',
                     transitionDuration: activeFullScreen ? undefined : transition?.phase === 'exit' ? '220ms' : transition?.phase === 'enter' ? '320ms' : undefined,
                 }}
             >
                 <div
                     onClick={() => !isExpanded && currentSong && setIsFullScreen(true)}
                     data-playing={!isExpanded && isPlaying && !isBuffering ? 'true' : 'false'}
-                    style={!isExpanded ? {
-                        '--player-lyric-current': playerColors.lyricCurrent,
-                        '--player-lyric-unheard': playerColors.lyricUnheard,
-                        '--player-icon-color': playerColors.iconColor,
-                        '--player-icon-hover': playerColors.iconHover,
-                        '--player-play-color': playerColors.playColor,
-                        '--player-text-shadow': playerColors.textShadow,
-                    } : undefined}
-                    className={`relative z-10 w-full transition-[height,padding,border-radius,background-color,box-shadow] duration-500 ease-[cubic-bezier(0.25,1,0.5,1)] flex flex-col justify-center ${
+                    style={{
+                        ...(!isExpanded ? {
+                            '--player-lyric-current': playerColors.lyricCurrent,
+                            '--player-lyric-unheard': playerColors.lyricUnheard,
+                            '--player-icon-color': playerColors.iconColor,
+                            '--player-icon-hover': playerColors.iconHover,
+                            '--player-play-color': playerColors.playColor,
+                            '--player-text-shadow': playerColors.textShadow,
+                        } : {}),
+                        transitionDuration: activeFullScreen ? undefined : transition?.phase === 'exit' ? '220ms' : transition?.phase === 'enter' ? '320ms' : undefined,
+                    }}
+                    className={`relative z-10 w-full transition-[height,padding,border-radius,background-color,box-shadow,opacity] duration-500 ease-[cubic-bezier(0.25,1,0.5,1)] flex flex-col justify-center ${
+                        (isHidden || !immersiveControlsShown) ? 'opacity-0' : 'opacity-100'
+                    } ${
                         isExpanded 
                             ? `rounded-[40px] px-6 md:px-8 py-3.5 cursor-default ${getGlassClasses()}`
                             : `group h-[74px] cursor-pointer p-2 pr-4 ${getGlassClasses()}`
@@ -346,22 +353,10 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                                 {t(translationStatusMessage)}
                             </span>
                             <PlayModeToggle isExpanded={true} />
+
+                            <DocumentPipButton isExpanded={true} />
                             <VolumeControl isExpanded={true} />
-                            {canReferenceAccountSong(currentSong) && <button
-                                type="button"
-                                aria-label={isInFavorite ? t("移出我的收藏") : t("加入我的收藏")}
-                                title={isInFavorite ? t("移出我的收藏") : t("加入我的收藏")}
-                                aria-busy={isPendingFavorite || undefined}
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    if (currentSong) void toggleFavorite(currentSong, event);
-                                }}
-                                className={`text-white/70 hover:text-white transition-colors outline-none flex items-center justify-center p-1.5 ${
-                                    isInFavorite ? 'text-rose-400 hover:text-rose-300' : ''
-                                } ${isPendingFavorite ? 'animate-heart-pending' : ''}`}
-                            >
-                                <Star size={20} fill={isInFavorite && !isPendingFavorite ? 'currentColor' : 'none'} strokeWidth={1.75} />
-                            </button>}
+
                             <button aria-label={t("打开播放列表")} onClick={() => setIsPlaylistOpen(true)} className={`text-white/70 hover:text-white transition-colors outline-none flex items-center justify-center ${playlistBouncing ? 'animate-playlist-bounce text-white' : ''}`}>
                                 <Menu size={20} />
                             </button>
@@ -420,6 +415,7 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                                 canTranslate={showTranslationButton}
                                 title={pillLine1}
                                 subtitle={pillLine2}
+                                queueSource={sourceLabel && !showBuffering ? t('来自你的 {p0} 队列', { p0: sourceLabel }) : null}
                             />
                         </div>
 
@@ -440,7 +436,7 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                             <div className="hidden sm:flex items-center">
                                 <VolumeControl isExpanded={false} />
                             </div>
-                            <div className="hidden lg:flex items-center">
+                            <div className="hidden lg:flex items-center gap-0.5">
                                 <PlayModeToggle isExpanded={false} />
                             </div>
                             {canReferenceAccountSong(currentSong) && <button

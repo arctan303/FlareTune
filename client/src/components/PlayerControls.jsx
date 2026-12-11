@@ -1,15 +1,13 @@
-import { canReferenceAccountSong } from '../utils/musicSource.js';
 import { localizeUnknownArtist, t, useLocale } from '../i18n/index.js';
 import React from 'react';
 import QualityBadge from './QualityBadge';
-import { Play, Pause, ListMusic, Loader2, Star } from 'lucide-react';
+import { Play, Pause, ListMusic, Loader2 } from 'lucide-react';
 import PlaybackModeIcon from './playerbar/PlaybackModeIcon.jsx';
 import { SolidRoundedSkipBack, SolidRoundedSkipForward } from './icons/SolidSkipIcons';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useUIStore } from '../store/useUIStore';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlaybackButtonAnimations } from '../hooks/usePlaybackButtonAnimations.js';
-import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import PlayerMoreMenu from './PlayerMoreMenu';
 import { usePlayerMenu } from '../hooks/usePlayerMenu.js';
 import './fullscreen/player-interactions.css';
@@ -27,8 +25,8 @@ const SolidRoundedPlay = ({ size = 28, className = "" }) => (
 // 现代化实心圆角暂停
 const SolidRoundedPause = ({ size = 26, className = "" }) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
-        <rect x="5.5" y="4" width="4" height="16" rx="2" fill="currentColor" />
-        <rect x="14.5" y="4" width="4" height="16" rx="2" fill="currentColor" />
+        <rect x="5.1" y="3.8" width="4.8" height="16.4" rx="2.2" fill="currentColor" />
+        <rect x="14.1" y="3.8" width="4.8" height="16.4" rx="2.2" fill="currentColor" />
     </svg>
 );
 
@@ -137,17 +135,6 @@ export default React.memo(function PlayerControls({
         setIsDragging(false);
     };
     const {
-        isFavorite,
-        pendingSongIds: pendingFavoriteSongIds,
-        justAddedSongIds,
-        toggleFavorite,
-        clearAddedAnimation,
-    } = useFavoriteSongAction();
-    const currentSongId = String(currentSong?.id);
-    const isInFavorite = isFavorite(currentSong);
-    const isPendingFavorite = pendingFavoriteSongIds.has(currentSongId);
-    const animateHeart = justAddedSongIds.has(currentSongId);
-    const {
         prevAnimNonce,
         nextAnimNonce,
         isPrevAnimating,
@@ -157,7 +144,7 @@ export default React.memo(function PlayerControls({
     } = usePlaybackButtonAnimations({ playPrev, playNext });
 
     const displayProgress = isDragging ? dragProgress : progress;
-    const iconStrokeWidth = 1.75;
+    const iconStrokeWidth = 2.35;
 
     return (
         <div ref={layoutRef} data-player-interaction="controls" className="classic-controls w-full sm:max-w-[440px] lg:max-w-[var(--classic-controls-width)] mx-auto flex flex-col mt-2 flex-shrink-0">
@@ -176,22 +163,6 @@ export default React.memo(function PlayerControls({
 
                         {/* 与歌名对齐，避免占用歌手和专辑的横向空间 */}
                         <div className="classic-controls__metadata-actions flex items-center gap-2 shrink-0 relative">
-                            {canReferenceAccountSong(currentSong) && <button
-                                type="button"
-                                aria-label={isInFavorite ? t("移出我的收藏") : t("加入我的收藏")}
-                                title={isInFavorite ? t("移出我的收藏") : t("加入我的收藏")}
-                                onClick={(event) => toggleFavorite(currentSong, event)}
-                                aria-busy={isPendingFavorite}
-                                className={`h-6 w-6 inline-flex items-center justify-center transition-all hover:scale-110 active:scale-90 focus:outline-none cursor-pointer shrink-0 ${
-                                    isInFavorite 
-                                        ? 'text-rose-400' 
-                                        : 'text-white/60 hover:text-white'
-                                } ${isPendingFavorite ? 'animate-heart-pending' : animateHeart ? 'animate-heart-pop' : ''}`}
-                                onAnimationEnd={() => clearAddedAnimation(currentSong)}
-                            >
-                                <Star size={22} fill={isInFavorite && !isPendingFavorite ? 'currentColor' : 'none'} strokeWidth={1.75} />
-                            </button>}
-
                             <PlayerMoreMenu
                                 direction="up"
                                 showPlayerModes={showPlayerModes}

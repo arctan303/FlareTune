@@ -9,8 +9,7 @@ import ImmersiveBackground from './ImmersiveBackground';
 import ImmersiveChrome from './ImmersiveChrome';
 import ImmersiveLyrics from './ImmersiveLyrics';
 import ImmersiveAudioAura from './ImmersiveAudioAura';
-import PlayerSkinEntry from '../PlayerSkinEntry';
-import LyricsWorkspaceEntry from '../LyricsWorkspaceEntry';
+import PlayerMoreMenu from '../PlayerMoreMenu.jsx';
 import { useShallow } from 'zustand/react/shallow';
 import { VISUAL_MOTION_PHASE } from '../../utils/motionPerformance';
 import { useFullscreenTransition } from '../../hooks/useFullscreenTransition.js';
@@ -276,8 +275,7 @@ export default function DesktopImmersivePlayer({ motionProfile = 'full', instant
                 ambientIntensity={immersiveAmbientIntensity}
                 onClose={handleClose}
                 onReveal={revealChrome}
-                modeSwitcher={<PlayerSkinEntry variant="immersive" />}
-                toolEntry={<LyricsWorkspaceEntry variant="immersive" />}
+                toolEntry={<PlayerMoreMenu direction="down" showPlayerModes />}
                 onControlsPinnedChange={(value) => {
                     setImmersiveControlsPinned(value);
                     revealChrome();

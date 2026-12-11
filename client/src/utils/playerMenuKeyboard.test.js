@@ -11,8 +11,8 @@ function menuFixture() {
     closest() { return this; },
   }));
   const menu = { querySelectorAll: () => items };
-  const press = key => {
-    const event = { key, target: items.find(item => item.focused), prevented: false,
+  const press = (key, repeat = false) => {
+    const event = { key, repeat, target: items.find(item => item.focused), prevented: false,
       preventDefault() { this.prevented = true; }, stopPropagation() {} };
     handlePlayerMenuKeyDown(event, menu);
     return event;
@@ -47,7 +47,9 @@ test('Enter and Space activate once while Tab remains available to leave the men
   const { items, menu, press } = menuFixture();
   focusPlayerMenuItem(menu, 'first');
   assert.equal(press('Enter').prevented, true);
+  assert.equal(press('Enter', true).prevented, true);
   assert.equal(press(' ').prevented, true);
+  assert.equal(press(' ', true).prevented, true);
   assert.equal(items[0].clicked, 2);
   assert.equal(press('Tab').prevented, false);
 });

@@ -193,6 +193,47 @@ test('browser binding and login require the correct password, browser state and 
   assert.equal(await readFreshSession(db, token), null);
 });
 
+test('browser Google login returns to the settings page stored with its one-time transaction', async t => {
+  const { call, configure, form, bind, db } = await fixture(t);
+  await configure();
+  assert.equal((await bind()).headers.get('Location'), '/settings/personal?google=bound');
+  const start = returnPath => call('/api/auth/google/start', { method: 'POST', body: { returnPath } });
+
+  const first = await form(await start('/settings/connections'), 'settings-connections');
+  assert.equal((await call(first.path)).headers.get('Location'), '/?google=failed');
+  const signedIn = await call(`${first.path}&returnPath=/settings/personal`, { cookie: first.browser });
+  assert.equal(signedIn.headers.get('Location'), '/settings/connections');
+  const sessionCookie = signedIn.headers.getSetCookie().find(item => item.startsWith('__Host-ft_session='));
+  assert.equal((await readFreshSession(db, tokenFromCookie(sessionCookie))).account.role, 'member');
+  assert.equal((await call(first.path, { cookie: first.browser })).headers.get('Location'), '/?google=failed');
+
+  const second = await form(await start('/settings/features/sources'), 'settings-cancelled');
+  const cancelPath = second.path.replace('&code=settings-cancelled', '&error=access_denied');
+  const cancelled = await call(cancelPath, { cookie: second.browser });
+  assert.equal(cancelled.headers.get('Location'), '/settings/features/sources?google=cancelled');
+  assert.equal(cancelled.headers.getSetCookie().some(item => item.startsWith('__Host-ft_session=')), false);
+});
+
+test('browser Google login rejects non-settings or non-canonical return paths before creating state', async t => {
+  const { call, configure, sqlite } = await fixture(t);
+  await configure();
+  const invalidPaths = [
+    'https://other.example/settings/connections',
+    'https://flaretune.example.com/settings/connections',
+    '//other.example/settings/connections',
+    '/settings/unknown',
+    '/settings/connections?section=extra',
+    '/settings/connections#tab',
+    '/settings/%63onnections',
+    '/home',
+    null,
+  ];
+  for (const returnPath of invalidPaths) {
+    await assert.rejects(() => call('/api/auth/google/start', { method: 'POST', body: { returnPath } }), { code: 'INVALID_REQUEST' });
+  }
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM google_oauth_states').get().count, 0);
+});
+
 test('cross-site Android browser navigation continues on the instance before starting OAuth', async t => {
   const { call, configure, sqlite } = await fixture(t);
   await configure();

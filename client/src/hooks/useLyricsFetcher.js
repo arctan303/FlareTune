@@ -325,6 +325,17 @@ const applyLyricsDocumentSnapshot = (
     });
 };
 
+export function applyPublishedLyricsToPlayback(songId, document, getPlayerState = usePlayerStore.getState) {
+    const state = getPlayerState();
+    if (!state.currentSong || String(state.currentSong.id) !== String(songId)) return false;
+
+    const result = createLyricsResultFromResponse({ ok: true, data: document });
+    invalidateLyricsCacheForSong(songId);
+    applyLyricsDocumentSnapshot(state, result);
+    state.setIsLyricsLoading(false);
+    return true;
+}
+
 export const getTranslationPollRemaining = (startedAt, now = Date.now()) => {
     const startedAtMs = Date.parse(startedAt);
     if (!Number.isFinite(startedAtMs)) return 0;
@@ -562,12 +573,13 @@ export async function loadLyricsDocumentIntoStore({
         resetDocumentMetadata();
     }
 
-    const requestIdentity = { songId: currentSong.id, lyricsRefreshRevision,
+    const requestIdentity = { songId: currentSong.id, lyricsRefreshRevision, epoch: getLyricsCacheEpoch(currentSong.id),
         ownership: store().playbackOwnershipGeneration };
     const isCurrent = () => (
         !isCancelled()
         && !signal?.aborted
         && store().currentSong?.id === requestIdentity.songId
+        && getLyricsCacheEpoch(requestIdentity.songId) === requestIdentity.epoch
         && store().playbackOwnershipGeneration === requestIdentity.ownership
         && (requestIdentity.lyricsRefreshRevision === null
             || store().lyricsRefreshRevision === requestIdentity.lyricsRefreshRevision)

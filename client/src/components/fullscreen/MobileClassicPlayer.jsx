@@ -1,6 +1,7 @@
 import { t } from '../../i18n/index.js';
 import React from 'react';
 import { usePlayerStore } from '../../store/usePlayerStore';
+import { useListeningPreferences } from '../../store/useListeningPreferences.js';
 import { useUIStore, showToast } from '../../store/useUIStore';
 import { extractAppleMusicPalette } from './AppleFluidCanvas';
 import MobileClassicBackground from './MobileClassicBackground.jsx';
@@ -24,6 +25,7 @@ import './classic-mobile.css';
 import './classic-desktop.css';
 
 export default function MobileClassicPlayer({ instantEnter = false, mobileVisual = 'classic' }) {
+    const showInterludeIndicator = useListeningPreferences((state) => state.preferences.showLyricInterludes);
     const {
         currentSong, isPlaying, isBuffering, togglePlay, playNext, playPrev,
         playMode, handleModeChange,
@@ -326,6 +328,7 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
         currentSong,
         lyricSyncMode,
         interludes: lyricInterludes,
+        showInterludeIndicator,
     };
     const playerControlsProps = {
         currentSong,

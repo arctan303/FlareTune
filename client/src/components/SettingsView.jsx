@@ -27,6 +27,7 @@ import { AVAILABLE_PLAYER_MODES, PLAYER_MODE_META } from '../constants/playerMod
 import { resolveCoverUrl } from '../utils.js';
 import AccountSettings from './AccountSettings.jsx';
 import ConnectionsSettings from './ConnectionsSettings.jsx';
+import ListeningPreferences from './ListeningPreferences.jsx';
 import LanguagePicker from './LanguagePicker.jsx';
 import PrivateCoverImage from './PrivateCoverImage.jsx';
 import SettingsSection from './SettingsSection.jsx';
@@ -146,6 +147,7 @@ export default function SettingsView({ route, section, themePreference = 'system
   const isAdmin = authSession?.authenticated && user?.role === 'admin';
   const validSections = [
     'appearance',
+    'listening',
     'personal',
     'connections',
     'admin-lyrics',
@@ -306,6 +308,64 @@ export default function SettingsView({ route, section, themePreference = 'system
 
   const cleanSliderLabel = (text) => text.replace(/\s*\([^)]+\)$/u, '');
 
+  const playerModeSection = (
+    <section aria-labelledby="settings-player-skin-title" className="space-y-2.5">
+      <div>
+        <h2 id="settings-player-skin-title" className="text-sm font-bold text-[var(--ink)]">{t("播放器外观")}</h2>
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-3.5">
+        {AVAILABLE_PLAYER_MODES.map((mode) => {
+          const meta = PLAYER_MODE_META[mode];
+          if (!meta) return null;
+          const active = mode === playerMode;
+          const Icon = meta.icon;
+
+          return (
+            <button type="button" aria-pressed={active}
+              key={mode}
+              onClick={() => setPlayerMode(mode)}
+              className={`wallpaper-content-surface ${active ? 'wallpaper-content-surface--selected' : ''} group flex w-full text-left items-center gap-3.5 rounded-2xl p-3 border transition-all cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
+                active
+                  ? 'border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_6%,var(--surface-raised))] shadow-2xs'
+                  : 'border-[var(--line)] bg-[var(--surface)] hover:border-[var(--line-strong)]'
+              }`}
+            >
+              {/* 左侧：严格 16:10 黄金比例微缩沙盘 (绝不拉伸变形，高度紧凑) */}
+              <div className="w-40 sm:w-44 lg:w-48 aspect-[16/10] rounded-xl overflow-hidden border border-white/15 shadow-2xs shrink-0 bg-black/40">
+                <PlayerModeMockup
+                  mode={mode}
+                  coverUrl={coverUrl}
+                />
+              </div>
+
+              {/* 右侧：信息与控制区 */}
+              <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch py-0.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-current/10 text-[var(--accent)]">
+                        <Icon size={12} strokeWidth={2} />
+                      </span>
+                      <strong className="text-xs font-semibold text-[var(--ink)] truncate">
+                        {t(meta.name)}
+                      </strong>
+                    </div>
+
+                    {active && (
+                      <div className="w-4 h-4 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
+                        <Check size={10} strokeWidth={3} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+
   return (
     <div className="app-page settings-page pb-28">
       <div className="settings-main-pane mx-auto w-full max-w-4xl">
@@ -354,66 +414,6 @@ export default function SettingsView({ route, section, themePreference = 'system
                       {themePreference === id && <Check size={15} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />}
                     </button>
                   ))}
-                </div>
-              </section>
-
-              {/* 模块 2：播放器外观 */}
-              <section aria-labelledby="settings-player-skin-title" className="space-y-2.5">
-                <div>
-                  <h2 id="settings-player-skin-title" className="text-sm font-bold text-[var(--ink)]">{t("播放器外观")}</h2>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-3.5">
-                  {AVAILABLE_PLAYER_MODES.map((mode) => {
-                    const meta = PLAYER_MODE_META[mode];
-                    if (!meta) return null;
-                    const active = mode === playerMode;
-                    const Icon = meta.icon;
-
-                    return (
-                      <button type="button" aria-pressed={active}
-                        key={mode}
-                        onClick={() => setPlayerMode(mode)}
-                        className={`wallpaper-content-surface ${active ? 'wallpaper-content-surface--selected' : ''} group flex w-full text-left items-center gap-3.5 rounded-2xl p-3 border transition-all cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
-                          active
-                            ? 'border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_6%,var(--surface-raised))] shadow-2xs'
-                            : 'border-[var(--line)] bg-[var(--surface)] hover:border-[var(--line-strong)]'
-                        }`}
-                      >
-                        {/* 左侧：严格 16:10 黄金比例微缩沙盘 (绝不拉伸变形，高度紧凑) */}
-                        <div className="w-40 sm:w-44 lg:w-48 aspect-[16/10] rounded-xl overflow-hidden border border-white/15 shadow-2xs shrink-0 bg-black/40">
-                          <PlayerModeMockup
-                            mode={mode}
-                            coverUrl={coverUrl}
-                          />
-                        </div>
-
-                        {/* 右侧：信息与控制区 */}
-                        <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch py-0.5">
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between gap-1.5">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-current/10 text-[var(--accent)]">
-                                  <Icon size={12} strokeWidth={2} />
-                                </span>
-                                <strong className="text-xs font-semibold text-[var(--ink)] truncate">
-                                  {t(meta.name)}
-                                </strong>
-                              </div>
-
-                              {active && (
-                                <div className="w-4 h-4 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
-                                  <Check size={10} strokeWidth={3} />
-                                </div>
-                              )}
-                            </div>
-
-                          </div>
-
-                        </div>
-                      </button>
-                    );
-                  })}
                 </div>
               </section>
 
@@ -745,16 +745,17 @@ export default function SettingsView({ route, section, themePreference = 'system
           {activeSection === 'personal' && <AccountSettings />}
 
           {activeSection === 'connections' && <ConnectionsSettings />}
+          {activeSection === 'listening' && <ListeningPreferences playerModeSection={playerModeSection} />}
 
-          {/* 分支 3：功能设置与站点管理子页面 */}
+          {/* 分支 3：站点服务与站点管理子页面 */}
 
           {activeSection.startsWith('admin-') && activeSection !== 'admin-add-song' && isAdmin && (
             <div className="space-y-6 sm:space-y-7 animate-[fade-in_0.2s_ease-out]">
               <header className="border-b border-[var(--line)] pb-4">
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">
                   {{
-                    'admin-lyrics': t('歌词设置'),
-                    'admin-ai': t('AI 设置'),
+                    'admin-lyrics': t('歌词服务'),
+                    'admin-ai': t('AI 服务'),
                     'admin-extensions': t('外部音源'),
                     'admin-catalog': t('曲库管理'),
                     'admin-accounts': t('账号管理'),

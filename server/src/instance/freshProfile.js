@@ -1,8 +1,10 @@
 import { isUiLanguage, normalizeUiLanguage } from '../../../shared/uiLanguages.js';
 import { InstanceRequestError } from './freshAuth.js';
 import { readBoundedJson } from './httpSecurity.js';
+import { isListeningPreference, normalizeListeningPreferences } from '../../../shared/listeningPreferences.js';
 
 const languagePrefix = 'account.ui_language.';
+const listeningPreferencesPrefix = 'account.listening_preferences.';
 const liveSession = `EXISTS (SELECT 1 FROM account_sessions s
   JOIN accounts a USING (account_id) JOIN account_credentials c USING (account_id)
   WHERE s.account_id = ? AND s.token_hash = ? AND s.mode = 'normal'
@@ -16,6 +18,28 @@ export async function readFreshUiLanguage(db, accountId) {
     .bind(languagePrefix + accountId).first();
   try { return normalizeUiLanguage(JSON.parse(row?.value_json)); }
   catch { return 'auto'; }
+}
+
+export async function handleFreshListeningPreferences(request, { db, session, accountId }, success) {
+  if (session?.mode !== 'normal' || !accountId || session.account?.accountId !== accountId) throw unauthorized();
+  const key = listeningPreferencesPrefix + accountId;
+  if (request.method === 'GET') {
+    const row = await db.prepare('SELECT value_json FROM instance_settings WHERE key = ?').bind(key).first();
+    return success({ preferences: normalizeListeningPreferences(row ? JSON.parse(row.value_json) : null) });
+  }
+
+  const body = await readBoundedJson(request, 1024);
+  const entries = Object.entries(body);
+  if (entries.length !== 1 || !isListeningPreference(...entries[0])) throw invalid('Invalid listening preference');
+  const [field, value] = entries[0];
+  const now = new Date().toISOString();
+  const result = await db.prepare(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
+    SELECT ?, ?, 1, ?, ? WHERE ${liveSession}
+    ON CONFLICT(key) DO UPDATE SET value_json = json_set(instance_settings.value_json, ?, json(?)),
+      revision = instance_settings.revision + 1, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
+    .bind(key, JSON.stringify(body), now, accountId, accountId, session.tokenHash, now, `$.${field}`, JSON.stringify(value)).run();
+  if (result.meta?.changes !== 1) throw unauthorized();
+  return success({ [field]: value });
 }
 
 export async function handleFreshProfile(request, url, { db, session, accountId }, success) {

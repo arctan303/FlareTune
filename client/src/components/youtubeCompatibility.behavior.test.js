@@ -18,7 +18,8 @@ test('YouTube song menus allow account library actions while catalog edits remai
       '../../services/playerActions.js':{enqueueWithFeedback:()=>calls.push('enqueue')},
       '../../utils/navigation.js':{formatPath:()=>'/album/a',syncBrowserHistory(){}},
       '../../utils.js':{isPlayableSong:()=>true,localizeUnknownArtist:v=>v||'',localizeUnknownTitle:v=>v||''},
-      './FloatingTrackMenu.jsx':'menu',
+      './FloatingTrackMenu.jsx':{default:'menu',TrackMenuGroup:'submenu'},
+      './SongInfoMenuItems.jsx':'song-info',
       '../../hooks/usePluginMenu.js':{usePluginMenu:()=>({entries:[],selection:null})},
       '../PluginActionDialog.jsx':'dialog',
     },globals:{window:{addEventListener(){},removeEventListener(){}}},
@@ -27,7 +28,10 @@ test('YouTube song menus allow account library actions while catalog edits remai
     onInsertNext:()=>calls.push('next'),onAddToPlaylist:()=>calls.push('playlist')};
   let menu=fixture.render(props);
   const buttons=nodes(menu).filter(node=>node.type==='button');
-  assert.deepEqual(buttons.map(text),['加入收藏','插播到下一首','加入播放队列','加入歌单','查看歌手','复制歌曲信息']);
+  assert.deepEqual(buttons.map(text),['加入收藏','插播到下一首','加入播放队列','加入歌单']);
+  const info = nodes(menu).find(node => node.type === 'submenu');
+  assert.equal(info.props.label, '歌曲信息');
+  assert.equal(nodes(info).find(node => node.type === 'song-info').props.song.id, ytSong.id);
   assert.equal(buttons.map(text).includes('编辑歌曲信息'),false);
   buttons[1].props.onClick({stopPropagation(){}});
   assert.deepEqual(calls,['next']);

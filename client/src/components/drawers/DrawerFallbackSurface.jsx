@@ -5,14 +5,30 @@ import { isTopmostModal, trapDrawerTabKey } from './drawerFocus.js';
 // The lazy drawer's boundary owns final focus restoration. This temporary
 // surface only owns focus while waiting or recovering, so replacing it with the
 // real drawer cannot send focus back into the inert application underneath.
-export default function DrawerFallbackSurface({ title, isOpen = true, isFullScreen = false, panelClassName = 'sm:w-[380px]', onClose, error = false, onReload }) {
+export default function DrawerFallbackSurface({ title, isOpen = true, isFullScreen = false, panelClassName = 'sm:w-[380px]', onClose, error = false, onReload, delayMs = 180 }) {
   const rootRef = React.useRef(null);
   const panelRef = React.useRef(null);
   const closeRef = React.useRef(null);
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
+  const immediate = Boolean(error || delayMs <= 0);
+  const [shown, setShown] = React.useState(immediate);
+
   React.useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen) {
+      setShown(immediate);
+      return undefined;
+    }
+    if (immediate) {
+      setShown(true);
+      return undefined;
+    }
+    const timer = globalThis.setTimeout(() => setShown(true), delayMs);
+    return () => globalThis.clearTimeout(timer);
+  }, [delayMs, immediate, isOpen]);
+
+  React.useEffect(() => {
+    if (!isOpen || !shown) return undefined;
     closeRef.current?.focus({ preventScroll: true });
     const onKeyDown = event => {
       if (event.defaultPrevented || !isTopmostModal(rootRef.current, document)) return;
@@ -24,8 +40,8 @@ export default function DrawerFallbackSurface({ title, isOpen = true, isFullScre
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen]);
-  if (!isOpen) return null;
+  }, [isOpen, shown]);
+  if (!isOpen || !shown) return null;
   return <div ref={rootRef} role="dialog" aria-modal="true" aria-label={title} className={`fixed inset-0 z-[120] flex justify-end${isFullScreen ? ' dark' : ''}`}>
     <div className="absolute inset-0 drawer-backdrop" onClick={() => onCloseRef.current?.()} />
     <section ref={panelRef} tabIndex={-1} className={`theme-drawer relative flex h-full w-full max-w-full flex-col overflow-y-auto p-6 ${panelClassName}`}>

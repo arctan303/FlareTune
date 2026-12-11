@@ -1,5 +1,4 @@
 import React from 'react';
-import { RefreshCw } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { hydrateSong } from '../utils';
 import { usePlayStatsStore } from '../store/usePlayStatsStore.js';
@@ -46,12 +45,11 @@ export default function PlayStatsDetailView({ onBack, songsMap, likedSongIdSet =
         <PageBackButton className="mb-5" onClick={onBack} />
         <header className="flex items-center justify-between gap-4 mb-8">
             <h1 className="text-3xl font-bold">{t('常听单曲')}</h1>
-            <button type="button" className="flex items-center gap-2 text-sm text-[var(--primary)] disabled:opacity-50"
-                onClick={refresh} disabled={status === 'loading' || !ownerSubject || !identityReady}>
-                <RefreshCw size={16} aria-hidden="true" />{status === 'loading' && hasLoaded ? t('刷新中…') : t('刷新')}
-            </button>
         </header>
-        {status === 'error' && <p role="alert" className="mb-4 text-sm text-[var(--muted)]">{t('播放统计加载失败，请刷新重试。')}</p>}
+        {status === 'error' && <div className="app-inline-notice mb-4">
+            <span role="alert">{t('播放统计加载失败，请刷新重试。')}</span>
+            <button type="button" className="app-section-link" onClick={refresh}>{t('重试')}</button>
+        </div>}
         {status === 'loading' && !hasLoaded ? <CatalogSkeleton type="songs" overview={false} />
             : hasLoaded && (songs.length === 0 ? <p className="text-sm text-[var(--muted)]">{t('还没有常听单曲')}</p>
                     : <div className="home-track-grid">{songs.map((song) => <TrackRow key={song.id}

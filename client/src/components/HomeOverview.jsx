@@ -18,7 +18,7 @@ import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { CatalogRefreshStatus } from './catalog/CatalogReadState.jsx';
 import { useUIStore } from '../store/useUIStore.js';
 import { loadRecentSearchEntities } from '../utils/searchHistory.js';
-import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
+import { playFromDiscovery } from '../services/playerActions.js';
 import editorialArtBg from '../assets/editorial-art-bg.jpg';
 
 function shuffleList(list, offset = 1) {
@@ -30,17 +30,23 @@ function shuffleList(list, offset = 1) {
   return result;
 }
 
-function FeaturedCardShelf({ children }) {
+function HomeCardShelf({ children, title, label = title, className = '', viewportClassName = '', pageStep = 'overlap', style }) {
   const viewportRef = React.useRef(null);
   const [canScroll, setCanScroll] = React.useState({ left: false, right: false });
+  const itemCount = React.Children.count(children);
 
   const updateScroll = React.useCallback(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
+    const { left, right } = horizontalScrollState(viewport);
+    const focusedArrow = viewport.ownerDocument.activeElement;
+    if (focusedArrow?.parentElement === viewport.parentElement
+      && ((!left && focusedArrow.classList.contains('song-column-shelf__arrow--left'))
+        || (!right && focusedArrow.classList.contains('song-column-shelf__arrow--right')))) {
+      viewport.focus({ preventScroll: true });
+    }
     setCanScroll((previous) => {
-      const { left, right } = horizontalScrollState(viewport);
-      const next = { left, right };
-      return previous.left === next.left && previous.right === next.right ? previous : next;
+      return previous.left === left && previous.right === right ? previous : { left, right };
     });
   }, []);
 
@@ -51,35 +57,44 @@ function FeaturedCardShelf({ children }) {
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateScroll);
     observer?.observe(viewport);
     return () => observer?.disconnect();
-  }, [updateScroll]);
+  }, [itemCount, updateScroll]);
 
   const move = (direction) => {
     const viewport = viewportRef.current;
-    const card = viewport?.querySelector('.editorial-card');
+    const card = viewport?.firstElementChild;
     if (!card) return;
-    const gap = parseFloat(getComputedStyle(viewport).gap) || 0;
+    const gap = parseFloat(getComputedStyle(viewport).columnGap) || 0;
     const pitch = card.getBoundingClientRect().width + gap;
-    moveHorizontalScroll(viewport, direction, pitch);
+    if (!pitch) return;
+    const visibleCols = Math.max(1, Math.round((viewport.clientWidth + gap) / pitch));
+    const stepCols = pageStep === 'full' ? visibleCols : Math.max(1, visibleCols - 1);
+    moveHorizontalScroll(viewport, direction * stepCols, pitch);
   };
 
   return (
-    <section
-      className="editorial-grid"
-      aria-label={t('精选内容')}
-      style={{ '--editorial-card-width': `${CONTENT_SHELF_WIDTH}px`, '--editorial-gap': `${CONTENT_SHELF_GAP}px` }}
-    >
+    <div className={`editorial-grid ${className}`.trim()} style={style}>
       <div
         ref={viewportRef}
-        className="editorial-grid__viewport"
+        className={`editorial-grid__viewport ${viewportClassName}`}
         onScroll={updateScroll}
-        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (event.key === 'ArrowLeft' && canScroll.left) {
+            event.preventDefault();
+            move(-1);
+          } else if (event.key === 'ArrowRight' && canScroll.right) {
+            event.preventDefault();
+            move(1);
+          }
+        }}
+        tabIndex={canScroll.left || canScroll.right ? 0 : -1}
         role="region"
-        aria-label={t('精选内容，横向滚动查看更多')}
+        aria-label={title}
       >
         {children}
       </div>
-      <HorizontalScrollButtons canScroll={canScroll} onMove={move} label={t('精选卡片')} />
-    </section>
+      <HorizontalScrollButtons canScroll={canScroll} onMove={move} label={label} />
+    </div>
   );
 }
 
@@ -204,17 +219,18 @@ export default function HomeOverview({
     [randomSongs],
   );
 
-  // 继续收听混合格（近期播放 + 收藏 + 常听 + 最近搜索 + 近期歌单/歌手，去重最多 12 项）
+  // 继续收听混合格（对齐 Android：最多 27 项，交错穿插歌曲、最多 5 个歌单和 4 个歌手）
   const continueItems = React.useMemo(() => {
-    const items = [];
-    const seen = new Set();
+    const MAX_CONTINUE_ITEMS = 27;
+    const seenSongs = new Set();
+    const songCards = [];
     const pushSong = (rawSong) => {
       const song = hydrateSong(rawSong);
       if (!isPlayableSong(song)) return false;
       const key = `song:${song.id}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      items.push({ kind: 'song', key, title: localizeUnknownTitle(song.title), cover: song.cover_url, song });
+      if (seenSongs.has(key)) return false;
+      seenSongs.add(key);
+      songCards.push({ kind: 'song', key, title: localizeUnknownTitle(song.title), cover: song.cover_url, song });
       return true;
     };
 
@@ -222,69 +238,81 @@ export default function HomeOverview({
       .filter((entity) => entity.type === 'song')
       .map((entity) => entity.song || entity);
 
-    const pools = [
-      history.slice(0, 4),
-      leadPlaylistSongs.slice(0, 3),
-      resolvedTopSongs.slice(0, 3),
-      recentSearchSongs.slice(0, 2),
+    const songPools = [
+      history.slice(0, 8),
+      leadPlaylistSongs.slice(0, 6),
+      resolvedTopSongs.slice(0, 6),
+      recentSearchSongs.slice(0, 4),
+      history.slice(8),
+      resolvedTopSongs.slice(6),
+      leadPlaylistSongs.slice(6),
+      librarySongs.items,
     ];
-    for (const pool of pools) {
-      for (const song of pool) {
-        if (items.length >= 12) break;
+    for (const pool of songPools) {
+      for (const song of (pool || [])) {
+        if (songCards.length >= MAX_CONTINUE_ITEMS) break;
         pushSong(song);
       }
+      if (songCards.length >= MAX_CONTINUE_ITEMS) break;
     }
 
-    // 补充近期打开的自定义歌单和歌手（最多各 2 个）
+    // 补充近期打开的自定义歌单（最多 5 个）
     const customPlaylists = (playlists || []).filter((pl) => pl.kind !== 'favorite');
     const recentPlaylists = [
       ...(collectionHistory || []).filter((item) => item.kind === 'playlist'),
       ...customPlaylists,
     ];
-    let addedPlaylists = 0;
+    const seenPlaylists = new Set();
+    const playlistCards = [];
     for (const pl of recentPlaylists) {
-      if (items.length >= 12 || addedPlaylists >= 2) break;
+      if (playlistCards.length >= 5) break;
       const matched = customPlaylists.find((entry) => String(entry.id) === String(pl.id));
       if (!matched) continue;
       const key = `playlist:${matched.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push({
+      if (seenPlaylists.has(key)) continue;
+      seenPlaylists.add(key);
+      playlistCards.push({
         kind: 'playlist',
         key,
         title: matched.name || t('歌单'),
         cover: getPlaylistCoverUrls(matched, songsMap)[0],
         playlist: matched,
       });
-      addedPlaylists += 1;
     }
 
-    let addedArtists = 0;
+    // 补充近期访问歌手（最多 4 个）
+    const seenArtists = new Set();
+    const artistCards = [];
     for (const artist of (artistHistory || [])) {
-      if (items.length >= 12 || addedArtists >= 2) break;
+      if (artistCards.length >= 4) break;
       const key = `artist:${artist.id || artist.name}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push({
+      if (seenArtists.has(key)) continue;
+      seenArtists.add(key);
+      artistCards.push({
         kind: 'artist',
         key,
         title: localizeUnknownArtist(artist.name),
         cover: artist.coverUrl || '/placeholder-album.svg',
         artist,
       });
-      addedArtists += 1;
     }
 
-    // 跨池补足到最多 12 项
-    for (const fallbackPool of [history.slice(4), resolvedTopSongs.slice(3), leadPlaylistSongs.slice(3)]) {
-      for (const song of fallbackPool) {
-        if (items.length >= 12) break;
-        pushSong(song);
+    // 按 Android 节奏穿插：2 首歌 -> 1 歌单 -> 1 首歌 -> 1 歌手
+    const items = [];
+    let s = 0;
+    let p = 0;
+    let a = 0;
+    while (items.length < MAX_CONTINUE_ITEMS && (s < songCards.length || p < playlistCards.length || a < artistCards.length)) {
+      for (let i = 0; i < 2; i += 1) {
+        if (items.length < MAX_CONTINUE_ITEMS && s < songCards.length) items.push(songCards[s++]);
       }
+      if (items.length < MAX_CONTINUE_ITEMS && p < playlistCards.length) items.push(playlistCards[p++]);
+      if (items.length < MAX_CONTINUE_ITEMS && s < songCards.length) items.push(songCards[s++]);
+      if (items.length < MAX_CONTINUE_ITEMS && a < artistCards.length) items.push(artistCards[a++]);
     }
 
-    return items.slice(0, 12);
-  }, [accountId, artistHistory, collectionHistory, history, leadPlaylistSongs, playlists, resolvedTopSongs, songsMap]);
+    return items;
+  }, [accountId, artistHistory, collectionHistory, history, leadPlaylistSongs, librarySongs.items, playlists, resolvedTopSongs, songsMap]);
 
   const continueSongs = React.useMemo(
     () => continueItems.filter((item) => item.kind === 'song').map((item) => item.song),
@@ -326,7 +354,11 @@ export default function HomeOverview({
       </header>
 
       {/* 1. 4 张快捷大卡：我的收藏 / 播放队列 / 播放历史 / 收听统计 */}
-      <FeaturedCardShelf>
+      <HomeCardShelf
+        title={t('精选内容，横向滚动查看更多')}
+        label={t('精选卡片')}
+        style={{ '--editorial-card-width': `${CONTENT_SHELF_WIDTH}px`, '--editorial-gap': `${CONTENT_SHELF_GAP}px` }}
+      >
         {/* 卡片 1：我的收藏 */}
         <button
           type="button"
@@ -503,7 +535,7 @@ export default function HomeOverview({
           </span>
           <span className="editorial-card__play" aria-hidden="true"><ArrowRight size={19} strokeWidth={2.3} /></span>
         </button>
-      </FeaturedCardShelf>
+      </HomeCardShelf>
 
       {accountStatus === 'error' && (
         <div className="app-inline-notice" role="alert">
@@ -512,7 +544,7 @@ export default function HomeOverview({
         </div>
       )}
 
-      {/* 2. 继续收听（混合方格） */}
+      {/* 2. 继续收听 */}
       {continueItems.length > 0 && (
         <section className="app-content-section" aria-labelledby="home-continue-title">
           <div className="app-section-heading">
@@ -522,7 +554,12 @@ export default function HomeOverview({
               className="text-[clamp(22px,2vw,27px)] font-bold text-[var(--ink)]"
             />
           </div>
-          <div className="continue-listening-grid">
+          <HomeCardShelf
+            title={t('继续收听')}
+            className="continue-listening-shelf"
+            viewportClassName="continue-listening-grid"
+            pageStep="full"
+          >
             {continueItems.map((item) => {
               const active = item.kind === 'song' && String(currentSong?.id) === String(item.song.id);
               return (
@@ -554,7 +591,7 @@ export default function HomeOverview({
                 </button>
               );
             })}
-          </div>
+          </HomeCardShelf>
         </section>
       )}
 
@@ -568,12 +605,13 @@ export default function HomeOverview({
           />
           <button
             type="button"
-            className="app-section-link"
+            className="app-section-icon-btn"
             onClick={onRetryRecommendations}
             disabled={recommendationLoading || recommendationRefreshing || recommendationCoolingDown}
+            aria-label={recommendationRefreshing ? t('正在更新推荐…') : t('换一批')}
+            title={recommendationRefreshing ? t('正在更新推荐…') : t('换一批')}
           >
-            <RefreshCw size={14} className={recommendationRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
-            <span>{recommendationRefreshing ? t('正在更新推荐…') : t('换一批')}</span>
+            <RefreshCw size={19} strokeWidth={2.1} className={recommendationRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
           </button>
         </div>
         {recommendationError && (
@@ -619,11 +657,12 @@ export default function HomeOverview({
           {librarySongs.items.length > 0 && (
             <button
               type="button"
-              className="app-section-link"
+              className="app-section-icon-btn"
               onClick={() => playSong(librarySongs.items[0], librarySongs.items)}
+              aria-label={t('播放全部')}
+              title={t('播放全部')}
             >
-              <Play size={14} fill="currentColor" aria-hidden="true" />
-              <span>{t('播放全部')}</span>
+              <Play size={18} fill="currentColor" className="ml-0.5" aria-hidden="true" />
             </button>
           )}
         </div>
@@ -645,7 +684,7 @@ export default function HomeOverview({
                 showPlayCount={false}
                 currentSong={currentSong}
                 isPlaying={isPlaying}
-                playSong={(selected) => playSingleAsNextWithFeedback(selected)}
+                playSong={(selected) => playFromDiscovery(selected, librarySongs.items)}
                 isLiked={likedSongIdSet.has(String(song.id))}
                 onToggleLiked={toggleLikedWithFeedback}
                 onInsertNext={insertNextWithFeedback}

@@ -270,6 +270,10 @@ html.dark .track-row.is-drag-active {
   z-index: 120;
   display: flex;
   min-width: 144px;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   flex-direction: column;
   gap: 2px;
   padding: 6px;
@@ -279,6 +283,10 @@ html.dark .track-row.is-drag-active {
   box-shadow: 0 12px 32px -4px color-mix(in srgb, var(--ink) 25%, transparent);
   animation: menu-scale-in 160ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   transform-origin: top right;
+}
+
+.track-row__menu--player {
+  min-width: min(12rem, calc(100vw - 16px));
 }
 
 .track-row__menu-item {
@@ -296,6 +304,25 @@ html.dark .track-row.is-drag-active {
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease;
+}
+
+.track-row__menu-item > svg {
+  flex: 0 0 auto;
+}
+
+.track-row__menu-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.track-row__menu-group > span {
+  flex: 1 1 auto;
+}
+
+@media (pointer: coarse) {
+  .track-row__menu-item {
+    min-height: 44px;
+  }
 }
 
 .track-row__menu-item:hover,

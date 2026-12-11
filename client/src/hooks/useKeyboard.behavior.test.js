@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBackgroundModuleHarness } from '../test/fullscreenBackgroundHarness.js';
+import { routeGlobalKeyboardShortcut } from './useKeyboard.js';
 
 test('search shortcuts respect edit modals and consumed events but remain available in the player and ordinary pages', () => {
   const handlers = new Map();
@@ -35,4 +36,75 @@ test('search shortcuts respect edit modals and consumed events but remain availa
   assert.equal(searches, 3);
   harness.unmount();
   assert.equal(handlers.size, 0);
+});
+
+test('desktop playback shortcuts route Space, Arrow seek/volume, L lyrics, and F favorite cleanly', () => {
+  const calls = [];
+  const doc = { querySelectorAll: () => [] };
+  const handlers = {
+    isPlaying: false,
+    volume: 0.5,
+    togglePlay: () => calls.push('togglePlay'),
+    seekBy: (delta) => { calls.push(`seek:${delta}`); return true; },
+    setVolume: (v) => { handlers.volume = v; calls.push(`vol:${v}`); },
+    onToggleLyrics: () => calls.push('lyrics'),
+    onToggleFavorite: () => calls.push('favorite'),
+    showToast: (msg) => calls.push(`toast:${msg}`),
+  };
+  const makeEvent = (extra) => ({
+    target: { tagName: 'DIV', closest: () => null },
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    ...extra,
+  });
+
+  const eSpace = makeEvent({ code: 'Space', key: ' ' });
+  assert.equal(routeGlobalKeyboardShortcut(eSpace, handlers, { doc }), 'toggle-play');
+  assert.equal(eSpace.defaultPrevented, true);
+
+  assert.equal(routeGlobalKeyboardShortcut(makeEvent({ code: 'ArrowLeft', key: 'ArrowLeft' }), handlers, { doc }), 'seek-backward');
+  assert.equal(routeGlobalKeyboardShortcut(makeEvent({ code: 'ArrowRight', key: 'ArrowRight' }), handlers, { doc }), 'seek-forward');
+  assert.equal(routeGlobalKeyboardShortcut(makeEvent({ code: 'ArrowUp', key: 'ArrowUp' }), handlers, { doc }), 'volume-up');
+  assert.equal(routeGlobalKeyboardShortcut(makeEvent({ code: 'ArrowDown', key: 'ArrowDown' }), handlers, { doc }), 'volume-down');
+  assert.equal(routeGlobalKeyboardShortcut(makeEvent({ code: 'KeyL', key: 'l' }), handlers, { doc }), 'toggle-lyrics');
+  assert.equal(routeGlobalKeyboardShortcut(makeEvent({ code: 'KeyF', key: 'f' }), handlers, { doc }), 'toggle-favorite');
+
+  assert.ok(calls.includes('togglePlay'));
+  assert.ok(calls.includes('seek:-5'));
+  assert.ok(calls.includes('seek:5'));
+  assert.ok(calls.includes('vol:0.6'));
+  assert.ok(calls.includes('vol:0.5'));
+  assert.ok(calls.includes('lyrics'));
+  assert.ok(calls.includes('favorite'));
+});
+
+test('global shortcuts do not interfere with inputs, textareas, contentEditable, IME composition, or modifier keys', () => {
+  const doc = { querySelectorAll: () => [] };
+  let triggered = 0;
+  const handlers = {
+    togglePlay: () => { triggered++; },
+    seekBy: () => { triggered++; },
+    onToggleLyrics: () => { triggered++; },
+    onToggleFavorite: () => { triggered++; },
+  };
+  const blockedTargets = [
+    { tagName: 'INPUT', closest: () => null },
+    { tagName: 'TEXTAREA', closest: () => null },
+    { tagName: 'DIV', isContentEditable: true, closest: () => null },
+    { tagName: 'SPAN', closest: (sel) => sel.includes('contenteditable') ? {} : null },
+  ];
+  for (const target of blockedTargets) {
+    const ev = { code: 'KeyL', key: 'l', target, preventDefault() { this.defaultPrevented = true; } };
+    assert.equal(routeGlobalKeyboardShortcut(ev, handlers, { doc }), null);
+    assert.equal(ev.defaultPrevented, undefined);
+  }
+  assert.equal(
+    routeGlobalKeyboardShortcut({ code: 'KeyF', key: 'f', isComposing: true, target: { tagName: 'BODY', closest: () => null }, preventDefault() {} }, handlers, { doc }),
+    null,
+  );
+  assert.equal(
+    routeGlobalKeyboardShortcut({ code: 'KeyF', key: 'f', ctrlKey: true, target: { tagName: 'BODY', closest: () => null }, preventDefault() {} }, handlers, { doc }),
+    null,
+  );
+  assert.equal(triggered, 0);
 });

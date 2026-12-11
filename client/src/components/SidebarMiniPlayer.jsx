@@ -3,6 +3,7 @@ import { localizeUnknownArtist, t } from '../i18n/index.js';
 import { ListMusic, Loader2, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore.js';
+import { useSyncedPlaybackSourceLabel } from '../store/usePlaybackCheckpointStore.js';
 import { useUIStore } from '../store/useUIStore.js';
 import LazyImage from './LazyImage.jsx';
 
@@ -17,6 +18,7 @@ export default function SidebarMiniPlayer({ isTransitioning = false, motionPhase
   })));
   const setIsFullScreen = useUIStore((state) => state.setIsFullScreen);
   const setIsPlaylistOpen = useUIStore((state) => state.setIsPlaylistOpen);
+  const sourceLabel = useSyncedPlaybackSourceLabel();
   const [playlistBouncing, setPlaylistBouncing] = React.useState(false);
   const bounceTimerRef = React.useRef(null);
 
@@ -34,6 +36,9 @@ export default function SidebarMiniPlayer({ isTransitioning = false, motionPhase
   }, []);
 
   if (!currentSong) return null;
+  const subtitle = sourceLabel && !isBuffering
+    ? t('来自你的 {p0} 队列', { p0: sourceLabel })
+    : localizeUnknownArtist(currentSong.artist);
 
   return (
     <section className={`sidebar-mini-player ${motionPhase ? `sidebar-mini-player--${motionPhase}` : ''}`} aria-label={t("侧边播放器")} inert={isTransitioning ? '' : undefined}>
@@ -48,7 +53,7 @@ export default function SidebarMiniPlayer({ isTransitioning = false, motionPhase
       <div className="sidebar-mini-player__body">
         <button type="button" className="sidebar-mini-player__track" onClick={() => setIsFullScreen(true)}>
           <strong title={currentSong.title || ''}>{currentSong.title || t("正在播放")}</strong>
-          <span title={localizeUnknownArtist(currentSong.artist)}>{localizeUnknownArtist(currentSong.artist)}</span>
+          <span title={subtitle}>{subtitle}</span>
         </button>
         <div className="sidebar-mini-player__actions">
           <button type="button" onClick={playPrev} aria-label={t("上一首")} title={t("上一首")}>

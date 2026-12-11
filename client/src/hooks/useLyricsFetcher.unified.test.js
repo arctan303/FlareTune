@@ -1,12 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyPublishedLyricsToPlayback,
   createLyricsResultFromResponse,
   createLyricsTranslationPoller,
   fetchLyricsAsset,
   loadLyricsDocumentIntoStore,
   requestLyricsTranslationCompletion,
 } from './useLyricsFetcher.js';
+
+test('a pending playback lyric read cannot restore an older published document', async () => {
+  const song = { id: 'published-replacement' };
+  const harness = createPlayerHarness(song);
+  let finishRead;
+  const waiting = loadLyricsDocumentIntoStore({ currentSong: song, resolvedHasLyrics: true,
+    getPlayerState: harness.getPlayerState,
+    fetchLyrics: () => new Promise(resolve => { finishRead = resolve; }),
+  });
+  const replacement = canonicalPayload({ source: 'lrclib', translation: null });
+  replacement.data.lines = [{ time: 1, text: 'Fresh published lyric' }];
+  assert.equal(applyPublishedLyricsToPlayback(song.id, replacement.data, harness.getPlayerState), true);
+  finishRead(createLyricsResultFromResponse(canonicalPayload()));
+  assert.equal(await waiting, null);
+  assert.equal(harness.state.lyrics[0].text, 'Fresh published lyric');
+  assert.equal(harness.state.isLyricsLoading, false);
+  assert.equal(applyPublishedLyricsToPlayback('retired-track', replacement.data, harness.getPlayerState), false);
+});
 import {
   canonicalPayload, createFakeTimerClock, createPlayerHarness, makeResponse,
 } from './useLyricsFetcher.test-fixtures.js';

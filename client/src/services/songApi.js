@@ -14,6 +14,8 @@ export class SongFetchError extends Error {
 export async function fetchSongById(songId, {
   apiBase,
   fetchImpl = runtimeFetch,
+  signal,
+  expectedAccountId,
 } = {}) {
   const normalizedId = String(songId || '').trim();
   if (!normalizedId) return null;
@@ -22,6 +24,8 @@ export async function fetchSongById(songId, {
   const response = await authenticatedFetch(`${resolvedBase}/api/tracks/${encodeURIComponent(normalizedId)}`, {
     credentials: 'include',
     cache: 'no-store',
+    ...(signal ? { signal } : {}),
+    ...(expectedAccountId ? { headers: { 'X-FlareTune-Expected-Account': expectedAccountId } } : {}),
   }, fetchImpl);
 
   if (!response.ok) throw new SongFetchError(response.status);

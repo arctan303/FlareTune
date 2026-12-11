@@ -1,5 +1,7 @@
+const menuItemSelector = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]';
+
 export function getPlayerMenuItems(menu) {
-  return Array.from(menu?.querySelectorAll('[role="menuitem"], [role="menuitemradio"]') || [])
+  return Array.from(menu?.querySelectorAll(menuItemSelector) || [])
     .filter(item => !item.disabled && item.getAttribute('aria-disabled') !== 'true');
 }
 
@@ -18,7 +20,7 @@ export function focusPlayerMenuItem(menu, position = 'selected') {
 export function handlePlayerMenuKeyDown(event, menu) {
   const items = getPlayerMenuItems(menu);
   if (!items.length) return false;
-  const active = event.target?.closest?.('[role="menuitem"], [role="menuitemradio"]');
+  const active = event.target?.closest?.(menuItemSelector);
   const index = items.indexOf(active);
   let next;
   switch (event.key) {
@@ -31,7 +33,7 @@ export function handlePlayerMenuKeyDown(event, menu) {
       if (index < 0) return false;
       event.preventDefault();
       event.stopPropagation();
-      active.click();
+      if (!event.repeat) active.click();
       return true;
     default: return false;
   }

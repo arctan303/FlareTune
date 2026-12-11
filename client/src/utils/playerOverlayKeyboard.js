@@ -21,8 +21,8 @@ export function registerPlayerMenuEscape({ trigger, onClose, documentRef = globa
     if (!canHandlePlayerEscape(trigger, documentRef)) return;
     event.preventDefault();
     event.stopPropagation();
-    onClose();
-    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    const closedRoot = onClose() !== false;
+    if (closedRoot && trigger?.isConnected) trigger.focus({ preventScroll: true });
   };
   documentRef.addEventListener('keydown', handleKeyDown, true);
   return () => {

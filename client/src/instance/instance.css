@@ -27,7 +27,7 @@
 
 /* 字标沿用侧边栏品牌字号，作为内容列的起点 */
 .instance-wordmark.tune-wordmark {
-  display: block;
+  display: inline-flex;
   margin-bottom: clamp(30px, 6vh, 60px);
   font-size: 22px;
   letter-spacing: -0.05em;

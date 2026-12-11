@@ -69,7 +69,11 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          if [ "$RELEASE_TAG" = v1.0.0 ]; then npm run test:release; else npm test; fi
+          if [[ "$RELEASE_TAG" == v1.0.0 || "$RELEASE_TAG" =~ ^1\.0\.[0-9]+$ ]]; then
+            npm run test:release
+          else
+            npm test
+          fi
       - run: npm run build
       - run: npm run verify:dist-css
       - run: npm run verify:i18n

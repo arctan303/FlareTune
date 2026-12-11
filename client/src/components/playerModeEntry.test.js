@@ -11,8 +11,7 @@ test('only classic and artist-photo presentations are available', () => {
   assert.equal(PLAYER_MODE_META[PLAYER_MODES.CINEMATIC].name, '歌手写真');
 });
 
-test('immersive desktop reveals current mode while classic players use more menu choices', () => {
-  const entry = readSource('./PlayerSkinEntry.jsx');
+test('desktop and mobile players offer the same mode choices in the more menu', () => {
   const choices = readSource('./PlayerModeChoices.jsx');
   const classic = readSource('./fullscreen/ClassicDesktopLayout.jsx');
   const mobile = readSource('./fullscreen/MobilePlayerLayout.jsx');
@@ -21,21 +20,14 @@ test('immersive desktop reveals current mode while classic players use more menu
   const menu = readSource('./PlayerMoreMenu.jsx');
   const app = readSource('../app.jsx');
 
-  assert.match(entry, /const Icon = playerMode === PLAYER_MODES\.CLASSIC \? Disc3 : UserRound/);
-  assert.match(entry, /data-player-mode=\{playerMode\}/);
-  assert.match(entry, /aria-label=\{t\("当前\{p0\}，点击切换到\{p1\}"/);
-  assert.match(entry, /onClick=\{\(\) => setPlayerMode\(nextMode\)\}/);
-  assert.match(entry, /group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100/);
-  assert.match(entry, /t\("当前："\)\}\{currentLabel\}/);
-  assert.doesNotMatch(entry, /aria-haspopup|<PlayerModeChoices/);
   assert.match(choices, /AVAILABLE_PLAYER_MODES\.map/);
   assert.match(choices, /aria-checked=\{selected\}/);
   assert.doesNotMatch(classic, /PlayerSkinEntry/);
   assert.doesNotMatch(mobile, /PlayerSkinEntry/);
   assert.match(panes, /<PlayerMoreMenu[\s\S]*?showPlayerModes \/>/);
   assert.match(panes, /<PlayerControls[\s\S]*?showPlayerModes \/>/);
-  assert.match(immersive, /modeSwitcher=\{<PlayerSkinEntry variant="immersive" \/>\}/);
-  assert.match(menu, /showPlayerModes && \([\s\S]*?<PlayerModeChoices/);
+  assert.match(immersive, /toolEntry=\{<PlayerMoreMenu direction="down" showPlayerModes \/>\}/);
+  assert.match(menu, /showPlayerModes && <TrackMenuGroup[\s\S]*?<PlayerModeChoices/);
   assert.doesNotMatch(menu, /nextPlayerMode|切换到：/);
   assert.doesNotMatch(app, /PlayerSkinDrawer/);
   assert.equal(existsSync(new URL('./PlayerSkinDrawer.jsx', import.meta.url)), false);

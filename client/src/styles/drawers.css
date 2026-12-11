@@ -481,6 +481,26 @@
   color: var(--accent);
 }
 
+.queue-row__remove {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.queue-row:has(> :focus-visible) > .queue-row__remove {
+  position: relative;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .queue-row:hover > .queue-row__remove {
+    position: relative;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .queue-row__drag {
   display: flex;
   width: 28px;

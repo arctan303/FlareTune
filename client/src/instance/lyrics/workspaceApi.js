@@ -33,6 +33,9 @@ export function createNativeLyricsWorkspaceApi({ session, signal, isCurrent, fet
   return {
     getSources: trackId => request('lyrics/sources', { query: { trackId } }),
     getLyrics: songId => request(`${workspacePath(songId)}/workspace`),
+    rescrapeLyrics: (songId, { revision, recordingVersion, etag }) => request(`${workspacePath(songId)}/rescrape`, {
+      method: 'POST', body: { expectedRevision: revision, recordingVersion, etag },
+    }),
     getLyricsCandidates: (songId, { title, artist, source, signal: requestSignal } = {}) => request(`${workspacePath(songId)}/candidates`, {
       query: { title, artist, source: source === 'all' ? undefined : source }, signal: requestSignal,
     }),

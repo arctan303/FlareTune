@@ -351,7 +351,7 @@ test('account playlists and shared plugin transport retain independent Host owne
   assert.match(addToPlaylistModal, /playlist\.songCount \|\| 0/);
   // Result loading, empty and failure rendering is exercised by
   // catalog/CatalogReadState.behavior.test.js rather than a JSX spelling.
-  assert.match(readSource('./components/PlayerControls.jsx'), /toggleFavorite\(currentSong, event\)/);
+  assert.match(moreMenu, /toggleFavorite\(currentSong, event\)/);
   assert.doesNotMatch(moreMenu, /setIsAiReviewOpen|data-ai-entry|助手/);
   assert.match(favoriteAction, /accountPlaylistsStore\.getState\(\)\.removeSong/);
   assert.match(favoriteAction, /accountPlaylistsStore\.getState\(\)\.addSongs/);
@@ -449,33 +449,25 @@ test('all current overlays participate in inertness and browser-back closing', (
   assert.match(app, /if \(!closeTopOverlay\(state\)\)/);
 });
 
-test('desktop mode icon shows current state and mobile more menu holds explicit choices', () => {
-  const entry = readSource('./components/PlayerSkinEntry.jsx');
+test('fullscreen players use a shared menu for explicit presentation choices', () => {
   const classic = readSource('./components/fullscreen/ClassicDesktopLayout.jsx');
   const mobile = readSource('./components/fullscreen/MobilePlayerLayout.jsx');
   const panes = readSource('./components/fullscreen/MobileClassicPanes.jsx');
   const immersive = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
   const chrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
 
-  assert.match(entry, /aria-label=\{t\("当前\{p0\}，点击切换到\{p1\}", \{ p0: \(currentLabel\), p1: \(nextLabel\) \}\)\}/);
-  assert.match(entry, /onClick=\{\(\) => setPlayerMode\(nextMode\)\}/);
-  assert.match(entry, /group-hover:opacity-100/);
-  assert.doesNotMatch(entry, /aria-haspopup|<PlayerModeChoices/);
-  assert.match(entry, /type="button"/);
-
   assert.doesNotMatch(classic, /PlayerSkinEntry/);
   assert.doesNotMatch(mobile, /PlayerSkinEntry/);
   assert.match(panes, /<PlayerMoreMenu[\s\S]*?showPlayerModes \/>/);
   assert.match(panes, /<PlayerControls[\s\S]*?showPlayerModes \/>/);
-  assert.match(immersive, /modeSwitcher=\{<PlayerSkinEntry variant="immersive" \/>\}/);
-  assert.match(chrome, /modeSwitcher = null/);
+  assert.match(immersive, /toolEntry=\{<PlayerMoreMenu direction="down" showPlayerModes \/>\}/);
+  assert.match(chrome, /toolEntry = null/);
   assert.match(chrome, /stopPropagation\(\)/);
   assert.doesNotMatch(classic, /PlayerModeSwitcher/);
 });
 
 test('fullscreen lyric entry opens the shared workspace without a tools drawer', () => {
   const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
-  const toolsEntry = readSource('./components/LyricsWorkspaceEntry.jsx');
 
   const app = readSource('./app.jsx');
   const chrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
@@ -485,16 +477,14 @@ test('fullscreen lyric entry opens the shared workspace without a tools drawer',
   assert.match(moreMenu, /openLyricsWorkspace\(currentSong\)/);
   assert.match(moreMenu, /Boolean\(state\.authSession\.authenticated\)/);
 
-  assert.match(toolsEntry, /Boolean\(state\.authSession\.authenticated\)/);
-  assert.match(toolsEntry, /if \(!isAuthenticated \|\| !currentSong\?\.id\) return null;/);
-  assert.match(toolsEntry, /openLyricsWorkspace\(currentSong\)/);
+  assert.match(moreMenu, /isAuthenticated && currentSong\?\.id && <TrackMenuGroup label=\{t\('歌词工具'\)\}/);
 
   assert.doesNotMatch(app, /PlayerToolsDrawer/);
   assert.match(readSource('./components/MainContent.jsx'), /<NativeLyricsWorkspace/);
   assert.doesNotMatch(app, /isLyricsWorkspaceOpen/);
 
   assert.match(chrome, /toolEntry = null/);
-  assert.match(immersive, /toolEntry=\{<LyricsWorkspaceEntry variant="immersive" \/>\}/);
+  assert.match(immersive, /toolEntry=\{<PlayerMoreMenu/);
 });
 
 test('daily suggestions stay auth-gated and persist versioned scoped browser data', () => {

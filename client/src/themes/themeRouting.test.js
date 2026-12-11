@@ -23,12 +23,13 @@ test('fullscreen routing is driven by player mode and keeps responsive layout', 
 });
 
 test('player mode state is visible on desktop hover and selectable in mobile more menu', () => {
-  const entry = readSource('../components/PlayerSkinEntry.jsx');
+  const entry = readSource('../components/PlayerMoreMenu.jsx');
+  const choices = readSource('../components/PlayerModeChoices.jsx');
   const mobile = readSource('../components/fullscreen/MobilePlayerLayout.jsx');
   const panes = readSource('../components/fullscreen/MobileClassicPanes.jsx');
-  assert.match(entry, /data-player-mode=\{playerMode\}/);
-  assert.match(entry, /t\("当前："\)\}\{currentLabel\}/);
-  assert.match(entry, /setPlayerMode\(nextMode\)/);
+  assert.match(choices, /data-player-mode-option=\{mode\}/);
+  assert.match(choices, /aria-checked=\{selected\}/);
+  assert.match(entry, /setPlayerMode\(mode\)/);
   assert.match(entry, /type="button"/);
   assert.doesNotMatch(mobile, /PlayerSkinEntry/);
   assert.match(panes, /<PlayerMoreMenu[\s\S]*?showPlayerModes \/>/);
@@ -36,6 +37,7 @@ test('player mode state is visible on desktop hover and selectable in mobile mor
 
 test('classic fullscreen maintains responsive player layout baseline and styles', () => {
   const classicStyles = readSource('../components/fullscreen/classic-player.css');
+  const desktopStyles = readSource('../components/fullscreen/classic-desktop.css');
   const mobileStyles = readSource('../components/fullscreen/classic-mobile.css');
   const classicPlayer = [
     readSource('../components/fullscreen/MobileClassicPlayer.jsx'),
@@ -65,7 +67,12 @@ test('classic fullscreen maintains responsive player layout baseline and styles'
   assert.doesNotMatch(playerBar, /portrait/);
   assert.match(playerBar, /isExpanded = activeFullScreen && isDesktop && isImmersiveMode/);
   assert.match(playerBar, /isHidden = \(activeFullScreen && \(!isDesktop \|\| !isImmersiveMode\)\) \|\| isSidebarPlayer/);
-  assert.match(controls, /iconStrokeWidth = 1\.75/);
+  assert.match(desktopStyles, /\.classic-player__stage\s*\{[^}]*grid-template-columns:\s*var\(--classic-cover-size\)\s+minmax\(0,\s*1fr\);[^}]*gap:\s*var\(--classic-gap\);/);
+  assert.match(desktopStyles, /--classic-controls-width:\s*var\(--classic-cover-size\);/);
+  const transportStrokeWidth = Number(controls.match(/\bconst iconStrokeWidth\s*=\s*(\d+(?:\.\d+)?)\s*;/)?.[1]);
+  assert.ok(transportStrokeWidth > 2.2, 'classic transport icons use a heavier stroke than the previous 2.2 width');
+  assert.match(controls, /<PlaybackModeIcon\b[^>]*strokeWidth=\{iconStrokeWidth\}/);
+  assert.match(controls, /<ListMusic\b[^>]*strokeWidth=\{iconStrokeWidth\}/);
   assert.match(controls, /fill="currentColor"/);
   assert.match(lyrics, /iconStrokeWidth = 1\.75/);
   assert.match(classicStyles, /\.classic-controls__progress-fill \{[\s\S]*#ffffff/);

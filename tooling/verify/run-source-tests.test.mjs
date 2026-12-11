@@ -35,6 +35,7 @@ test('the release suite retains fresh HTTP, auth, media, source and web tests', 
   for (const test of [
     'tooling/verify/fresh-install-http.test.mjs', 'tooling/verify/fresh-account-avatar-http.test.mjs',
     'tooling/verify/source-file-line-limit.test.js', 'tooling/release/release-workflow.test.mjs',
+    'tooling/loudness/backfill-loudness.test.mjs',
     'server/src/auth/local/rateLimit.test.js', 'server/src/routes/localCatalogMedia.test.js',
     'server/src/instance/credentialFormat.test.js', 'server/src/utils/lyricDocument.test.js',
     'server/src/utils/lyricsParsing.test.js', 'server/src/utils/songLanguage.test.js',

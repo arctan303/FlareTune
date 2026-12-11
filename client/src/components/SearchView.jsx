@@ -38,7 +38,8 @@ import CatalogReadState from './catalog/CatalogReadState.jsx';
 import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
 import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
-import { insertNextWithFeedback, playSingleAsNextWithFeedback } from '../services/playerActions.js';
+import { insertNextWithFeedback, playFromDiscovery } from '../services/playerActions.js';
+import { fetchSongById } from '../services/songApi.js';
 
 import { HighlightText } from './search/HighlightText.jsx';
 import { SearchTrackRow } from './search/SearchTrackRow.jsx';
@@ -230,7 +231,8 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
     syncBrowserHistory(url);
   };
 
-  const hasCatalogQuery = Boolean(catalogQuery.trim());
+  const exactIdSearch = /^id:/iu.test(catalogQuery.trim());
+  const hasCatalogQuery = Boolean(catalogQuery.trim()) && !exactIdSearch;
   const artistResults = useCatalogPage('artists', { query: catalogQuery, language: songSubCategory, limit: 7, refreshKey: refreshVersion, retainWhileDisabled: true, recoverable: true,
     enabled: hasCatalogQuery && subView === 'overview' });
   const albumResults = useCatalogPage('albums', { query: catalogQuery, language: songSubCategory, limit: 10, refreshKey: refreshVersion, retainWhileDisabled: true, recoverable: true,
@@ -265,6 +267,39 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
       setIsFiltering(false);
       prevQueryRef.current = '';
       return undefined;
+    }
+
+    if (/^id:/iu.test(q)) {
+      const id = q.slice(3).trim();
+      const controller = new AbortController();
+      const settle = (nextStatus, song = null, warnings = []) => {
+        if (controller.signal.aborted || generation !== searchGenerationRef.current) return;
+        setSongs(song ? [song] : []);
+        setSongSourceWarnings(warnings);
+        setStatus(nextStatus);
+      };
+      setSongs([]);
+      setSongSourceWarnings([]);
+      setNextCursor(null);
+      setHasMore(false);
+      setIsFiltering(false);
+      prevQueryRef.current = '';
+      if (!/^[A-Za-z0-9_-]{1,256}$/u.test(id)) {
+        settle('ready');
+        return undefined;
+      }
+      setStatus('loading');
+      void fetchSongById(id, { apiBase: getSearchApiBase(), signal: controller.signal, expectedAccountId: accountId })
+        .then((song) => {
+          const playable = isPlayableSong(song);
+          settle('ready', playable ? song : null, song && !playable ? ['暂时无法播放'] : []);
+        })
+        .catch((error) => {
+          if (error.status === 404) settle('ready');
+          else if (error.status === 401) settle('unauthorized');
+          else settle('error');
+        });
+      return () => controller.abort();
     }
 
     // Full artist/album views have their own paged query. Song rows are only
@@ -364,7 +399,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, isAuthenticated, songSubCategory, subView, refreshVersion]);
+  }, [query, isAuthenticated, accountId, songSubCategory, subView, refreshVersion]);
 
   useEffect(() => {
     setActiveIndex(-1);
@@ -390,14 +425,14 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   const matchedArtists = artistResults.items;
   const matchedPlaylists = React.useMemo(() => {
     const keyword = query.trim().toLowerCase();
-    if (!keyword) return [];
+    if (!keyword || exactIdSearch) return [];
     return (accountPlaylists || []).filter((pl) => {
       const displayName = pl.kind === 'favorite' ? t('我的收藏') : (pl.name || '');
       return displayName.toLowerCase().includes(keyword)
         || String(pl.name || '').toLowerCase().includes(keyword)
         || String(pl.description || '').toLowerCase().includes(keyword);
     }).slice(0, 12);
-  }, [accountPlaylists, query]);
+  }, [accountPlaylists, exactIdSearch, query]);
 
   const subFilterOptions = [
     { key: 'all', label: '全部' },
@@ -410,6 +445,12 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   ];
 
   const filteredSongs = songs;
+
+  const playSearchResult = (song) => {
+    if (!playFromDiscovery(song, filteredSongs)) return false;
+    recordRecentEntity({ type: 'song', id: song.id, title: song.title, artist: song.artist, coverUrl: song.cover_url, song });
+    return true;
+  };
 
   const loadMore = async () => {
     if (loadingMore || status !== 'ready' || !nextCursor || isFiltering) return;
@@ -463,16 +504,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
       e.preventDefault();
       if (draftQuery.trim() === query.trim() && activeIndex >= 0 && filteredSongs[activeIndex]) {
         const targetSong = filteredSongs[activeIndex];
-        recordRecentEntity({
-          type: 'song',
-          id: targetSong.id,
-          title: targetSong.title,
-          artist: targetSong.artist,
-          coverUrl: targetSong.cover_url,
-          song: targetSong,
-        });
-        playSong(targetSong, filteredSongs);
-        showToast(t("已开始播放 {p0}", { p0: (targetSong.title) }));
+        if (playSearchResult(targetSong)) showToast(t("已开始播放 {p0}", { p0: targetSong.title }));
         return;
       }
       submitSearch();
@@ -524,16 +556,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
     const currentList = usePlayerStore.getState().playlist || [];
     const current = usePlayerStore.getState().currentSong;
     if (!current) {
-      recordRecentEntity({
-        type: 'song',
-        id: filteredSongs[0].id,
-        title: filteredSongs[0].title,
-        artist: filteredSongs[0].artist,
-        coverUrl: filteredSongs[0].cover_url,
-        song: filteredSongs[0],
-      });
-      playSong(filteredSongs[0], filteredSongs);
-      showToast(t("已开始播放全部 {p0} 首歌曲", { p0: (filteredSongs.length) }));
+      handlePlayAll();
       return;
     }
     const currentIdx = currentList.findIndex((s) => s.id === current.id);
@@ -568,7 +591,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
 
   const canRetrySongSource = status === 'ready' && (subView === 'overview' || subView === 'songs')
     && canRestartYouTubeSongSearch(songSourceWarnings);
-  const sourceWarning = (canRetrySongSource && youtubeSearchWarning(songSourceWarnings)) || youtubeSearchWarning(subView === 'artists' ? fullArtistResults.sourceWarnings
+  const sourceWarning = exactIdSearch ? songSourceWarnings[0] : (canRetrySongSource && youtubeSearchWarning(songSourceWarnings)) || youtubeSearchWarning(subView === 'artists' ? fullArtistResults.sourceWarnings
     : subView === 'albums' ? fullAlbumResults.sourceWarnings
       : [...songSourceWarnings, ...(artistResults.sourceWarnings || []), ...(albumResults.sourceWarnings || [])]);
 
@@ -681,7 +704,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                         key={item.type === 'song' ? `song-${item.id}` : `artist-${artistIdentity(item)}`}
                         item={item}
                         onPlaySong={(s) => {
-                          playSingleAsNextWithFeedback(s);
+                          playFromDiscovery(s, recentEntities.filter((entry) => entry.type === 'song').map((entry) => entry.song || entry));
                           showToast(t("已开始播放 {p0}", { p0: (s.title) }));
                         }}
                         onOpenArtist={handleOpenArtist}
@@ -702,13 +725,14 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
           </div>
         )}
 
-        {subView === 'overview' && status === 'ready' && !canRetrySongSource && songs.length === 0 && matchedArtists.length === 0 && matchedPlaylists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && songSubCategory === 'all' && (
+        {exactIdSearch && status === 'ready' && !songs.length && !sourceWarning && <p className="theme-empty mx-auto max-w-2xl p-8 text-center text-sm">{t('歌曲不存在或无法播放')}</p>}
+        {!exactIdSearch && subView === 'overview' && status === 'ready' && !canRetrySongSource && songs.length === 0 && matchedArtists.length === 0 && matchedPlaylists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && songSubCategory === 'all' && (
           <div className="theme-empty mx-auto max-w-2xl rounded-2xl p-8 text-center text-sm">{t("没有找到与“")}{query.trim()}{t("”匹配的内容。")}</div>
         )}
 
         {['ready', 'loading', 'error'].includes(status) && (status !== 'ready' || subView !== 'overview' || songs.length > 0 || matchedArtists.length > 0 || matchedPlaylists.length > 0 || albumResults.items.length > 0 || songSubCategory !== 'all' || artistResults.status !== 'ready' || albumResults.status !== 'ready' || artistResults.requestError || albumResults.requestError) && (
           <div className="w-full">
-            {subView === 'overview' && status === 'ready' && !canRetrySongSource && filteredSongs.length === 0 && matchedArtists.length === 0 && matchedPlaylists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && (
+            {!exactIdSearch && subView === 'overview' && status === 'ready' && !canRetrySongSource && filteredSongs.length === 0 && matchedArtists.length === 0 && matchedPlaylists.length === 0 && albumResults.items.length === 0 && artistResults.status === 'ready' && albumResults.status === 'ready' && !artistResults.requestError && !albumResults.requestError && (
               <div className="theme-empty mx-auto my-6 rounded-2xl p-8 text-center text-sm">
                 <p className="mb-3 text-[var(--muted)]">{t("当前筛选下没有与“")}{query.trim()}{t("”匹配的内容。")}</p>
                 {songSubCategory !== 'all' && (
@@ -724,7 +748,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
             {/* 概览模式 (Search Overview) */}
             <div hidden={subView !== 'overview'} style={subView === 'overview' ? undefined : { display: 'none' }}>
                 {/* 歌手 */}
-                {(matchedArtists.length > 0 || artistResults.status !== 'ready' || artistResults.requestError) && (
+                {!exactIdSearch && (matchedArtists.length > 0 || artistResults.status !== 'ready' || artistResults.requestError) && (
                   <div className="mb-8">
                     <div className="mb-3 px-1 flex items-center justify-between">
                       <SectionHeading title={t("歌手")} onViewAll={hasPreviewOverflow({
@@ -830,17 +854,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                             isMenuOpen={isMenuOpen}
                             isBulkSelecting={isBulkSelecting}
                             isBulkSelected={selectedSongIds.includes(String(song.id))}
-                            onPlay={(targetSong) => {
-                              recordRecentEntity({
-                                type: 'song',
-                                id: targetSong.id,
-                                title: targetSong.title,
-                                artist: targetSong.artist,
-                                coverUrl: targetSong.cover_url,
-                                song: targetSong,
-                              });
-                              playSingleAsNextWithFeedback(targetSong);
-                            }}
+                            onPlay={playSearchResult}
                             onToggleLiked={toggleLiked}
                             onAnimationEnd={clearAddedAnimation}
                             onAddToPlaylist={(selectedSong, event) => {
@@ -859,7 +873,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                   </div>
                 )}
 
-                {(albumResults.items.length > 0 || albumResults.status !== 'ready' || albumResults.requestError) && (
+                {!exactIdSearch && (albumResults.items.length > 0 || albumResults.status !== 'ready' || albumResults.requestError) && (
                   <div className="mb-8">
                     <div className="mb-3 px-1"><SectionHeading title={t("专辑")} onViewAll={hasPreviewOverflow({
                       renderedCount: Math.min(albumResults.items.length, 10), visibleCount: albumVisibleCount,
@@ -919,17 +933,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                         isMenuOpen={isMenuOpen}
                         isBulkSelecting={isBulkSelecting}
                         isBulkSelected={selectedSongIds.includes(String(song.id))}
-                        onPlay={(targetSong) => {
-                          recordRecentEntity({
-                            type: 'song',
-                            id: targetSong.id,
-                            title: targetSong.title,
-                            artist: targetSong.artist,
-                            coverUrl: targetSong.cover_url,
-                            song: targetSong,
-                          });
-                          playSingleAsNextWithFeedback(targetSong);
-                        }}
+                        onPlay={playSearchResult}
                         onToggleLiked={toggleLiked}
                         onAnimationEnd={clearAddedAnimation}
                         onAddToPlaylist={(selectedSong, event) => {

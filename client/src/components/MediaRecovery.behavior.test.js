@@ -47,6 +47,7 @@ test('unavailable external albums keep the stable reference needed to remove the
       '../services/musicSources.js': { getMusicSourcesRevision: () => 0 },
       '../i18n/index.js': { t: value => value }, 'lucide-react': {},
       '../services/catalogRead.js': { peekCachedAlbum: () => null, async readAlbum() { throw new Error('unavailable'); } },
+      '../services/playerActions.js': { enqueueWithFeedback() {}, playShuffledWithFeedback() {} },
       '../store/usePlayerStore.js': { usePlayerStore: playerStore },
       '../store/usePlayHistoryStore.js': { usePlayHistoryStore: { getState: () => ({ recordCollectionPlay() {} }) } },
       './catalog/BatchSongBar.jsx': 'batch-bar',
@@ -65,7 +66,7 @@ test('unavailable external albums keep the stable reference needed to remove the
   harness.unmount();
 });
 
-test('listening stats distinguish first load from refresh and retain the last authoritative list on failure', async () => {
+test('listening stats fetch on entry, offer a retry after failure, and reset on account switch', async () => {
   const requests = [];
   const state = { ownerSubject: 'first', identityReady: true, topSongs: [{ id: 'cached', title: 'Cached partial' }],
     setDetailViewActive() {}, refreshRemoteStats: () => new Promise(resolve => requests.push(resolve)) };
@@ -76,12 +77,12 @@ test('listening stats distinguish first load from refresh and retain the last au
       './PageBackButton.jsx': 'back', './TrackRow.jsx': 'track', './catalog/CatalogSkeleton.jsx': 'skeleton' }, globals: {} });
   let tree = harness.render({ songsMap: {} }); assert.equal(flatten(tree).some(node => node.type === 'skeleton'), true);
   assert.equal(flatten(tree).some(node => node.type === 'track'), false, 'persisted partial stats are not treated as an authoritative first view');
-  state.topSongs = [{ id: 'one', title: 'Remote' }]; requests[0]({ ok: true }); await flushBackgroundAsync();
+  requests[0]({ ok: false }); await flushBackgroundAsync(); tree = harness.render();
+  assert.equal(flatten(tree).some(node => node.props?.role === 'alert'), true);
+  flatten(tree).find(node => node.type === 'button').props.onClick();
+  state.topSongs = [{ id: 'one', title: 'Remote' }]; requests[1]({ ok: true }); await flushBackgroundAsync();
   tree = harness.render(); assert.equal(flatten(tree).filter(node => node.type === 'track').length, 1);
-  flatten(tree).find(node => node.type === 'button').props.onClick(); tree = harness.render();
-  assert.equal(flatten(tree).filter(node => node.type === 'track').length, 1, 'refresh keeps the verified songs usable');
-  requests[1]({ ok: false }); await flushBackgroundAsync(); tree = harness.render();
-  assert.equal(flatten(tree).filter(node => node.type === 'track').length, 1); assert.equal(flatten(tree).some(node => node.props?.role === 'alert'), true);
+  assert.equal(flatten(tree).some(node => node.type === 'button'), false, 'the retry disappears after a successful read');
   state.ownerSubject = 'second'; tree = harness.render(); assert.equal(flatten(tree).some(node => node.type === 'track'), false, 'account switches do not inherit the old verified list');
   harness.unmount();
 });
@@ -94,7 +95,16 @@ test('queue exposes keyboard-activatable songs and bounded arrow-key reordering 
   const harness = createBackgroundModuleHarness({ file: new URL('./PlaylistDrawer.jsx', import.meta.url),
     modules: { '../i18n/index.js': { t: (value, vars = {}) => value.replace(/\{(\w+)\}/g, (_all, key) => vars[key] ?? key) },
       'lucide-react': {}, '../store/usePlayerStore': { usePlayerStore },
-      '../store/useUIStore': { useUIStore: selector => selector({ isPlaylistOpen: true, setIsPlaylistOpen() {}, openAddToPlaylist() {}, authSession: { authenticated: true } }) },
+      '../store/useUIStore': { showToast() {}, useUIStore: selector => selector({ isPlaylistOpen: true, setIsPlaylistOpen() {}, openAddToPlaylist() {}, authSession: { authenticated: true } }) },
+      '../accountPlaylists.js': { accountPlaylistsStore: { getState: () => ({ createPlaylist: async () => ({ outcome: 'applied', playlist: { id: 'pl_q', name: 'Queue' } }) }) } },
+      '../utils/saveQueueAsPlaylist.js': {
+        MAX_QUEUE_PLAYLIST_NAME_LENGTH: 40,
+        MAX_QUEUE_PLAYLIST_TRACKS: 500,
+        extractSaveableQueueTrackIds: (list) => ({ trackIds: list.map((item) => item.id), truncatedCount: 0, skippedCount: 0 }),
+        formatDefaultQueueTimestamp: () => '2026-12-09 12:00',
+        saveQueueAsPlaylist: async () => ({ name: 'Queue', savedCount: 2 }),
+        validateQueuePlaylistName: (value) => String(value ?? '').trim() || null,
+      },
       '../hooks/useFavoriteSongAction.js': { useFavoriteSongAction: () => ({ favoriteSongIds: new Set(), toggleFavorite() {} }) },
       '../services/playerActions.js': { insertNextWithFeedback() {} },
       './catalog/SongActionsMenu.jsx': 'song-menu',
@@ -107,6 +117,9 @@ test('queue exposes keyboard-activatable songs and bounded arrow-key reordering 
   const song = buttons.find(node => node.props['aria-label'] === '播放 Two - Artist');
   assert.ok(song, 'playing a queue item is exposed as a native button'); song.props.onClick(); assert.deepEqual(played, ['two']);
   const handle = buttons.find(node => node.props['aria-label'] === '调整 One 排序，使用上下方向键移动');
+  const more = buttons.find(node => node.props['aria-label'] === '歌曲选项：One');
+  const remove = buttons.find(node => node.props['aria-label'] === '从播放列表移出 One');
+  assert.deepEqual(buttons.slice(buttons.indexOf(handle) - 2, buttons.indexOf(handle) + 1), [remove, more, handle]);
   let prevented = 0; const press = key => handle.props.onKeyDown({ key, preventDefault: () => prevented++, stopPropagation() {} });
   press('ArrowUp'); assert.equal(moved.length, 0); press('ArrowDown'); assert.deepEqual(moved, [[0, 1]]); assert.equal(prevented, 2);
   harness.unmount();

@@ -9,7 +9,7 @@ FlareTune is a personal streaming media hub. After an administrator deploys an i
 1. Ask your instance administrator for the site address and an account. Open the address in a browser. In the Android app, enter the instance's HTTPS root URL, such as `https://music.example.com`.
 2. After signing in, pick a track on **Home**, or enter a title or artist in **Search**. Search covers the instance library and enabled external sources.
 3. Start playback and open the player to see the current track and queue. To find the track later, favorite it or use its menu to add it to a personal playlist.
-4. Sign in to the same instance and account on another device. Open **Library** to find your favorites and playlists. Each client keeps its own queue and playback position.
+4. Sign in to the same instance and account on another device. Open **Library** to find your favorites and playlists. To pick up the queue, refresh the web player while it is idle, or open the Android app or use its sidebar refresh.
 
 If Home is empty, check whether the administrator has uploaded music or enabled an external source. Administrators can start with [uploads and deletion](administration.en.md#uploads-and-deletion).
 
@@ -21,7 +21,7 @@ If Home is empty, check whether the administrator has uploaded music or enabled 
 - **Library**: manage Favorites, personal playlists, and artists or albums you have pinned to your personal library (from both local and external sources), with custom ordering.
 - **Player**: queue, repeat and shuffle, desktop and mobile fullscreen layouts, cover or artist-photo view, and synchronized lyrics when available.
 
-The web player and Android client each keep their own playback queue and state, while favorites, personal playlists and pinned items are shared across devices. The Android client also supports background and lock screen controls plus offline downloads for your library.
+The web player and compatible Android clients share favorites, personal playlists, and pinned items. Opening or refreshing an idle player can load the latest queue for your account. The player shows where the queue came from and waits for you to press play. A different track starts at the beginning. If the track is the same, the current device keeps its position. The Android client also supports background and lock screen controls plus offline downloads for your library.
 
 ### Find the right version of a song
 
@@ -63,7 +63,7 @@ Administrators also see **Feature Settings** (Lyrics, AI, External Sources) and 
 | --- | --- |
 | Android sign-in fails | Check that you entered the instance's HTTPS root URL. Open the same address in a browser and try the same account to check that both work. |
 | A track appears in search but fails to play | Check the track's source and the playback message. If several tracks from that source fail, ask your administrator to check [External Sources](administration.en.md#external-sources). |
-| Favorites or playlists are missing on another device | Check that you signed in to the same account on the same instance. If only the queue differs, open a synced playlist to continue listening. |
+| Favorites, playlists, or the latest queue are missing on another device | Check that you signed in to the same account on the same instance. Pause the receiving player, then refresh the web page or use the Android sidebar refresh. |
 | Lyrics drift further as the song plays | Check the recording in the [lyrics workbench](lyric-workbench.en.md#adjust-timing-or-clear-lyrics) before adjusting the timing. |
 
 ## Installation and clients

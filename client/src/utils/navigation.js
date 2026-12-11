@@ -9,6 +9,7 @@ export const SUPPORTED_PAGES = ['home', 'discover', 'history', 'stats', 'search'
 export const DEFAULT_PAGE = 'home';
 const SETTINGS_PATHS = Object.freeze({
   appearance: '/settings/appearance',
+  listening: '/settings/listening',
   personal: '/settings/personal',
   connections: '/settings/connections',
   'admin-lyrics': '/settings/features/lyrics',

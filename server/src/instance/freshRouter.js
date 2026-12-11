@@ -29,6 +29,8 @@ import { readArtistCatalog, withLinkedArtistCards } from './freshArtistCatalog.j
 import { findArtistLinkCandidates, readArtistLinks, updateArtistLink } from './freshArtistLinks.js';
 import { isD1ReadQuotaError, isTransientD1Error, retryAfterDailyD1Reset } from './freshD1Errors.js';
 import { readFreshSyncState } from './freshSyncState.js';
+import { deletePlaybackCheckpoint, readPlaybackCheckpoint, readPlaybackCheckpointSummary, writePlaybackCheckpoint } from './freshPlaybackCheckpoint.js';
+import { resolveUncachedYouTubeTracks, unresolvedYouTubeTrackIds } from './freshTrackResolution.js';
 import { registerVisitedYouTubeArtist, withStoredYouTubeArtwork } from './freshVisitedArtists.js';
 import { acquireVisitedArtistPhoto, chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotos, readArtistPhotoWorkspace,
   resolveArtistPhotoIdentity, selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto } from './freshArtistPhotos.js';
@@ -36,7 +38,7 @@ import { handleFreshGoogle, isPublicFreshGoogleRoute } from './freshGoogle.js';
 import { handleFreshSubsonic, readFreshSubsonicSettings, writeFreshSubsonicSettings } from './freshSubsonic.js';
 import { handleFreshXiaomi, handleFreshXiaomiMedia } from './freshXiaomi.js';
 import { allowsFreshOrigin, readFreshLyricSettings, readFreshSettings, writeFreshLyricSettings, writeFreshSetting } from './freshSettings.js';
-import { handleFreshProfile, readFreshUiLanguage } from './freshProfile.js';
+import { handleFreshListeningPreferences, handleFreshProfile, readFreshUiLanguage } from './freshProfile.js';
 import { handleFreshAccountAvatar, readFreshAvatarSlot } from './freshAccountAvatar.js';
 import {
   authenticatePassword, changeFreshPassword, claimFreshInstance, createFreshAccount, FRESH_SCHEMA_VERSION,
@@ -95,8 +97,8 @@ function catalogBody(body) {
     || !/^[a-z0-9_-]{1,128}$/iu.test(body.clientRequestId))) {
     throw new InstanceRequestError('INVALID_REQUEST', 400, 'Invalid upload request ID');
   }
-  const { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId } = body;
-  return { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId };
+  const { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId, trackGainDb, trackPeak } = body;
+  return { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId, trackGainDb, trackPeak };
 }
 
 async function handleMedia(request, path, context) {
@@ -186,8 +188,7 @@ async function handleCatalog(request, url, context) {
         enabled: row.extension_enabled === 1, status: row.extension_status,
       }));
     }
-    const remoteIds = ids.filter(id => !rows.has(id) && id.startsWith(TRACK_ID_PREFIX)
-      && /^[A-Za-z0-9_-]{11}$/u.test(id.slice(TRACK_ID_PREFIX.length)));
+    const remoteIds = unresolvedYouTubeTrackIds(ids, rows);
     const sourceWarnings = [];
     const youtubeRows = [...rows.values()].filter(track => track.source === youtube.id && track.availability.status === 'available');
     if (remoteIds.length || youtubeRows.length) {
@@ -198,12 +199,7 @@ async function handleCatalog(request, url, context) {
         });
       }
       if (remoteIds.length && state.enabled && state.status === 'ready') {
-        const bounded = remoteIds.slice(0, 6);
-        const resolved = await Promise.allSettled(bounded.map(id => youtube.getTrack(context, id, options)));
-        resolved.forEach((entry, i) => {
-          if (entry.status === 'fulfilled' && entry.value?.id === bounded[i]) rows.set(bounded[i], entry.value);
-        });
-        if (resolved.some(entry => entry.status === 'rejected') || remoteIds.length > bounded.length) {
+        if (await resolveUncachedYouTubeTracks(context, remoteIds, rows, options)) {
           sourceWarnings.push({ source: youtube.id, code: 'unavailable', reason: 'YOUTUBE_RESOLVE_PARTIAL' });
         }
       }
@@ -337,7 +333,11 @@ async function handleAdmin(request, url, context, session) {
         cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit'), signal: request.signal, includeTotal }));
     }
     return success(await local.listTracks(context, {
-      cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit'), includeUnavailable: true, includeTotal,
+      cursor: url.searchParams.get('cursor'),
+      limit: url.searchParams.get('limit'),
+      includeUnavailable: true,
+      includeTotal,
+      missingLoudness: url.searchParams.get('missingLoudness') === '1',
     }));
   }
   if (path === '/api/admin/catalog/tracks' && request.method === 'POST') {
@@ -345,6 +345,19 @@ async function handleAdmin(request, url, context, session) {
     if (!body.mediaRef || !body.clientRequestId) return failure('INVALID_REQUEST', 400, 'An uploaded file and request ID are required');
     const result = await local.createTrackIdempotent(context, body);
     return success(result, result.created ? 201 : 200);
+  }
+  const trackLoudness = /^\/api\/admin\/catalog\/tracks\/(trk_loc_[A-Za-z0-9_-]+)\/loudness$/u.exec(path)?.[1];
+  if (trackLoudness && request.method === 'PUT') {
+    const input = await readBoundedJson(request, 4096);
+    if (typeof input.expectedRecordingVersion !== 'string' || !input.expectedRecordingVersion.trim()) {
+      return failure('INVALID_REQUEST', 400, 'A track recording version is required');
+    }
+    const value = await local.updateTrackLoudness(context, trackLoudness, {
+      trackGainDb: input.trackGainDb,
+      trackPeak: input.trackPeak,
+      expectedRecordingVersion: input.expectedRecordingVersion,
+    });
+    return value ? success(value) : failure('NOT_FOUND', 404, 'Track not found');
   }
   const track = /^\/api\/admin\/catalog\/tracks\/(trk_loc_[A-Za-z0-9_-]+)$/u.exec(path)?.[1];
   if (track && request.method === 'GET') {
@@ -483,7 +496,22 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
     if (session.mode !== 'normal') return failure('FORBIDDEN', 403, 'Change the temporary password first');
     const context = { db, env, executionContext, session, cors, accountId: session.account.accountId, youtube, signal: request.signal };
     if (method === 'GET' && path === '/api/account/sync-state') {
-      return success(await readFreshSyncState(db, context.accountId));
+      return success(await readFreshSyncState(db, context.accountId, {
+        includePlaybackCheckpoint: url.searchParams.get('includePlaybackCheckpoint') !== '0',
+      }));
+    }
+    if (path === '/api/account/playback-checkpoint') {
+      if (method === 'GET') {
+        if (url.searchParams.get('summary') === '1') {
+          return success({ checkpoint: await readPlaybackCheckpointSummary(db, context.accountId) });
+        }
+        return success(await readPlaybackCheckpoint(db, context.accountId, context));
+      }
+      if (method === 'PUT') return success(await writePlaybackCheckpoint(db, session, await readBoundedJson(request, 24 * 1024)));
+      if (method === 'DELETE') return success(await deletePlaybackCheckpoint(db, session));
+    }
+    if (['GET', 'PATCH'].includes(method) && path === '/api/account/listening-preferences') {
+      return await handleFreshListeningPreferences(request, context, success);
     }
     if (method === 'PATCH' && ['/api/account/profile', '/api/account/ui-language'].includes(path)) {
       return await handleFreshProfile(request, url, context, success);

@@ -106,6 +106,18 @@ export function resolveTrackAvailability(row, availabilityOrExtState) {
   };
 }
 
+function finiteTrackGainDb(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= -60 && num <= 30 ? num : null;
+}
+
+function finiteTrackPeak(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 && num <= 16 ? num : null;
+}
+
 /**
  * Format a tracks DB row or provider track object into the canonical UnifiedTrackDTO.
  * @param {Record<string, any>} row
@@ -128,6 +140,8 @@ export function formatUnifiedTrack(row, availability = undefined) {
   const coverUrl = row.coverUrl !== undefined
     ? row.coverUrl
     : formatCoverUrl(row.cover_url ?? row.cover_ref ?? null);
+  const trackGainDb = finiteTrackGainDb(row.replaygain_track_db ?? row.trackGainDb);
+  const trackPeak = finiteTrackPeak(row.replaygain_track_peak ?? row.trackPeak);
 
   return {
     id: row.id,
@@ -144,6 +158,8 @@ export function formatUnifiedTrack(row, availability = undefined) {
     duration: row.duration_sec ?? row.duration ?? null,
     ...((row.mime_type ?? row.mimeType) && { mimeType: row.mime_type ?? row.mimeType }),
     fileSize: row.file_size ?? row.fileSize ?? null,
+    trackGainDb,
+    trackPeak,
     updatedAt: row.updated_at ?? row.updatedAt ?? null,
     language: row.language ?? null,
     coverUrl,
