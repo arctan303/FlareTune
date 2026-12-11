@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createBackgroundModuleHarness } from '../../test/fullscreenBackgroundHarness.js';
+import { createBackgroundModuleHarness, createBackgroundScheduler } from '../../test/fullscreenBackgroundHarness.js';
 
 for (const error of [false, true]) {
   test(`${error ? 'failed' : 'waiting'} drawer is labelled, closes with Escape and traps its own focus`, () => {
@@ -13,13 +13,20 @@ for (const error of [false, true]) {
     const reload = { ...close, focus() { document.activeElement = this; } };
     const controls = error ? [close, reload] : [close];
     const panel = { querySelectorAll: () => controls, contains: element => controls.includes(element) };
+    const scheduler = createBackgroundScheduler();
     const harness = createBackgroundModuleHarness({
       file: new URL('./DrawerFallbackSurface.jsx', import.meta.url),
       modules: { '../../i18n/index.js': { t: text => text } },
-      globals: { document }, nodes: { div: root, section: panel, button: close },
+      globals: { document, ...scheduler }, nodes: { div: root, section: panel, button: close },
     });
     const props = { title: 'Current queue', isOpen: true, error, onClose: () => { closed++; }, onReload() {} };
-    const view = harness.render(props);
+    let view = harness.render(props);
+    if (!error) {
+      assert.equal(view, null);
+      assert.equal(handlers.size, 0);
+      scheduler.expire(180);
+      view = harness.render();
+    }
     assert.equal(view.props.role, 'dialog');
     assert.equal(view.props['aria-modal'], 'true');
     assert.equal(view.props['aria-label'], 'Current queue');
