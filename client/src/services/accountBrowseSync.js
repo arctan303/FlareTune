@@ -37,7 +37,7 @@ function publishCatalogRevision(base, subject, revision, changed) {
 
 export function createBrowseSync({ subject, base = getApiBaseUrl(), now = Date.now,
   read = async () => {
-    const response = await authenticatedFetch(`${base}/api/account/sync-state`, {
+    const response = await authenticatedFetch(`${base}/api/account/sync-state?includePlaybackCheckpoint=0`, {
       credentials: 'include', cache: 'no-store',
       signal: AbortSignal.timeout(8_000),
       headers: { 'X-FlareTune-Expected-Account': subject },
@@ -50,7 +50,6 @@ export function createBrowseSync({ subject, base = getApiBaseUrl(), now = Date.n
   saveSnapshot = value => writeBrowseSnapshot(base, subject, 'revisions', value),
   refreshLibrary,
   catalogChanged = revision => publishCatalogRevision(base, subject, revision, true),
-  onPlaybackCheckpoint = () => {},
   isCurrent = () => true,
 } = {}) {
   let previous = openSnapshot() ?? {};
@@ -64,9 +63,6 @@ export function createBrowseSync({ subject, base = getApiBaseUrl(), now = Date.n
     nextCheckAt = checkedAt + CHECK_INTERVAL_MS;
     pending = Promise.resolve().then(() => isCurrent() ? read() : null).then(async next => {
       if (!isCurrent() || ![next?.catalogRevision, next?.libraryRevision].every(value => Number.isSafeInteger(value) && value >= 0)) return;
-      if (Object.hasOwn(next, 'playbackCheckpoint')) {
-        onPlaybackCheckpoint(next.playbackCheckpoint ?? null);
-      }
       const catalogWasKnown = Number.isSafeInteger(previous.catalogRevision);
       const catalogNeedsRefresh = catalogWasKnown && next.catalogRevision !== previous.catalogRevision;
       previous = { ...previous, catalogRevision: next.catalogRevision };

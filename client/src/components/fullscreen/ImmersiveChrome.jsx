@@ -12,7 +12,6 @@ export default function ImmersiveChrome({
     onControlsPinnedChange,
     onAmbientEnabledChange,
     onAmbientIntensityChange,
-    modeSwitcher = null,
     toolEntry = null,
 }) {
     const cycleAmbient = () => {
@@ -53,10 +52,6 @@ export default function ImmersiveChrome({
                 >
                     <ChevronDown size={28} />
                 </button>
-
-                <div onClick={(event) => event.stopPropagation()}>
-                    {modeSwitcher}
-                </div>
             </div>
 
             <div className="flex items-center gap-2">

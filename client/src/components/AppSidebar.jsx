@@ -17,6 +17,7 @@ import {
   Plus,
   Puzzle,
   Palette,
+  Music2,
   Search,
   Settings,
   FileText,
@@ -46,14 +47,15 @@ const PRIMARY_ITEMS = [
 ];
 
 const PERSONAL_SETTINGS = [
-  { id: 'appearance', label: '常规与外观', icon: Palette },
   { id: 'personal', label: '账号与安全', icon: UserRound },
+  { id: 'appearance', label: '常规与外观', icon: Palette },
+  { id: 'listening', label: '播放体验', icon: Music2 },
   { id: 'connections', label: '连接与设备', icon: Plug },
 ];
 
 const FEATURE_SETTINGS = [
-  { id: 'admin-lyrics', label: '歌词设置', icon: Languages },
-  { id: 'admin-ai', label: 'AI 设置', icon: Bot },
+  { id: 'admin-lyrics', label: '歌词服务', icon: Languages },
+  { id: 'admin-ai', label: 'AI 服务', icon: Bot },
   { id: 'admin-extensions', label: '外部音源', icon: Puzzle },
 ];
 
@@ -298,8 +300,8 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
                 {PERSONAL_SETTINGS.map(renderSettingsItem)}
               </div>
               {isAdmin && <>
-                <div className="app-sidebar__nav-group" aria-label={t('功能设置')}>
-                  <p className="app-sidebar__group-label">{t('功能设置')}</p>
+                <div className="app-sidebar__nav-group" aria-label={t('站点服务')}>
+                  <p className="app-sidebar__group-label">{t('站点服务')}</p>
                   {FEATURE_SETTINGS.map(renderSettingsItem)}
                 </div>
                 <div className="app-sidebar__nav-group" aria-label={t("站点管理")}>

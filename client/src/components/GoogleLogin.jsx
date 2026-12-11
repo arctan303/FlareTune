@@ -9,6 +9,7 @@ import SettingsEditDialog from './SettingsEditDialog.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
+import { googleWebReturnPath } from '../../../shared/googleWebReturn.js';
 
 const inputClass = 'settings-field';
 
@@ -37,7 +38,8 @@ export function GoogleSignInButton() {
     if (busy) return;
     setBusy(true); setError('');
     try {
-      const result = await instanceRequest('auth/google/start', { method: 'POST', body: {} });
+      const returnPath = googleWebReturnPath(window.location.pathname);
+      const result = await instanceRequest('auth/google/start', { method: 'POST', body: { returnPath } });
       window.location.assign(result.url);
     } catch (cause) { setError(messageForError(cause)); setBusy(false); }
   };

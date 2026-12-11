@@ -1,20 +1,14 @@
-import { artistFromSong, canUseLocalSongLibrary, canReferenceAccountSong } from '../../utils/musicSource.js';
-import { localizeUnknownArtist, localizeUnknownTitle, t } from '../../i18n/index.js';
+import { canUseLocalSongLibrary, canReferenceAccountSong } from '../../utils/musicSource.js';
+import { t } from '../../i18n/index.js';
 import React from 'react';
-import { Copy, Disc3, FolderPlus, ListEnd, ListPlus, Pencil, Puzzle, Star, Trash2, UserRound } from 'lucide-react';
-import { showToast, useUIStore } from '../../store/useUIStore.js';
+import { FolderPlus, Info, ListEnd, ListPlus, Pencil, Puzzle, Star, Trash2 } from 'lucide-react';
+import { useUIStore } from '../../store/useUIStore.js';
 import { enqueueWithFeedback } from '../../services/playerActions.js';
-import { formatPath, syncBrowserHistory } from '../../utils/navigation.js';
 import { isPlayableSong } from '../../utils.js';
-import FloatingTrackMenu from './FloatingTrackMenu.jsx';
+import FloatingTrackMenu, { TrackMenuGroup } from './FloatingTrackMenu.jsx';
+import SongInfoMenuItems from './SongInfoMenuItems.jsx';
 import { usePluginMenu } from '../../hooks/usePluginMenu.js';
 import PluginActionDialog from '../PluginActionDialog.jsx';
-
-function dismissShellOverlaysBeforeNavigate() {
-  const ui = useUIStore.getState();
-  if (ui.isFullScreen) ui.setIsFullScreen(false);
-  if (ui.isPlaylistOpen) ui.setIsPlaylistOpen(false);
-}
 
 export default function SongActionsMenu({
   song,
@@ -34,28 +28,10 @@ export default function SongActionsMenu({
   const pluginMenu = usePluginMenu('menu.song', { song });
   const openQuickSongEdit = useUIStore((state) => state.openQuickSongEdit);
   const playable = isPlayableSong(song);
-  const artistTarget = React.useMemo(() => {
-    const info = artistFromSong(song);
-    return info?.name && info.name !== '未知艺术家' ? info : null;
-  }, [song]);
-  const albumId = typeof song?.albumId === 'string' && song.albumId.trim() ? song.albumId.trim() : null;
-
-  const dismiss = React.useCallback(() => {
+  const dismiss = React.useCallback((restoreFocus = true) => {
     onClose?.();
-    anchorRef.current?.focus();
+    if (restoreFocus !== false) anchorRef.current?.focus({ preventScroll: true });
   }, [anchorRef, onClose]);
-
-  React.useEffect(() => {
-    const onKeyDown = (event) => {
-      if (pluginMenu.selection) return;
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      dismiss();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dismiss, pluginMenu.selection]);
 
   const run = (action) => (event) => {
     event.stopPropagation();
@@ -75,46 +51,6 @@ export default function SongActionsMenu({
     dismiss();
     if (onEnqueue) onEnqueue(song, event);
     else enqueueWithFeedback(song, event);
-  };
-
-  const handleViewArtist = (event) => {
-    event.stopPropagation();
-    if (!artistTarget) return;
-    onClose?.();
-    dismissShellOverlaysBeforeNavigate();
-    useUIStore.getState().openArtistDrawer(artistTarget);
-  };
-
-  const handleViewAlbum = (event) => {
-    event.stopPropagation();
-    if (!albumId) return;
-    onClose?.();
-    dismissShellOverlaysBeforeNavigate();
-    syncBrowserHistory(formatPath({ type: 'album', id: albumId }));
-  };
-
-  const handleCopyInfo = async (event) => {
-    event.stopPropagation();
-    dismiss();
-    const text = `${localizeUnknownTitle(song.title)} - ${localizeUnknownArtist(song.artist)}`;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        textarea.setAttribute('readonly', '');
-        textarea.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
-        document.body.appendChild(textarea);
-        textarea.select();
-        const copied = document.execCommand('copy');
-        document.body.removeChild(textarea);
-        if (!copied) throw new Error('Clipboard copy unavailable');
-      }
-      showToast(t('已复制歌曲信息'));
-    } catch {
-      showToast(t('复制失败，请手动复制'));
-    }
   };
 
   if (pluginMenu.selection) return <PluginActionDialog selection={pluginMenu.selection} onClose={dismiss} />;
@@ -157,22 +93,9 @@ export default function SongActionsMenu({
           <span>{t('加入歌单')}</span>
         </button>
       )}
-      {artistTarget && (
-        <button type="button" role="menuitem" className="track-row__menu-item" onClick={handleViewArtist}>
-          <UserRound size={16} aria-hidden="true" />
-          <span>{t('查看歌手')}</span>
-        </button>
-      )}
-      {albumId && (
-        <button type="button" role="menuitem" className="track-row__menu-item" onClick={handleViewAlbum}>
-          <Disc3 size={16} aria-hidden="true" />
-          <span>{t('查看专辑')}</span>
-        </button>
-      )}
-      <button type="button" role="menuitem" className="track-row__menu-item" onClick={handleCopyInfo}>
-        <Copy size={16} aria-hidden="true" />
-        <span>{t('复制歌曲信息')}</span>
-      </button>
+      <TrackMenuGroup label={t('歌曲信息')} icon={Info}>
+        <SongInfoMenuItems song={song} closeMenu={dismiss} />
+      </TrackMenuGroup>
       {pluginMenu.entries.map((entry) => {
         const Icon = entry.icon || Puzzle;
         return (

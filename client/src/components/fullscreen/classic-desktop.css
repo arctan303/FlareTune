@@ -1,57 +1,56 @@
 /* ==========================================================================
    经典全屏播放器 - 桌面大屏等比与流式缩放系统
-   左右等大小对称布局，维持比例间距，受控元素保护
+   左侧封面和控件对齐，右侧为歌词保留略宽的阅读区域
    ========================================================================== */
 
 .paper-classic-player .classic-player__stage {
-  /* 基础间隙与边界比例 */
-  --classic-gap: clamp(28px, 3.5vw, 68px);
-  --classic-stage-padding: clamp(24px, 3.5vw, 80px);
+  /* 基础间隙与边界比例：左栏两侧留出更从容的呼吸空间，同时保持单层间距不叠加 */
+  --classic-gap: clamp(48px, 5.5vw, 96px);
+  --classic-stage-padding-left: clamp(52px, 6.8vw, 116px);
+  --classic-stage-padding-right: clamp(36px, 4.8vw, 84px);
 
-  /* 封面与控制条尺寸：双向自适应约束 */
-  /* 高度保护：视口高度减去 230px（控制条+间距+边距），确保纵向绝不溢出 */
-  --classic-cover-size: clamp(340px, min(calc(44vw - var(--classic-gap)), calc(100dvh - 230px)), 560px);
+  /* 封面与控制条尺寸：随视口宽高双向流式缩放，兼顾画面利用率与纵向防溢出 */
+  --classic-cover-size: clamp(330px, min(35vw, calc(100dvh - 210px)), 540px);
   --classic-controls-width: var(--classic-cover-size);
 
   /* 全局/歌词缩放系数：随封面实际尺寸流式响应，提升歌词大屏沉浸感 */
-  --classic-scale: clamp(1, calc(var(--classic-cover-size) / 400px), 1.45);
+  --classic-scale: clamp(1, calc(var(--classic-cover-size) / 390px), 1.48);
   --classic-unit: calc(var(--classic-scale) * 1px);
 
-  /* 控制区独立缓和缩放系数：保持适度微放大，但比封面/歌词更加克制精致，杜绝笨重与过渡感 */
-  --classic-ctrl-scale: clamp(1, calc(1 + (var(--classic-cover-size) - 400px) / 1200px), 1.15);
+  /* 控制区独立缓和缩放系数：随大屏适度放大，保持扎实利落 */
+  --classic-ctrl-scale: clamp(1, calc(1 + (var(--classic-cover-size) - 390px) / 1050px), 1.18);
   --classic-ctrl-unit: calc(var(--classic-ctrl-scale) * 1px);
 
-  /* 舞台最大宽度：两栏宽度 + 中间间距 + 两侧对称留白 */
+  /* 舞台宽度：充分利用视口，仅在超宽屏收束上限 */
   width: 100%;
-  max-width: min(calc(100vw - 48px), calc(var(--classic-cover-size) * 2 + var(--classic-gap) + var(--classic-stage-padding) * 2 + 60px), 1920px);
+  max-width: min(100%, 1720px);
   margin-inline: auto;
 }
 
 @media (min-width: 1024px) {
   .paper-classic-player .classic-player__stage {
-    display: flex;
-    flex-direction: row;
+    display: grid;
+    grid-template-columns: var(--classic-cover-size) minmax(0, 1fr);
     align-items: center;
-    justify-content: center;
     gap: var(--classic-gap);
+    padding-left: var(--classic-stage-padding-left);
+    padding-right: var(--classic-stage-padding-right);
   }
 
-  /* 左栏：唱片封面与控制区（统一中轴居中，确保封面与控制条左、右绝对对齐） */
+  /* 左栏：与封面等宽，杜绝列内多余居中留白拉大中间间距 */
   .classic-player__stage .classic-player__record-column {
-    flex: 1 1 0;
-    width: 50%;
+    width: 100%;
     min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding-left: var(--classic-stage-padding);
-    padding-right: calc(var(--classic-gap) / 2);
+    padding-inline: 0;
   }
 
   .classic-player__stage .classic-player__artwork-slot {
     width: var(--classic-cover-size);
-    max-width: var(--classic-cover-size);
+    max-width: 100%;
     margin-inline: auto;
     display: flex;
     flex-direction: column;
@@ -75,27 +74,25 @@
 
   .classic-player__stage .classic-controls {
     width: var(--classic-controls-width);
-    max-width: var(--classic-cover-size) !important;
+    max-width: 100% !important;
     margin-inline: auto !important;
     margin-top: clamp(4px, calc(6 * var(--classic-ctrl-unit)), 8px);
   }
 
-  /* 右栏：歌词视口（占 50% 宽度，与左栏对称间隔） */
+  /* 右栏：直接吃满剩余宽度的歌词阅读区（左约 40%，右约 60%） */
   .classic-player__stage .classic-player__lyrics-column {
-    flex: 1 1 0;
-    width: 50%;
+    width: 100%;
     min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    padding-left: calc(var(--classic-gap) / 2);
-    padding-right: var(--classic-stage-padding);
+    padding-inline: 0;
   }
 
   .classic-player__stage .classic-player__lyrics-column .classic-lyrics {
     width: 100%;
-    max-width: calc(var(--classic-cover-size) * 1.15);
-    padding-top: clamp(24px, 4vh, 48px);
+    max-width: 100%;
+    padding-top: clamp(20px, 3.5vh, 44px);
   }
 }
 
@@ -114,16 +111,20 @@
 }
 
 .classic-player__stage .classic-controls__artist {
-  font-size: calc(14 * var(--classic-ctrl-unit));
+  font-size: calc(14.5 * var(--classic-ctrl-unit));
+  font-weight: 500;
   line-height: 1.428571;
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .classic-player__stage .classic-controls__time {
   width: auto !important;
   min-width: 0 !important;
   flex-shrink: 0;
-  font-size: clamp(11.5px, calc(12 * var(--classic-ctrl-unit)), 13px);
+  font-size: clamp(12px, calc(12.5 * var(--classic-ctrl-unit)), 13.5px);
+  font-weight: 500;
   line-height: 1.333333;
+  color: rgba(255, 255, 255, 0.72);
   font-variant-numeric: tabular-nums;
 }
 
@@ -133,11 +134,12 @@
 }
 
 .classic-player__stage .classic-controls__progress {
-  height: 16px;
+  height: 18px;
 }
 
 .classic-player__stage .classic-controls__transport {
   padding-inline: 0 !important;
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .classic-player__stage .classic-controls__playback-buttons {
@@ -169,13 +171,14 @@
    严格保护：不可/限制缩放的功能型元素
    ========================================================================= */
 
-/* 1. 进度条轨道粗细保持流线型，不可放大成粗条 */
+/* 1. 进度条轨道粗细：适度加厚以增强左侧控制区体量感 */
 .paper-classic-player .classic-player__stage .classic-controls__track {
-  height: 3.5px !important;
+  height: 5px !important;
+  background-color: rgba(255, 255, 255, 0.24);
 }
 
 .paper-classic-player .classic-player__stage .classic-controls__progress:hover .classic-controls__track {
-  height: 5px !important;
+  height: 7px !important;
 }
 
 /* 2. 音质角标保持紧凑精致 */
@@ -185,20 +188,9 @@
   font-size: 9px !important;
 }
 
-/* 3. 收藏与菜单触发按钮：缓和微幅缩放，严防影响下拉菜单弹出层 */
+/* 3. 更多操作触发按钮 */
 .classic-player__stage .classic-controls__metadata-actions {
   gap: calc(8 * var(--classic-ctrl-unit));
-}
-
-/* 仅针对直接子级收藏按钮 */
-.classic-player__stage .classic-controls__metadata-actions > button {
-  width: calc(26 * var(--classic-ctrl-unit));
-  height: calc(26 * var(--classic-ctrl-unit));
-}
-
-.classic-player__stage .classic-controls__metadata-actions > button svg {
-  width: calc(21 * var(--classic-ctrl-unit));
-  height: calc(21 * var(--classic-ctrl-unit));
 }
 
 /* 仅针对更多操作触发按钮（排除弹出层内部菜单项） */
@@ -207,9 +199,10 @@
   height: calc(26 * var(--classic-ctrl-unit));
 }
 
-.classic-player__stage .classic-controls__metadata-actions > div > button[aria-haspopup='menu'] svg {
-  width: calc(20 * var(--classic-ctrl-unit));
-  height: calc(20 * var(--classic-ctrl-unit));
+.classic-player__stage .classic-controls__metadata-actions > div > button[aria-haspopup='menu'] svg:first-child {
+  width: calc(22 * var(--classic-ctrl-unit));
+  height: calc(22 * var(--classic-ctrl-unit));
+  stroke-width: 2.35;
 }
 
 /* 弹出菜单隔离保护：菜单项始终维持正常行高、水平弹性排版与标准文字图标尺寸 */
@@ -235,20 +228,21 @@
   white-space: normal !important;
 }
 
-/* 4. 底部播放控制图标：缓和微幅放大，保持精致紧凑 */
+/* 4. 底部播放控制图标：适度加粗放大，避免在大屏封面下方显得单薄 */
 .classic-player__stage .classic-controls__icon svg {
-  width: calc(21 * var(--classic-ctrl-unit));
-  height: calc(21 * var(--classic-ctrl-unit));
+  width: calc(23 * var(--classic-ctrl-unit));
+  height: calc(23 * var(--classic-ctrl-unit));
+  stroke-width: 2.45;
 }
 
 .classic-player__stage .classic-controls__skip svg {
-  width: calc(28 * var(--classic-ctrl-unit));
-  height: calc(28 * var(--classic-ctrl-unit));
+  width: calc(31 * var(--classic-ctrl-unit));
+  height: calc(31 * var(--classic-ctrl-unit));
 }
 
 .classic-player__stage .classic-controls__play svg {
-  width: calc(38 * var(--classic-ctrl-unit));
-  height: calc(38 * var(--classic-ctrl-unit));
+  width: calc(42 * var(--classic-ctrl-unit));
+  height: calc(42 * var(--classic-ctrl-unit));
 }
 
 /* 5. 歌词工具栏（翻译、音量）保持标准工具尺寸；翻译图标沿用外部与全屏一致的 14px */
@@ -279,20 +273,20 @@
 /* 2K 超大屏自适应扩展 */
 @media (min-width: 2000px) {
   .paper-classic-player .classic-player__stage {
-    --classic-cover-size: clamp(460px, min(42vw, calc(100dvh - 260px)), 720px);
-    --classic-scale: clamp(1.15, calc(var(--classic-cover-size) / 400px), 1.8);
-    --classic-ctrl-scale: clamp(1.05, calc(1 + (var(--classic-cover-size) - 400px) / 1200px), 1.25);
-    max-width: min(calc(100vw - 64px), calc(var(--classic-cover-size) * 2 + var(--classic-gap) + var(--classic-stage-padding) * 2 + 100px), 2560px);
+    --classic-cover-size: clamp(460px, min(35vw, calc(100dvh - 240px)), 700px);
+    --classic-scale: clamp(1.15, calc(var(--classic-cover-size) / 390px), 1.8);
+    --classic-ctrl-scale: clamp(1.05, calc(1 + (var(--classic-cover-size) - 390px) / 1050px), 1.28);
+    max-width: min(100%, 2240px);
   }
 }
 
 /* 4K 巨屏自适应扩展 */
 @media (min-width: 3200px) {
   .paper-classic-player .classic-player__stage {
-    --classic-cover-size: clamp(560px, min(40vw, calc(100dvh - 320px)), 960px);
-    --classic-scale: clamp(1.4, calc(var(--classic-cover-size) / 400px), 2.4);
-    --classic-ctrl-scale: clamp(1.1, calc(1 + (var(--classic-cover-size) - 400px) / 1200px), 1.38);
-    max-width: min(calc(100vw - 80px), calc(var(--classic-cover-size) * 2 + var(--classic-gap) + var(--classic-stage-padding) * 2 + 160px), 3840px);
+    --classic-cover-size: clamp(580px, min(33vw, calc(100dvh - 300px)), 920px);
+    --classic-scale: clamp(1.4, calc(var(--classic-cover-size) / 390px), 2.4);
+    --classic-ctrl-scale: clamp(1.12, calc(1 + (var(--classic-cover-size) - 390px) / 1050px), 1.4);
+    max-width: min(100%, 3200px);
   }
 }
 

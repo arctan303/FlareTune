@@ -54,17 +54,17 @@ dialog:modal {
   --accent-fill-hover: #075985;
   --accent-contrast: #ffffff;
   --danger: #dc2626;
-  --player-bg: rgba(255, 255, 255, 0.10);
+  --player-bg: rgba(255, 255, 255, 0.76);
   --player-line: rgba(0, 0, 0, 0.08);
-  --player-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+  --player-shadow: 0 14px 36px -6px rgba(0, 0, 0, 0.14), 0 4px 12px -2px rgba(0, 0, 0, 0.06);
   --glass-blur: blur(4px) saturate(100%);
-  --player-glass-blur: blur(4px) saturate(100%);
+  --player-glass-blur: blur(24px) saturate(180%);
   --drawer-glass-blur: blur(4px) saturate(100%);
   --drawer-bg: #fafafa;
   /* 液态玻璃受光填充：跟随主题 --player-bg + 封面微弱折射 */
-  --player-glass-fill: color-mix(in srgb, var(--cover-accent, var(--accent)) 2%, var(--player-bg));
-  /* 液态玻璃表面骨架：微弱天光 + 均匀轻描边 */
-  --glass-top-light: rgba(255, 255, 255, 0.15);
+  --player-glass-fill: color-mix(in srgb, var(--cover-accent, var(--accent)) 3%, var(--player-bg));
+  /* 液态玻璃表面骨架：顶部天光 + 均匀轻描边 */
+  --glass-top-light: rgba(255, 255, 255, 0.42);
   --glass-edge-gradient: rgba(0, 0, 0, 0.05);
   --drawer-line: rgba(255, 255, 255, 0.35);
   /* 交互反馈底色：由 --ink 派生，浅色/深色下都可见；用于透明背景上的图标按钮与行内动作 */
@@ -228,12 +228,12 @@ a {
 }
 
 .music-shell {
-  /* 超透光学玻璃（Ultra-Clear Glass）：超低模糊 4px、自然饱和度 100%、高通透无磨砂感 */
+  /* 底部控制台采用高模糊高饱和光学毛玻璃，压在深色封面或亮色列表上均保持可读性 */
   --glass-blur: blur(4px) saturate(100%);
-  --player-glass-blur: var(--glass-blur);
-  --player-glass-fill: color-mix(in srgb, var(--cover-accent, var(--accent)) 2%, var(--player-bg));
-  /* 边缘高光：微弱天光高光 */
-  --player-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --player-glass-blur: blur(24px) saturate(180%);
+  --player-glass-fill: color-mix(in srgb, var(--cover-accent, var(--accent)) 3%, var(--player-bg));
+  /* 边缘高光：顶部光学亮边 */
+  --player-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.72);
   position: relative;
   isolation: isolate;
   color: var(--ink);
@@ -265,10 +265,10 @@ html.dark {
 
 html.dark .music-shell {
   --glass-blur: blur(4px) saturate(100%);
-  --player-glass-blur: var(--glass-blur);
-  --player-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.15);
-  /* 暗色玻璃表面骨架：天光减弱、边缘描边为均匀微白线 */
-  --glass-top-light: rgba(255, 255, 255, 0.08);
+  --player-glass-blur: blur(24px) saturate(180%);
+  --player-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  /* 暗色玻璃表面骨架：柔和天光 + 微白描边 */
+  --glass-top-light: rgba(255, 255, 255, 0.10);
   --glass-edge-gradient: rgba(255, 255, 255, 0.08);
 }
 

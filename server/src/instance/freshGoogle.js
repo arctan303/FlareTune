@@ -11,6 +11,7 @@ import {
   GOOGLE_SETTING, iso, liveSession, readGoogleConfig, saveGoogleAdminConfig, sessionArgs, unavailable,
 } from './google/config.js';
 import { authorizationUrl, exchangeGoogleCode, googleIssuers, pkceChallenge } from './google/oidc.js';
+import { googleWebReturnPath } from '../../../shared/googleWebReturn.js';
 
 const transactionMs = 10 * 60_000;
 const handoffMs = 2 * 60_000;
@@ -83,7 +84,7 @@ const nativeTarget = (mode, parameters) => `${mode === 'android-debug' ? 'flaret
 function finish(request, mode, result, cookie = '') {
   const clear = transactionModes.has(mode) ? transactionCookie(request, mode) : '';
   if (nativeModes.has(mode)) return redirect(nativeTarget(mode, result), clear);
-  const path = mode === 'bind' ? '/settings/personal' : '/';
+  const path = mode === 'bind' ? '/settings/personal' : (googleWebReturnPath(result.returnPath) ?? '/');
   return redirect(path + (result.tag ? `?google=${result.tag}` : ''), clear, cookie);
 }
 
@@ -102,7 +103,7 @@ async function requireCurrentPassword(ctx, body) {
   return row;
 }
 
-async function createAuthorization(request, ctx, config, mode, { body, challenge } = {}) {
+async function createAuthorization(request, ctx, config, mode, { body, challenge, returnPath } = {}) {
   const requestOrigin = new URL(request.url).origin;
   if ((!config.enabled && mode !== 'bind') || !await googleConfigReady(config, ctx.env, requestOrigin)) throw unavailable();
   if (request.method === 'GET' && !trustedNavigation(request)) throw forbidden();
@@ -112,7 +113,7 @@ async function createAuthorization(request, ctx, config, mode, { body, challenge
   const state = randomSessionToken(), browser = randomSessionToken(), verifier = randomSessionToken(), nonce = randomSessionToken();
   const [stateHash, browserHash, url] = await Promise.all([tokenDigest(state), tokenDigest(browser), authorizationUrl(config, state, nonce, verifier)]);
   const tx = JSON.stringify({ version: 1, browserHash, verifier, nonce, revision: config.revision,
-    ...(challenge && { challenge }), ...(owner && { sessionHash: ctx.session.tokenHash, credentialAt: owner.updated_at }) });
+    returnPath, ...(challenge && { challenge }), ...(owner && { sessionHash: ctx.session.tokenHash, credentialAt: owner.updated_at }) });
   const [, inserted] = await ctx.db.batch([
     stmt(ctx.db, 'DELETE FROM google_oauth_states WHERE expires_at <= ?', iso(now)),
     stmt(ctx.db, `INSERT INTO google_oauth_states(state_hash, code_verifier, redirect_uri, mode, account_id, created_at, expires_at)
@@ -187,6 +188,7 @@ async function issueHandoff(request, ctx, config, row, tx, signedIn) {
 
 async function callback(request, ctx, config) {
   let mode;
+  let returnPath;
   try {
     const url = new URL(request.url);
     const states = url.searchParams.getAll('state');
@@ -204,20 +206,21 @@ async function callback(request, ctx, config) {
     const consumed = await stmt(ctx.db, `DELETE FROM google_oauth_states WHERE state_hash = ? AND expires_at > ?
       AND ${configurationCurrent} RETURNING state_hash`, digest, iso(), GOOGLE_SETTING, config.revision).first();
     if (!consumed) throw failed();
+    if (mode === 'web') returnPath = tx.returnPath;
     const codes = url.searchParams.getAll('code'), errors = url.searchParams.getAll('error'), issuers = url.searchParams.getAll('iss');
     if (issuers.length > 1 || (issuers.length === 1 && !googleIssuers.has(issuers[0]))) throw failed();
     if (!codes.length && errors.length === 1) return finish(request, mode,
-      nativeModes.has(mode) ? { error: 'cancelled' } : { tag: 'cancelled' });
+      nativeModes.has(mode) ? { error: 'cancelled' } : { tag: 'cancelled', returnPath });
     if (errors.length || codes.length !== 1 || !/^[\x21-\x7e]{1,4096}$/u.test(codes[0])) throw failed();
     const subject = await exchangeGoogleCode(config, await googleSecret(config, ctx.env), codes[0], tx, ctx.services?.fetchGoogle);
     if (mode === 'bind') return await completeBinding(request, ctx, config, row, tx, subject);
     const signedIn = await activeGoogleAccount(ctx.db, subject.sub);
-    if (!signedIn) return finish(request, mode, nativeModes.has(mode) ? { error: 'unbound' } : { tag: 'unbound' });
+    if (!signedIn) return finish(request, mode, nativeModes.has(mode) ? { error: 'unbound' } : { tag: 'unbound', returnPath });
     if (nativeModes.has(mode)) return await issueHandoff(request, ctx, config, row, tx, signedIn);
     const credentials = await issueSession(ctx, signedIn, config);
-    return finish(request, mode, {}, sessionCookie(credentials.token, { ...credentials, secure: secure(request) }));
+    return finish(request, mode, { returnPath }, sessionCookie(credentials.token, { ...credentials, secure: secure(request) }));
   } catch {
-    return finish(request, mode, nativeModes.has(mode) ? { error: 'failed' } : { tag: mode === 'bind' ? 'binding_failed' : 'failed' });
+    return finish(request, mode, nativeModes.has(mode) ? { error: 'failed' } : { tag: mode === 'bind' ? 'binding_failed' : 'failed', returnPath });
   }
 }
 
@@ -316,7 +319,9 @@ export async function handleFreshGoogle(request, ctx, success) {
   }
   const mode = path === '/api/account/google/bind' ? 'bind' : 'web';
   const body = method === 'POST' ? await readBoundedJson(request) : null;
-  if (mode === 'web' && body && Object.keys(body).length) throw badRequest();
-  const { url, cookie } = await createAuthorization(request, ctx, config, mode, { body });
+  const returnPath = mode === 'web' ? googleWebReturnPath(body?.returnPath) : undefined;
+  if (mode === 'web' && body && (Object.keys(body).some(key => key !== 'returnPath')
+    || (Object.hasOwn(body, 'returnPath') && !returnPath))) throw badRequest();
+  const { url, cookie } = await createAuthorization(request, ctx, config, mode, { body, returnPath });
   return method === 'GET' ? redirect(url, cookie) : success({ url }, 200, { 'Set-Cookie': cookie });
 }

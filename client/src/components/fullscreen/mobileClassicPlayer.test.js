@@ -47,7 +47,7 @@ test('PlayerMoreMenu offers explicit mode choices when requested by the classic 
     const src = readMoreMenu();
     assert.match(src, /歌词工作台/);
     assert.match(src, /showPlayerModes = false/);
-    assert.match(src, /showPlayerModes && \(/);
+    assert.match(src, /showPlayerModes && <TrackMenuGroup/);
     assert.match(src, /<PlayerModeChoices/);
     assert.doesNotMatch(src, /playerModeAction|nextPlayerMode|切换到：/);
     assert.match(readClassicPanes(), /<PlayerMoreMenu[\s\S]*?showPlayerModes \/>/);

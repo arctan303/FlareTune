@@ -7,7 +7,6 @@ const playerBarCss = readFileSync(new URL('../../styles/player-bar.css', import.
 const animationsCss = readFileSync(new URL('../../styles/animations.css', import.meta.url), 'utf8');
 
 test('player-bar preview keeps lyrics visible while paused or buffering', () => {
-  assert.match(source, /if \(isHidden \|\| !hasLyricPresentation\)/);
   assert.doesNotMatch(source, /if \([^\n]*(?:!isPlaying|isBuffering)[^\n]*\) \{/);
 });
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { formatUnifiedTrack } from '../../../server/src/sources/registry.js';
 import {
   MAX_CHECKPOINT_QUEUE_TRACKS,
   buildPlaybackCheckpointPayload,
@@ -102,4 +103,34 @@ test('planCheckpointRestore gracefully skips unavailableTrackIds and falls back 
   assert.equal(plan.originalTrackSkipped, true);
   assert.equal(plan.skippedCount, 2);
   assert.deepEqual(plan.playableQueue.map((s) => s.id), ['good-2', 'good-3']);
+});
+
+test('a missing track uses original order for the next playable track or nearest preceding track', () => {
+  const queueTrackIds = ['missing', 'before', 'selected', 'next', 'later', 'end'];
+  const queueTracks = ['before', 'next', 'later'].map(id => ({ id, audio_url: `/${id}.mp3` }));
+  const details = { queueTrackIds, queueTracks };
+  const middle = planCheckpointRestore({ ...details, trackId: 'selected', queueIndex: 2 });
+  const end = planCheckpointRestore({ ...details, trackId: 'end', queueIndex: 5 });
+  assert.equal(middle.targetSong.id, 'next');
+  assert.equal(end.targetSong.id, 'later');
+});
+
+test('real checkpoint track DTOs restore Web audio URLs and preserve queue order and stream restrictions', () => {
+  const local = formatUnifiedTrack({ id: 'trk_local', source: 'local' });
+  const current = formatUnifiedTrack({ id: 'trk_youtube', source: 'youtube', title: 'Current',
+    coverUrl: '/media/current.jpg', recordingVersion: 'recording-a' }, 'available');
+  const blocked = formatUnifiedTrack({ id: 'trk_blocked', source: 'local', capabilities: { stream: false } });
+  const unavailable = formatUnifiedTrack({ id: 'trk_missing', source: 'local' }, 'unavailable');
+  assert.equal(Object.hasOwn(current, 'audio_url'), false);
+  const plan = planCheckpointRestore({
+    trackId: current.id, track: current, positionSec: 28, queueIndex: 1,
+    queueTrackIds: [local.id, current.id, blocked.id, unavailable.id],
+    queueTracks: [local, current, blocked, unavailable], unavailableTrackIds: [unavailable.id],
+  });
+  assert.deepEqual(plan.playableQueue.map(song => song.id), [local.id, current.id]);
+  assert.equal(plan.targetSong, plan.playableQueue[1]);
+  assert.equal(plan.targetSong.audio_url, current.mediaUrl);
+  assert.equal(plan.targetSong.cover_url, current.coverUrl);
+  assert.equal(plan.targetSong.recordingVersion, 'recording-a');
+  assert.equal(plan.positionSec, 28);
 });

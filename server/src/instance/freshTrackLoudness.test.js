@@ -212,6 +212,29 @@ test('LocalSourceProvider persists loudness on tracks & track_audio_properties a
   });
   assert.equal(updated.trackGainDb, -4.2);
   assert.equal(updated.trackPeak, 0.89);
+
+  // Replace the recording after the backfill read but before its write transaction.
+  const originalBatch = db.batch.bind(db);
+  db.batch = async (statements) => {
+    db.batch = originalBatch;
+    await local.updateTrack(ctx, created.track.id, {
+      expectedUpdatedAt: updated.updatedAt,
+      mediaRef: 'audio/1111111111111111.mp3',
+    });
+    return originalBatch(statements);
+  };
+  await assert.rejects(
+    () => local.updateTrackLoudness(ctx, created.track.id, {
+      trackGainDb: -8,
+      trackPeak: 0.8,
+      expectedRecordingVersion: '"etag-2"',
+    }),
+    err => err.code === 'CONFLICT' && err.status === 409,
+  );
+  const current = await local.getTrack(ctx, created.track.id);
+  assert.equal(current.recordingVersion, '"etag-1"');
+  assert.equal(current.trackGainDb, null);
+  assert.equal(db.sqlite.prepare('SELECT * FROM track_audio_properties WHERE track_id = ?').get(created.track.id), undefined);
 });
 
 test('freshRouter exposes PUT /api/admin/catalog/tracks/:id/loudness and returns loudness on /api/tracks/resolve with 0 JOINs', async (t) => {

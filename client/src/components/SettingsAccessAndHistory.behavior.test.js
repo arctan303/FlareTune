@@ -51,6 +51,7 @@ function renderSettingsHarness(role = 'member') {
       '../utils.js': { resolveCoverUrl: (v) => v },
       './AccountSettings.jsx': 'account-settings',
       './ConnectionsSettings.jsx': 'connections-settings',
+      './ListeningPreferences.jsx': 'listening-preferences',
       './LanguagePicker.jsx': 'language-picker',
       './PrivateCoverImage.jsx': 'private-cover',
       './SettingsSection.jsx': 'settings-section',

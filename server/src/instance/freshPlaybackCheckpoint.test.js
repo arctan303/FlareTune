@@ -9,6 +9,7 @@ import { claimFreshInstance, FRESH_SCHEMA_VERSION } from './freshAuth.js';
 import { readFreshSyncState } from './freshSyncState.js';
 import {
   deletePlaybackCheckpoint,
+  readPlaybackCheckpointSummary,
   MAX_CHECKPOINT_POSITION_SEC,
   MAX_CHECKPOINT_QUEUE_TRACKS,
   writePlaybackCheckpoint,
@@ -275,6 +276,14 @@ test('multi-account isolation: A and B cannot read, overwrite, or delete each ot
   }), env);
   assert.equal(delB.status, 200);
   assert.deepEqual((await delB.json()).data, { cleared: true, checkpoint: null });
+  assert.equal(await readPlaybackCheckpointSummary(db, bob.accountId), null);
+  const rePutB = await routeFreshRequest(new Request(`${origin}/api/account/playback-checkpoint`, {
+    method: 'PUT',
+    headers: headersFor(bob),
+    body: JSON.stringify({ trackId: 'trk_loc_b1' }),
+  }), env);
+  assert.equal(rePutB.status, 200);
+  assert.equal((await rePutB.json()).data.checkpoint.revision, 3);
 
   // Alice updates her checkpoint -> revision increments to 2
   const putA2 = await routeFreshRequest(new Request(`${origin}/api/account/playback-checkpoint`, {
@@ -309,6 +318,22 @@ test('multi-account isolation: A and B cannot read, overwrite, or delete each ot
     headers: { Cookie: alice.cookie },
   }), env);
   assert.deepEqual((await afterClearA.json()).data, { checkpoint: null });
+  const syncAfterClear = await routeFreshRequest(new Request(`${origin}/api/account/sync-state`, {
+    headers: { Cookie: alice.cookie },
+  }), env);
+  assert.equal((await syncAfterClear.json()).data.playbackCheckpoint, null);
+  const cleared = db.sqlite.prepare(`SELECT track_id, position_sec, queue_track_ids_json, queue_index,
+    device_id, device_label FROM member_playback_checkpoint WHERE account_id = ?`).get(alice.accountId);
+  assert.deepEqual({ ...cleared }, {
+    track_id: '', position_sec: 0, queue_track_ids_json: '[]', queue_index: 0, device_id: '', device_label: '',
+  });
+  const rePutA = await routeFreshRequest(new Request(`${origin}/api/account/playback-checkpoint`, {
+    method: 'PUT',
+    headers: headersFor(alice),
+    body: JSON.stringify({ trackId: 'trk_loc_a1' }),
+  }), env);
+  assert.equal(rePutA.status, 200);
+  assert.equal((await rePutA.json()).data.checkpoint.revision, 4);
 });
 
 test('R2 security gates: 401 unauthenticated, 403 CSRF/Origin/mustChangePassword, 409 account mismatch, and revoked session guard', async (t) => {
@@ -538,4 +563,45 @@ test('GET /api/account/sync-state returns lightweight playbackCheckpoint summary
   assert.equal(checkpointQueries.length, 1);
   assert.equal(db.queries.some(sql => /\bFROM\s+tracks\b/i.test(sql)), false);
   assert.equal(db.queries.some(sql => /\bextensions\b/i.test(sql)), false);
+  db.queries.length = 0;
+  const summaryRes = await routeFreshRequest(new Request(`${origin}/api/account/playback-checkpoint?summary=1`, {
+    headers: { Cookie: alice.cookie, 'X-FlareTune-Expected-Account': alice.accountId },
+  }), env);
+  assert.equal(summaryRes.status, 200);
+  assert.deepEqual((await summaryRes.json()).data, { checkpoint: syncData.playbackCheckpoint });
+  assert.equal(db.queries.filter(sql => /member_playback_checkpoint/i.test(sql)).length, 1);
+  assert.equal(db.queries.some(sql => /\bFROM\s+tracks\b|\bextensions\b/i.test(sql)), false);
+  db.queries.length = 0;
+  const browseRes = await routeFreshRequest(new Request(`${origin}/api/account/sync-state?includePlaybackCheckpoint=0`, {
+    headers: { Cookie: alice.cookie, 'X-FlareTune-Expected-Account': alice.accountId },
+  }), env);
+  assert.equal(browseRes.status, 200);
+  assert.equal(Object.hasOwn((await browseRes.json()).data, 'playbackCheckpoint'), false);
+  assert.equal(db.queries.some(sql => /member_playback_checkpoint/i.test(sql)), false);
+});
+
+test('listening preferences merge independent fields and stay scoped to the signed-in member', async (t) => {
+  const { db, env, alice, bob } = await setupTwoAccounts(t);
+  const target = `${origin}/api/account/listening-preferences`;
+  const read = account => routeFreshRequest(new Request(target, { headers: headersFor(account) }), env);
+  const write = (account, value, expected = account) => routeFreshRequest(new Request(target, {
+    method: 'PATCH',
+    headers: { ...headersFor(account), 'X-FlareTune-Expected-Account': expected.accountId },
+    body: JSON.stringify(value),
+  }), env);
+  const defaults = { songClickAction: 'insert', showLyricInterludes: true };
+  assert.deepEqual((await (await read(alice)).json()).data.preferences, defaults);
+  assert.equal((await write(alice, { showLyricInterludes: false }, bob)).status, 409);
+  assert.equal((await write(alice, { showLyricInterludes: 'false' })).status, 400);
+  assert.equal((await write(alice, { unknownSetting: false })).status, 400);
+  assert.equal((await write(alice, { songClickAction: 'replace' })).status, 200);
+  assert.equal((await write(alice, { showLyricInterludes: false })).status, 200);
+  assert.deepEqual((await (await read(alice)).json()).data.preferences, { songClickAction: 'replace', showLyricInterludes: false });
+  assert.deepEqual((await (await read(bob)).json()).data.preferences, defaults);
+  db.sqlite.prepare("UPDATE instance_settings SET value_json = json_set(value_json, '$.future', 4) WHERE key = ?")
+    .run(`account.listening_preferences.${alice.accountId}`);
+  assert.equal((await write(alice, { songClickAction: 'insert' })).status, 200);
+  const row = db.sqlite.prepare('SELECT value_json FROM instance_settings WHERE key = ?')
+    .get(`account.listening_preferences.${alice.accountId}`);
+  assert.deepEqual(JSON.parse(row.value_json), { songClickAction: 'insert', showLyricInterludes: false, future: 4 });
 });

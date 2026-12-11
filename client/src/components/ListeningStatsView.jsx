@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, RefreshCw } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { formatPlayCount, localizeUnknownArtist, t } from '../i18n/index.js';
 import { hydrateSong } from '../utils.js';
 import { deriveTopArtists } from '../utils/topArtists.js';
@@ -101,15 +101,6 @@ export default function ListeningStatsView({
               <span>{t('播放全部')}</span>
             </button>
           )}
-          <button
-            type="button"
-            className="secondary-button px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
-            onClick={refresh}
-            disabled={status === 'loading' || !ownerSubject || !identityReady}
-          >
-            <RefreshCw size={14} className={status === 'loading' && hasLoaded ? 'animate-spin' : ''} aria-hidden="true" />
-            <span>{status === 'loading' && hasLoaded ? t('刷新中…') : t('刷新')}</span>
-          </button>
         </div>
       </header>
 
@@ -137,7 +128,10 @@ export default function ListeningStatsView({
       </div>
 
       {status === 'error' && (
-        <p role="alert" className="mb-4 text-sm text-[var(--muted)]">{t('播放统计加载失败，请刷新重试。')}</p>
+        <div className="app-inline-notice mb-4">
+          <span role="alert">{t('播放统计加载失败，请刷新重试。')}</span>
+          <button type="button" className="app-section-link" onClick={refresh}>{t('重试')}</button>
+        </div>
       )}
 
       {status === 'loading' && !hasLoaded ? (

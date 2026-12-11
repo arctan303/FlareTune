@@ -119,7 +119,7 @@ test('entry/refresh silently auto-syncs a different remote track paused at 0:00 
   assert.ok(calls.includes('autoplay:false'));
   assert.ok(calls.includes('playing:false'));
   assert.equal(store.getState().syncedSourceLabel, 'Android');
-  assert.equal(store.getState().lastAppliedRevision, 7);
+  assert.equal(store.getState().appliedCheckpoint.revision, 7);
   assert.equal(store.getState().consumePendingSeek('remote_new'), 0);
 
   // Subsequent mid-session sync-state update must NOT auto-sync again in the same session.
@@ -328,7 +328,7 @@ test('R2 account isolation: logout/switch clears syncedSourceLabel, timers, and 
   // 1. Logout during in-flight PUT & pending debounce timer must clear everything and ignore stale response.
   store.getState().setSubject('accA');
   store.setState({ syncedSourceLabel: 'Android' });
-  store.getState().scheduleSyncCurrentPlayback();
+  store.getState().noteLocalQueueOrTrackChange({ songChanged: true });
   assert.equal(timers.pending.size, 1);
 
   const putPromise = store.getState().syncCurrentPlayback();
@@ -370,7 +370,7 @@ test('R2 account isolation: logout/switch clears syncedSourceLabel, timers, and 
   assert.equal(calls.length, 0);
   assert.equal(store.getState().syncedSourceLabel, null);
   assert.equal(store.getState().pendingSeek, null);
-  assert.equal(store.getState().lastAppliedRevision, null);
+  assert.equal(store.getState().appliedCheckpoint, null);
 
   // 3. Microtask window after logout/account switch BEFORE setSubject() runs must block in-flight GET & PUT.
   const microtaskGetDeferred = createDeferred();
@@ -408,13 +408,14 @@ test('R2 account isolation: logout/switch clears syncedSourceLabel, timers, and 
   assert.deepEqual(await pendingGetBeforeEffect, { restored: false });
   assert.equal(microtaskPlayer.calls.length, 0);
   assert.equal(microtaskStore.getState().syncedSourceLabel, null);
-  assert.equal(microtaskStore.getState().lastAppliedRevision, null);
+  assert.equal(microtaskStore.getState().appliedCheckpoint, null);
   assert.equal(microtaskStore.getState().pendingSeek, null);
 
   // Also verify account switch (accA -> accB) before setSubject('accB') runs blocks in-flight PUT.
   microtaskAuth = { authenticated: true, csrfToken: 'tokA3', user: { accountId: 'accA' } };
   microtaskStore.getState().setSubject(null);
   microtaskStore.getState().setSubject('accA');
+  microtaskStore.getState().noteLocalQueueOrTrackChange({ songChanged: true });
   const pendingPutBeforeEffect = microtaskStore.getState().syncCurrentPlayback();
   microtaskAuth = { authenticated: true, csrfToken: 'tokB', user: { accountId: 'accB' } };
   microtaskPutDeferred.resolve({ trackId: 'song_m', revision: 21, updatedAt: Date.now() });
@@ -437,4 +438,285 @@ test('R2 account isolation: logout/switch clears syncedSourceLabel, timers, and 
     ),
     true,
   );
+});
+
+test('reload reads an independent summary and a hydrated paused queue cannot overwrite it on hide', async () => {
+  const storage = createMemoryStorage();
+  const remote = { id: 'from_android', audio_url: '/new.mp3' };
+  const old = { id: 'from_web_cache', audio_url: '/old.mp3' };
+  const { player } = createMockPlayer({ currentSong: old, playlist: [old] });
+  const summary = { trackId: remote.id, revision: 8, deviceId: 'android', deviceLabel: 'Android' };
+  let reads = 0;
+  let writes = 0;
+  const openStore = () => {
+    const store = createPlaybackCheckpointStore({
+      storage,
+      getPlayerState: () => player,
+      getAuthSession: () => ({ authenticated: true, user: { accountId: 'accA' } }),
+      fetchSummaryImpl: async ({ summaryOnly }) => { assert.equal(summaryOnly, true); reads++; return summary; },
+      fetchImpl: async () => ({ ...summary, track: remote, queueTracks: [remote] }),
+      putImpl: async () => { writes++; return summary; },
+    });
+    store.getState().setSubject('accA');
+    return store.getState();
+  };
+
+  const first = openStore();
+  assert.equal(await first.syncCurrentPlayback({ keepalive: true }), false);
+  assert.equal((await first.checkEntryCheckpoint()).restored, true);
+  assert.equal(player.currentSong.id, remote.id);
+  assert.equal(player.isPlaying, false);
+  const reloaded = openStore();
+  assert.equal((await reloaded.checkEntryCheckpoint()).restored, false);
+  assert.equal(await reloaded.syncCurrentPlayback({ keepalive: true }), false);
+  assert.equal(reads, 2);
+  assert.equal(writes, 0);
+});
+
+test('a legacy already-applied revision cannot hide an Android checkpoint while the local song is different', async () => {
+  const storage = createMemoryStorage();
+  storage.setItem('flaretune:checkpoint-applied:v1:accA', '28');
+  const webSong = { id: 'web-old', audio_url: '/old.mp3' };
+  const androidSong = { id: 'android-current', audio_url: '/android.mp3' };
+  const playlist = [androidSong, webSong];
+  const { player } = createMockPlayer({ currentSong: webSong, playlist, progress: 57 });
+  const summary = { trackId: androidSong.id, revision: 28, deviceId: 'android-pad', deviceLabel: 'Android' };
+  const timers = createManualTimers();
+  let detailReads = 0;
+  const open = () => {
+    const store = createPlaybackCheckpointStore({
+      storage,
+      getPlayerState: () => player,
+      getAuthSession: () => ({ authenticated: true, user: { accountId: 'accA' } }),
+      fetchSummaryImpl: async () => summary,
+      fetchImpl: async () => { detailReads++; return { ...summary, track: androidSong, queueTracks: playlist }; },
+      scheduleTimer: timers.scheduleTimer,
+      clearTimer: timers.clearTimer,
+    });
+    store.getState().setSubject('accA');
+    return store;
+  };
+
+  const repaired = open();
+  assert.equal((await repaired.getState().checkEntryCheckpoint()).restored, true);
+  assert.equal(player.currentSong.id, androidSong.id);
+  assert.deepEqual(player.playlist, playlist);
+  assert.equal(player.progress, 0);
+  assert.equal(player.isPlaying, false);
+  assert.equal(repaired.getState().syncedSourceLabel, 'Android');
+  assert.equal(detailReads, 1);
+
+  const reloaded = open();
+  assert.equal((await reloaded.getState().checkEntryCheckpoint()).restored, false);
+  assert.equal(reloaded.getState().syncedSourceLabel, 'Android');
+  assert.equal(detailReads, 1, 'matching local queue avoids expanding the remote snapshot');
+
+  player.playlist = [webSong];
+  const lostQueue = open();
+  assert.equal((await lostQueue.getState().checkEntryCheckpoint()).restored, true);
+  assert.deepEqual(player.playlist, playlist);
+  assert.equal(detailReads, 2, 'same song with a different queue must be verified and recovered');
+
+  player.currentSong = webSong;
+  lostQueue.getState().noteLocalQueueOrTrackChange({ songChanged: true });
+  const localSelection = open();
+  assert.equal((await localSelection.getState().checkEntryCheckpoint()).restored, false);
+  assert.equal(localSelection.getState().syncedSourceLabel, null);
+  assert.equal(player.currentSong.id, webSong.id);
+  assert.equal(detailReads, 2, 'an explicit Web selection survives refresh without re-adopting an old revision');
+});
+
+test('a failed Android restore can recover the same revision and then preserve an explicit Web selection', async () => {
+  const storage = createMemoryStorage();
+  storage.setItem('flaretune:checkpoint-applied:v1:accA', '31');
+  storage.setItem('flaretune:checkpoint-closed:v1:accA', '49');
+  const webSong = { id: 'old_web', audio_url: '/old.mp3' };
+  const { player } = createMockPlayer({ currentSong: webSong, playlist: [webSong], progress: 57 });
+  const android = { id: 'trk_pad', mediaUrl: '/media/tracks/trk_pad', availability: { status: 'available' } };
+  const summary = { trackId: android.id, revision: 49, deviceId: 'pad', deviceLabel: 'Android' };
+  const timers = createManualTimers();
+  let detailReads = 0;
+  let detail = { ...summary, track: null, queueTracks: [], unavailableTrackIds: [android.id] };
+  const open = () => {
+    const store = createPlaybackCheckpointStore({
+      storage, getPlayerState: () => player, fetchSummaryImpl: async () => summary,
+      getAuthSession: () => ({ authenticated: true, user: { accountId: 'accA' } }),
+      fetchImpl: async () => { detailReads++; return detail; },
+      scheduleTimer: timers.scheduleTimer, clearTimer: timers.clearTimer,
+    });
+    store.getState().setSubject('accA');
+    return store;
+  };
+
+  assert.deepEqual(await open().getState().checkEntryCheckpoint(), { restored: false, skippedCount: 1 });
+  assert.equal(player.currentSong, webSong);
+  assert.equal(storage.getItem('flaretune:checkpoint-closed:v2:accA'), null);
+  detail = { ...summary, track: android, queueTracks: [android], unavailableTrackIds: [] };
+  const recovered = open();
+  assert.equal((await recovered.getState().checkEntryCheckpoint()).restored, true);
+  assert.equal(player.currentSong.id, android.id);
+  assert.equal(player.progress, 0);
+  assert.equal(player.isPlaying, false);
+  const reloaded = open();
+  assert.equal((await reloaded.getState().checkEntryCheckpoint()).restored, false);
+  assert.equal(reloaded.getState().syncedSourceLabel, 'Android');
+  assert.equal(detailReads, 2);
+
+  player.currentSong = webSong;
+  player.playlist = [webSong];
+  reloaded.getState().noteLocalQueueOrTrackChange({ songChanged: true });
+  assert.equal(reloaded.getState().syncedSourceLabel, null);
+  assert.equal(storage.getItem('flaretune:checkpoint-closed:v2:accA'), '49');
+  assert.equal((await open().getState().checkEntryCheckpoint()).restored, false);
+  assert.equal(player.currentSong, webSong);
+  assert.equal(detailReads, 2);
+});
+
+test('an intentional close from the previous format remains effective for an applied revision', async () => {
+  const storage = createMemoryStorage();
+  storage.setItem('flaretune:checkpoint-applied:v2:accA', JSON.stringify({ revision: 49, fingerprint: '["pad",["pad"]]' }));
+  storage.setItem('flaretune:checkpoint-closed:v1:accA', '49');
+  const webSong = { id: 'web_selection', audio_url: '/web.mp3' };
+  const { player } = createMockPlayer({ currentSong: webSong, playlist: [webSong] });
+  let detailReads = 0;
+  const store = createPlaybackCheckpointStore({
+    storage, getPlayerState: () => player,
+    getAuthSession: () => ({ authenticated: true, user: { accountId: 'accA' } }),
+    fetchSummaryImpl: async () => ({ trackId: 'pad', revision: 49, deviceId: 'pad' }),
+    fetchImpl: async () => { detailReads++; },
+  });
+  store.getState().setSubject('accA');
+  assert.equal((await store.getState().checkEntryCheckpoint()).restored, false);
+  assert.equal(player.currentSong, webSong);
+  assert.equal(detailReads, 0);
+});
+
+test('an unreadable old receipt cannot discard a newer intentional close', async () => {
+  const storage = createMemoryStorage();
+  storage.setItem('flaretune:checkpoint-applied:v2:accA', '{invalid');
+  storage.setItem('flaretune:checkpoint-applied:v3:accA', JSON.stringify({ revision: 49, fingerprint: '["pad",["pad"]]' }));
+  storage.setItem('flaretune:checkpoint-closed:v2:accA', '49');
+  const webSong = { id: 'web_selection', audio_url: '/web.mp3' };
+  const { player } = createMockPlayer({ currentSong: webSong, playlist: [webSong] });
+  const padSong = { id: 'pad', audio_url: '/pad.mp3' };
+  let detailReads = 0;
+  const summary = { trackId: padSong.id, revision: 49, deviceId: 'android' };
+  const store = createPlaybackCheckpointStore({
+    storage, getPlayerState: () => player,
+    getAuthSession: () => ({ authenticated: true, user: { accountId: 'accA' } }),
+    fetchSummaryImpl: async () => summary,
+    fetchImpl: async () => { detailReads++; return { ...summary, track: padSong, queueTracks: [padSong] }; },
+  });
+  store.getState().setSubject('accA');
+  assert.equal((await store.getState().checkEntryCheckpoint()).restored, false);
+  assert.equal(player.currentSong, webSong);
+  assert.equal(detailReads, 0);
+});
+
+test('a Web tab with an older receipt protects a local choice from another tab’s late restore', async () => {
+  const storage = createMemoryStorage();
+  const android = { id: 'android-current', audio_url: '/android.mp3' };
+  const web = { id: 'web-selection', audio_url: '/web.mp3' };
+  const summary = { trackId: android.id, revision: 28, deviceId: 'pad', deviceLabel: 'Android' };
+  const detail = { ...summary, track: android, queueTracks: [android, web] };
+  const timers = createManualTimers();
+  const open = (player, fetchImpl = async () => detail) => {
+    const store = createPlaybackCheckpointStore({
+      storage,
+      getPlayerState: () => player,
+      getAuthSession: () => ({ authenticated: true, user: { accountId: 'accA' } }),
+      fetchSummaryImpl: async () => summary,
+      fetchImpl,
+      scheduleTimer: timers.scheduleTimer,
+      clearTimer: timers.clearTimer,
+    });
+    store.getState().setSubject('accA');
+    return store;
+  };
+  const first = createMockPlayer({ currentSong: android, playlist: [android, web] }).player;
+  storage.setItem('flaretune:checkpoint-applied:v1:accA', '27');
+  const localTab = open(first);
+  assert.equal(localTab.getState().appliedCheckpoint.revision, 27);
+  const tabWithRestoredQueue = open(first);
+  assert.equal((await tabWithRestoredQueue.getState().checkEntryCheckpoint()).restored, true);
+
+  const older = createMockPlayer({ currentSong: web, playlist: [android, web] }).player;
+  const deferred = createDeferred();
+  const olderTab = open(older, () => deferred.promise);
+  const checking = olderTab.getState().checkEntryCheckpoint();
+  await Promise.resolve();
+  assert.equal(olderTab.getState().restoring, true);
+
+  first.currentSong = web;
+  localTab.getState().noteLocalQueueOrTrackChange({ songChanged: true });
+  assert.equal(localTab.getState().appliedCheckpoint.revision, 28);
+  deferred.resolve(detail);
+  assert.equal((await checking).restored, false);
+  assert.equal(older.currentSong.id, web.id);
+  const refreshed = open(first);
+  assert.equal((await refreshed.getState().checkEntryCheckpoint()).restored, false);
+  assert.equal(refreshed.getState().syncedSourceLabel, null);
+});
+
+test('a new local choice made during restore cancels the remote apply and still publishes', async () => {
+  const track = { id: 'local_choice', audio_url: '/local.mp3' };
+  const getResponse = createDeferred();
+  const { player } = createMockPlayer();
+  const timers = createManualTimers();
+  const writes = [];
+  const store = createPlaybackCheckpointStore({
+    storage: createMemoryStorage(),
+    getPlayerState: () => player,
+    getAuthSession: () => ({ authenticated: true, user: { accountId: 'accA' } }),
+    fetchImpl: () => getResponse.promise,
+    putImpl: async (payload) => { writes.push(payload.trackId); return { ...payload, revision: 9 }; },
+    scheduleTimer: timers.scheduleTimer,
+    clearTimer: timers.clearTimer,
+  });
+  store.getState().setSubject('accA');
+  const restore = store.getState().restoreRemoteCheckpoint();
+  player.currentSong = track;
+  player.playlist = [track];
+  store.getState().noteLocalQueueOrTrackChange({ songChanged: true });
+  await timers.flushAll();
+  const remote = { id: 'remote', audio_url: '/remote.mp3' };
+  getResponse.resolve({ track: remote, queueTracks: [remote], revision: 8 });
+  assert.equal((await restore).restored, false);
+  await timers.flushAll();
+  assert.equal(player.currentSong.id, track.id);
+  assert.deepEqual(writes, [track.id]);
+});
+
+test('a local edit during an in-flight publish eventually sends the newest queue in order', async () => {
+  const { player } = createMockPlayer();
+  const timers = createManualTimers();
+  const first = createDeferred();
+  const writes = [];
+  const store = createPlaybackCheckpointStore({
+    storage: createMemoryStorage(),
+    getPlayerState: () => player,
+    getAuthSession: () => ({ authenticated: true, user: { accountId: 'accA' } }),
+    putImpl: async (payload) => {
+      writes.push(payload.trackId);
+      if (writes.length === 1) await first.promise;
+      return { ...payload, revision: writes.length };
+    },
+    scheduleTimer: timers.scheduleTimer,
+    clearTimer: timers.clearTimer,
+  });
+  store.getState().setSubject('accA');
+  const select = (id) => {
+    player.currentSong = { id, audio_url: `/${id}.mp3` };
+    player.playlist = [player.currentSong];
+    store.getState().noteLocalQueueOrTrackChange({ songChanged: true });
+  };
+  select('first');
+  const published = store.getState().syncCurrentPlayback();
+  select('last');
+  await timers.flushAll();
+  assert.deepEqual(writes, ['first']);
+  first.resolve();
+  assert.equal(await published, true);
+  await timers.flushAll();
+  assert.deepEqual(writes, ['first', 'last']);
 });

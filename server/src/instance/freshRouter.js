@@ -29,7 +29,7 @@ import { readArtistCatalog, withLinkedArtistCards } from './freshArtistCatalog.j
 import { findArtistLinkCandidates, readArtistLinks, updateArtistLink } from './freshArtistLinks.js';
 import { isD1ReadQuotaError, isTransientD1Error, retryAfterDailyD1Reset } from './freshD1Errors.js';
 import { readFreshSyncState } from './freshSyncState.js';
-import { deletePlaybackCheckpoint, readPlaybackCheckpoint, writePlaybackCheckpoint } from './freshPlaybackCheckpoint.js';
+import { deletePlaybackCheckpoint, readPlaybackCheckpoint, readPlaybackCheckpointSummary, writePlaybackCheckpoint } from './freshPlaybackCheckpoint.js';
 import { registerVisitedYouTubeArtist, withStoredYouTubeArtwork } from './freshVisitedArtists.js';
 import { acquireVisitedArtistPhoto, chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotos, readArtistPhotoWorkspace,
   resolveArtistPhotoIdentity, selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto } from './freshArtistPhotos.js';
@@ -37,7 +37,7 @@ import { handleFreshGoogle, isPublicFreshGoogleRoute } from './freshGoogle.js';
 import { handleFreshSubsonic, readFreshSubsonicSettings, writeFreshSubsonicSettings } from './freshSubsonic.js';
 import { handleFreshXiaomi, handleFreshXiaomiMedia } from './freshXiaomi.js';
 import { allowsFreshOrigin, readFreshLyricSettings, readFreshSettings, writeFreshLyricSettings, writeFreshSetting } from './freshSettings.js';
-import { handleFreshProfile, readFreshUiLanguage } from './freshProfile.js';
+import { handleFreshListeningPreferences, handleFreshProfile, readFreshUiLanguage } from './freshProfile.js';
 import { handleFreshAccountAvatar, readFreshAvatarSlot } from './freshAccountAvatar.js';
 import {
   authenticatePassword, changeFreshPassword, claimFreshInstance, createFreshAccount, FRESH_SCHEMA_VERSION,
@@ -501,12 +501,22 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
     if (session.mode !== 'normal') return failure('FORBIDDEN', 403, 'Change the temporary password first');
     const context = { db, env, executionContext, session, cors, accountId: session.account.accountId, youtube, signal: request.signal };
     if (method === 'GET' && path === '/api/account/sync-state') {
-      return success(await readFreshSyncState(db, context.accountId, { includePlaybackCheckpoint: true }));
+      return success(await readFreshSyncState(db, context.accountId, {
+        includePlaybackCheckpoint: url.searchParams.get('includePlaybackCheckpoint') !== '0',
+      }));
     }
     if (path === '/api/account/playback-checkpoint') {
-      if (method === 'GET') return success(await readPlaybackCheckpoint(db, context.accountId, context));
+      if (method === 'GET') {
+        if (url.searchParams.get('summary') === '1') {
+          return success({ checkpoint: await readPlaybackCheckpointSummary(db, context.accountId) });
+        }
+        return success(await readPlaybackCheckpoint(db, context.accountId, context));
+      }
       if (method === 'PUT') return success(await writePlaybackCheckpoint(db, session, await readBoundedJson(request, 24 * 1024)));
       if (method === 'DELETE') return success(await deletePlaybackCheckpoint(db, session));
+    }
+    if (['GET', 'PATCH'].includes(method) && path === '/api/account/listening-preferences') {
+      return await handleFreshListeningPreferences(request, context, success);
     }
     if (method === 'PATCH' && ['/api/account/profile', '/api/account/ui-language'].includes(path)) {
       return await handleFreshProfile(request, url, context, success);

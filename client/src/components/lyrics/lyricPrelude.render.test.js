@@ -61,6 +61,19 @@ const lyricsAt = (start, syncMode) => [
 const audio = { currentTime: 0, duration: 120, paused: true, playbackRate: 1,
   addEventListener() {}, removeEventListener() {} };
 
+test('the paused dock shows the received queue under the song title and resumes lyrics when the source clears', () => {
+  const props = { currentSong: song, lyrics: lyricsAt(12, 'line'), currentLyricIndex: 0, lyricSyncMode: 'line',
+    title: song.title, subtitle: song.artist, isPlaying: false };
+  const queueSource = '来自你的 Android 队列';
+  const received = renderToStaticMarkup(React.createElement(PlayerBarLyricPreview, { ...props, queueSource }));
+  assert.ok(received.includes(song.title));
+  assert.ok(received.includes(queueSource));
+  assert.ok(!received.includes(props.lyrics[0].text));
+  const cleared = renderToStaticMarkup(React.createElement(PlayerBarLyricPreview, props));
+  assert.ok(cleared.includes(props.lyrics[0].text));
+  assert.ok(!cleared.includes(queueSource));
+});
+
 for (const syncMode of ['line', 'word']) {
   for (const start of [4.5, 12]) {
     test(`${syncMode} rows with a ${start}s prelude retain first lyrics in external and fullscreen players`, () => {

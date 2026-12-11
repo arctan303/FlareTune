@@ -142,7 +142,7 @@ export async function readPlaybackCheckpointSummary(db, accountId) {
   let row;
   try {
     row = await db.prepare(`SELECT track_id, position_sec, device_id, device_label, revision, updated_at
-      FROM member_playback_checkpoint WHERE account_id = ?`).bind(accountId).first();
+      FROM member_playback_checkpoint WHERE account_id = ? AND track_id <> ''`).bind(accountId).first();
   } catch (error) {
     if (isMissingTableError(error)) return null;
     throw error;
@@ -195,7 +195,7 @@ export async function readPlaybackCheckpoint(db, accountId, sourceContext) {
   try {
     row = await db.prepare(`SELECT track_id, position_sec, queue_track_ids_json, queue_index,
       device_id, device_label, revision, updated_at
-      FROM member_playback_checkpoint WHERE account_id = ?`).bind(accountId).first();
+      FROM member_playback_checkpoint WHERE account_id = ? AND track_id <> ''`).bind(accountId).first();
   } catch (error) {
     if (isMissingTableError(error)) {
       throw new InstanceRequestError('CHECKPOINT_UNAVAILABLE', 404, 'Playback checkpoint migration is pending');
@@ -226,13 +226,18 @@ export async function readPlaybackCheckpoint(db, accountId, sourceContext) {
 
 export async function deletePlaybackCheckpoint(db, session, now = Date.now()) {
   const { accountId } = session.account;
-  const isoNow = new Date(now).toISOString();
+  const updatedAt = Math.trunc(now);
+  const isoNow = new Date(updatedAt).toISOString();
   const active = [session.tokenHash, accountId, isoNow];
   let results;
   try {
     results = await db.batch([
-      db.prepare(`DELETE FROM member_playback_checkpoint WHERE account_id = ? AND ${liveNormalSession}`)
-        .bind(accountId, ...active),
+      // Keep the account's revision so a later queue is newer for every client.
+      db.prepare(`UPDATE member_playback_checkpoint SET track_id = '', position_sec = 0,
+          queue_track_ids_json = '[]', queue_index = 0, device_id = '', device_label = '',
+          revision = revision + 1, updated_at = ?
+        WHERE account_id = ? AND track_id <> '' AND ${liveNormalSession}`)
+        .bind(updatedAt, accountId, ...active),
       db.prepare(`SELECT ${liveNormalSession} AS allowed`).bind(...active),
     ]);
   } catch (error) {

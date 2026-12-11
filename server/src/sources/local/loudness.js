@@ -16,17 +16,24 @@ export function parseLoudnessPair(input) {
   return { provided: true, clear: false, trackGainDb: rawGain, trackPeak: rawPeak };
 }
 
-export function upsertTrackAudioPropertiesStatement(db, trackId, trackGainDb, trackPeak, recordingVersion, now) {
+export function upsertTrackAudioPropertiesStatement(db, trackId, trackGainDb, trackPeak, recordingVersion, now, { requireCurrentRecording = false } = {}) {
+  const requiresTrack = requireCurrentRecording
+    ? `WHERE EXISTS (
+      SELECT 1 FROM tracks
+      WHERE id = ? AND source = 'local' AND availability <> 'deleted' AND recording_version = ?
+    )`
+    : 'WHERE true';
+  const guardBindings = requireCurrentRecording ? [trackId, recordingVersion] : [];
   return db.prepare(`
     INSERT INTO track_audio_properties (
       track_id, replaygain_track_db, replaygain_track_peak, object_generation, updated_at
-    ) VALUES (?, ?, ?, ?, ?)
+    ) SELECT ?, ?, ?, ?, ? ${requiresTrack}
     ON CONFLICT(track_id) DO UPDATE SET
       replaygain_track_db = excluded.replaygain_track_db,
       replaygain_track_peak = excluded.replaygain_track_peak,
       object_generation = excluded.object_generation,
       updated_at = excluded.updated_at
-  `).bind(trackId, trackGainDb, trackPeak, recordingVersion || null, now);
+  `).bind(trackId, trackGainDb, trackPeak, recordingVersion || null, now, ...guardBindings);
 }
 
 export async function updateLocalTrackLoudness(ctx, id, payload = {}) {
@@ -58,6 +65,7 @@ export async function updateLocalTrackLoudness(ctx, id, payload = {}) {
       loudness.trackPeak,
       existing.recording_version,
       now,
+      { requireCurrentRecording: true },
     ),
     db.prepare(`
       UPDATE tracks

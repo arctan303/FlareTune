@@ -20,7 +20,7 @@ const dependencies = {
   '../LazyImage.jsx': empty,
   '../LyricsScroller.jsx': empty,
   '../PlayerControls.jsx': empty,
-  '../PlayerMoreMenu.jsx': empty,
+  '../PlayerMoreMenu.jsx': () => React.createElement('button', { type: 'button', 'data-testid': 'player-more' }),
   '../../utils/musicSource.js': { canReferenceAccountSong },
   '../../hooks/useFavoriteSongAction.js': { useFavoriteSongAction: () => ({ isFavorite: () => false, pendingSongIds: new Set(), justAddedSongIds: new Set(), toggleFavorite() {}, clearAddedAnimation() {} }) },
   './mobileLyricPreview.js': { getMobileLyricWindow, getPrimaryLyricLine, getTranslationLyricLine },
@@ -124,10 +124,10 @@ test('long mobile lyrics mount at most seven nearby rows without changing the fu
 });
 
 
-test('mobile lyrics controls expose account-library favorite for both local and YouTube songs', () => {
+test('mobile lyrics controls use the shared more menu for both local and YouTube songs', () => {
   const render=currentSong=>renderToStaticMarkup(React.createElement(MobileLyricsPane,{
     currentSong,controlsVisible:true,coverUrl:'/placeholder-album.svg',playerControlsProps:{},lyricsScrollerProps:{},
   }));
-  assert.match(render({id:'local',title:'Local'}),/加入我的收藏/);
-  assert.match(render({id:'yt:QBtVFL0Qefs',source:'youtube',title:'YT'}),/加入我的收藏/);
+  assert.match(render({id:'local',title:'Local'}),/player-more/);
+  assert.match(render({id:'yt:QBtVFL0Qefs',source:'youtube',title:'YT'}),/player-more/);
 });

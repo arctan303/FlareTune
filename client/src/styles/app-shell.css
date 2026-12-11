@@ -95,7 +95,9 @@
 }
 
 .tune-wordmark {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38em;
   color: var(--ink);
   font-family: 'Space Grotesk', var(--font-sans);
   font-size: 25px;
@@ -104,6 +106,18 @@
   line-height: 1;
   white-space: nowrap;
   transition: color 180ms ease;
+}
+
+.tune-wordmark__icon {
+  display: block;
+  width: 0.69em;
+  height: 0.86em;
+  flex-shrink: 0;
+  transform: translateY(0.02em);
+}
+
+.tune-wordmark__text {
+  display: inline-block;
 }
 
 .app-sidebar__brand:hover .tune-wordmark,
@@ -1506,6 +1520,39 @@ html[data-page-hidden='true'] .editorial-card__marquee-row {
   cursor: pointer;
 }
 
+.app-section-icon-btn {
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, transform 120ms ease;
+}
+
+.app-section-icon-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover-tint);
+}
+
+.app-section-icon-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.app-section-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.app-section-icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .home-track-grid,
 .full-song-grid {
   display: grid;
@@ -1910,10 +1957,16 @@ html[data-page-hidden='true'] .editorial-card__marquee-row {
   .app-sidebar__brand {
     width: 64px;
     flex: 0 0 64px;
+    justify-content: center;
   }
 
   .app-sidebar__brand .tune-wordmark {
-    font-size: 18px;
+    font-size: 26px;
+    gap: 0;
+  }
+
+  .app-sidebar__brand .tune-wordmark__text {
+    display: none;
   }
 
   .app-sidebar__nav,
@@ -2034,10 +2087,16 @@ html[data-page-hidden='true'] .editorial-card__marquee-row {
   .app-sidebar[data-player-placement='sidebar'] .app-sidebar__brand {
     width: auto;
     flex: 0 1 auto;
+    justify-content: flex-start;
   }
 
   .app-sidebar[data-player-placement='sidebar'] .app-sidebar__brand .tune-wordmark {
     font-size: 25px;
+    gap: 0.38em;
+  }
+
+  .app-sidebar[data-player-placement='sidebar'] .app-sidebar__brand .tune-wordmark__text {
+    display: inline-block;
   }
 
   .app-sidebar[data-player-placement='sidebar'] .app-nav-item {

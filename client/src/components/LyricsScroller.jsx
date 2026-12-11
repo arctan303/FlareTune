@@ -21,6 +21,7 @@ export default function LyricsScroller({
     onWakeControls,
     lyricSyncMode = 'line',
     surfaceVisible = true,
+    showInterludeIndicator = true,
 }) {
     const lyricsContainerRef = React.useRef(null);
     const [isUserScrolling, setIsUserScrolling] = React.useState(false);
@@ -400,6 +401,7 @@ export default function LyricsScroller({
                                         onClick={canSeek ? () => handleLineClick(lrc.time) : undefined}
                                     >
                                         <InterludeHost
+                                            showIndicator={showInterludeIndicator}
                                             audioRef={audioRef}
                                             lyrics={lyrics}
                                             interludes={interludes}

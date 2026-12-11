@@ -5,7 +5,7 @@ import { usePlayerStore } from '../store/usePlayerStore.js';
 import { usePlayHistoryStore, formatRelativeTime } from '../store/usePlayHistoryStore.js';
 import { showToast, useUIStore } from '../store/useUIStore.js';
 import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
-import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
+import { playFromDiscovery } from '../services/playerActions.js';
 import { hydrateSong, isPlayableSong } from '../utils.js';
 import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
@@ -221,7 +221,7 @@ export default function PlayHistoryView({
                   currentSong={currentSong}
                   isPlaying={isPlaying}
                   playSong={(selected) => {
-                    playSingleAsNextWithFeedback(selected);
+                    playFromDiscovery(selected, hydratedSongs);
                     showToast(t('正在播放《{p0}》', { p0: localizeUnknownTitle(selected.title) }));
                   }}
                   isLiked={likedSongIdSet.has(String(song.id))}

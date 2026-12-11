@@ -19,6 +19,7 @@ export default function PlayerBarLyricPreview({
     canTranslate,
     title,
     subtitle,
+    queueSource,
     lyricSyncMode = 'line',
     surfaceVisible = true,
 }) {
@@ -27,7 +28,7 @@ export default function PlayerBarLyricPreview({
         lyrics: safeLyrics,
         currentLyricIndex,
         lyricSyncMode,
-        surfaceVisible: surfaceVisible && !isHidden,
+        surfaceVisible: surfaceVisible && !isHidden && !queueSource,
     });
     const displayedLyricIndex = lyricPresentation.index >= 0
         ? lyricPresentation.index
@@ -35,7 +36,7 @@ export default function PlayerBarLyricPreview({
     const hasLyricPresentation = safeLyrics.length > 1
         || (safeLyrics.length === 1 && (lyricSyncMode === 'line' || lyricSyncMode === 'word'));
 
-    if (isHidden || !hasLyricPresentation) {
+    if (queueSource || isHidden || !hasLyricPresentation) {
         return (
             <div key={`${currentSong?.id}-meta`} className="player-console__lyric-content flex flex-col items-center justify-center text-center w-full max-w-xl animate-player-content-drift-in pointer-events-auto">
                 <ScrollingText className="player-console__title w-full text-center text-[15px] sm:text-[16px] font-bold transition-colors">
@@ -43,7 +44,7 @@ export default function PlayerBarLyricPreview({
                     {!showBuffering && (!isPlaying || safeLyrics.length <= 1) && <QualityBadge format={currentSong?.format} />}
                 </ScrollingText>
                 <ScrollingText className="transition-colors text-center w-full player-console__artist mt-0.5 text-[12px] sm:text-[12.5px] font-medium opacity-80">
-                    {subtitle}
+                    {queueSource || subtitle}
                 </ScrollingText>
             </div>
         );

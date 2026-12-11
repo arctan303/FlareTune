@@ -1,6 +1,6 @@
 import { getApiBaseUrl } from './apiBase.js';
 import { authenticatedFetch } from './authenticatedFetch.js';
-import { isPlayableSong } from '../utils.js';
+import { isPlayableSong, trackToSong } from '../utils.js';
 
 export const MAX_CHECKPOINT_QUEUE_TRACKS = 50;
 export const MAX_CHECKPOINT_POSITION_SEC = 86_400;
@@ -136,16 +136,18 @@ export async function fetchPlaybackCheckpoint({
   base = getApiBaseUrl(),
   fetchImpl,
   authSession,
+  summaryOnly = false,
 } = {}) {
   const accountId = authSession?.user?.accountId || '';
   if (!authSession?.authenticated || !accountId) return null;
 
   const response = await authenticatedFetch(
-    `${base}/api/account/playback-checkpoint`,
+    `${base}/api/account/playback-checkpoint${summaryOnly ? '?summary=1' : ''}`,
     {
       method: 'GET',
       credentials: 'include',
       cache: 'no-store',
+      signal: AbortSignal.timeout(8_000),
       headers: {
         Accept: 'application/json',
         'X-FlareTune-Expected-Account': accountId,
@@ -153,18 +155,23 @@ export async function fetchPlaybackCheckpoint({
     },
     fetchImpl,
   );
+  if (summaryOnly && !response.ok && response.status !== 404) {
+    throw new Error('Playback checkpoint summary is unavailable');
+  }
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.ok !== true) return null;
   return body.data?.checkpoint ?? null;
 }
 
-function isAvailableCheckpointTrack(track, unavailableSet) {
-  if (!track || typeof track.id !== 'string') return false;
-  if (unavailableSet.has(track.id)) return false;
+function playableCheckpointSong(track, unavailableSet) {
+  if (typeof track?.id !== 'string' || unavailableSet.has(track.id) || track.capabilities?.stream === false) return null;
   if (track.availability && track.availability.status && track.availability.status !== 'available') {
-    return false;
+    return null;
   }
-  return isPlayableSong(track);
+  const unified = Object.hasOwn(track, 'mediaUrl');
+  if (unified && (typeof track.mediaUrl !== 'string' || !track.mediaUrl.trim())) return null;
+  const song = unified ? trackToSong(track) : track;
+  return isPlayableSong(song) ? song : null;
 }
 
 export function planCheckpointRestore(checkpoint) {
@@ -184,24 +191,29 @@ export function planCheckpointRestore(checkpoint) {
   const playableQueue = [];
   const seen = new Set();
   for (const track of rawQueue) {
-    if (!isAvailableCheckpointTrack(track, unavailableSet) || seen.has(track.id)) continue;
-    seen.add(track.id);
-    playableQueue.push(track);
+    const song = playableCheckpointSong(track, unavailableSet);
+    if (!song || seen.has(song.id)) continue;
+    seen.add(song.id);
+    playableQueue.push(song);
   }
 
   let targetSong = null;
-  if (isAvailableCheckpointTrack(checkpoint.track, unavailableSet)) {
-    targetSong = playableQueue.find((item) => item.id === checkpoint.track.id) || checkpoint.track;
+  const savedSong = playableCheckpointSong(checkpoint.track, unavailableSet);
+  if (savedSong) {
+    targetSong = playableQueue.find((item) => item.id === savedSong.id) || savedSong;
     if (!seen.has(targetSong.id)) {
       playableQueue.unshift(targetSong);
       seen.add(targetSong.id);
     }
   } else if (playableQueue.length > 0) {
-    const fallbackIndex = Math.min(
-      Math.max(0, Number.isInteger(checkpoint.queueIndex) ? checkpoint.queueIndex : 0),
-      playableQueue.length - 1,
-    );
-    targetSong = playableQueue[fallbackIndex] || playableQueue[0];
+    const orderedIds = Array.isArray(checkpoint.queueTrackIds) && checkpoint.queueTrackIds.length > 0
+      ? checkpoint.queueTrackIds : rawQueue.map((track) => track?.id);
+    const queueIndex = Number.isInteger(checkpoint.queueIndex) ? checkpoint.queueIndex : 0;
+    const fallbackIndex = Math.min(Math.max(0, queueIndex), orderedIds.length);
+    const byId = new Map(playableQueue.map((track) => [track.id, track]));
+    const fallbackId = orderedIds.slice(fallbackIndex).find((id) => byId.has(id))
+      ?? orderedIds.slice(0, fallbackIndex).reverse().find((id) => byId.has(id));
+    targetSong = byId.get(fallbackId) ?? playableQueue[0];
   }
 
   const originalTrackSkipped = Boolean(checkpoint.trackId && (!targetSong || targetSong.id !== checkpoint.trackId));

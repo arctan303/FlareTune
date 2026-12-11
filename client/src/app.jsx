@@ -41,6 +41,7 @@ import { createLoudnessController } from './utils/loudnessGain.js';
 import { useFavoriteSongAction } from './hooks/useFavoriteSongAction.js';
 import { canReferenceAccountSong } from './utils/musicSource.js';
 import { usePlaybackCheckpointStore } from './store/usePlaybackCheckpointStore.js';
+import { useListeningPreferences } from './store/useListeningPreferences.js';
 
 const retryDynamicImport = (importer, retries = 2, delayMs = 600) => async () => {
     try {
@@ -59,7 +60,8 @@ const closeFullScreenPlayer = () => {
     state.setIsFullScreenClosing(false);
     state.setIsFullScreen(false);
 };
-const PlaylistDrawer = React.lazy(retryDynamicImport(() => import('./components/PlaylistDrawer.jsx')));
+const loadPlaylistDrawer = retryDynamicImport(() => import('./components/PlaylistDrawer.jsx'));
+const PlaylistDrawer = React.lazy(loadPlaylistDrawer);
 const AccountPlaylistDrawer = React.lazy(retryDynamicImport(() => import('./components/AccountPlaylistDrawer.jsx')));
 const BackgroundDrawer = React.lazy(retryDynamicImport(() => import('./components/BackgroundDrawer.jsx')));
 
@@ -161,6 +163,27 @@ export default function App({ validatedSession }) {
     const hasOpenedBackgroundDrawer = useOpenedOnce(isBackgroundDrawerOpen);
     const hasOpenedAccountPlaylistDrawer = useOpenedOnce(isAccountPlaylistOpen);
 
+    useEffect(() => {
+        if (hasOpenedPlaylistDrawer) return undefined;
+        let cancelled = false;
+        const preload = () => {
+            if (cancelled) return;
+            loadPlaylistDrawer().catch(() => {});
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            const idleId = window.requestIdleCallback(preload, { timeout: 2000 });
+            return () => {
+                cancelled = true;
+                window.cancelIdleCallback?.(idleId);
+            };
+        }
+        const timer = window.setTimeout(preload, 800);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [hasOpenedPlaylistDrawer]);
+
     const audioRef = useRef(null);
     const loudnessControllerRef = useRef(null);
     if (!loudnessControllerRef.current) {
@@ -251,6 +274,10 @@ export default function App({ validatedSession }) {
     }, [authInitialized, authenticated]);
 
     const browseSyncRef = useRef(null);
+    const initializingFallbackQueue = useRef(false);
+    useLayoutEffect(() => {
+        if (authInitialized) void useListeningPreferences.getState().load(useUIStore.getState().authSession);
+    }, [authInitialized, authenticated, accountId, csrfToken]);
     useEffect(() => {
         if (!authInitialized) return;
         const subject = authenticated ? accountId : null;
@@ -268,9 +295,6 @@ export default function App({ validatedSession }) {
         const check = createBrowseSync({
             subject,
             isCurrent,
-            onPlaybackCheckpoint: (summary) => {
-                if (isCurrent()) usePlaybackCheckpointStore.getState().ingestSyncSummary(summary);
-            },
             refreshLibrary: async () => {
                 const library = personalLibraryStore.getState();
                 const refreshPersonal = library.subject === subject && library.status !== 'idle';
@@ -286,7 +310,9 @@ export default function App({ validatedSession }) {
         });
         browseSyncRef.current = check;
         const checkWhileActive = () => {
-            if (document.visibilityState !== 'hidden' && navigator.onLine !== false) void check();
+            if (document.visibilityState === 'hidden' || navigator.onLine === false) return;
+            void check();
+            if (isCurrent()) void usePlaybackCheckpointStore.getState().checkEntryCheckpoint();
         };
         const syncCheckpointOnHide = () => {
             if (document.visibilityState === 'hidden') {
@@ -296,6 +322,9 @@ export default function App({ validatedSession }) {
         const syncCheckpointOnPageHide = () => {
             void usePlaybackCheckpointStore.getState().syncCurrentPlayback({ keepalive: true, silent: true });
         };
+        if (document.visibilityState !== 'hidden' && navigator.onLine !== false) {
+            void usePlaybackCheckpointStore.getState().checkEntryCheckpoint();
+        }
         void check().finally(() => {
             if (isCurrent() && accountPlaylistsStore.getState().status !== 'error') {
                 void refreshAccountBrowsing({ reuse: true, playlistId: viewingPlaylistId() }).catch(() => {});
@@ -323,12 +352,11 @@ export default function App({ validatedSession }) {
         const getQueueSig = (list) => (Array.isArray(list) ? list.map((s) => s?.id || '').join(',') : '');
         return usePlayerStore.subscribe((state, previous) => {
             const checkpoint = usePlaybackCheckpointStore.getState();
-            if (checkpoint.restoring || checkpoint.subject !== accountId) return;
+            if (initializingFallbackQueue.current || !state.queueContextReady || checkpoint.subject !== accountId) return;
             const songChanged = state.currentSong?.id !== previous.currentSong?.id;
             const queueChanged = getQueueSig(state.playlist) !== getQueueSig(previous.playlist);
-            if (!songChanged && !queueChanged) return;
-            if (!songChanged && !state.currentSong && previous.playlist.length === 0) return;
-            checkpoint.noteLocalQueueOrTrackChange({ songChanged, queueChanged });
+            const playbackStarted = state.isPlaying && !previous.isPlaying;
+            if (songChanged || queueChanged || playbackStarted) checkpoint.noteLocalQueueOrTrackChange({ songChanged });
         });
     }, [accountId, authInitialized, authenticated, isPlayerContextReady]);
 
@@ -523,7 +551,9 @@ export default function App({ validatedSession }) {
         if (isPlayerContextReady && !hasInitializedPlaylist.current && likedSongs.length > 0) {
             hasInitializedPlaylist.current = true;
             if (playlist.length === 0) {
-                setPlaylist(likedSongs);
+                initializingFallbackQueue.current = true;
+                try { setPlaylist(likedSongs); }
+                finally { initializingFallbackQueue.current = false; }
             }
         }
     }, [isPlayerContextReady, likedSongs, playlist.length, setPlaylist]);

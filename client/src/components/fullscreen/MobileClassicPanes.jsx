@@ -1,12 +1,9 @@
-import { canReferenceAccountSong } from '../../utils/musicSource.js';
 import { localizeUnknownArtist, localizeUnknownTitle, t } from '../../i18n/index.js';
 import React from 'react';
-import { Star } from 'lucide-react';
 import LazyImage from '../LazyImage.jsx';
 import LyricsScroller from '../LyricsScroller.jsx';
 import PlayerControls from '../PlayerControls.jsx';
 import PlayerMoreMenu from '../PlayerMoreMenu.jsx';
-import { useFavoriteSongAction } from '../../hooks/useFavoriteSongAction.js';
 import { getMobileLyricWindow, getPrimaryLyricLine, getTranslationLyricLine } from './mobileLyricPreview.js';
 import SyncedLyricText from '../lyrics/SyncedLyricText.jsx';
 import { useLyricSurfacePresentation } from '../lyrics/lyricSurfacePresentation.js';
@@ -28,17 +25,6 @@ export function MobileLyricsPane({
     if (!controlsVisible) onWakeControls();
   };
 
-  const {
-    isFavorite,
-    pendingSongIds: pendingFavoriteSongIds,
-    justAddedSongIds,
-    toggleFavorite,
-    clearAddedAnimation,
-  } = useFavoriteSongAction();
-  const currentSongId = String(currentSong?.id);
-  const isInFavorite = isFavorite(currentSong);
-  const isPendingFavorite = pendingFavoriteSongIds.has(currentSongId);
-  const animateHeart = justAddedSongIds.has(currentSongId);
 
   return (
     <div className="lg:hidden flex flex-col w-full h-full min-h-0">
@@ -51,21 +37,6 @@ export function MobileLyricsPane({
           <div className="flex items-center justify-between gap-2">
             <div onClick={onExit} className="truncate font-bold text-white text-base sm:text-lg tracking-tight cursor-pointer" title={t("点击返回大封面视图")}>{localizeUnknownTitle(currentSong?.title)}</div>
             <div className="flex items-center gap-2 shrink-0 relative">
-              {canReferenceAccountSong(currentSong) && <button
-                type="button"
-                aria-label={isInFavorite ? t("移出我的收藏") : t("加入我的收藏")}
-                title={isInFavorite ? t("移出我的收藏") : t("加入我的收藏")}
-                onClick={(event) => toggleFavorite(currentSong, event)}
-                aria-busy={isPendingFavorite}
-                className={`h-11 w-11 inline-flex items-center justify-center transition-all hover:scale-110 active:scale-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white rounded-lg cursor-pointer shrink-0 ${
-                  isInFavorite
-                    ? 'text-rose-400'
-                    : 'text-white/60 hover:text-white'
-                } ${isPendingFavorite ? 'animate-heart-pending' : animateHeart ? 'animate-heart-pop' : ''}`}
-                onAnimationEnd={() => clearAddedAnimation(currentSong)}
-              >
-                <Star size={22} fill={isInFavorite && !isPendingFavorite ? 'currentColor' : 'none'} strokeWidth={1.75} />
-              </button>}
               <PlayerMoreMenu direction="down" showPlayerModes />
             </div>
           </div>

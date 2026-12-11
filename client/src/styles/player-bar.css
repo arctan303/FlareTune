@@ -11,16 +11,16 @@
   box-shadow: var(--player-glass-edge), var(--player-shadow);
   backdrop-filter: var(--player-glass-blur);
   -webkit-backdrop-filter: var(--player-glass-blur);
-  transition: transform 300ms cubic-bezier(0.25, 1, 0.5, 1), box-shadow 300ms ease, border-color 300ms ease, background-color 300ms ease;
+  transition: transform 300ms cubic-bezier(0.25, 1, 0.5, 1), opacity 300ms ease, box-shadow 300ms ease, border-color 300ms ease, background-color 300ms ease;
 }
 
 .player-console:hover {
   box-shadow: var(--player-glass-edge), var(--player-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 15%, transparent);
 }
 
-/* 沉浸展开/折叠变形：恢复 height/padding/border-radius 的过渡（.player-console 的 transition 覆盖了 Tailwind 类，此处用更高特异性恢复完整变形动画） */
+/* 沉浸展开/折叠变形：恢复 height/padding/border-radius/opacity 的过渡（.player-console 的 transition 覆盖了 Tailwind 类，此处用更高特异性恢复完整变形动画） */
 .player-dock .player-console {
-  transition-property: transform, box-shadow, border-color, background-color, height, padding, border-radius;
+  transition-property: transform, opacity, box-shadow, border-color, background-color, height, padding, border-radius;
   transition-duration: 500ms;
   transition-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
 }

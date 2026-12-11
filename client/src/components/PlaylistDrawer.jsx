@@ -23,7 +23,6 @@ import useVerticalReorderDrag from '../hooks/useVerticalReorderDrag.js';
 import DrawerFrame from './drawers/DrawerFrame';
 import { useDrawerTransition } from './drawers/useDrawerTransition';
 import { usePluginContribution } from '../plugins/contributions.js';
-import { usePlaybackCheckpointStore } from '../store/usePlaybackCheckpointStore.js';
 
 const inactiveQueueControls = Object.freeze({ available: false, actions: Object.freeze({}) });
 
@@ -56,7 +55,6 @@ export default function PlaylistDrawer() {
         openAddToPlaylist: state.openAddToPlaylist,
     })));
     const { favoriteSongIds, toggleFavorite } = useFavoriteSongAction();
-    const syncedSourceLabel = usePlaybackCheckpointStore((state) => state.syncedSourceLabel);
     const [openMenuSongId, setOpenMenuSongId] = React.useState(null);
     const activeMenuAnchorRef = React.useRef(null);
     const [saveFormOpen, setSaveFormOpen] = React.useState(false);
@@ -264,11 +262,6 @@ export default function PlaylistDrawer() {
                             <h2 id="playlist-drawer-title" className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
                                 <ListMusic size={17} aria-hidden="true" />{' '}{t("当前播放")}{' '}<span className="text-xs text-[var(--muted)]">({playlist.length})</span>
                             </h2>
-                            {authenticated && syncedSourceLabel && (
-                                <p className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
-                                    {t("来自你的 {p0} 队列", { p0: syncedSourceLabel })}
-                                </p>
-                            )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                             <button
@@ -377,6 +370,20 @@ export default function PlaylistDrawer() {
                                                     <p className="queue-row__artist truncate text-xs">{song.artist}</p>
                                                 </button>
 
+                                                {/* 移出播放列表按钮 */}
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        removePlaylistSong(index);
+                                                    }}
+                                                    className="queue-row__action queue-row__remove z-[2] p-1.5 rounded-lg text-current/50 hover:text-red-400 hover:bg-current/10 transition-colors flex-shrink-0"
+                                                    title={t("从播放列表移出")}
+                                                    aria-label={t("从播放列表移出 {p0}", { p0: (song.title) })}
+                                                >
+                                                    <X size={15} />
+                                                </button>
+
                                                 {/* 更多操作菜单 */}
                                                 <button
                                                     type="button"
@@ -414,20 +421,6 @@ export default function PlaylistDrawer() {
                                                         removeLabel={t("从播放队列移除")}
                                                     />
                                                 )}
-
-                                                {/* 移出播放列表按钮 */}
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        removePlaylistSong(index);
-                                                    }}
-                                                    className="queue-row__action relative z-[2] opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-lg text-current/50 hover:text-red-400 hover:bg-current/10 transition-all flex-shrink-0"
-                                                    title={t("从播放列表移出")}
-                                                    aria-label={t("从播放列表移出 {p0}", { p0: (song.title) })}
-                                                >
-                                                    <X size={15} />
-                                                </button>
 
                                                 {/* 拖拽手柄 */}
                                                 {playlist.length > 1 && (

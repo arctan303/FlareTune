@@ -23,12 +23,13 @@ test('fullscreen routing is driven by player mode and keeps responsive layout', 
 });
 
 test('player mode state is visible on desktop hover and selectable in mobile more menu', () => {
-  const entry = readSource('../components/PlayerSkinEntry.jsx');
+  const entry = readSource('../components/PlayerMoreMenu.jsx');
+  const choices = readSource('../components/PlayerModeChoices.jsx');
   const mobile = readSource('../components/fullscreen/MobilePlayerLayout.jsx');
   const panes = readSource('../components/fullscreen/MobileClassicPanes.jsx');
-  assert.match(entry, /data-player-mode=\{playerMode\}/);
-  assert.match(entry, /t\("当前："\)\}\{currentLabel\}/);
-  assert.match(entry, /setPlayerMode\(nextMode\)/);
+  assert.match(choices, /data-player-mode-option=\{mode\}/);
+  assert.match(choices, /aria-checked=\{selected\}/);
+  assert.match(entry, /setPlayerMode\(mode\)/);
   assert.match(entry, /type="button"/);
   assert.doesNotMatch(mobile, /PlayerSkinEntry/);
   assert.match(panes, /<PlayerMoreMenu[\s\S]*?showPlayerModes \/>/);
@@ -65,7 +66,7 @@ test('classic fullscreen maintains responsive player layout baseline and styles'
   assert.doesNotMatch(playerBar, /portrait/);
   assert.match(playerBar, /isExpanded = activeFullScreen && isDesktop && isImmersiveMode/);
   assert.match(playerBar, /isHidden = \(activeFullScreen && \(!isDesktop \|\| !isImmersiveMode\)\) \|\| isSidebarPlayer/);
-  assert.match(controls, /iconStrokeWidth = 1\.75/);
+  assert.match(controls, /iconStrokeWidth = 2\.2/);
   assert.match(controls, /fill="currentColor"/);
   assert.match(lyrics, /iconStrokeWidth = 1\.75/);
   assert.match(classicStyles, /\.classic-controls__progress-fill \{[\s\S]*#ffffff/);
