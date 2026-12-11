@@ -30,6 +30,7 @@ import { findArtistLinkCandidates, readArtistLinks, updateArtistLink } from './f
 import { isD1ReadQuotaError, isTransientD1Error, retryAfterDailyD1Reset } from './freshD1Errors.js';
 import { readFreshSyncState } from './freshSyncState.js';
 import { deletePlaybackCheckpoint, readPlaybackCheckpoint, readPlaybackCheckpointSummary, writePlaybackCheckpoint } from './freshPlaybackCheckpoint.js';
+import { resolveUncachedYouTubeTracks, unresolvedYouTubeTrackIds } from './freshTrackResolution.js';
 import { registerVisitedYouTubeArtist, withStoredYouTubeArtwork } from './freshVisitedArtists.js';
 import { acquireVisitedArtistPhoto, chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotos, readArtistPhotoWorkspace,
   resolveArtistPhotoIdentity, selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto } from './freshArtistPhotos.js';
@@ -187,8 +188,7 @@ async function handleCatalog(request, url, context) {
         enabled: row.extension_enabled === 1, status: row.extension_status,
       }));
     }
-    const remoteIds = ids.filter(id => !rows.has(id) && id.startsWith(TRACK_ID_PREFIX)
-      && /^[A-Za-z0-9_-]{11}$/u.test(id.slice(TRACK_ID_PREFIX.length)));
+    const remoteIds = unresolvedYouTubeTrackIds(ids, rows);
     const sourceWarnings = [];
     const youtubeRows = [...rows.values()].filter(track => track.source === youtube.id && track.availability.status === 'available');
     if (remoteIds.length || youtubeRows.length) {
@@ -199,12 +199,7 @@ async function handleCatalog(request, url, context) {
         });
       }
       if (remoteIds.length && state.enabled && state.status === 'ready') {
-        const bounded = remoteIds.slice(0, 6);
-        const resolved = await Promise.allSettled(bounded.map(id => youtube.getTrack(context, id, options)));
-        resolved.forEach((entry, i) => {
-          if (entry.status === 'fulfilled' && entry.value?.id === bounded[i]) rows.set(bounded[i], entry.value);
-        });
-        if (resolved.some(entry => entry.status === 'rejected') || remoteIds.length > bounded.length) {
+        if (await resolveUncachedYouTubeTracks(context, remoteIds, rows, options)) {
           sourceWarnings.push({ source: youtube.id, code: 'unavailable', reason: 'YOUTUBE_RESOLVE_PARTIAL' });
         }
       }

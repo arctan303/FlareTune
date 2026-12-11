@@ -1,6 +1,7 @@
 import { formatUnifiedTrack } from '../sources/registry.js';
 import { unavailableYouTubeTrackState, YOUTUBE_EXTENSION_ID } from '../sources/youtube/extension-store.js';
 import { InstanceRequestError, liveNormalSession } from './freshAuth.js';
+import { resolveUncachedYouTubeTracks, unresolvedYouTubeTrackIds } from './freshTrackResolution.js';
 import { withStoredYouTubeArtwork } from './freshVisitedArtists.js';
 
 export const MAX_CHECKPOINT_QUEUE_TRACKS = 50;
@@ -158,7 +159,8 @@ async function resolveCheckpointTracks(db, ids, sourceContext) {
       AND (t.source = 'local' OR t.source_verified_at IS NOT NULL)`)
     .bind(...ids).all();
 
-  const hasYouTube = results.some(row => row.source === YOUTUBE_EXTENSION_ID);
+  const remoteIds = unresolvedYouTubeTrackIds(ids, new Set(results.map(row => row.id)));
+  const hasYouTube = remoteIds.length > 0 || results.some(row => row.source === YOUTUBE_EXTENSION_ID);
   let youtubeState;
   if (hasYouTube && sourceContext) {
     try {
@@ -168,7 +170,7 @@ async function resolveCheckpointTracks(db, ids, sourceContext) {
     }
   }
 
-  let formatted = results.map(row => formatUnifiedTrack(
+  const formatted = results.map(row => formatUnifiedTrack(
     row,
     row.source === 'local'
       ? undefined
@@ -178,16 +180,20 @@ async function resolveCheckpointTracks(db, ids, sourceContext) {
       },
   ));
 
-  if (formatted.some(track => track.source === YOUTUBE_EXTENSION_ID)) {
+  const resolved = new Map(formatted.map(track => [track.id, track]));
+  if (remoteIds.length && sourceContext?.youtube && !youtubeState) {
+    await resolveUncachedYouTubeTracks(sourceContext, remoteIds, resolved, { signal: sourceContext.signal });
+  }
+  if ([...resolved.values()].some(track => track.source === YOUTUBE_EXTENSION_ID)) {
     try {
-      const enriched = await withStoredYouTubeArtwork(db, { tracks: formatted });
-      if (Array.isArray(enriched?.tracks)) formatted = enriched.tracks;
+      const enriched = await withStoredYouTubeArtwork(db, { tracks: [...resolved.values()] });
+      if (Array.isArray(enriched?.tracks)) return new Map(enriched.tracks.map(track => [track.id, track]));
     } catch {
       // Keep resolved tracks if optional artwork lookup fails.
     }
   }
 
-  return new Map(formatted.map(track => [track.id, track]));
+  return resolved;
 }
 
 export async function readPlaybackCheckpoint(db, accountId, sourceContext) {

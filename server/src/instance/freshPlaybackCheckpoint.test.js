@@ -7,8 +7,10 @@ import { BASELINE_STATEMENTS } from './baseline.generated.js';
 import { routeFreshRequest } from './freshRouter.js';
 import { claimFreshInstance, FRESH_SCHEMA_VERSION } from './freshAuth.js';
 import { readFreshSyncState } from './freshSyncState.js';
+import { sealExtensionSecrets } from '../sources/youtube/crypto.js';
 import {
   deletePlaybackCheckpoint,
+  readPlaybackCheckpoint,
   readPlaybackCheckpointSummary,
   MAX_CHECKPOINT_POSITION_SEC,
   MAX_CHECKPOINT_QUEUE_TRACKS,
@@ -518,6 +520,49 @@ test('graceful degradation for deleted, missing, and disabled-source tracks with
   assert.equal(checkpoint.queueTracks[1].availability.status, 'deleted');
   assert.equal(checkpoint.queueTracks[2].availability.status, 'source_disabled');
   assert.deepEqual(checkpoint.unavailableTrackIds, ['trk_loc_missing', 'trk_loc_del', 'trk_yt_disabled']);
+});
+
+test('the current unregistered YouTube track is resolved first with a bounded queue lookup and no registration', async (t) => {
+  const { db, env, alice } = await setupTwoAccounts(t);
+  const sourceEnv = { ...env, SETUP_SECRET: 'synthetic-checkpoint-youtube-test-secret' };
+  const { secretsEnc, secretsIv } = await sealExtensionSecrets(sourceEnv, {
+    binding: { credentials: { clientId: 'syntheticClient', clientSecret: 'syntheticSecret', refreshToken: 'syntheticRefresh' } },
+  });
+  db.sqlite.prepare(`UPDATE extensions SET enabled = 1, status = 'ready', epoch = 'checkpoint',
+    secrets_enc = ?, secrets_iv = ? WHERE id = 'youtube'`).run(secretsEnc, secretsIv);
+
+  const ids = Array.from({ length: 8 }, (_, index) => 'trk_youtube_' + String(index).padStart(11, 'A'));
+  const trackId = ids.at(-1);
+  insertTrack(db, { id: trackId, source: 'youtube' });
+  const write = await routeFreshRequest(new Request(`${origin}/api/account/playback-checkpoint`, {
+    method: 'PUT', headers: headersFor(alice),
+    body: JSON.stringify({ trackId, queueTrackIds: ids, queueIndex: ids.length - 1 }),
+  }), env);
+  assert.equal(write.status, 200);
+
+  const requests = [];
+  const context = {
+    db, env: sourceEnv,
+    youtube: {
+      async getTrack(_context, id) {
+        requests.push(id);
+        if (id === ids[2]) throw new Error('Synthetic upstream outage for one song');
+        return { id, source: 'youtube', title: 'Unregistered track', availability: { status: 'available' } };
+      },
+    },
+  };
+  const { checkpoint } = await readPlaybackCheckpoint(db, alice.accountId, context);
+  assert.deepEqual(requests, [trackId, ...ids.slice(0, 5)]);
+  assert.equal(checkpoint.track.id, trackId);
+  assert.deepEqual(checkpoint.queueTracks.map(track => track.id), [ids[0], ids[1], ids[3], ids[4], trackId]);
+  assert.deepEqual(checkpoint.unavailableTrackIds, [ids[2], ids[5], ids[6]]);
+  assert.equal(db.sqlite.prepare('SELECT source_verified_at FROM tracks WHERE id = ?').get(trackId).source_verified_at, null);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS count FROM tracks WHERE source = 'youtube'").get().count, 1);
+
+  db.sqlite.prepare("UPDATE extensions SET enabled = 0 WHERE id = 'youtube'").run();
+  const disabled = await readPlaybackCheckpoint(db, alice.accountId, context);
+  assert.equal(disabled.checkpoint.track, null);
+  assert.equal(requests.length, 6);
 });
 
 test('GET /api/account/sync-state returns lightweight playbackCheckpoint summary with single PK lookup and no queue expansion', async (t) => {
