@@ -1,32 +1,53 @@
-# Xiaomi speaker output
+# Xiaomi Speaker Output
 
-This development feature supports Xiaomi Smart Speaker Play **L05B** and library MP3 files. Enable one switch and keep using the existing browser queue, playback and volume controls. The browser keeps its stream running for lyrics and progress but stays muted; only the speaker produces sound. Timing differences are expected. The reference firmware is **1.68.2**. Other models, firmware and formats are unverified.
+[简体中文](xiaomi-speaker.md) · [English](xiaomi-speaker.en.md)
 
-## Connect and play
+> **Experimental feature**
+> Currently verified only on the **Xiaomi Smart Speaker Play (model L05B, reference firmware 1.68.2)** with **local library MP3 tracks** (no live transcoding). Other models, firmwares, and audio formats are not guaranteed.
 
-1. Xiaomi speaker output is a native host feature. Each user opens **Settings → Connections & Devices → Xiaomi speaker**, reads the authorization notice and connects their own Xiaomi account.
-2. Scan with the Xiaomi account that owns the speaker and confirm on your phone. QR codes last about five minutes. Retry the authorization check after a connection failure, or generate a new QR code after expiry.
-3. Open **Speaker output** in the player or track menu, select an L05B and enable output. Paused local playback stays paused; otherwise the current track is sent.
-4. Select tracks, skip, pause/resume and edit the existing queue normally. The browser chooses the next track and the speaker follows. Only MP3 is supported; there is no transcoding.
-5. Volume keeps its original single slider. The slider, mute, wheel and shortcuts all control the current output: speaker while enabled, browser while disabled. The browser retains its saved volume and cannot be made audible alongside speaker output.
-6. Disable output to stop this speaker playback, then restore the browser's original mute state while its stream continues. An uncertain stop keeps the browser muted. If another source has taken over or authorization is lost, the browser pauses before its mute gate is released to avoid unexpected simultaneous sound. Reloading does not automatically enable speaker output.
+Xiaomi Speaker Output turns the FlareTune Web player into a remote control for your smart speaker: pick songs, manage your queue, follow lyrics, and adjust volume in the browser while audio plays directly from the speaker—no extra NAS or always-on computer required.
 
-Browser progress is not the speaker's precise position. Seeking or clicking lyrics sends a positioning request; missing device confirmation is reported. A command receipt does not prove audible playback. Check the speaker before repeating an uncertain request. Detecting another source suspends automatic forwarding; confirm its use before disabling and enabling this mode again. Closing the page can leave the current track playing, but automatic queue advancement requires the page to keep running and is not guaranteed in a frozen background tab.
+---
 
-## Authorization and private audio
+## Connecting & Playing
 
-Each FlareTune user manages their own Xiaomi connection. Service tokens are encrypted on the backend using a separate key derived from `SETUP_SECRET`; tokens and cookies are never returned to the browser. Temporary QR state is also encrypted and expires. Reconnect after authorization expires or the secret is rotated. No always-on computer, NAS or additional Cloudflare service is required by the design.
+### 1. Link Your Xiaomi Account
+Each member manages their own speaker connection independently:
+1. In the Web app, go to **Settings → Connections & Devices → Xiaomi Speaker** and review the authorization notice.
+2. Scan the QR code using the Xiaomi account bound to your speaker and confirm on your phone (QR codes expire after ~5 minutes; click **Retry check** if needed, or generate a new code once expired).
 
-Xiaomi receives a temporary URL for the current track. Anyone holding it may access that track while it remains valid; associating it with speaker controls does not authenticate the physical requesting device. Do not share the URL or log its full query string in custom proxies, analytics or access logs. Standard development settings redact queries, and production settings disable raw invocation logs.
+### 2. Enable Speaker Output
+1. Open **Speaker Output** from the player's More menu or a track menu.
+2. Select your **L05B** speaker and turn on **Enable Speaker Output**.
+   - If a track is already playing in the browser, it is sent to the speaker immediately.
+   - If playback is paused, the speaker stays quiet until you press play.
 
-The URL permits GET, HEAD and Range requests for one track, lasts at most one day, includes at least the track duration plus fifteen minutes of buffer, and requires the issuing web session to remain valid. Sign in again if the remaining session lifetime is insufficient. Missing or abnormal track duration cannot guarantee playback. Replacing a track, stopping, unlinking, signing out, session expiry or account suspension denies subsequent requests. Bytes already delivered or buffered cannot be recalled. An expired connection can also be unlinked to remove its saved authorization.
+### 3. Everyday Controls
+- **Keep using normal Web controls**: Next/previous, pause/resume, and queue editing work as usual. The browser keeps running the stream muted in the background to drive lyrics (a slight timing offset between speaker audio and browser lyrics is normal).
+- **Single volume slider**: While speaker output is active, the Web volume slider, mute toggle, scroll wheel, and shortcuts control **speaker volume**; turning speaker output off restores your local browser volume.
+- **Safe hand-back**: Turning off speaker output stops the speaker first, then restores local audio. If the stop confirmation is uncertain or someone else takes over the speaker, the browser stays muted or paused so sound doesn't suddenly blast from both devices.
+- **Page refresh**: Reloading the page does not auto-enable speaker output—re-enable it whenever you want to cast again.
 
-The R2 bucket and existing `/media/` session checks stay private. The instance needs a valid HTTPS address reachable from the speaker's network; a localhost address cannot serve speaker audio.
+---
 
-Media URLs use the current instance origin by default. Operators may set `SPEAKER_MEDIA_ORIGIN` to another HTTPS hostname on the same Worker, such as `https://music.example.com`, to check device network reachability separately. Supply only the origin, without a path, query or credentials. Bind it to the same Worker, retain Worker-first handling for `/speaker-media/*`, and redact query strings in logs. This setting does not proxy external audio or add redirects.
+## Privacy & Temporary Audio Links
 
-## Validation limits
+Wondering how the speaker plays audio when your R2 bucket stays private?
 
-Local checks and independent review cover QR handling, credential isolation, media grants and revocation, Range behavior and uncertain receipts. With a custom media hostname on the same development Worker, the user confirmed private playback, continued audio after leaving the page, pause, resume and seeking back to an earlier section. Starting from existing browser progress now uses ordinary playback followed by a separate seek and has also produced confirmed audio. Speaker volume can be adjusted independently and read back periodically. The original workers.dev media failure remains unexplained. Device identity and position may be absent; MiNA code100 is treated as unknown, not a confirmed position or connection failure. Network failures and uncertain commands still need human checking, without automatic replay. Evidence covers the tested L05B/firmware, not all environments. The integration uses a community-researched MiNA interface and may need adaptation after upstream changes. Custom metadata/artwork, phone progress display and reverse pause/resume/seek have only been researched and are not implemented; speaker volume is read back periodically. Cloud background queues, multi-room synchronization and voice requests are not provided.
+1. **Encrypted per-user tokens**: Your Xiaomi account token is encrypted on the server using a key derived from `SETUP_SECRET` and is never sent to the browser. Re-scan if authorization expires or `SETUP_SECRET` is rotated.
+2. **Per-track temporary links**: When casting a song, FlareTune generates a short-lived, session-bound media link for that single track—your R2 bucket stays completely private.
+3. **Automatic invalidation**: Changing tracks, stopping playback, unlinking the speaker, signing out, or disabling the account immediately revokes subsequent requests to the old link.
 
-[简体中文](xiaomi-speaker.md) · [User guide](using-flaretune.en.md)
+> **Network requirement**: Your FlareTune instance must have a valid **HTTPS URL reachable from the speaker's network** (`localhost` won't work).
+> Admins who want speaker traffic to use a separate custom HTTPS domain bound to the same Worker can set `SPEAKER_MEDIA_ORIGIN` (origin only, e.g., `https://music.example.com`, no path).
+
+---
+
+## Known Limitations
+
+- **Browser progress is approximate**: Seeking or clicking lyrics sends a seek request to the speaker, though the device may not always report exact playback position back. If the UI reports uncertain delivery, check whether the speaker is already playing before clicking again.
+- **Queue auto-advance needs the tab open**: Closing the browser tab lets the current song finish on the speaker, but automatic next-track advancement requires the Web tab to stay active.
+- **Not currently supported**: Non-MP3 formats, multi-room sync, cloud background queues, voice selection, or reverse control from the Mi Home app. Because this relies on community-documented MiNA endpoints, upstream protocol changes may require re-linking or updates.
+
+[Back to User Guide](using-flaretune.en.md)
+

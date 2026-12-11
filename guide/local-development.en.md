@@ -1,80 +1,126 @@
-# Local development
+# Local Development
 
 [简体中文](local-development.md) · [English](local-development.en.md)
 
-## Requirements
+Welcome to FlareTune development! Everything runs locally on Wrangler's simulated bindings (D1, R2, and KV)—you do **not** need to connect to a live Cloudflare account or touch production data.
 
-- Node.js 22.18+ (22.x) or 24.11+ and npm.
-- Local development uses Wrangler's simulated D1/R2 bindings. You do not need access to the maintainer's Cloudflare resources.
-- Generate a strong `SETUP_SECRET` and keep it only in the untracked `server/.dev.vars` file.
+> On Windows PowerShell, substitute `npm.cmd` for `npm` if script execution policies block the `npm` shim.
 
-From the repository root, run:
+---
 
-```powershell
-npm.cmd ci
-Copy-Item .dev.vars.example server/.dev.vars
+## Setup & Running Locally
+
+### Prerequisites
+- **Node.js 22.18+** (22.x) or **24.11+** with `npm`.
+
+### 1. Install dependencies & configure local secret
+
+From the repository root:
+
+```bash
+npm ci
+cp .dev.vars.example server/.dev.vars
 ```
 
-Edit `server/.dev.vars` to set your own random `SETUP_SECRET`; do not commit the file. Keep local D1 empty for the first visit so the app can create its schema and administrator. Do not run Wrangler migrations on a new database beforehand.
+Edit `server/.dev.vars` and set `SETUP_SECRET` to a random string of at least 32 characters. This file is git-ignored—never commit it.
 
-Start the Worker and web client in separate terminals:
+> Leave local D1 empty—do **not** run manual Wrangler migration commands before first launch.
 
-```powershell
-npm.cmd run dev:worker
+### 2. Start the local Worker and frontend
+
+Run these in two separate terminals:
+
+```bash
+# Terminal 1: local simulated Worker (default http://127.0.0.1:8789)
+npm run dev:worker
 ```
 
-```powershell
-npm.cmd run dev
+```bash
+# Terminal 2: Vite frontend dev server (default http://127.0.0.1:3000)
+npm run dev
 ```
 
-The client is available at `http://127.0.0.1:3000`, and the local Worker defaults to `http://127.0.0.1:8789`. Same-origin `/api`, `/auth`, `/media`, and `/rest` requests are proxied to that Worker. The client fails if its port is occupied rather than choosing another port. To use another isolated Worker that you control, set `FLARETUNE_DEV_WORKER_ORIGIN` explicitly. Do not test against an unfamiliar instance.
+Open `http://127.0.0.1:3000` in your browser to run the first-time setup wizard:
+1. Enter your local `SETUP_SECRET`;
+2. Create a local admin username and password;
+3. Submit to initialize the simulated D1 schema and sign in.
 
-For client-only work against this project's online **development** Worker, first stop any local client using port 3000. Run `npm.cmd run dev:cloud` from the repository root and open `http://127.0.0.1:3000`. This proxies `/api`, `/auth`, `/media`, and `/rest` to `https://tune-dev.arctan.workers.dev` without starting local Wrangler. Sign in with a development-instance administrator account. The default `npm.cmd run dev` connects to the local simulated Worker. Set `FLARETUNE_DEV_CLIENT_PORT` for another port or `FLARETUNE_DEV_WORKER_ORIGIN` for another HTTPS development instance. Sign-in, uploads, and settings affect the selected cloud instance.
+### 3. Useful dev environment variables
 
-On first visit, verify `SETUP_SECRET`, then enter the administrator username and password. Secret verification does not write to D1; final submission installs the current built-in schema.
+By default, the frontend proxies `/api`, `/auth`, `/media`, and `/rest` to `http://127.0.0.1:8789`:
+- `FLARETUNE_DEV_CLIENT_PORT`: Override the frontend port (default `3000`; fails fast if occupied).
+- `FLARETUNE_DEV_WORKER_ORIGIN`: Proxy frontend requests to your own isolated dev Worker instance.
 
-## Branches and development Worker
+---
 
-Daily changes go to `dev` and enter `main` only after development verification. Local `npm.cmd run dev:worker` uses simulated D1/R2; changing Git branches does not change those bindings.
+## Codebase Map
 
-The `tune-dev` Worker uses isolated D1, KV, private R2 and a SQLite-backed Durable Object for YouTube Music streaming. The root `wrangler.toml` `dev` environment is a binding template. The maintainer deploys with an instance-specific Wrangler configuration and stores resource IDs and secrets in private configuration and the Secret Store. Other contributors should use isolated resources in their own accounts.
+If you're new to the repo, skim [Architecture & Design](architecture.en.md) first, then use this map to navigate:
 
-Cloudflare branch previews also need their own variables and D1/R2 bindings; they do not inherit production Worker resources. See [Cloudflare preview configuration](https://developers.cloudflare.com/workers/previews/configuration/).
-
-## Code entry points
-
-| Directory or file | Purpose |
+| Path | Responsibility |
 | --- | --- |
-| `client/src/instance/`, `client/src/app.jsx` | Instance/sign-in gates and the application shell |
-| `client/src/components/`, `hooks/`, `store/`, `services/` | Pages, playback and state, Worker API calls |
-| `client/src/i18n/`, `client/src/styles/` | Chinese/English catalogs and theme styles |
-| `server/src/flaretune.js` | Worker: `/rest` to Subsonic, `/media` to media, `/api` and `/auth` to application routes, everything else to static assets |
-| `server/src/instance/`, `auth/`, `routes/` | Instance state/migrations, authentication, business routes |
-| `server/src/services/`, `subsonic/` | AI, lyrics, media, music data, and client protocols |
-| `server/db/migrations-flaretune/` | 1.0.0 single empty-database baseline SQL; see [database directory notes](../server/db/README.md) |
-| `tooling/dev/`, `verify/`, `release/`, `deploy/` | Development previews, asset/HTTP checks, Release gates, and branch deployment scripts |
+| `client/src/instance/`, `client/src/app.jsx` | Setup/login gate and application shell |
+| `client/src/components/`, `hooks/`, `store/`, `services/` | UI components, player state, and Worker API client |
+| `client/src/i18n/`, `client/src/styles/` | 5-language UI catalogs and light/dark themes |
+| `server/src/flaretune.js` | Worker entrypoint: `/rest` (Subsonic), `/media` (media), `/api` & `/auth` (app), and static assets |
+| `server/src/instance/`, `auth/`, `routes/` | Instance lifecycle, session auth, and HTTP routes |
+| `server/src/sources/` | Unified `SourceProvider` implementations (local R2, built-in YouTube Music, etc.) |
+| `server/src/services/`, `subsonic/` | Lyric workbench, AI gateway, media auth, and Subsonic layer |
+| `server/db/migrations-flaretune/` | Single 1.0 empty-database baseline SQL (see [Database Notes](../server/db/README.md)) |
+| `tooling/` | Preview, asset/HTTP verification, i18n checks, and release scripts |
 
-Local `dev:worker` D1/R2 state persists under `worker/.wrangler/state`. `preview:worker` uses separate `server/.wrangler/state-preview` state and fictional media, with no development/production bindings. It previews built assets and does not replace empty-database installation verification.
+Local `dev:worker` D1/R2 state lives under `worker/.wrangler/state`. Delete that directory and restart `dev:worker` anytime you want a clean empty instance.
 
-## Database changes
+---
 
-Initial setup creates the D1 schema from `server/src/instance/baseline.generated.js`. Keep the baseline SQL in `server/db/migrations-flaretune/`, the generated file, and the initialization checks in sync when changing the schema for a fresh install.
+## Database Schema Changes
 
-`db:migrations:list:local` and `db:migrations:apply:local` are low-level local Wrangler commands. `apply` writes to the local database and does not replace the app's initialization/upgrade ledger controls. Start a new empty database through the app without applying SQL beforehand.
+First-run initialization reads `server/src/instance/baseline.generated.js`. Whenever you update the empty-database schema, keep these in sync:
+1. The baseline SQL under `server/db/migrations-flaretune/`;
+2. The generated baseline module and empty-install tests.
 
-## Verification
+`db:migrations:list:local` and `db:migrations:apply:local` are low-level Wrangler utilities for debugging and do not replace the app's built-in initialization flow.
 
-```powershell
-npm.cmd test
-npm.cmd run build
-npm.cmd run verify:i18n
-npm.cmd run verify:dist-css
-npm.cmd run verify:worker
-npm.cmd run verify:worker:preview
+---
+
+## Testing & Verification
+
+Run the checks relevant to your changes before opening a PR:
+
+```bash
+# Core release test suite (Web, native Worker, tooling)
+npm run test:release
+
+# Full Node test suite
+npm test
+
+# Build frontend and verify Worker static assets
+npm run build
+
+# Verify 5-language UI catalogs and public doc relative links
+npm run verify:i18n
+
+# Verify built CSS output
+npm run verify:dist-css
+
+# Worker bundle dry run (does not deploy)
+npm run verify:worker
+
+# Build and run isolated local Worker HTTP smoke tests
+npm run verify:worker:preview
 ```
 
-Choose checks appropriate to the change. `npm run test:release` runs the Server 1.0 release suites for the web app, native Worker, tooling, and publishing. `npm test` runs all discovered Node tests, including tests useful for investigating historical contracts. Use `node --experimental-sqlite --test <test-file>` for focused tests and add `--test-concurrency=1` when serial execution is needed. `build` builds the client and verifies Worker assets. `verify:i18n` checks catalogs and public documentation links. `verify:dist-css` checks CSS in an existing build.
+### Handy Tips
+- **Run a single test file**: `node --experimental-sqlite --test <test-file>` (add `--test-concurrency=1` if tests share state).
+- **Full-site local preview**: `npm run preview:worker` boots an isolated preview with sample data under `server/.wrangler/state-preview` (default `http://127.0.0.1:8790`) without touching your `dev:worker` state.
+- **After editing UI copy or docs**: Always run `npm run verify:i18n` to catch missing translations or broken links.
 
-`verify:worker` builds and performs a dry run with the standard configuration. `verify:worker:preview` builds and runs an isolated local Worker HTTP smoke test, then cleans up its temporary state. `preview:worker` starts a local full-site preview. `verify:worker-http` checks an already running preview Worker at `http://127.0.0.1:8790` by default. Pass another local address with `npm.cmd run verify:worker-http -- http://127.0.0.1:PORT`. See the [diagnostic scripts](../tooling/diagnostics/README.md) for targeted checks.
+---
 
-Run `npm run verify:i18n` after translation changes. Language catalogs load on demand; failures retain the current interface and allow retry.
+## Branch Workflow
+
+- Target everyday changes and PRs to `dev`; verified changes merge into `main`.
+- Never commit personal Cloudflare resource IDs, `SETUP_SECRET`, or private `wrangler.toml` bindings. If you use Cloudflare Branch Previews, configure dedicated D1/R2 preview bindings in your own account (see [Cloudflare Previews Configuration](https://developers.cloudflare.com/workers/previews/configuration/)).
+
+See [Contributing](../CONTRIBUTING.en.md) for full guidelines.
+

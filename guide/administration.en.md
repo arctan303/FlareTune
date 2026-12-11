@@ -2,67 +2,89 @@
 
 [简体中文](administration.md) · [English](administration.en.md)
 
-## Management sections
+When you sign in with an admin account, **Settings** includes two additional sections alongside personal settings: **Feature Settings** and **Site Management**. Regular members cannot open these pages or call admin endpoints.
 
-After signing in as an administrator, two additional groups appear in the Settings sidebar (members cannot access these pages or their APIs):
+---
 
-- **Feature Settings**:
-  - **Lyrics Settings**: configure online lyric search, custom lyric sources, target translation language, and AI lyric translation.
-  - **AI Settings**: maintain named AI model profiles (combining provider connection, protocol, API key and model ID in one form).
-  - **External Sources**: connect, enable and disable built-in external sources (such as YouTube Music) without redeploying.
-- **Site Management**:
-  - **Library Management**: browse, edit or delete local library tracks and metadata.
-  - **Add Music**: select local audio files in the browser for small-batch uploads, inspect per-file results and retry failed items.
-  - **Accounts**: create member accounts, manage roles, disable accounts or reset passwords.
-  - **System Settings**: instance name, status, allowed origins and instance-level integrations such as Google sign-in.
+## Admin Controls at a Glance
 
-Administrators upload their own audio files. Local audio, artwork and lyrics are served from private R2 through the Worker with session authentication.
+### Feature Settings
+- **Lyric Settings**: Enable or disable online lyric lookup, add and test custom lyric sources, set the instance-wide translation language, and toggle AI lyric translation.
+- **AI Settings**: Manage named AI model profiles (provider, protocol, API key, and model ID) used by features like lyric translation.
+- **External Sources**: Enable, configure, or disable built-in external sources (such as YouTube Music) without redeploying.
 
-## External sources
+### Site Management
+- **Upload Music**: Upload local audio files directly from your browser, inspect metadata per track, and retry any failed items.
+- **Catalog Management**: Browse, edit metadata/covers, or delete uploaded tracks.
+- **Account Management**: Create member accounts, assign roles, disable accounts, or reset passwords.
+- **System Settings**: View instance status, configure the site name, allowed origins, and [Google Sign-In](google-login.en.md).
 
-External sources are built into FlareTune. Administrators manage them under **Settings → Feature Settings → External Sources**:
+---
 
-- External sources use **instance-level binding**: once connected by an administrator, all active members can search, favorite, add to playlists and play on both web and Android.
-- YouTube Music is disabled by default on a fresh install. Administrators can toggle it, pick a content region (defaulting to Smart) and choose whether to enable its built-in lyrics.
-- Disabling an external source stops new requests to that source while keeping the local library playable and retaining saved settings for re-enabling later.
+## Upload Your First Tracks
 
-Use of any external source is subject to that platform's terms of service. FlareTune provides no commercial music catalog.
+Start with one or two tracks to confirm everything plays smoothly before uploading larger batches:
 
-## AI settings
+1. Open **Settings → Site Management → Upload Music** and pick local audio files from your computer.
+2. Check the extracted title, artist, album, and cover art. Fix any missing or garbled tags right in the form—search and discovery rely on these fields.
+3. Start the upload and watch per-track progress. If a track shows **Retry Needed**, check its error message, adjust if needed, and retry that single item.
+4. Confirm the track appears in **Catalog Management**, then find and play it from the regular **Search** page.
 
-Maintain named AI model profiles under **Settings → Feature Settings → AI Settings**, supporting DeepSeek, OpenAI, Anthropic, Gemini and custom compatible endpoints (HTTPS base URL, protocol, API key and model ID).
+> **Deleting tracks**
+> Catalog Management asks for confirmation before deleting a track. If a track is still referenced by a playlist, play history, or saved lyrics, deletion is blocked to prevent broken entries.
 
-- API keys are encrypted with a key derived from `SETUP_SECRET` and are never returned to the browser; leaving the key blank when editing preserves the stored key.
-- Features that use AI (such as lyric translation) simply pick a configured profile and manage their own enable switch. Playback, search and playlists work without AI.
+---
 
-## Lyrics settings and sources
+## External Sources
 
-Under **Settings → Feature Settings → Lyrics Settings**, administrators configure:
+External sources are built into FlareTune and managed in **Settings → Feature Settings → External Sources**:
 
-- Online lyric search and custom lyric sources (built-in LRCLIB is always enabled; up to 8 custom sources with draft quick-testing). See [Lyric sources](lyric-sources.en.md).
-- A unified **target translation language** shared by the workbench, AI translation and sources that support translation language selection.
-- The AI lyric translation switch and its selected model profile.
+- **Instance-level binding**: Configure an external source once as an admin, and every active member can search, favorite, build mixed playlists, and play tracks from it on Web and Android.
+- **YouTube Music**: Disabled by default on fresh installs. You can toggle it anytime, choose a content region (defaults to Auto), and decide whether to use its built-in lyrics.
+- **Safe to disable anytime**: Turning off an external source stops new upstream requests while keeping your configuration saved for later. Local tracks keep playing normally, and external tracks already in member playlists remain intact.
 
-Disabling or removing a source does not delete lyrics that have already been saved.
+> Always follow the terms of service of any external source you enable. FlareTune does not supply commercial music content.
 
-## Uploads and deletion
+---
 
-### Upload your first tracks
+## AI Settings
 
-1. As an administrator, open **Settings → Site Management → Add Music** and select a few local audio files. Start with one track if you want to check the full path from upload to playback.
-2. Check the title, artist, album, and cover in the upload form. Correct missing or inaccurate tags before uploading so you can find the track by that information later.
-3. Start the upload and check the result for each track. If a track needs a retry, read its error message, correct the problem, and retry that item.
-4. Confirm the upload in **Library Management**. Search for the track on the regular **Search** page and play it to check the audio and track details.
+To enable **AI Lyric Translation**, create one or more named model profiles in **Settings → Feature Settings → AI Settings**:
 
-Deleting a track in Library Management requires confirmation. The app rejects deletion if playlists, playback history, or lyrics still reference the track.
+- Supports **DeepSeek, OpenAI, Anthropic, Gemini**, and custom compatible providers (just enter the HTTPS base URL, protocol, API key, and model ID).
+- API keys are encrypted on the server using keys derived from `SETUP_SECRET` and are **never returned to the browser**. Leave the key field blank when editing a profile to keep the existing key.
+- Skipping AI setup has zero impact on playback, search, playlists, or standard lyrics.
 
-## User images and private storage
+---
 
-Members can upload, replace or remove their own avatar in Account settings, and set covers for custom personal playlists (JPEG, PNG or WebP up to 5 MiB, stored as square WebP).
+## Lyric Settings and Sources
 
-Private R2 stores user images under `users/<accountId>/avatars/` and `playlist-covers/`, readable only by the owning session. `users/` is a reserved prefix; do not set `MEDIA_PREFIX` to `users` or a subdirectory of it, and do not enable public bucket reads.
+In **Settings → Feature Settings → Lyric Settings**, you control lyric behavior across the instance:
 
-## Secrets and data
+- **Online lookup & custom sources**: Built-in LRCLIB is always enabled, and you can add up to **8 custom lyric sources** with built-in Quick Test before saving. See [Lyric Sources](lyric-sources.en.md).
+- **Instance translation language**: Shared by the Lyric Workbench, AI translation, and sources that support language selection.
+- **AI lyric translation**: Toggle on and select one of your configured AI model profiles.
 
-- `SETUP_SECRET` is used for initial instance claim and as the root material for deriving encryption keys for AI model keys, optional Google Client Secret, user-enabled Subsonic password copies and Xiaomi speaker credentials. It cannot reset administrator accounts.
-- D1 stores accounts, sessions, library indexes, personal collections and instance settings; private R2 stores audio, artwork, lyrics and user images. See [Deployment and setup](deployment.en.md#backups-and-recovery) for backup and recovery steps.
+> Disabling or removing a lyric source **never** deletes shared lyrics that have already been saved.
+
+---
+
+## User Images & Storage Safety
+
+Members can upload their own avatar in personal settings and custom covers for regular personal playlists (JPEG, PNG, or WebP up to 5 MiB each, stored as square WebP).
+
+Private user images are stored in R2 under `users/<internal-account-id>/avatars/` and `playlist-covers/`, accessible only with that user's live session. Keep two storage rules in mind:
+
+1. **Keep the R2 bucket strictly private**: Never enable public read access—audio, covers, lyrics, and user images are all served through the authenticated Worker.
+2. **Never set `MEDIA_PREFIX` to `users` or a subdirectory of `users/`**: That prefix is reserved for private user images.
+
+---
+
+## Data & Routine Backups
+
+- **D1 Database**: Accounts, sessions, catalog index, favorites/playlists, play history, and settings.
+- **Private R2 Bucket**: Audio files, covers, lyrics, and user images.
+- **`SETUP_SECRET`**: Master key used to encrypt AI keys, Google Client Secret, Subsonic password copies, and Xiaomi speaker tokens (cannot reset admin passwords).
+
+See [Deployment & Setup → Backup and Recovery](deployment.en.md#backup-and-recovery) for full export and restore steps.
+

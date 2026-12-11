@@ -2,42 +2,102 @@
 
 [简体中文](deployment.md) · [English](deployment.en.md)
 
-> **首次安装使用空 D1。** 为实例准备 Worker、空 D1、私有 R2 和 YouTube KV，部署后在 Web 中完成初始化。
+FlareTune 完整运行在 Cloudflare 上，不需要购买 VPS，也不用自己维护数据库服务器。如果你已经有一个 Cloudflare 账号，通常十几分钟就能搭好自己的音乐站。
+
+> **开始前只需要准备两样东西：**
+> 1. 一个已开通 **R2** 的 Cloudflare 账号（开通 R2 时 Cloudflare 会要求绑定支付方式，但在免费额度内不会扣费）。
+> 2. 一串至少 32 位的随机字符，作为你的 `SETUP_SECRET`（初始化与加密密钥，下面会说明怎么用）。
+
+---
 
 ## 免费额度与费用
 
-FlareTune 的核心只需 Workers、D1 和私有 R2，无需 VPS，并针对 Cloudflare Free 免费额度做了优化。以下为 Cloudflare 公开免费额度参考（按账号汇总，同账号其他应用也会占用）：
+FlareTune 针对 Cloudflare 的免费套餐做了大量查询和缓存优化，个人或三五好友日常听歌，基本都能落在免费额度里。
 
-| 服务 | 免费范围与边界 |
-| --- | --- |
-| [R2 Standard](https://developers.cloudflare.com/r2/pricing/) | 每月 10 GB-month、100 万 Class A、1000 万 Class B 操作；直接 R2 出网不收流量费。存储按月内每天峰值的平均计算，封面和歌词也占空间；超额收费，Infrequent Access 不适用这些免费额度 |
-| [Workers Free](https://developers.cloudflare.com/workers/platform/pricing/) | 动态请求每天 10 万次、每次 10 ms CPU 限制；大批上传等任务仍可能触及限制 |
-| [D1 Free](https://developers.cloudflare.com/d1/platform/pricing/) | 每天读取 500 万行、写入 10 万行，账号合计 5 GB 存储；单库另有限制 |
-| [Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) | 静态资源请求免费；私有音频需要鉴权并经过 Worker，不能算作免费静态请求 |
+以下是 Cloudflare 公开的免费额度参考（注意：额度是按**整个 Cloudflare 账号**汇总计算的，同账号下的其他项目也会共用）：
 
-“免费起步”取决于你的实际用量。开通 R2 需完成 Cloudflare 订阅与结算流程，账号可能需要绑定支付方式；免费额度不是消费上限，请自行关注用量并设置告警。AI 模型、自定义域名及其他外部服务可能单独产生费用。
+| Cloudflare 服务 | 在 FlareTune 里的作用 | 免费额度参考 | 实用提醒 |
+| --- | --- | --- | --- |
+| **[R2 Standard](https://developers.cloudflare.com/r2/pricing/)** | 存放你上传的音频、封面、歌词和头像 | 每月 10 GB 存储、100 万次写入（Class A）、1,000 万次读取（Class B），**免流量费** | 封面和歌词也会占少量空间；Infrequent Access 存储类不享受这些免费额度 |
+| **[Workers Free](https://developers.cloudflare.com/workers/platform/pricing/)** | 负责网站后端逻辑与音频鉴权 | 每天 10 万次动态请求，单次 10 ms CPU | 日常听歌很充裕；如果一次性大批量上传曲库，建议分批进行 |
+| **[D1 Free](https://developers.cloudflare.com/d1/platform/pricing/)** | 存放账号、曲库索引、歌单和配置 | 每天读 500 万行、写 10 万行，总容量 5 GB | FlareTune 专门做过低读行优化，正常浏览消耗极低 |
+| **[Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/)** | 托管网页前端代码与图标 | 免费不限请求 | 私有音频文件需要验证身份并经过 Worker，计入 Workers 请求 |
 
-## 部署方式
+> **关于费用提醒**
+> Cloudflare 的免费额度不是“封顶保护”，超出后会按量计费。建议在 Cloudflare 控制台开启用量告警，心里更有底。如果你另外接入了 AI 歌词翻译模型或购买了自定义域名，那部分费用由对应服务商单独结算。
 
-仓库根目录的 `wrangler.toml` 声明了 Worker、静态资源、D1、私有 R2，以及内置 YouTube Music 所需的 `YTM_KV` 和同 Worker 的 `YTM_MEDIA_RUNTIME`（首次部署 `ytm-media-v1` 迁移时由 Cloudflare 创建 SQLite Durable Object）。使用自定义 Wrangler 配置时请保留这些绑定和迁移。
+---
+
+## 一键部署到 Cloudflare
+
+最省心的方式是直接点击下方按钮，把 FlareTune 部署到你自己的 Cloudflare 账号里：
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)
 
-根 `wrangler.toml` 的默认资源名及空 ID 供部署者在自己的账号中配置。新实例使用空 D1，首次初始化由应用内自动建立数据库结构，无需手工运行 `wrangler d1 migrations apply`。如需本地命令行部署，可在核对账号和资源归属后运行 `npm run deploy`。参考：[Cloudflare 资源配置](https://developers.cloudflare.com/workers/wrangler/configuration/)。
+点击后，Cloudflare 会按仓库里的 `wrangler.toml` 自动为你创建并绑定所有需要的资源，你不需要手动改代码，也不需要提前建数据库表：
 
-## 首次安装
+- **Worker 与静态前端**：托管网页和 API。
+- **空 D1 数据库**：首次打开网页时，初始化向导会自动建表。
+- **私有 R2 存储桶**：存放你的音乐和图片（**请保持私有，不要开启公开访问**）。
+- **KV（`YTM_KV`）与 Durable Object（`YTM_MEDIA_RUNTIME`）**：供内置 YouTube Music 音源按需使用。如果你暂时不打算开外部音源，保留默认绑定即可，不会额外产生干扰。
 
-1. 从公开仓库发起 Cloudflare 部署，在自己的账号中创建并绑定 Worker、空 D1、私有 R2、YouTube KV 与静态资源。部署时填写至少 32 个字符的高熵 `SETUP_SECRET`（参考 `.dev.vars.example`）。
-2. 部署完成后打开实例网址，进入初始化向导。先验证 `SETUP_SECRET`（此步不写入 D1，验证凭证仅保留在当前页面内存，10 分钟后失效）。
-3. 创建首个管理员用户名和至少 8 个字符的密码。提交后应用会在 D1 事务中建立 1.0.0 空库结构并创建初始管理员；完成后即可登录，上传音乐或按需在「设置 → 功能设置 → 外部音源」启用外部音源。
+### 填写 `SETUP_SECRET`
 
-`SETUP_SECRET` 不是日常登录密码。它同时作为派生加密根材料，用于加密 AI 模型密钥、可选 Google Client Secret、用户开启的 Subsonic 密码副本及小米音箱授权。轮换 `SETUP_SECRET` 后需重新录入相关密钥并重新开启 Subsonic / 绑定小米账号；该密钥不能用来重置管理员账号。Google 登录配置见[接入指南](google-login.md)。
+部署过程中，Cloudflare 会让你填写环境变量 `SETUP_SECRET`。请用密码管理器或终端生成一串**至少 32 位的高强度随机字符串**（例如 `openssl rand -hex 32`），不要用自己的常用密码，也千万**不要丢失**它。
+
+> **为什么 `SETUP_SECRET` 这么重要？**
+> 它不是你的日常登录密码，而是站点的“总保险箱钥匙”：
+> 1. **首次认领站点**：防止别人在你刚部署完还没初始化时抢先注册管理员。
+> 2. **加密敏感配置**：后台填写的 AI 模型 API Key、Google 登录密钥、Subsonic 密码副本和小米音箱授权，都是靠它加密后存进数据库的。
+>
+> 如果日后更换了 `SETUP_SECRET`，之前加密保存的这些外部密钥和授权需要重新录入或重新绑定。另外，它**不能**用来找回忘记的管理员密码。
+
+### 如果你更习惯命令行部署
+
+你也可以把仓库克隆到本地，在确认 `wrangler.toml` 绑定的是自己账号的资源后，直接运行 `npm run deploy`。具体配置项可参考 [Cloudflare Wrangler 文档](https://developers.cloudflare.com/workers/wrangler/configuration/)。
+
+> 请确保给新实例绑定的是**全新的空 D1 数据库**，无需手动执行任何 `wrangler d1 migrations apply` 命令。
+
+---
+
+## 首次打开与初始化
+
+部署完成后，在浏览器里打开你的站点地址（可以是 `*.workers.dev`，也可以绑定你自己的域名），页面会自动进入初始化向导：
+
+1. **验证 `SETUP_SECRET`**
+   填入你刚才部署时设置的 `SETUP_SECRET`。这一步只在当前浏览器页面里临时验证（10 分钟内有效），验证通过后才会进入下一步。
+2. **创建第一位管理员**
+   输入你想使用的管理员用户名和密码（至少 8 位）。点击提交后，FlareTune 会自动在空 D1 里建好全部数据表，并创建你的管理员账号。
+3. **开始听歌！**
+   初始化完成后直接登录即可。接下来你可以：
+   - 前往「设置 → 站点管理 → 歌曲入库」[上传第一批本地音乐](administration.md#上传第一批歌曲)；
+   - 或者前往「设置 → 功能设置 → 外部音源」按需开启 YouTube Music；
+   - 如果想让家人朋友用 Google 账号登录，可以顺手看看 [Google 登录配置](google-login.md)。
+
+---
 
 ## 备份与恢复
 
-1. 记录当前代码版本、资源绑定及 `SETUP_SECRET`，暂停上传与写入，在同一时间窗口备份数据库与媒体。
-2. 按 [D1 导入/导出](https://developers.cloudflare.com/d1/best-practices/import-export-data/)导出完整 SQL，例如 `npx wrangler d1 export YOUR_DATABASE --remote --output=backup.sql`。备份文件包含账号与配置，切勿放入公开仓库。
-3. 通过 [R2 S3 兼容接口](https://developers.cloudflare.com/r2/api/s3/api/)复制桶内全部对象，保留原对象键、内容和类型（包括音频、歌词、封面与 `users/` 私人图片）。仅有 D1 备份无法恢复音频文件。
-4. 先在独立的空 D1 与私有 R2 上演练恢复：导入 SQL、还原 R2 对象，用同一代码版本和原 `SETUP_SECRET` 部署到新绑定。恢复已有数据库后直接登录，不要重新走首次初始化；核对收藏、歌单、播放、歌词和私人图片后再切换流量。
+FlareTune 的数据分布在两个地方，缺一不可：
+- **D1 数据库**：存着账号、歌单、收藏、播放记录、曲库索引和站点设置。
+- **私有 R2 存储桶**：存着音频文件、封面、歌词文件，以及用户的头像和歌单封面（位于 `users/` 目录下）。
 
-本项目不提供一键整库备份或跨 D1/R2 原子快照，请结合自身需要定期演练。
+只备份 D1 找不回歌曲文件，只备份 R2 会丢失歌单和账号。建议定期把两边一起备一份：
+
+### 怎么备份
+
+1. **记下基础信息**：记录当前部署的版本号、绑定的资源名，以及你的 `SETUP_SECRET`。备份前先暂停上传歌曲，避免两边数据对不上。
+2. **导出 D1 数据库**：使用 Wrangler 导出完整 SQL（参考 [Cloudflare D1 导出指南](https://developers.cloudflare.com/d1/best-practices/import-export-data/)）：
+   ```bash
+   npx wrangler d1 export YOUR_DATABASE --remote --output=backup.sql
+   ```
+   > `backup.sql` 里包含账号信息和站点配置，请妥善保存在私密位置，**切勿提交到公开仓库**。
+3. **同步 R2 桶里的全部文件**：通过 [R2 的 S3 兼容接口](https://developers.cloudflare.com/r2/api/s3/api/)（比如用 `rclone` 或 AWS CLI）把桶内所有对象完整复制出来，保持原有的路径、文件名和文件类型不变。
+
+### 怎么恢复
+
+建议先在一套全新的空 D1 和空 R2 上演练一遍，确认无误再切换域名：
+
+1. 把 `backup.sql` 导入新的空 D1，再把备份好的 R2 文件按原路径传回新的私有 R2 桶。
+2. 用相同的代码版本和**原来的 `SETUP_SECRET`** 部署到这套新资源（换了 `SETUP_SECRET` 会导致原本加密的外部密钥无法解密）。
+3. 打开站点直接用原账号登录——**不要**再去走首次初始化流程。登录后抽查一下歌单、收藏、播放、歌词和头像是否都正常，确认没问题就可以正式切换流量了。

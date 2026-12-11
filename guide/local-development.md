@@ -2,79 +2,125 @@
 
 [简体中文](local-development.md) · [English](local-development.en.md)
 
-## 前置条件
+欢迎参与 FlareTune 开发！本地开发完全基于 Wrangler 的模拟环境运行（自动模拟 D1、R2 和 KV），**不需要**连接云端 Cloudflare 账号，也不会影响任何线上数据。
 
-- Node.js 22.18+（22.x）或 24.11+及 npm。
-- 本地开发使用 Wrangler 的 D1/R2 模拟绑定；不要求连接维护者的 Cloudflare 资源。
-- 自行准备高强度的 `SETUP_SECRET`，仅写入未跟踪的 `server/.dev.vars`。
+> Windows PowerShell 用户如遇到脚本执行策略限制，将下文的 `npm` 替换为 `npm.cmd` 即可。
 
-在仓库根目录运行：
+---
 
-```powershell
-npm.cmd ci
-Copy-Item .dev.vars.example server/.dev.vars
+## 一、环境准备与启动
+
+### 前置条件
+- **Node.js 22.18+**（22.x）或 **24.11+**，以及配套的 `npm`。
+
+### 1. 安装依赖并准备本地密钥
+
+在仓库根目录执行：
+
+```bash
+npm ci
+cp .dev.vars.example server/.dev.vars
 ```
 
-编辑 `server/.dev.vars`，为 `SETUP_SECRET` 填入自己的随机值，不要提交此文件。本地 D1 保持空库；首次访问时由应用创建结构和管理员。不要为新库先执行 Wrangler migration 命令。
+打开 `server/.dev.vars`，为 `SETUP_SECRET` 填入一串你自己生成的随机字符串（至少 32 位）。该文件已被 `.gitignore` 忽略，请勿提交到仓库。
 
-分别在两个终端启动 Worker 和前端：
+> 本地 D1 保持空库即可，**不需要**提前执行任何 Wrangler 数据库迁移命令。
 
-```powershell
-npm.cmd run dev:worker
+### 2. 启动本地 Worker 与前端
+
+打开两个终端窗口，分别启动后端 Worker 和前端开发服务器：
+
+```bash
+# 终端 1：启动本地模拟 Worker（默认 http://127.0.0.1:8789）
+npm run dev:worker
 ```
 
-```powershell
-npm.cmd run dev
+```bash
+# 终端 2：启动前端 Vite 服务（默认 http://127.0.0.1:3000）
+npm run dev
 ```
 
-前端地址是 `http://127.0.0.1:3000`，本地 Worker 默认在 `http://127.0.0.1:8789`。前端同源 `/api`、`/auth`、`/media` 和 `/rest` 请求默认代理到本机 Worker；端口被占用时前端会报错，不自动换端口。需要连接自己管理的其他隔离 Worker 时，可显式设置 `FLARETUNE_DEV_WORKER_ORIGIN`；不要把陌生实例用于本地测试。
+打开浏览器访问 `http://127.0.0.1:3000`，会看到首次初始化向导：
+1. 输入你在 `server/.dev.vars` 里填的 `SETUP_SECRET`；
+2. 设置本地管理员用户名和密码；
+3. 提交后应用会自动在本地模拟 D1 里建立完整表结构，随后即可正常登录开发。
 
-只开发前端并连接本项目线上**开发** Worker 时，先停止已经占用 3000 端口的本地前端，再在仓库根目录运行 `npm.cmd run dev:cloud`，打开 `http://127.0.0.1:3000`。此命令将 `/api`、`/auth`、`/media`、`/rest` 代理至 `https://tune-dev.arctan.workers.dev`，无需启动本地 Wrangler；登录使用开发实例的管理员账号。默认 `npm.cmd run dev` 连接本地模拟 Worker。可用 `FLARETUNE_DEV_CLIENT_PORT` 更换端口，也可用 `FLARETUNE_DEV_WORKER_ORIGIN` 指定另一个 HTTPS 开发实例。登录、上传和设置操作作用于选定的云端实例。
+### 3. 常用开发环境变量
 
-首次访问先验证 `SETUP_SECRET`，再填写管理员用户名和密码。密钥验证不写 D1；最终提交会安装当前内置数据库结构。
+前端默认把 `/api`、`/auth`、`/media` 和 `/rest` 代理到本地的 `http://127.0.0.1:8789`。如果你想改端口，或者只开发前端、连到你自己部署的云端开发 Worker，可以通过环境变量覆盖：
 
-## 分支与开发 Worker
+- `FLARETUNE_DEV_CLIENT_PORT`：修改前端开发端口（默认 `3000`，端口被占用时会报错而非静默换端口）。
+- `FLARETUNE_DEV_WORKER_ORIGIN`：将前端请求代理到你自己管理的其他开发 Worker 地址。
 
-日常改动提交到 `dev`，经过开发环境验证后再进入 `main`。本地 `npm.cmd run dev:worker` 使用模拟 D1/R2；切换 Git 分支不会改变这些绑定。
+---
 
-新版 `tune-dev` 绑定独立的 D1、KV、私有 R2 和 YouTube Music 取流用 SQLite Durable Object。根 `wrangler.toml` 的 `dev` 环境只提供绑定模板。维护者从专属 Wrangler 配置部署，实际资源 ID 和密钥保存在各实例的配置和 Secret Store。其他贡献者应使用自己账号中的隔离资源。
+## 二、代码目录导览
 
-Cloudflare 的分支 Preview 也需要单独配置变量及 D1/R2 绑定，不会继承生产 Worker 的资源；见[官方 Preview 配置说明](https://developers.cloudflare.com/workers/previews/configuration/)。
+如果你刚接触仓库，可以先看看 [架构与设计原理](architecture.md)，再对照下表快速定位代码：
 
-## 代码入口
-
-| 目录或文件 | 职责 |
+| 目录或文件 | 负责什么 |
 | --- | --- |
-| `client/src/instance/`、`client/src/app.jsx` | 实例/登录门禁与应用壳层 |
-| `client/src/components/`、`hooks/`、`store/`、`services/` | 页面组件、播放与状态、Worker API 调用 |
-| `client/src/i18n/`、`client/src/styles/` | 中英文目录与主题样式 |
-| `server/src/flaretune.js` | Worker：`/rest` → Subsonic，`/media` → 媒体，`/api` 和 `/auth` → 应用路由，其余 → 静态资产 |
-| `server/src/instance/`、`auth/`、`routes/` | 实例状态/迁移、账号鉴权与业务路由 |
-| `server/src/services/`、`subsonic/` | AI、歌词、媒体、音乐数据服务和客户端协议 |
-| `server/db/migrations-flaretune/` | 1.0.0 单份空库基线 SQL；说明见[数据库说明](../server/db/README.md) |
-| `tooling/dev/`、`verify/`、`release/`、`deploy/` | 开发预览、产物/HTTP 检查、Release 门禁及分支部署脚本 |
+| `client/src/instance/`、`client/src/app.jsx` | 实例初始化门禁、登录态与应用主框架 |
+| `client/src/components/`、`hooks/`、`store/`、`services/` | 页面组件、播放器状态管理与 API 封装 |
+| `client/src/i18n/`、`client/src/styles/` | 五语界面词典与浅色/深色主题样式 |
+| `server/src/flaretune.js` | Worker 统一入口：分发 `/rest`（Subsonic）、`/media`（媒体）、`/api` 与 `/auth`（业务）及静态资源 |
+| `server/src/instance/`、`auth/`、`routes/` | 实例初始化、账号会话鉴权与各业务路由 |
+| `server/src/sources/` | 统一 `SourceProvider` 实现（本地 R2 源、内置 YouTube Music 源等） |
+| `server/src/services/`、`subsonic/` | 歌词工作台、AI 网关、媒体鉴权与 Subsonic 协议层 |
+| `server/db/migrations-flaretune/` | 1.0 单份空库基线 SQL（详见 [数据库说明](../server/db/README.md)） |
+| `tooling/` | 本地预览、产物校验、i18n 检查与发布辅助脚本 |
 
-本地 `dev:worker` 的 D1/R2 状态统一保存在 `worker/.wrangler/state`。`preview:worker` 使用独立的 `server/.wrangler/state-preview` 状态及虚构媒体，不连接开发/生产绑定；它用于产物预览，不能代替空库安装验收。
+本地 `dev:worker` 的模拟 D1/R2 数据保存在 `worker/.wrangler/state`；如果想彻底重置本地数据，删掉该目录再重启 `dev:worker` 即可回到全新空库状态。
 
-## 数据库变更
+---
 
-首次认领使用 `server/src/instance/baseline.generated.js` 初始化 D1。调整空库结构时同步 `server/db/migrations-flaretune/` 的基线 SQL、生成文件和初始化验证。
+## 三、修改数据库结构时要注意什么？
 
-`db:migrations:list:local` 和 `db:migrations:apply:local` 是低层本地 Wrangler 命令；`apply` 会写入本地数据库，不能替代应用初始化/升级及其账本控制。新空库仍从应用初始化进入，不预先应用 SQL。
+新实例的首次初始化统一读取 `server/src/instance/baseline.generated.js`。如果你改动了空库表结构，需要同步更新：
+1. `server/db/migrations-flaretune/` 下的基线 SQL；
+2. 对应的生成文件与空库初始化测试。
 
-## 验证
+`db:migrations:list:local` 和 `db:migrations:apply:local` 仅作低层调试使用，不会替代应用自身的初始化与版本控制流程。
 
-```powershell
-npm.cmd test
-npm.cmd run build
-npm.cmd run verify:i18n
-npm.cmd run verify:dist-css
-npm.cmd run verify:worker
-npm.cmd run verify:worker:preview
+---
+
+## 四、测试与构建验证
+
+提交代码或发 PR 前，可以按改动范围运行对应的检查命令：
+
+```bash
+# 运行发布核心测试集（Web、原生 Worker、工具脚本等）
+npm run test:release
+
+# 运行仓库全部 Node 测试
+npm test
+
+# 构建前端并校验 Worker 静态资源
+npm run build
+
+# 校验五语词典完整性与公开文档相对链接
+npm run verify:i18n
+
+# 校验构建产物的 CSS
+npm run verify:dist-css
+
+# Worker 干跑打包检查（不触发线上部署）
+npm run verify:worker
+
+# 构建并在隔离环境中跑一遍本地 Worker HTTP 冒烟测试
+npm run verify:worker:preview
 ```
 
-按改动范围选验证。`npm run test:release` 运行 Server 1.0 系列发布使用的 Web、原生 Worker、工具和发布检查。`npm test` 运行仓库中发现的全部 Node 测试，包含历史实现的用例，便于按旧合同排查。定向运行可用 `node --experimental-sqlite --test <测试文件>`，需要串行时加 `--test-concurrency=1`。`build` 构建前端并检查 Worker 静态资产。`verify:i18n` 检查语言目录和公开文档链接，`verify:dist-css` 检查已有构建的 CSS。
+### 常用小技巧
+- **只跑单个测试文件**：`node --experimental-sqlite --test <测试文件路径>`（若测试间共享状态，可加上 `--test-concurrency=1`）。
+- **整站本地产物预览**：运行 `npm run preview:worker` 会在独立状态目录 `server/.wrangler/state-preview` 启动一套带示例数据的整站预览（默认 `http://127.0.0.1:8790`），不碰你的 `dev:worker` 数据。
+- **修改界面文案或文档后**：务必跑一次 `npm run verify:i18n`，确认没有漏翻或失效链接。
 
-`verify:worker` 会先构建，再用标准配置做 dry run，不执行线上发布；`verify:worker:preview` 会先构建，再运行隔离的本地 Worker HTTP 冒烟并清理该次临时状态。`preview:worker` 启动本地整站预览。`verify:worker-http` 检查已运行的预览 Worker，默认 `http://127.0.0.1:8790`；其他本地地址使用 `npm.cmd run verify:worker-http -- http://127.0.0.1:端口`，该命令不会启动 Worker。诊断脚本的使用范围见[诊断说明](../tooling/diagnostics/README.md)。开发脚本和本地 D1 结果不替代全新 Cloudflare 实例的安装验收。
+---
 
-翻译修改后运行 `npm run verify:i18n`。界面语言目录按需加载，加载失败保留当前界面并允许重试。
+## 五、分支协作约定
+
+- 日常开发与 PR 面向 `dev` 分支，验证稳定后再合入 `main`。
+- 不要把你自己的 Cloudflare 资源 ID、`SETUP_SECRET` 或私有 `wrangler.toml` 绑定提交到仓库；在 Cloudflare 上使用分支 Preview 时，也请在自己的账号里单独配置预览用的 D1/R2 绑定（参考 [Cloudflare Previews 配置](https://developers.cloudflare.com/workers/previews/configuration/)）。
+
+更多贡献规范请见 [参与贡献](../CONTRIBUTING.md)。

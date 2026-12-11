@@ -1,34 +1,68 @@
-# Google sign-in
+# Google Sign-In
 
-Google sign-in is optional and disabled by default. It links existing FlareTune accounts without registration, email-based merging, role changes or data ownership changes. Local password sign-in remains available; initial setup still requires a password.
+[简体中文](google-login.md) · [English](google-login.en.md)
 
-## Administrator setup
+Want to skip typing your username and password on every new browser? You can optionally enable **Google Sign-In** for your FlareTune instance.
 
-1. Configure a **Web application** OAuth client and consent screen in Google Cloud. An existing Cloud project can be used; the Client ID, Secret and redirects must belong to the same Web client. Add test users when required by the console.
-2. Under **Settings → System Settings → Google sign-in**, click **Edit configuration** and enter the Client ID, Secret and fixed callback origin in the dialog, for example `https://music.example.com`. Include only the scheme, host and optional port, without a path or trailing slash.
-3. Add the displayed full address to Google's **Authorized redirect URIs**: `https://music.example.com/auth/google/callback`. Sign-in and linking share this exact callback.
-4. Save the configuration, then turn on the switch on the right of the card; changes save immediately. This origin's sign-in page shows **Sign in with Google**. Other origins do not. Enabling before configuration opens the editor; saving enables sign-in, while canceling leaves it disabled.
+It is disabled by default and designed to stay predictable:
+- **Links existing accounts only**: Google Sign-In never auto-registers new users or merges accounts by email address, and never changes roles or personal data.
+- **Local passwords stay active**: Standard username/password sign-in continues to work, and initial setup still requires a local password.
 
-Production requires HTTPS. Local development can use a fixed origin such as `http://127.0.0.1:8790`. Open the Worker at the callback origin directly. A frontend proxy at another origin receives its own transaction cookie and cannot complete a callback at a different site. Configure development and production separately.
+---
 
-The Secret is encrypted server-side and never returned by the API. Leave it blank to retain it. Changing the Client ID requires its matching Secret. After rotating `SETUP_SECRET`, enter the Google Secret again. Local password sign-in is unaffected. Disabling sign-in keeps account links; usable credentials still allow users to manage links.
+## Step 1: Admin Configuration
 
-## User steps
+### 1. Create an OAuth Client in Google Cloud
 
-1. Sign in with your local username and password and complete any required password change.
-2. Under **Settings → Connections & Devices → Google sign-in**, select **Link Google**, verify your local password and choose your Google account.
-3. Use Google for future sign-ins without entering the local password. Google may still require account selection, consent or identity verification.
+Open [Google Cloud Console](https://console.cloud.google.com/) (an existing project is fine), configure the OAuth consent screen, and create a **Web application** OAuth client. Copy the **Client ID** and **Client Secret**.
 
-A Google account can link to only one local account. Unlinked, disabled or password-change-required accounts cannot use Google sign-in. Unlinking requires your local password and signs this account out on all devices; playlists, favorites and listening data remain. Unlink before linking a different Google account.
+> If your OAuth consent screen is still in **Testing** mode, add each member's Google email under **Test users**.
+
+### 2. Enter the Settings in FlareTune
+
+1. Sign in as an admin and go to **Settings → System Settings → Google Sign-In → Edit Configuration**.
+2. Paste your **Client ID** and **Client Secret**.
+3. Enter your **fixed callback origin**, such as `https://music.example.com`.
+   - Include only scheme + host (+ port)—**no** path and **no** trailing slash.
+   - Production requires HTTPS; local development can use a fixed origin such as `http://127.0.0.1:8790`.
+4. Copy the generated callback URL shown in the dialog—for example:
+   `https://music.example.com/auth/google/callback`
+   Add it verbatim to **Authorized redirect URIs** in Google Cloud Console and save. Both sign-in and account linking share this exact URL.
+5. Save the configuration in FlareTune, then flip the enable toggle on the card (saved immediately).
+
+Visiting the login page at that origin will now show **Sign in with Google**.
+
+> **About secret storage**
+> - Client Secret is encrypted on the server using `SETUP_SECRET` and never displayed again. Leave it blank when editing other fields to keep the saved secret; changing Client ID requires entering its matching Secret.
+> - Rotating `SETUP_SECRET` requires re-entering the Google Client Secret (local password sign-in is unaffected).
+> - Turning off the toggle hides the login button while preserving existing member links.
+
+---
+
+## Step 2: Members Link Their Google Account
+
+Once enabled, each member can choose whether to link Google:
+
+1. Sign in with your FlareTune username and password first.
+2. Open **Settings → Connections & Devices → Google Sign-In** and click **Link Google**.
+3. Confirm your current local password, then choose your Google account and approve access.
+4. Next time, click **Sign in with Google** to skip typing your local password.
+
+### Good to Know
+- **One-to-one linking**: Each Google account can link to only one FlareTune account.
+- **Unlinking safely**: To switch Google accounts, unlink first and then link the new one. Unlinking requires confirming your local password and signs out all active sessions for that account, while keeping all playlists, favorites, and play history intact.
+- **Account checks**: Disabled accounts or accounts that must change their password cannot use Google Sign-In until resolved.
+
+---
 
 ## Troubleshooting
 
-- Redirect mismatch: check the origin and exact redirect configured in Google.
-- Missing button: check the switch, credentials, decryption, and current origin.
-- Expired or failed: start again in the same browser. Do not copy another browser's callback. Only the latest browser transaction is guaranteed when using multiple tabs.
-- Unlinked account: sign in locally and link it. Matching email addresses do not link automatically.
-- Linking failure: check for an existing link, an expired local session or a changed password.
+| Symptom | What to Check |
+| --- | --- |
+| **`redirect_uri_mismatch`** | Confirm the browser URL origin, FlareTune's configured origin, and Google Console's Authorized redirect URI match character for character. |
+| **No Google button on the login page** | Check that the toggle is enabled, Client ID/Secret are saved, and you're visiting the exact configured origin (don't proxy through a different domain, or browser cookies won't match the callback). |
+| **Sign-in expired or failed** | Start again in the same browser—don't copy callback links into another browser. If multiple tabs start sign-in at once, only the newest transaction completes. |
+| **Account not linked** | Matching email addresses do not auto-link. Sign in with your local password first and link Google in Settings. |
 
-Password changes, account status changes and added/removed Google links cancel unfinished Google sign-ins across the instance. Established sessions of other accounts are unaffected. Configuration changes also invalidate pending transactions. Errors never expose tokens or secrets.
+References: [Google Web OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) · [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)
 
-Protocol references: [Google Web OAuth](https://developers.google.com/identity/protocols/oauth2/web-server), [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect). Verify real authorization on a correctly configured instance; local simulated tests do not replace it.

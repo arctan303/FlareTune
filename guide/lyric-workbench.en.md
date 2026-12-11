@@ -1,40 +1,71 @@
-# Using the lyrics workbench
+# Lyric Workbench
 
 [简体中文](lyric-workbench.md) · [English](lyric-workbench.en.md)
 
-Use the lyrics workbench to find lyrics for a track, switch versions, or adjust timing. On the web, start playback and open **Lyrics workbench** from the player's More menu. On Android, choose **Manage lyrics** from the track actions. Available features depend on the app version and instance configuration.
+Missing lyrics, matched to a live version by mistake, or half a second off the beat? Open the **Lyric Workbench** to search candidates, preview them live, and dial in the timing.
 
-## Find and preview lyrics
+- **On Web**: Start playing a track, then open the player's **More** menu → **Lyric Workbench**.
+- **On Android**: Open **Lyric Management** from the track menu (available features depend on client version and instance settings).
 
-1. Search with the title and artist already filled in. If the title includes a version suffix or the source uses a different spelling, try a common title, a translated title, or an artist alias. Applying the result still updates the track you opened in the workbench.
-2. Open a candidate and check the recording match, duration, timing detail, and translation language. Listen for the first line, then seek to the middle and near the end to check whether the highlighting still follows the vocals. This helps catch recordings that only match at the beginning.
-3. Apply the candidate once it lines up with the recording. Search and preview let you check the lyrics first. After you apply them successfully, other members of the same instance see them for that recording.
+> **Saved lyrics are shared across the instance**: Searching and previewing are completely private to you. Once you choose or save a version, it becomes the shared lyrics for that recording so everyone on your instance benefits.
 
-### Run a fresh lookup
+---
 
-If you have no suitable candidate, you can ask the workbench to search the available sources again and choose automatically. Existing lyrics stay available while it searches and are replaced once a suitable result is saved. To pick a specific version, preview and apply it yourself using the steps above.
+## Finding & Previewing Candidates
 
-## Adjust timing or clear lyrics
+1. **Search for candidates**
+   The workbench pre-fills the current track's title and artist. If you don't see a good match—for instance, because the title has a `(Live)` or `(Remastered)` tag, or a lyric provider indexes it under an alternate language—edit the search query freely. **No matter what you type in the search box, saving always binds the lyrics to the track you opened the workbench from.**
 
-| What you hear | What to do |
+2. **Preview with the "three-spot check"**
+   Open any candidate to inspect its timing precision (word-level, line-level, or plain text), duration, match quality, and translation language.
+   **Tip**: Don't stop after checking the first line! Listen to the **opening line**, then scrub to the **middle chorus** and **near the end**. Some edits match at the start but drift later—checking three spots catches wrong versions immediately.
+
+3. **Apply the candidate**
+   Once everything lines up cleanly, apply the candidate to save it.
+
+### Auto Re-Fetch
+
+Don't want to compare candidates manually? Trigger **Auto Re-Fetch** to let the workbench search all enabled sources and pick the best match automatically. Your current lyrics stay visible during the search and are only replaced if a better version is found and saved.
+
+---
+
+## Adjusting Timing or Clearing Lyrics
+
+If lyrics feel slightly off during preview, check which case applies:
+
+| What you hear | Best fix |
 | --- | --- |
-| The lyrics appear about half a second before the vocals throughout the track | Delay the timeline by about `+0.50 s`. Listen at the beginning and in the second half before saving. |
-| The lyrics appear about half a second after the vocals throughout the track | Move the timeline earlier by about `−0.50 s`. Listen again before saving. |
-| The lyrics are half a second off at the start and several seconds off near the end | Pick a candidate that matches the current recording. Live versions, re-recordings, and edits can have different tempos and sections. |
+| **Lyrics appear ~0.5 s early throughout the song** | Shift the offset later by `+0.50 s`, spot-check the start and end, then save. |
+| **Lyrics appear ~0.5 s late throughout the song** | Shift the offset earlier by `-0.50 s`, preview, then save. |
+| **Off by 0.5 s at the start, off by several seconds near the end** | This is a **different recording version** (live, radio edit, or remaster). Pick a better-matching candidate instead of forcing an offset. |
 
-In the web workbench, you can edit a lyrics draft. When you change text on a word-synced line, the workbench warns that the changed line will use line timing after saving. Listen to the edited section before you save.
+### Editing Drafts Manually
 
-To remove the saved lyrics, clear them in the web workbench and save. This leaves subsequent playback without lyrics for that recording across the instance. To restore them, run a new lookup, apply a candidate, or save a draft.
+In the Web workbench, you can edit lyric text directly to fix typos. If you edit a line that has **word-by-word timing**, the workbench warns you that those edited lines will save as **line-by-line** timing (untouched lines keep their word timing). Preview your edits before saving.
 
-## Why a translation can appear later
+### Clearing Existing Lyrics
 
-If your instance has AI translation enabled and the candidate lacks a translation in the target language, the player can show the original lyrics first and display the translation when it is ready. An administrator sets the target language in [Lyrics settings](administration.en.md#lyrics-settings-and-sources).
+If a track is instrumental or stuck with completely wrong lyrics and no good replacement yet, select **Clear Existing Lyrics** in the Web workbench and save. The recording stays lyric-free across the instance (and won't auto-refetch the bad version on the next play) until someone explicitly re-fetches, picks a candidate, or saves a draft.
 
-## When search or saving fails
+---
 
-- **A source is rate-limited.** Wait for the countdown before retrying that source. You can check candidates from other sources in the meantime.
-- **Online lookup is disabled.** Ask an administrator to check [Lyrics settings](administration.en.md#lyrics-settings-and-sources). Saved lyrics remain available.
-- **A candidate is no longer available.** Search again and preview a new candidate before applying it.
-- **The lyrics or recording version has changed.** Reopen the workbench and check the current version before submitting again. The lyrics already in use remain available.
+## Why Do Translations Sometimes Appear a Few Seconds Later?
 
-[How the lyrics workbench chooses lyrics](lyric-workbench-principles.en.md) · [Documentation home](README.en.md)
+When your instance has **AI Lyric Translation** enabled and a candidate lacks a translation in your target language, FlareTune won't make you wait:
+- The player **displays the original lyrics immediately** so you can read along right away.
+- In the background, AI translates the lines aligned to the original timing, and the translation appears automatically a few seconds later.
+
+The target language is configured by your admin in [Lyric Settings](administration.en.md#lyric-settings-and-sources).
+
+---
+
+## When Something Goes Wrong
+
+- **A source is rate-limited**: Wait for the countdown shown in the UI before retrying that source; you can browse candidates from other sources in the meantime.
+- **Online lyric lookup is disabled**: Ask your admin to check [Lyric Settings](administration.en.md#lyric-settings-and-sources). Previously saved lyrics still load normally.
+- **Version conflict on save**: Another member (or another open tab) saved an update while you were editing. Reopen the workbench to review the latest version before submitting so nobody's work gets overwritten.
+
+---
+
+Want to see how FlareTune filters wrong versions, handles word-level timing, and keeps AI translation fast and affordable? Read **[How Lyric Matching Works](lyric-workbench-principles.en.md)**.
+
