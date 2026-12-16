@@ -265,6 +265,7 @@
   height: 20px;
 }
 
+.classic-player__stage .classic-interlude-button,
 .classic-player__stage .classic-interlude-dot {
   width: 18px;
   height: 18px;

@@ -207,8 +207,6 @@ async function handleApiInternal(request, env, path, instance, crossOrigin, ctx)
       return ['/api/songs/roam', '/api/account/plugins/roam/sample'].includes(path)
         ? await withAudioProperties(pluginResponse, env) : pluginResponse;
     }
-    const speakerResponse = await deliveryPluginModules['xiaomi-speaker']?.handleLegacyApi?.(request, path, env, session, json);
-    if (speakerResponse) return speakerResponse;
     const googleResponse = await handleGoogleRequest(request, env, path, session, json);
     if (googleResponse) return googleResponse;
     if (access.category === 'verify-setup') {

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { instanceRequest } from './instance/api.js';
-import { isYouTubeEntity } from './utils/musicSource.js';
+import { canonicalArtist, isYouTubeEntity } from './utils/musicSource.js';
 
 const initial = { subject: null, data: null, status: 'idle' };
 const libraryPath = 'account/library';
@@ -11,7 +11,8 @@ const authorizationFailed = error => error?.status === 401 || error?.status === 
 export const libraryItemKey = ({ kind, source, id }) => JSON.stringify([kind, source, id]);
 export const libraryReference = ({ kind, source, id }) => ({ kind, source, id });
 
-export function libraryEntityReference(kind, entity) {
+export function libraryEntityReference(kind, item) {
+  const entity = kind === 'artist' ? canonicalArtist(item) : item;
   const id = entity?.id;
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(id)) return null;
   return { kind, source: isYouTubeEntity(entity) ? 'youtube' : 'local', id };

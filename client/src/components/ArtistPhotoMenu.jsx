@@ -7,6 +7,7 @@ import { showToast } from '../store/useUIStore.js';
 import { handlePlayerMenuKeyDown } from '../utils/playerMenuKeyboard.js';
 import ArtistLinkDialog from './ArtistLinkDialog.jsx';
 import ArtistPhotoSettings from './ArtistPhotoSettings.jsx';
+import { CatalogEntityDialog } from './CatalogEntityDialog.jsx';
 import FloatingTrackMenu from './catalog/FloatingTrackMenu.jsx';
 
 export default function ArtistPhotoMenu({
@@ -24,6 +25,7 @@ export default function ArtistPhotoMenu({
   const [menuOpen, setMenuOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
+  const [identityOpen, setIdentityOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const trigger = useRef(null);
   const request = useRef(null);
@@ -95,9 +97,12 @@ export default function ArtistPhotoMenu({
   }
 
   const visibleExtras = Array.isArray(extraItems) ? extraItems.filter(Boolean) : [];
+  const isAdmin = session?.user?.role === 'admin' && !session?.mustChangePassword;
+  const editArtistId = linkArtist?.canonicalArtistId || linkArtist?.id;
   const hasPhotoItems = Boolean(canManagePhotos && artist?.id && accountId);
   const hasArtistLinks = Boolean(onArtistLinksSaved && linkArtist?.id && accountId);
-  if (!visibleExtras.length && !hasPhotoItems && !hasLibraryItem && !hasArtistLinks) return null;
+  const hasEditDisplayName = Boolean(isAdmin && onArtistLinksSaved && editArtistId && accountId);
+  if (!visibleExtras.length && !hasPhotoItems && !hasLibraryItem && !hasArtistLinks && !hasEditDisplayName) return null;
 
   return <>
     <button ref={trigger} type="button" title={label} aria-label={label} aria-haspopup="menu"
@@ -137,6 +142,8 @@ export default function ArtistPhotoMenu({
         {t(visibleExtras.length ? '手动替换写真' : '手动替换')}</button>}
       {hasArtistLinks && <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setLinksOpen(true); }}>
         {t('合并同一歌手')}</button>}
+      {hasEditDisplayName && <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setIdentityOpen(true); }}>
+        {t('修改歌手展示名')}</button>}
     </FloatingTrackMenu>}
     {manualOpen && hasPhotoItems && <ArtistPhotoSettings artist={artist} session={session} onClose={() => setManualOpen(false)}
       onSaved={value => { onSaved?.(value); setManualOpen(false); }} />}
@@ -145,6 +152,12 @@ export default function ArtistPhotoMenu({
         setLinksOpen(false);
         onArtistLinksSaved();
         showToast(t(detached ? '已移出合并。' : '歌手已合并。'));
+      }} />}
+    {identityOpen && hasEditDisplayName && <CatalogEntityDialog kind="artists" id={editArtistId}
+      onClose={() => setIdentityOpen(false)} onSaved={() => {
+        setIdentityOpen(false);
+        onArtistLinksSaved();
+        showToast(t('歌手展示名已更新。'));
       }} />}
   </>;
 }

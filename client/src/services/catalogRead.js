@@ -5,6 +5,7 @@ import { getApiBaseUrl } from './apiBase.js';
 import { isPlayableSong, trackToSong } from '../utils.js';
 import { isYouTubeEntity } from '../utils/musicSource.js';
 import { AUTH_SESSION_INVALIDATED_EVENT, AUTH_SESSION_UPDATED_EVENT } from '../authNavigation.js';
+import { CATALOG_REVISION_EVENT } from './accountBrowseSync.js';
 import { quotaRetryAt, D1_QUOTA_CODE } from './d1Quota.js';
 
 const ALBUM_DETAIL_TTL_MS = 5 * 60_000;
@@ -15,10 +16,13 @@ const clearAlbumDetailCache = () => albumDetailCache.clear();
 const unsubscribeSources = subscribeMusicSources(clearAlbumDetailCache);
 import.meta.hot?.dispose(unsubscribeSources);
 if (typeof window !== 'undefined') {
+  const clearOnRevision = event => { if (event.detail?.changed) clearAlbumDetailCache(); };
+  window.addEventListener(CATALOG_REVISION_EVENT, clearOnRevision);
   window.addEventListener(AUTH_SESSION_INVALIDATED_EVENT, clearAlbumDetailCache);
   window.addEventListener(AUTH_SESSION_UPDATED_EVENT, clearAlbumDetailCache);
   window.addEventListener('flaretune:catalog-song-updated', clearAlbumDetailCache);
   import.meta.hot?.dispose(() => {
+    window.removeEventListener(CATALOG_REVISION_EVENT, clearOnRevision);
     window.removeEventListener(AUTH_SESSION_INVALIDATED_EVENT, clearAlbumDetailCache);
     window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, clearAlbumDetailCache);
     window.removeEventListener('flaretune:catalog-song-updated', clearAlbumDetailCache);

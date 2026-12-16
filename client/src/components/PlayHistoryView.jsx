@@ -3,6 +3,7 @@ import React from 'react';
 import { CheckSquare, Disc3, ListMusic, Play, RotateCcw, Trash2 } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { usePlayHistoryStore, formatRelativeTime } from '../store/usePlayHistoryStore.js';
+import { usePlayStatsStore } from '../store/usePlayStatsStore.js';
 import { showToast, useUIStore } from '../store/useUIStore.js';
 import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
 import { playFromDiscovery } from '../services/playerActions.js';
@@ -32,6 +33,11 @@ export default function PlayHistoryView({
   const [isSelecting, setIsSelecting] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState(() => new Set());
 
+  const subject = usePlayHistoryStore((state) => state.subject);
+  const revision = usePlayHistoryStore((state) => state.revision);
+  const loading = usePlayHistoryStore((state) => state.historyLoading);
+  const saving = usePlayHistoryStore((state) => state.historySaving);
+  const failed = usePlayHistoryStore((state) => state.historyError);
   const history = usePlayHistoryStore((state) => state.history);
   const artistHistory = usePlayHistoryStore((state) => state.artistHistory || []);
   const collectionHistory = usePlayHistoryStore((state) => state.collectionHistory || []);
@@ -54,13 +60,40 @@ export default function PlayHistoryView({
   React.useEffect(() => {
     setIsSelecting(false);
     setSelectedIds(new Set());
-  }, [activeTab]);
+  }, [activeTab, subject]);
+
+  React.useEffect(() => {
+    if (!subject) return;
+    let active = true;
+    const stats = usePlayStatsStore.getState();
+    const pending = stats.ownerSubject === subject && stats.pendingQueue.length > 0;
+    const flush = pending ? stats.flushQueue() : Promise.resolve();
+    void flush.then(() => {
+      const state = usePlayHistoryStore.getState();
+      if (active && state.subject === subject) {
+        void state.refreshHistory({ force: !pending || state.historyError,
+          revision: usePlayStatsStore.getState().historyRevision });
+      }
+    });
+    return () => { active = false; };
+  }, [subject]);
+
+  const mutate = async (action, success = t('已从播放历史移除')) => {
+    if (saving || revision === null) return false;
+    const result = await action();
+    if (result.retired || subject !== usePlayHistoryStore.getState().subject) return false;
+    showToast(result.ok ? success
+      : result.conflict ? t('播放历史已更新，请核对后重试。') : t('请求没有完成，请稍后重试。'));
+    return Boolean(result.ok);
+  };
 
   const hydratedSongs = React.useMemo(
     () => history.map(hydrateSong).filter(Boolean),
     [history],
   );
 
+  const playableSongs = React.useMemo(() => hydratedSongs.filter(isPlayableSong), [hydratedSongs]);
+  const showEmpty = !loading && !failed;
   const tabCounts = {
     songs: hydratedSongs.length,
     artists: artistHistory.length,
@@ -83,21 +116,18 @@ export default function PlayHistoryView({
     const message = activeTab === 'songs'
       ? t('确定要清空歌曲播放历史吗？')
       : activeTab === 'artists'
-        ? t('确定要清空歌手浏览历史吗？')
+        ? t('确定要清空歌手播放历史吗？')
         : activeTab === 'collections'
           ? t('确定要清空专辑与歌单历史吗？')
           : t('确定要清空历史队列记录吗？');
     if (typeof window !== 'undefined' && !window.confirm(message)) return;
 
     if (activeTab === 'songs') {
-      clearHistory();
-      showToast(t('已清空播放历史'));
+      void mutate(clearHistory, t('已清空播放历史'));
     } else if (activeTab === 'artists') {
-      clearArtistHistory();
-      showToast(t('已清空歌手历史'));
+      void mutate(clearArtistHistory, t('已清空歌手历史'));
     } else if (activeTab === 'collections') {
-      clearCollectionHistory();
-      showToast(t('已清空合集历史'));
+      void mutate(clearCollectionHistory, t('已清空合集历史'));
     } else {
       clearPastQueues();
       showToast(t('已清空历史队列'));
@@ -120,9 +150,8 @@ export default function PlayHistoryView({
       syncBrowserHistory(formatPath({ type: 'album', id: entry.id }));
       return;
     }
-    const source = entry.source || 'member';
-    if (onOpenPlaylist && source === 'member') {
-      onOpenPlaylist({ id: entry.id, name: entry.title, source });
+    if (onOpenPlaylist) {
+      onOpenPlaylist({ id: entry.id, name: entry.title, source: 'member', kind: entry.playlistKind });
     } else {
       syncBrowserHistory(formatPath({ type: 'playlist', id: entry.id }));
     }
@@ -150,7 +179,8 @@ export default function PlayHistoryView({
               <button
                 type="button"
                 className="app-section-link"
-                onClick={() => playSong(hydratedSongs[0], hydratedSongs)}
+                disabled={playableSongs.length === 0}
+                onClick={() => playSong(playableSongs[0], playableSongs)}
               >
                 <Play size={14} fill="currentColor" aria-hidden="true" />
                 <span>{t('播放全部')}</span>
@@ -158,7 +188,8 @@ export default function PlayHistoryView({
             </>
           )}
           {tabCounts[activeTab] > 0 && (
-            <button type="button" className="play-history-page__clear" onClick={handleClearCurrentTab}>
+            <button type="button" className="play-history-page__clear" onClick={handleClearCurrentTab}
+              disabled={activeTab !== 'queues' && (saving || revision === null)}>
               <Trash2 size={16} aria-hidden="true" />
               <span>{t('清空历史')}</span>
             </button>
@@ -186,6 +217,19 @@ export default function PlayHistoryView({
         })}
       </div>
 
+      {activeTab !== 'queues' && loading && !tabCounts[activeTab] && (
+        <p className="play-history-page__empty" role="status">{t('正在加载…')}</p>
+      )}
+      {activeTab !== 'queues' && failed && !loading && (
+        <p className="mb-4" role="status">
+          {t('播放历史同步失败')}
+          <button type="button" className="app-section-link ml-2" disabled={loading || saving}
+            onClick={() => void usePlayHistoryStore.getState().refreshHistory({ force: true, rebuild: true })}>
+            {t('重试')}
+          </button>
+        </p>
+      )}
+
       {/* Tab 1: 歌曲 */}
       {activeTab === 'songs' && (
         <>
@@ -197,16 +241,18 @@ export default function PlayHistoryView({
               onClearSelection={() => setSelectedIds(new Set())}
               onExit={() => { setIsSelecting(false); setSelectedIds(new Set()); }}
               onAddToPlaylist={onAddToPlaylist}
-              onDestructiveAction={(selectedSongs) => {
-                removeSongs(selectedSongs.map((s) => s.id));
-                showToast(t('已移除 {p0} 条历史记录', { p0: selectedSongs.length }));
+              destructiveBusy={saving || revision === null}
+              onDestructiveAction={async (selectedSongs) => {
+                const removed = await mutate(() => removeSongs(selectedSongs.map((s) => s.id)),
+                  t('已移除 {p0} 条历史记录', { p0: selectedSongs.length }));
+                if (!removed) return false;
                 setIsSelecting(false);
                 setSelectedIds(new Set());
               }}
               destructiveLabel={t('移除记录')}
             />
           )}
-          {hydratedSongs.length === 0 ? (
+          {hydratedSongs.length === 0 ? showEmpty && (
             <div className="play-history-page__empty" role="status">
               <p>{t('暂无播放历史')}</p>
             </div>
@@ -221,17 +267,14 @@ export default function PlayHistoryView({
                   currentSong={currentSong}
                   isPlaying={isPlaying}
                   playSong={(selected) => {
-                    playFromDiscovery(selected, hydratedSongs);
+                    if (!isPlayableSong(selected) || !playFromDiscovery(selected, playableSongs)) return;
                     showToast(t('正在播放《{p0}》', { p0: localizeUnknownTitle(selected.title) }));
                   }}
                   isLiked={likedSongIdSet.has(String(song.id))}
                   onToggleLiked={onToggleLiked}
                   onInsertNext={onInsertNext}
                   onAddToPlaylist={onAddToPlaylist}
-                  onRemove={(target) => {
-                    removeSong(target.id);
-                    showToast(t('已从播放历史移除'));
-                  }}
+                  onRemove={saving || revision === null ? undefined : target => mutate(() => removeSong(target.id))}
                   removeLabel={t('从历史移除')}
                   selectable={isSelecting}
                   selected={selectedIds.has(String(song.id))}
@@ -245,9 +288,9 @@ export default function PlayHistoryView({
 
       {/* Tab 2: 歌手 */}
       {activeTab === 'artists' && (
-        artistHistory.length === 0 ? (
+        artistHistory.length === 0 ? showEmpty && (
           <div className="play-history-page__empty" role="status">
-            <p>{t('暂无歌手访问记录')}</p>
+            <p>{t('暂无歌手播放记录')}</p>
           </div>
         ) : (
           <ul className="history-entity-list">
@@ -263,13 +306,14 @@ export default function PlayHistoryView({
                   </span>
                   <span className="history-entity-row__copy">
                     <strong>{localizeUnknownArtist(artist.name)}</strong>
-                    <span>{formatRelativeTime(artist.visitedAt)}</span>
+                    <span>{formatRelativeTime(artist.playedAt)}</span>
                   </span>
                 </button>
                 <button
                   type="button"
                   className="history-entity-row__remove"
-                  onClick={() => removeArtist(artist)}
+                  disabled={saving || revision === null}
+                  onClick={() => void mutate(() => removeArtist(artist))}
                   aria-label={t('移除 {p0}', { p0: artist.name })}
                   title={t('移除')}
                 >
@@ -283,7 +327,7 @@ export default function PlayHistoryView({
 
       {/* Tab 3: 专辑·歌单 */}
       {activeTab === 'collections' && (
-        collectionHistory.length === 0 ? (
+        collectionHistory.length === 0 ? showEmpty && (
           <div className="play-history-page__empty" role="status">
             <p>{t('暂无专辑或歌单记录')}</p>
           </div>
@@ -300,7 +344,7 @@ export default function PlayHistoryView({
                     <LazyImage src={entry.coverUrl || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" />
                   </span>
                   <span className="history-entity-row__copy">
-                    <strong>{entry.title}</strong>
+                    <strong>{entry.playlistKind === 'favorite' ? t('我的收藏') : entry.title}</strong>
                     <span>
                       {entry.kind === 'album' ? t('专辑') : t('歌单')}
                       {entry.songCount > 0 ? ` · ${t('{p0} 首', { p0: entry.songCount })}` : ''}
@@ -311,7 +355,8 @@ export default function PlayHistoryView({
                 <button
                   type="button"
                   className="history-entity-row__remove"
-                  onClick={() => removeCollection(entry.kind, entry.id)}
+                  disabled={saving || revision === null}
+                  onClick={() => void mutate(() => removeCollection(entry.kind, entry.id))}
                   aria-label={t('移除 {p0}', { p0: entry.title })}
                   title={t('移除')}
                 >

@@ -18,11 +18,6 @@
   background: color-mix(in srgb, var(--page) 94%, transparent);
 }
 
-.music-shell[data-has-wallpaper='true'] .app-workspace,
-.music-shell[data-has-wallpaper='true'] .app-main {
-  background: transparent;
-}
-
 /* The compact player belongs to the content workspace, not the full viewport. */
 .player-dock:not(.player-dock--immersive) {
   left: calc(50% + var(--app-sidebar-center-shift));
@@ -58,20 +53,6 @@
     -webkit-backdrop-filter: none !important;
     background: var(--surface) !important;
   }
-}
-
-.music-shell[data-has-wallpaper='true'] .app-sidebar {
-  --sidebar-wallpaper-fill: clamp(38%, calc(var(--card-glass-opacity, 12%) + 24%), 68%);
-  border-right-color: color-mix(in srgb, var(--line) 55%, transparent);
-  background: linear-gradient(90deg,
-    color-mix(in srgb, var(--surface) var(--sidebar-wallpaper-fill), transparent),
-    color-mix(in srgb, var(--surface) calc(var(--sidebar-wallpaper-fill) * 0.55), transparent));
-  -webkit-backdrop-filter: blur(var(--card-glass-blur, 36px)) saturate(var(--card-glass-saturate, 180%));
-  backdrop-filter: blur(var(--card-glass-blur, 36px)) saturate(var(--card-glass-saturate, 180%));
-}
-
-.music-shell[data-has-wallpaper='true'] .app-nav-item.is-active {
-  background: color-mix(in srgb, var(--surface-raised) clamp(35%, calc(var(--card-glass-opacity, 12%) + 30%), 65%), transparent);
 }
 
 .app-sidebar__topbar {
@@ -2189,8 +2170,7 @@ html[data-page-hidden='true'] .editorial-card__marquee-row {
   }
 
   /* This drawer overlays page text, so its reading surface stays opaque. */
-  .app-sidebar,
-  .music-shell[data-has-wallpaper='true'] .app-sidebar {
+  .app-sidebar {
     position: absolute;
     width: min(286px, calc(100vw - 44px));
     background: var(--surface);

@@ -1,4 +1,4 @@
-import { canUseLocalSongLibrary, canReferenceAccountSong } from '../utils/musicSource.js';
+import { canEditCatalogSong, canReferenceAccountSong } from '../utils/musicSource.js';
 import { create } from 'zustand';
 import { t } from '../i18n/index.js';
 import { createJSONStorage, persist } from 'zustand/middleware';
@@ -91,15 +91,6 @@ export const useUIStore = create(
       immersiveAmbientIntensity: 'subtle',
       setImmersiveAmbientIntensity: (val) => set({ immersiveAmbientIntensity: val }),
 
-      isBackgroundDrawerOpen: false,
-      setIsBackgroundDrawerOpen: (val) => {
-        const update = getDrawerVisibilityUpdate(get().isBackgroundDrawerOpen, val, 'isBackgroundDrawerOpen');
-        if (update?.isBackgroundDrawerOpen && !get().authSession?.authenticated) return false;
-        if (update?.isBackgroundDrawerOpen && get().setIsAccountPlaylistOpen(false) === false) return false;
-        if (update) set(update);
-        return Boolean(update);
-      },
-
       lyricsWorkspaceSong: null,
       lyricsWorkspaceBeforeCloseGuard: null,
       lyricsWorkspaceExitApproved: false,
@@ -121,7 +112,6 @@ export const useUIStore = create(
           lyricsWorkspaceExitApproved: true,
           isFullScreen: false,
           isPlaylistOpen: false,
-          isBackgroundDrawerOpen: false,
           isArtistDrawerOpen: false,
         });
         syncBrowserHistory(formatPath({ type: 'page', page: 'lyrics', songId: String(song.id), section: 'current' }),
@@ -141,9 +131,6 @@ export const useUIStore = create(
         if (!get().authSession?.authenticated) return false;
         const update = getDrawerVisibilityUpdate(get().isArtistDrawerOpen, true, 'isArtistDrawerOpen');
         if (update?.isArtistDrawerOpen && get().setIsAccountPlaylistOpen(false) === false) return false;
-        if (artistData?.name) {
-          usePlayHistoryStore.getState().recordArtistVisit(artistData);
-        }
         set({
           ...(update || {}),
           isArtistDrawerOpen: true,
@@ -170,7 +157,6 @@ export const useUIStore = create(
         set(update.isAccountPlaylistOpen ? {
           ...update,
           isPlaylistOpen: false,
-          isBackgroundDrawerOpen: false,
           isArtistDrawerOpen: false,
         } : { ...update, accountPlaylistBeforeCloseGuard: null });
         return true;
@@ -189,8 +175,9 @@ export const useUIStore = create(
 
       quickSongEditId: null,
       quickSongEditReturnFocus: null,
-      openQuickSongEdit: (songId, returnFocus = null) => {
-        if (get().authSession?.user?.role !== 'admin' || !songId || !canUseLocalSongLibrary(songId)) return false;
+      openQuickSongEdit: (song, returnFocus = null) => {
+        if (get().authSession?.user?.role !== 'admin' || !canEditCatalogSong(song)) return false;
+        const songId = typeof song === 'object' ? song.id : song;
         set({ quickSongEditId: String(songId), quickSongEditReturnFocus: returnFocus });
         return true;
       },
@@ -212,7 +199,6 @@ export const useUIStore = create(
             playlistSongs: [],
             playlistInfo: null,
             isPlaylistOpen: false,
-            isBackgroundDrawerOpen: false,
             isAccountPlaylistOpen: false,
             isArtistDrawerOpen: false,
           } : {}),
@@ -266,7 +252,6 @@ export const useUIStore = create(
             lyricsWorkspaceSong: null,
             lyricsWorkspaceBeforeCloseGuard: null,
             lyricsWorkspaceExitApproved: false,
-            isBackgroundDrawerOpen: false,
             isArtistDrawerOpen: false,
             activeArtistData: null,
             isAddToPlaylistOpen: false,

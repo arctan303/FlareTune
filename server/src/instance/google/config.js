@@ -112,6 +112,14 @@ export async function saveGoogleAdminConfig(ctx, body) {
   const callbackOrigin = verifiedOrigin(body.callbackOrigin);
   if (previous.revision !== revision) throw conflict();
   if ((clientSecret && !clientId) || (!clientSecret && clientId !== previous.clientId)) throw badRequest();
+  // A no-op save must not invalidate a sign-in that is already in progress.
+  if (revision > 0 && previous.clientId === clientId && previous.callbackOrigin === callbackOrigin
+    && previous.enabled === enabled && (!clientSecret || await googleSecret(previous, env).catch(() => null) === clientSecret)) {
+    const current = await getGoogleAdminConfig(ctx);
+    if (current.revision !== revision) throw conflict();
+    if (enabled && !current.secretReady) throw unavailable();
+    return current;
+  }
   const credentials = clientSecret ? await seal(env, clientId, clientSecret) : { cipher: previous.cipher, iv: previous.iv };
   const config = { enabled, clientId, callbackOrigin, ...credentials };
   if (enabled && !await googleConfigReady(config, env, callbackOrigin)) throw unavailable();

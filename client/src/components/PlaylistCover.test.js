@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { hydrateSong } from '../utils.js';
 import { getPlaylistCoverUrls, PLAYLIST_COVER_FALLBACK, COLLECTION_COVER } from '../utils/playlistCover.js';
 
 const readSource = (path) => {
@@ -14,6 +15,16 @@ const readSource = (path) => {
   }
   return content;
 };
+
+test('rehydrating history does not convert bundled artwork into a media request or hide the next cover', () => {
+  const empty = hydrateSong({ id: 'no-art' });
+  const saved = { id: 'stale-art', cover_url: '/media/placeholder-album.svg' };
+  for (const entry of [empty, saved]) {
+    assert.equal(hydrateSong(entry).cover_url, PLAYLIST_COVER_FALLBACK);
+    assert.deepEqual(getPlaylistCoverUrls({ songs: [entry, { cover_url: '/media/covers/next.jpg' }] }),
+      ['/media/covers/next.jpg']);
+  }
+});
 
 test('playlist cover prefers own custom artwork but keeps favorite artwork fixed', () => {
   assert.deepEqual(getPlaylistCoverUrls({ customCoverUrl: '/api/account/images/own', songs: [] }), ['/api/account/images/own']);

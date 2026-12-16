@@ -7,8 +7,8 @@ import { resolvePluginAvailability } from '../../../shared/plugins/manifest.js';
 import { pluginBuilds } from '../../../shared/plugins/build.generated.js';
 
 const account = id => ({ authenticated: true, user: { accountId: id, role: 'admin' }, csrfToken: `csrf-${id}` });
-const row = (installed, revision = 0) => ({ id: 'xiaomi-speaker', version: compiledPluginManifests.find(item => item.id === 'xiaomi-speaker').version,
-  buildDigest: pluginBuilds.find(item => item.id === 'xiaomi-speaker').sourceDigest, installed, revision });
+const row = (installed, revision = 0) => ({ id: 'youtube-music', version: compiledPluginManifests.find(item => item.id === 'youtube-music').version,
+  buildDigest: pluginBuilds.find(item => item.id === 'youtube-music').sourceDigest, installed, revision });
 function pluginHarness({ manifests = compiledPluginManifests, builds = pluginBuilds } = {}) {
   let session = account('A'), listener;
   const calls = [];
@@ -36,7 +36,7 @@ test('registration never installs by default and account/admin reads keep separa
   await subject.answer(0, { plugins: [] }); await personal;
   assert.equal(store.getState().lists.admin.plugins.length, 1);
   assert.equal(store.getState().lists.account.plugins.length, 0);
-  assert.equal(store.getState().isInstalled('xiaomi-speaker'), false);
+  assert.equal(store.getState().isInstalled('youtube-music'), false);
   assert.equal(subject.calls.length, 2);
 });
 
@@ -62,20 +62,20 @@ test('availability retains backend dependency metadata and rejects an installed 
   const installed = { ...row(true), manifestDigest: 'manifest-hash', availability: {
     available: true, reason: null, issues: [], optionalFeatures: {} }, dependencies: { helper: { apiVersion: 1 } } };
   await subject.answer(0, { plugins: [installed] }); await read;
-  assert.equal(store.getState().isAvailable('xiaomi-speaker'), true);
+  assert.equal(store.getState().isAvailable('youtube-music'), true);
   assert.equal(store.getState().plugins[0].manifestDigest, 'manifest-hash');
   assert.deepEqual(store.getState().plugins[0].dependencies, { helper: { apiVersion: 1 } });
   read = store.getState().refresh(subject.owner(), { admin: true }); await flushBackgroundAsync();
   await subject.answer(1, { plugins: [{ ...installed, availability: { available: false, reason: 'configuration_required',
     optionalFeatures: { annotations: { available: false, reason: 'unconfigured' } } } }] }); await read;
-  assert.equal(store.getState().isAvailable('xiaomi-speaker'), false, 'server configuration restrictions remain authoritative');
-  assert.equal(store.getState().availabilityById['xiaomi-speaker'].reason, 'configuration_required');
-  assert.equal(store.getState().availabilityById['xiaomi-speaker'].optionalFeatures.annotations.available, false);
+  assert.equal(store.getState().isAvailable('youtube-music'), false, 'server configuration restrictions remain authoritative');
+  assert.equal(store.getState().availabilityById['youtube-music'].reason, 'configuration_required');
+  assert.equal(store.getState().availabilityById['youtube-music'].optionalFeatures.annotations.available, false);
   read = store.getState().refresh(subject.owner(), { admin: true }); await flushBackgroundAsync();
   await subject.answer(2, { plugins: [{ ...installed, buildDigest: 'new-server-build' }] }); await read;
-  assert.equal(store.getState().isInstalled('xiaomi-speaker'), true);
-  assert.equal(store.getState().isAvailable('xiaomi-speaker'), false);
-  assert.equal(store.getState().availabilityById['xiaomi-speaker'].reason, 'incompatible_version');
+  assert.equal(store.getState().isInstalled('youtube-music'), true);
+  assert.equal(store.getState().isAvailable('youtube-music'), false);
+  assert.equal(store.getState().availabilityById['youtube-music'].reason, 'incompatible_version');
   subject.switchAccount('B');
   assert.deepEqual(Object.keys(store.getState().availabilityById), []);
 });
@@ -86,15 +86,15 @@ test('installation changes notify all subscribers and stale personal reads canno
   const initial = store.getState().refresh(subject.owner(), { admin: true }); await flushBackgroundAsync();
   await subject.answer(0, { plugins: [row(false)] }); await initial;
   const stale = store.getState().refresh(subject.owner()); await flushBackgroundAsync();
-  const install = store.getState().setInstalled('xiaomi-speaker', true, 0, subject.owner());
+  const install = store.getState().setInstalled('youtube-music', true, 0, subject.owner());
   assert.equal(subject.calls[2].installed, true); assert.equal(subject.calls[2].revision, 0);
   await subject.answer(2, { plugin: row(true, 1) }); await install;
   await subject.answer(1, { plugins: [] }); await stale;
-  assert.equal(store.getState().isInstalled('xiaomi-speaker'), true);
-  assert.ok(observations.some(ids => ids.includes('xiaomi-speaker')));
+  assert.equal(store.getState().isInstalled('youtube-music'), true);
+  assert.ok(observations.some(ids => ids.includes('youtube-music')));
   assert.equal(store.getState().lists.admin.plugins[0].revision, 1);
-  store.getState().markUninstalled('xiaomi-speaker');
-  assert.equal(store.getState().isInstalled('xiaomi-speaker'), false);
+  store.getState().markUninstalled('youtube-music');
+  assert.equal(store.getState().isInstalled('youtube-music'), false);
   assert.equal(store.getState().lists.account.plugins.length, 0);
 });
 
@@ -102,7 +102,7 @@ test('account changes immediately clear cached availability and abort pending re
   const subject = pluginHarness(), store = subject.store;
   const first = store.getState().refresh(subject.owner(), { admin: true }); await flushBackgroundAsync();
   await subject.answer(0, { plugins: [row(true, 1)] }); await first;
-  const write = store.getState().setInstalled('xiaomi-speaker', false, 1, subject.owner());
+  const write = store.getState().setInstalled('youtube-music', false, 1, subject.owner());
   subject.switchAccount('B');
   assert.equal(subject.calls[1].signal.aborted, true);
   assert.equal(store.getState().loaded, false);
@@ -116,10 +116,10 @@ test('revision conflicts keep confirmed state and expose fixed safe errors witho
   const subject = pluginHarness(), store = subject.store;
   const read = store.getState().refresh(subject.owner(), { admin: true }); await flushBackgroundAsync();
   await subject.answer(0, { plugins: [row(true, 2)] }); await read;
-  const write = store.getState().setInstalled('xiaomi-speaker', false, 2, subject.owner());
+  const write = store.getState().setInstalled('youtube-music', false, 2, subject.owner());
   const rejected = assert.rejects(write);
   subject.calls[1].reject({ status: 409, message: 'private provider material' }); await rejected;
-  assert.equal(store.getState().isInstalled('xiaomi-speaker'), true);
+  assert.equal(store.getState().isInstalled('youtube-music'), true);
   assert.equal(store.getState().error, '插件状态已变化，请刷新后重试。');
   assert.equal(store.getState().busy, false);
 });
@@ -134,10 +134,10 @@ test('dependency installation and reverse-uninstall rejections expose actionable
     const subject = pluginHarness(), store = subject.store;
     const read = store.getState().refresh(subject.owner(), { admin: true }); await flushBackgroundAsync();
     await subject.answer(0, { plugins: [row(true, 2)] }); await read;
-    const write = store.getState().setInstalled('xiaomi-speaker', false, 2, subject.owner());
+    const write = store.getState().setInstalled('youtube-music', false, 2, subject.owner());
     const rejected = assert.rejects(write);
     subject.calls[1].reject({ status: 409, code, message: 'private provider material' }); await rejected;
     assert.equal(store.getState().error, expected);
-    assert.equal(store.getState().isInstalled('xiaomi-speaker'), true);
+    assert.equal(store.getState().isInstalled('youtube-music'), true);
   }
 });

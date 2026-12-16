@@ -1,6 +1,10 @@
 import { isValidLyricTranslationTarget } from '../../../../shared/lyricSources.js';
 import { InstanceRequestError } from '../freshAuth.js';
 
+export const chineseScriptSql = `(SELECT CASE WHEN json_valid(value_json) THEN json_extract(value_json, '$.chineseScript') END
+  FROM instance_settings WHERE key = 'lyrics.ai')`;
+
+export const isChineseScript = value => ['original', 'simplified', 'traditional'].includes(value);
 export const isLyricAiProfileId = value => typeof value === 'string' && /^[a-z0-9_-]{1,80}$/iu.test(value);
 
 export function normalizeLyricPolicy(policy = {}) {
@@ -9,6 +13,7 @@ export function normalizeLyricPolicy(policy = {}) {
     completionEnabled: policy.completionEnabled !== false,
     automaticCompletionEnabled: policy.automaticCompletionEnabled !== false,
     thinkingEnabled: policy.thinkingEnabled === true,
+    chineseScript: isChineseScript(policy.chineseScript) ? policy.chineseScript : 'original',
     targetLanguage: isValidLyricTranslationTarget(policy.targetLanguage) ? policy.targetLanguage : 'zh',
     ...(Object.hasOwn(policy, 'aiProfileId') && { aiProfileId: isLyricAiProfileId(policy.aiProfileId) ? policy.aiProfileId : null }),
   };

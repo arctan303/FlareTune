@@ -28,7 +28,7 @@ const NativeLyricsWorkspace = React.lazy(() => import('./NativeLyricsWorkspace.j
 import ArtistDetailView from './ArtistDetailView.jsx';
 import AlbumDetailView from './AlbumDetailView.jsx';
 import CatalogBrowserView from './CatalogBrowserView.jsx';
-import { formatPath, returnToOriginRoute, syncBrowserHistory } from '../utils/navigation.js';
+import { formatPath, returnToOriginRoute, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import { insertNextWithFeedback } from '../services/playerActions.js';
 import { usePlayStatsStore } from '../store/usePlayStatsStore.js';
@@ -205,7 +205,10 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
     const sessionToken = useUIStore((state) => state.authSession.csrfToken);
     const searchCache = React.useMemo(() => createSearchPageCache(), [viewerKey, sessionToken]);
     useEffect(() => {
-        const update = (event) => { if (event.detail?.id) searchCache.updateSong(event.detail); };
+        const update = (event) => {
+            if (event.detail?.id) searchCache.updateSong(event.detail);
+            else searchCache.clear();
+        };
         window.addEventListener('flaretune:catalog-song-updated', update);
         return () => window.removeEventListener('flaretune:catalog-song-updated', update);
     }, [searchCache]);
@@ -214,6 +217,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
     useEffect(() => {
         const refreshCategory = (event) => {
             if (event.type === CATALOG_REVISION_EVENT && (event.detail?.subject !== viewerKey || !event.detail.changed)) return;
+            if (event.type === CATALOG_REVISION_EVENT) searchCache.clear();
             invalidateLibraryPayloadCache();
             const { viewingPlaylistData: initial, isViewingPlaylist: viewing } = useUIStore.getState();
             if (!viewing || initial?.type !== 'library') return;
@@ -248,7 +252,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
             window.removeEventListener(CATALOG_REVISION_EVENT, refreshCategory);
             window.removeEventListener('flaretune:catalog-song-updated', refreshCategory);
         };
-    }, [authUser, setViewingPlaylist, viewerKey]);
+    }, [authUser, setViewingPlaylist, viewerKey, searchCache]);
 
     useEffect(() => {
         if (!isViewingPlaylist && activePage) {
@@ -446,6 +450,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
         <HomeOverview
             active={isHomeActive}
             playlists={shelfPlaylists}
+            accountPlaylists={accountPlaylists}
             songsMap={songsMap}
             favoritePlaylist={favoritePlaylist}
             favoriteDetail={favoriteDetail}
@@ -526,7 +531,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
             {authUser?.role === 'admin' && <RetainedPage key={`ingest:${viewerKey}:${sessionToken}`} active={isIngestActive}>
                 <div className="app-page">
                     <React.Suspense fallback={<p role="status">{t("正在打开歌曲入库…")}</p>}>
-                        <AdminSongCreatePage />
+                        <AdminSongCreatePage onBack={() => returnToParentRoute(formatPath({ type: 'page', page: 'settings', section: 'admin-catalog' }))} />
                     </React.Suspense>
                 </div>
             </RetainedPage>}

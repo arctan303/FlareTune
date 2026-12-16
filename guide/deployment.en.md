@@ -48,9 +48,9 @@ During deployment, Cloudflare asks for a `SETUP_SECRET` environment variable. Ge
 > **Why `SETUP_SECRET` matters**
 > It is not your everyday login password—it is your instance's master key:
 > 1. **First-run claim**: Prevents anyone else from claiming admin access before you finish setup.
-> 2. **Secret encryption**: Derives encryption keys for your AI API keys, optional Google Client Secret, Subsonic password copies, and Xiaomi speaker tokens.
+> 2. **Secret encryption**: Derives encryption keys for your AI API keys, optional Google Client Secret, and Subsonic password copies.
 >
-> If you rotate `SETUP_SECRET` later, you will need to re-enter those external secrets and re-enable Subsonic / re-link Xiaomi speaker accounts. It **cannot** be used to reset a forgotten admin password.
+> If you rotate `SETUP_SECRET` later, you will need to re-enter those external secrets and re-enable Subsonic. It **cannot** be used to reset a forgotten admin password.
 
 ### Deploying from the CLI
 
@@ -67,12 +67,12 @@ Once deployed, open your instance URL (either `*.workers.dev` or your custom dom
 1. **Verify `SETUP_SECRET`**
    Enter the `SETUP_SECRET` you configured during deployment. Verification stays in browser memory for 10 minutes and does not write to D1 yet.
 2. **Create the Initial Admin**
-   Choose an admin username and a password (at least 8 characters). Submitting creates the full 1.0 schema in a single D1 transaction along with your admin account.
+   Choose an admin username and a password (at least 8 characters). Submitting creates the current schema in a single D1 transaction along with your admin account.
 3. **Start Listening**
    Sign in right away, then:
-   - Go to **Settings → Site Management → Upload Music** to [upload your first tracks](administration.en.md#upload-your-first-tracks);
-   - Or go to **Settings → Feature Settings → External Sources** to enable YouTube Music;
-   - Optionally configure [Google Sign-In](google-login.en.md) for easier logins.
+   - Open **Settings → Administration → Music library** and choose **Upload songs** under **All** or **Local** to [upload your first tracks](administration.en.md#upload-your-first-tracks).
+   - To enable YouTube Music, open **Source settings** in Music library, or go to **Settings → Administration → Services & sources → Library sources**.
+   - An administrator can set up [Google Sign-In](google-login.en.md) for the instance. Members then link their own accounts.
 
 ---
 
@@ -99,4 +99,3 @@ Practice recovery on a separate empty D1 and R2 pair before switching live traff
 1. Import `backup.sql` into the empty D1 database and restore all R2 objects to their original keys.
 2. Deploy the same code version with your **original `SETUP_SECRET`** (changing it prevents previously encrypted secrets from decrypting).
 3. Open the site and sign in directly with an existing account—**do not** run the first-time setup wizard. Verify playlists, favorites, playback, lyrics, and user images before cutting over traffic.
-

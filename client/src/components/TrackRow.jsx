@@ -1,4 +1,4 @@
-import { isYouTubeEntity } from '../utils/musicSource.js';
+import { trackSourceLabel } from '../utils/catalogIdentity.js';
 import { formatDuration, isPlayableSong } from '../utils.js';
 import { formatPlayCount, localizeUnknownArtist, localizeUnknownTitle, t, useLocale } from '../i18n/index.js';
 import React, { useEffect, useRef, useState } from 'react';
@@ -49,6 +49,7 @@ export default function TrackRow({
     selected = false,
     onToggleSelect,
     preferAlbum = false,
+    showTrackSource = !preferAlbum,
     currentSong,
     isPlaying,
     playSong,
@@ -63,8 +64,8 @@ export default function TrackRow({
     useLocale();
     const isDetail = variant === 'detail';
     const album = !hideAlbum && typeof song.album === 'string' ? song.album.trim() : '';
-    const showSource = !preferAlbum && isYouTubeEntity(song);
-    const featuredContext = preferAlbum ? album : showSource ? 'YouTube Music' : null;
+    const source = showTrackSource && trackSourceLabel(song);
+    const featuredContext = [source, preferAlbum && album].filter(Boolean).join(' · ');
     const active = usePageActivity();
     const availability = song.availability?.status;
     const playable = isPlayableSong(song) && (!availability || availability === 'available');
@@ -181,7 +182,7 @@ export default function TrackRow({
                             </>
                         ) : (
                             <>
-                                {showSource && <span className="ml-2 text-xs">YouTube Music</span>}
+                                {source && <span className="ml-2 shrink-0 text-xs">{source}</span>}
                                 {album && (
                                     <>
                                         <span className="mx-2 opacity-50 text-[10px]">•</span>

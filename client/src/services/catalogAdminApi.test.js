@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createCatalogSong, deleteCatalogSong, listCatalogSongs, uploadCatalogMedia } from './catalogAdminApi.js';
+import { createCatalogEntity, listCatalogEntities, updateCatalogEntity, createCatalogSong, deleteCatalogSong, updateCatalogSong, listCatalogSongs, uploadCatalogMedia } from './catalogAdminApi.js';
 import { useUIStore } from '../store/useUIStore.js';
 
 const respond = (data, status = 200) => new Response(JSON.stringify({ ok: status < 400, data }), {
@@ -21,6 +21,34 @@ test('catalog mutations use the new admin namespace and local-account CSRF', asy
   assert.equal(calls[0].init.headers['X-FlareTune-Expected-Account'], 'admin-1');
   assert.deepEqual(JSON.parse(calls[0].init.body), { clientRequestId: 's1', title: 'One', mediaRef: 'audio/abc123.mp3', coverRef: null });
   assert.deepEqual(JSON.parse(calls[1].init.body), { expectedUpdatedAt: 'v1', confirmDelete: true });
+});
+
+test('editing only a track album does not erase the track cover or other credits', async () => {
+  useUIStore.setState({ authSession: { authenticated: true,
+    user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+  const writes = [];
+  const save = patch => updateCatalogSong('song', { ...patch, expectedVersion: 12 }, async (url, init) => {
+    assert.equal(url, '/api/admin/catalog/tracks/song');
+    assert.equal(init.method, 'PUT');
+    writes.push(JSON.parse(init.body));
+    return respond({});
+  });
+  await save({ album: '七里香' });
+  await save({ albumId: 'release' });
+  await save({ albumId: null, artistIds: [] });
+  await save({ artistIds: ['other', 'lead'] });
+  await save({ artistCredits: [{ keepIndex: 1 }, { id: 'lead' }] });
+  await save({ cover_url: null });
+  await save({ cover_url: '/media/covers/replacement.jpg' });
+  assert.deepEqual(writes, [
+    { album: '七里香', expectedUpdatedAt: 12 },
+    { albumId: 'release', expectedUpdatedAt: 12 },
+    { albumId: null, artistIds: [], expectedUpdatedAt: 12 },
+    { artistIds: ['other', 'lead'], expectedUpdatedAt: 12 },
+    { artistCredits: [{ keepIndex: 1 }, { id: 'lead' }], expectedUpdatedAt: 12 },
+    { coverRef: null, expectedUpdatedAt: 12 },
+    { coverRef: 'cover/replacement.jpg', expectedUpdatedAt: 12 },
+  ]);
 });
 
 test('browser media upload declares file size and never uses a retired admin key', async () => {
@@ -119,4 +147,50 @@ test('the admin list explicitly opts into the exact filtered count', async () =>
   });
   assert.equal(requestedUrl, '/api/admin/catalog/tracks?limit=30&q=morning&includeTotal=1');
   assert.deepEqual(result, { songs: [], nextCursor: null, total: 0 });
+});
+
+test('catalog identity edits use revision checks and only read the selected source', async () => {
+  useUIStore.setState({ authSession: { authenticated: true, user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, ...init });
+    return respond({ tracks: [] });
+  };
+  await listCatalogEntities('artists', { q: ' Jay Chou ', source: 'local', offset: 40 }, fetchImpl);
+  await createCatalogEntity('artists', { name: '周杰伦', defaultForName: true }, fetchImpl);
+  await updateCatalogEntity('albums', { id: 'alb_loc_1', updatedAt: 'rev' }, { displayName: '', artistId: null }, fetchImpl);
+  await listCatalogSongs({ source: 'youtube' }, fetchImpl);
+  assert.equal(calls[0].url, '/api/admin/catalog/artists?limit=40&offset=40&q=Jay+Chou&source=local');
+  assert.equal(calls[1].method, 'POST');
+  assert.equal(calls[2].url, '/api/admin/catalog/albums/alb_loc_1');
+  assert.equal(calls[2].method, 'PATCH');
+  assert.deepEqual(JSON.parse(calls[2].body), { displayName: '', artistId: null, expectedUpdatedAt: 'rev' });
+  assert.equal(calls[2].headers['X-CSRF-Token'], 'csrf-1');
+  assert.equal(calls[3].url, '/api/admin/catalog/tracks?limit=30&source=youtube');
+  assert.ok(calls.every(call => call.headers['X-FlareTune-Expected-Account'] === 'admin-1'));
+});
+
+test('mixed-source administration requests the selected scope and edits only the chosen external fields', async () => {
+  useUIStore.setState({ authSession: { authenticated: true,
+    user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+  const calls = [], track = { id: 'trk_youtube_1', source: 'youtube', cataloged: true, title: 'Song', updatedAt: 30,
+    customCover: true, albumSource: 'local', coverUrl: 'https://example.org/song.jpg' };
+  const fetch = async (path, init) => {
+    calls.push({ path, body: init.body && JSON.parse(init.body) });
+    return respond(path.includes('?') ? { tracks: [track], total: 1 } : track);
+  };
+  const { songs } = await listCatalogSongs({ source: 'all', q: 'Song', includeTotal: true }, fetch);
+  assert.ok(calls[0].path.includes('source=all'));
+  assert.equal(songs[0].cataloged, true);
+  assert.equal(songs[0].customCover, true);
+  assert.equal(songs[0].albumSource, 'local');
+  await listCatalogSongs({ source: 'local', q: 'Alias' }, fetch);
+  assert.ok(calls[1].path.includes('source=local'));
+  await updateCatalogSong(track.id, { title:'Revised', expectedVersion:songs[0].version }, fetch);
+  await updateCatalogSong(track.id, { cover_url: null, expectedVersion:30 }, fetch);
+  await deleteCatalogSong(track.id, 30, fetch);
+  assert.deepEqual(calls.slice(2).map(call => call.body), [
+    { title: 'Revised', expectedUpdatedAt: 30 }, { coverRef: null, expectedUpdatedAt: 30 },
+    { expectedUpdatedAt: 30, confirmDelete: true },
+  ]);
 });

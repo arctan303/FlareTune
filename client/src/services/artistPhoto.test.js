@@ -26,11 +26,11 @@ test('parseArtistNames - 智能拆分合作、合唱、Feat.等多歌手', () =>
     assert.deepEqual(parseArtistNames('Coldplay with BTS'), ['Coldplay', 'BTS']);
     assert.deepEqual(parseArtistNames('林俊杰 vs 蔡依林'), ['林俊杰', '蔡依林']);
 
-    // 标点符号与连字符
+    // 标点符号与连字符（保留 `·` 不拆分，避免误伤中文译名）
     assert.deepEqual(parseArtistNames('米津玄師 & 菅田将暉'), ['米津玄師', '菅田将暉']);
     assert.deepEqual(parseArtistNames('周深, G.E.M.邓紫棋'), ['周深', 'G.E.M.邓紫棋']);
     assert.deepEqual(parseArtistNames('YOASOBI; Ayase'), ['YOASOBI', 'Ayase']);
-    assert.deepEqual(parseArtistNames('王菲 · 梁朝伟'), ['王菲', '梁朝伟']);
+    assert.deepEqual(parseArtistNames('迈克尔·杰克逊'), ['迈克尔·杰克逊']);
 
     // 重复名称去重
     assert.deepEqual(parseArtistNames('周杰伦 / 周杰伦'), ['周杰伦']);

@@ -27,7 +27,7 @@ test('instance settings show independent cards immediately and can recover a tim
         getManagedAccounts: () => assert.fail('instance settings must not fetch accounts'),
       },
       './AdminSettingsFields.jsx': {}, '../constants/language.js': {},
-      './SettingsReadOnly.jsx': {}, './SelectControl.jsx': 'select', './AdminCatalogSection.jsx': 'catalog',
+      './SettingsReadOnly.jsx': {}, './SelectControl.jsx': 'select',
       './PageBackButton.jsx': 'back', './SettingsSection.jsx': 'section', './SettingsEditDialog.jsx': 'dialog',
       './SettingsSkeleton.jsx': 'skeleton', './SettingsControls.jsx': { SettingsButton: 'button' }, './AdminAccountRow.jsx': 'account',
       './GoogleLogin.jsx': { GoogleAdminSettings: 'google' },

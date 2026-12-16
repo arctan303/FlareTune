@@ -15,6 +15,39 @@ function queuedEvents(count) {
   }));
 }
 
+test('a failed receipt survives offline account changes, is retried unchanged and updates only its history revision', async t => {
+  resetStats();
+  const get = usePlayStatsStore.getState;
+  get().setSubject('alpha');
+  const origin = { kind: 'album', id: 'alb_123', title: 'Private local copy' };
+  const event = get().recordQualifiedPlay({ id: 's1' }, null, { mode: 'manual', origin });
+  assert.deepEqual(JSON.parse(memoryStore.get('music-play-stats-pending-v1:alpha:' + event.event_id)), event);
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    assert.equal(init.headers['X-FlareTune-Expected-Account'], 'alpha');
+    requests.push(JSON.parse(init.body).events);
+    if (requests.length === 1) throw new Error('offline');
+    return Response.json({ ok: true, data: { recorded: 1, acceptedEventIds: [event.event_id], historyRevision: 17 } });
+  });
+  try {
+    assert.equal((await get().flushQueue({ force: true })).ok, false);
+    get().setSubject('beta');
+    assert.deepEqual(get().pendingQueue, []);
+    assert.equal(get().historyRevision, null);
+    get().setSubject('alpha');
+    assert.deepEqual(get().pendingQueue, [event]);
+    assert.equal((await get().flushQueue({ force: true })).ok, true);
+    assert.deepEqual(requests[0], [{ eventId: event.event_id, trackId: event.song_id, playedAt: event.played_at,
+      mode: 'manual', originKind: 'album', originId: 'alb_123' }]);
+    assert.deepEqual(requests[0], requests[1]);
+    assert.deepEqual(get().pendingQueue, []);
+    assert.equal(get().historyRevision, 17);
+    assert.equal(get().totalPlays, 1);
+    get().setSubject(null);
+    assert.equal(get().historyRevision, null);
+  } finally { resetSyncBackoff(); }
+});
+
 test('usePlayStatsStore: a qualified play immediately updates every local aggregate', () => {
   resetStats({ ownerSubject: 'account-a', identityReady: true });
   const store = usePlayStatsStore.getState();

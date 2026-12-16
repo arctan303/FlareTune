@@ -8,13 +8,13 @@ const nodes=tree=>tree&&typeof tree==='object'?[tree,...(tree.props?.children||[
 const text=node=>typeof node==='string'?node:(node?.props?.children||[]).flat(Infinity).map(text).join('');
 const ytSong={id:'yt:QBtVFL0Qefs',source:'youtube',title:'Same',artist:'Artist',audio_url:'/media/youtube/audio/QBtVFL0Qefs'};
 
-test('YouTube song menus allow account library actions while catalog edits remain unavailable', () => {
+test('YouTube menus allow account actions, and only admitted songs expose catalog edits', () => {
   const calls=[];
   const fixture=createBackgroundModuleHarness({file:new URL('./catalog/SongActionsMenu.jsx',import.meta.url),
     modules:{
       '../../i18n/index.js':{t:value=>value},
       'lucide-react':{Copy:'icon',Disc3:'icon',FolderPlus:'icon',ListEnd:'icon',ListPlus:'icon',Pencil:'icon',Puzzle:'icon',Star:'icon',Trash2:'icon',UserRound:'icon'},
-      '../../store/useUIStore.js':{useUIStore:Object.assign(selector=>selector({authSession:{user:{role:'admin'}},openQuickSongEdit:()=>calls.push('edit')}),{getState:()=>({openArtistDrawer(){}})}),showToast(){}},
+      '../../store/useUIStore.js':{useUIStore:Object.assign(selector=>selector({authSession:{user:{role:'admin'}},openQuickSongEdit:song=>calls.push(song)}),{getState:()=>({openArtistDrawer(){}})}),showToast(){}},
       '../../services/playerActions.js':{enqueueWithFeedback:()=>calls.push('enqueue')},
       '../../utils/navigation.js':{formatPath:()=>'/album/a',syncBrowserHistory(){}},
       '../../utils.js':{isPlayableSong:()=>true,localizeUnknownArtist:v=>v||'',localizeUnknownTitle:v=>v||''},
@@ -35,6 +35,12 @@ test('YouTube song menus allow account library actions while catalog edits remai
   assert.equal(buttons.map(text).includes('编辑歌曲信息'),false);
   buttons[1].props.onClick({stopPropagation(){}});
   assert.deepEqual(calls,['next']);
+  const admitted = { ...ytSong, id:'trk_youtube_QBtVFL0Qefs', cataloged:true };
+  menu=fixture.render({...props,song:admitted});
+  nodes(menu).find(node => node.type==='button' && text(node)==='编辑歌曲信息').props.onClick({stopPropagation(){}});
+  assert.equal(calls.at(-1), admitted);
+  menu=fixture.render({...props,song:{...admitted,cataloged:false}});
+  assert.ok(!nodes(menu).some(node => node.type==='button' && text(node)==='编辑歌曲信息'));
   menu=fixture.render({...props,song:{id:'local',title:'Same'}});
   const labels=nodes(menu).filter(node=>node.type==='button').map(text);
   assert.equal(labels.includes('加入收藏'),true);
@@ -57,6 +63,7 @@ function artistFixture() {
       './catalog/AlbumPreviewGrid.jsx':'albums','./catalog/CatalogSkeleton.jsx':'skeleton',
       './catalog/CatalogReadState.jsx':'read-state',
       './catalog/BatchSongBar.jsx':'batch-bar','./ArtistPhotoMenu.jsx':'artist-photo-menu',
+      './ArtistSourceFilterButton.jsx':'source-filter',
       './catalog/SectionHeading.jsx':'heading','./PageBackButton.jsx':'back',
       '../personalLibrary.js': { libraryEntityReference },
       '../utils.js':{hydrateSong:song=>song,isPlayableSong:()=>true},
@@ -205,5 +212,23 @@ test('merged artist details keep available songs and retry the unavailable sourc
   fixture.requests[1].resolve({ ...artist, songs: [song], albums: [] });
   await flushBackgroundAsync();
   assert.doesNotMatch(text(fixture.render()), /部分音源暂不可用/);
+  fixture.unmount();
+});
+
+test('an old source artist URL is replaced in place and reuses the first response and the primary pin', async () => {
+  const fixture = artistFixture();
+  const primary = { id: 'art_loc_jay', name: '周杰伦', source: 'local' };
+  const old = { id: 'art_youtube_UCold', name: 'Jay Chou', source: 'youtube' };
+  fixture.render({ artist: { ...old, view: 'songs' } });
+  fixture.requests[0].resolve({ ...old, name: primary.name, canonicalArtistId: primary.id, canonicalSource: 'local',
+    artistAliases: [primary, old], songs: [ytSong], albums: [], hasMore: false, total: 1 });
+  await flushBackgroundAsync();
+  assert.deepEqual(fixture.navigations, [{ ...primary, view: 'songs' }]);
+  assert.deepEqual(fixture.replacements, [{ route: { type: 'artist', ...primary, view: 'songs' }, options: { replace: true } }]);
+  const page = fixture.render({ artist: fixture.navigations[0] });
+  assert.equal(fixture.requests.length, 1);
+  assert.equal(nodes(page).find(node => node.type === 'track').props.song.id, ytSong.id);
+  assert.deepEqual(nodes(page).find(node => node.type === 'artist-photo-menu').props.libraryRef,
+    { kind: 'artist', source: 'local', id: primary.id });
   fixture.unmount();
 });

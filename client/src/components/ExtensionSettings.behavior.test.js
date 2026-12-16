@@ -12,6 +12,7 @@ test('a stalled first YouTube status read times out and the administrator can re
       return controller.signal;
     } } },
     modules: {
+      'lucide-react': new Proxy({}, { get: () => 'icon' }),
       '../i18n/index.js': { t: value => value, useLocale: () => 'en' },
       '../instance/api.js': { instanceRequest(path, options) {
         reads.push({ path, options });
@@ -37,8 +38,8 @@ test('a stalled first YouTube status read times out and the administrator can re
   assert.equal(view.render().type, 'skeleton');
   await flushBackgroundAsync();
   const loaded = view.render();
-  assert.equal(loaded.props.meta, 'YouTube Music 已连接');
-  assert.equal(loaded.props.action.props.children[0], '配置');
+  assert.equal(loaded.props.meta, '已连接');
+  assert.equal(loaded.props.action.props['aria-label'], '配置');
   assert.ok(reads.every(call => call.path === 'admin/extensions/youtube' && call.options.expectedAccountId === 'admin-a'));
   assert.equal(reads.length, 2);
   view.unmount();

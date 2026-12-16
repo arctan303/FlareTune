@@ -55,6 +55,7 @@ export default Object.freeze({
   "上传写真": "Upload photo",
   "写真加载失败，请关闭后重试。": "Could not load artist photos. Close and reopen to retry.",
   "写真已更新，请关闭后重新打开。": "The artist photo changed. Close and reopen to review it.",
+  "智能（优先原名）": "Smart (prefer original titles)",
   "智能": "Smart",
   "地区代码": "Region code",
   "获取 YouTube 歌词": "Fetch YouTube lyrics",

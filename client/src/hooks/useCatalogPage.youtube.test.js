@@ -12,7 +12,7 @@ test('artist pagination deduplicates a repeated stable ID without grouping a sep
       '../services/catalogRead.js': { readCatalog: async (_type, { cursor }) => {
         requests.push(cursor);
         if (!cursor) return { items: [{ id: ids[0], name: 'Jay', coverUrl: '/media/covers/youtube?url=upstream' }], hasMore: true, nextCursor: 'two' };
-        if (cursor === 'two') return { items: [{ id: ids[0], name: 'Jay', coverUrl: '/media/covers/0123456789abcdef.jpg' }], hasMore: true, nextCursor: 'three' };
+        if (cursor === 'two') return { items: [{ id: 'art_youtube_UCmerged', canonicalArtistId: ids[0], name: 'Jay', coverUrl: '/media/covers/0123456789abcdef.jpg' }], hasMore: true, nextCursor: 'three' };
         return { items: [{ id: ids[1], name: 'Jay' }], hasMore: false, nextCursor: null };
       } },
       '../services/apiBase.js': { getApiBaseUrl: () => 'stable-artist-page-id' },

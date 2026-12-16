@@ -1,4 +1,4 @@
-export const NORMAL_SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+export const NORMAL_SESSION_MS = 180 * 24 * 60 * 60 * 1000;
 export const LIMITED_SESSION_MS = 15 * 60 * 1000;
 export const SESSION_COOKIE = '__Host-ft_session';
 

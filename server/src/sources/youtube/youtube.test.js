@@ -690,6 +690,8 @@ test('Smart content locale enriches original titles and explicit presets use reg
 
     // Connect -> availability becomes available
     await importConnection(ctx, TEST_CREDS);
+    // Isolate the cold search from the exact same video's getTrack lookup.
+    ctx.services.originalTitleCache.clear();
     const beforeSmart = fake.counts().oembedCount;
     const resultDefault = await provider.search(ctx, { query: 'test', type: 'tracks' });
     const smartRequests = fake.counts().oembedCount;

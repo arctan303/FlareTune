@@ -1,23 +1,20 @@
 import React from 'react';
-import { Check, FileText, FolderPlus, Info, Languages, Monitor, MoreVertical, Pencil, Puzzle, RefreshCw, Sparkles, Speaker, Star, Timer } from 'lucide-react';
+import { Check, FileText, FolderPlus, Info, Languages, Monitor, MoreVertical, Pencil, Puzzle, RefreshCw, Sparkles, Star, Timer } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { showToast, useUIStore } from '../store/useUIStore';
 import { formatSleepTimerRemaining, SLEEP_TIMER_PRESET_MINUTES, useSleepTimerStore } from '../store/useSleepTimerStore.js';
-import { canReferenceAccountSong, canUseLocalSongLibrary } from '../utils/musicSource.js';
+import { canReferenceAccountSong, canEditCatalogSong } from '../utils/musicSource.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import { usePlayerInteractionLock } from '../hooks/usePlayerAutoHide.js';
 import { usePluginMenu } from '../hooks/usePluginMenu.js';
 import { applyPublishedLyricsToPlayback } from '../hooks/useLyricsFetcher.js';
 import { beginPlayerLyricAction, loadPlayerLyricAction } from '../instance/lyrics/playerLyricActions.js';
 import { createNativeLyricsWorkspaceApi } from '../instance/lyrics/workspaceApi.js';
-import { useNativeSpeakerHost } from '../instance/speakerHost.js';
 import PlayerModeChoices from './PlayerModeChoices.jsx';
 import PluginActionDialog from './PluginActionDialog.jsx';
 import FloatingTrackMenu, { TrackMenuGroup } from './catalog/FloatingTrackMenu.jsx';
 import SongInfoMenuItems from './catalog/SongInfoMenuItems.jsx';
-
-const SpeakerOutputSettings = React.lazy(() => import('./SpeakerOutputSettings.jsx'));
 
 function PlayerAction({ icon: Icon, buttonRef, children, ...props }) {
   return <button ref={buttonRef} type="button" role="menuitem" className="track-row__menu-item" {...props}>
@@ -93,7 +90,6 @@ const lyricActionErrors = {
 
 export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = false }) {
   const [isOpen, setIsOpen] = React.useState(false);
-  const [speakerOpen, setSpeakerOpen] = React.useState(false);
   const [lyricAction, setLyricAction] = React.useState(null);
   const moreButtonRef = React.useRef(null);
   const initialFocus = React.useRef('first');
@@ -109,7 +105,6 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
   const setPlayerMode = useUIStore((state) => state.setPlayerMode);
   const { isFavorite, toggleFavorite, pendingSongIds } = useFavoriteSongAction();
   const pluginMenu = usePluginMenu('menu.player');
-  const speakerHost = useNativeSpeakerHost();
   usePlayerInteractionLock(isOpen);
 
   const closeMenu = React.useCallback((restoreFocus = true) => {
@@ -185,8 +180,8 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
       </>}
       {currentSong?.id && <TrackMenuGroup label={t('歌曲信息')} icon={Info}>
         <SongInfoMenuItems song={currentSong} closeMenu={closeMenu} />
-        {isAdmin && canUseLocalSongLibrary(currentSong) &&
-          <PlayerAction icon={Pencil} onClick={() => { closeMenu(false); openQuickSongEdit(currentSong.id, moreButtonRef.current); }}>
+        {isAdmin && canEditCatalogSong(currentSong) &&
+          <PlayerAction icon={Pencil} onClick={() => { closeMenu(false); openQuickSongEdit(currentSong, moreButtonRef.current); }}>
             {t('编辑歌曲信息')}
           </PlayerAction>}
       </TrackMenuGroup>}
@@ -202,9 +197,6 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
         <PlayerModeChoices currentMode={playerMode}
           onSelect={(mode) => { closeMenu(); if (mode !== playerMode) setPlayerMode(mode); }} />
       </TrackMenuGroup>}
-      {speakerHost && <PlayerAction icon={Speaker} onClick={() => { closeMenu(false); setSpeakerOpen(true); }}>
-        {t('音箱输出')}
-      </PlayerAction>}
       {pluginMenu.entries.map(entry => <PlayerAction key={entry.pluginId + ':' + entry.id} icon={entry.icon || Puzzle}
         onClick={() => { closeMenu(false); pluginMenu.open(entry); }}>
         {entry.labelKey ? entry.label : t(entry.label)}
@@ -212,7 +204,5 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
     </FloatingTrackMenu>}
     {pluginMenu.selection && <PluginActionDialog selection={pluginMenu.selection}
       onClose={() => { pluginMenu.close(); moreButtonRef.current?.focus({ preventScroll: true }); }} />}
-    {speakerOpen && speakerHost && <React.Suspense fallback={null}><SpeakerOutputSettings host={speakerHost}
-      onClose={() => { setSpeakerOpen(false); moreButtonRef.current?.focus({ preventScroll: true }); }} /></React.Suspense>}
   </div>;
 }

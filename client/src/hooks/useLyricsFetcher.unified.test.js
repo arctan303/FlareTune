@@ -89,17 +89,78 @@ test('signed-result polling retains pending beyond the old deadline and stops on
   const fakeTime = createFakeTimerClock(Date.parse(startedAt));
   const harness = createPlayerHarness({ id: 'long-native-translation' });
   Object.assign(harness.state, { translationState: 'pending', lyricsResultRef: 'signed-poll-result' });
-  let loads = 0;
+  const loads = [];
   const poller = createLyricsTranslationPoller({ songId: 'long-native-translation', lyricsRefreshRevision: 0,
     resultRef: 'signed-poll-result', startedAt, getPlayerState: harness.getPlayerState, documentTarget: null,
     now: fakeTime.now, setTimer: fakeTime.setTimer, clearTimer: fakeTime.clearTimer,
-    loadDocument: async () => { loads++; if (loads === 18) harness.state.translationState = 'ready'; } });
+    loadDocument: async () => {
+      const elapsed = fakeTime.now() - Date.parse(startedAt);
+      loads.push(elapsed);
+      if (elapsed >= 32_000) harness.state.translationState = 'ready';
+    } });
   await fakeTime.advance(31_000);
+  assert.deepEqual(loads.slice(0, 3), [2000, 4000, 6000]);
+  assert.ok(loads.length <= 8, 'long waits should not keep reading every two seconds');
   assert.equal(harness.state.translationState, 'pending');
   await fakeTime.advance(10_000);
   assert.equal(harness.state.translationState, 'ready');
+  assert.equal(fakeTime.timers.size, 0);
   poller.stop();
   assert.equal(fakeTime.timers.size, 0);
+});
+
+test('signed-result polling backs off after transient failures and stops on denied access', async () => {
+  const song = { id: 'translation-outage' };
+  const clock = createFakeTimerClock(0);
+  const harness = createPlayerHarness(song);
+  const pending = canonicalPayload({ translation: null, translationState: 'pending' });
+  pending.data.resultRef = 'current';
+  applyPublishedLyricsToPlayback(song.id, pending.data, harness.getPlayerState);
+  harness.state.lyricsResultRef = 'current';
+  const original = harness.state.lyrics;
+  const loads = [];
+  const poller = createLyricsTranslationPoller({ songId: song.id, lyricsRefreshRevision: 0,
+    resultRef: 'current', getPlayerState: harness.getPlayerState, documentTarget: null,
+    now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    loadDocument: () => loadLyricsDocumentIntoStore({
+      currentSong: song, resolvedHasLyrics: true, preserveExisting: true,
+      getPlayerState: harness.getPlayerState, reportError: () => {},
+      fetchLyrics: async () => {
+        loads.push(clock.now());
+        if (loads.length === 1) throw new TypeError('Offline');
+        throw Object.assign(new Error('Unavailable'), { status: loads.length === 2 ? 503 : 401 });
+      },
+    }),
+  });
+  await clock.advance(2000);
+  await clock.advance(4000);
+  assert.deepEqual(loads, [2000, 6000]);
+  assert.equal(harness.state.translationState, 'pending');
+  await clock.advance(8000);
+  assert.deepEqual(loads, [2000, 6000, 14000]);
+  assert.equal(harness.state.translationState, 'failed');
+  assert.equal(harness.state.lyrics, original);
+  assert.equal(clock.timers.size, 0);
+  poller.stop();
+});
+
+test('a different published original ends pending reads without replacing the playing timeline', async () => {
+  const song = { id: 'replaced-source' };
+  const harness = createPlayerHarness(song);
+  const pending = canonicalPayload({ translation: null, translationState: 'pending' });
+  pending.data.resultRef = 'selected';
+  applyPublishedLyricsToPlayback(song.id, pending.data, harness.getPlayerState);
+  harness.state.lyricsResultRef = 'selected';
+  const original = harness.state.lyrics;
+  const replacement = canonicalPayload();
+  replacement.data.resultRef = 'new-document';
+  replacement.data.lines[0].text = 'Another version';
+  await loadLyricsDocumentIntoStore({
+    currentSong: song, resolvedHasLyrics: true, preserveExisting: true, getPlayerState: harness.getPlayerState,
+    fetchLyrics: async () => createLyricsResultFromResponse(replacement),
+  });
+  assert.equal(harness.state.lyrics, original);
+  assert.equal(harness.state.translationState, 'unavailable');
 });
 
 test('an earlier account playback cannot publish a lyric result for the same song', async () => {

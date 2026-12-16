@@ -1,5 +1,5 @@
 import { isLyricSourceId } from '../../../shared/lyricSources.js';
-import { createLyricRequestBudget } from './lyricRequestBudget.js';
+import { lyricSourceBudgets } from './lyricRequestBudget.js';
 import { lyricSourceErrorCode, safeLyricRetryAfterSeconds } from './lyricSourceError.js';
 import {
   invalidateSourceLyricsDocumentCache,
@@ -67,31 +67,38 @@ export async function listLyricsResolutionCandidates(song, {
   source: selectedSource = 'all',
   listCandidates = listSourceLyricCandidates,
   enabledSources,
-  requestBudget = createLyricRequestBudget(),
+  requestBudget,
 } = {}) {
   if (selectedSource !== 'all' && !isLyricSourceId(selectedSource)) {
     throw new RangeError('invalid lyric source filter');
   }
-  const providerCandidateGroups = [];
-  const warnings = [];
-  for (const source of (selectedSource === 'all' ? (enabledSources || ['custom_krc', 'custom_lrc', 'lrclib']) : [selectedSource]).filter(id => !enabledSources || enabledSources.includes(id))) {
+  const sources = selectedSource === 'all' ? (enabledSources || ['custom_krc', 'custom_lrc', 'lrclib'])
+    : [selectedSource].filter(id => !enabledSources || enabledSources.includes(id));
+  const budgets = lyricSourceBudgets(sources, requestBudget, { download: false });
+  const results = await Promise.all(sources.map(async source => {
+    const budget = budgets.get(source);
     try {
-      const providerCandidates = await listCandidates(source, song, { signal, requestBudget, executionContext });
-      if (!Array.isArray(providerCandidates)) throw new TypeError('provider candidates must be an array');
-      providerCandidateGroups.push(providerCandidates);
+      const candidates = await listCandidates(source, song, { signal, requestBudget: budget, executionContext });
+      if (!Array.isArray(candidates)) throw new TypeError('provider candidates must be an array');
+      return { candidates };
     } catch (error) {
-      if (error instanceof LyricSourceError && error.kind === 'aborted') throw error;
-      warnings.push({
+      if (error instanceof LyricSourceError && error.kind === 'aborted') {
+        if (signal?.reason?.name === 'TimeoutError') return { warning: { source, code: 'timeout' } };
+        throw error;
+      }
+      return { warning: {
         source,
         code: error instanceof LyricSourceError ? lyricSourceErrorCode(error) : 'invalid',
         ...(error instanceof LyricSourceError && safeLyricRetryAfterSeconds(error.retryAfterSeconds)
           && error.stage !== 'budget' ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
-      });
+      } };
+    } finally {
+      budget.release?.();
     }
-  }
+  }));
   return {
-    candidates: mergeLyricsResolutionCandidates(providerCandidateGroups),
-    warnings,
+    candidates: mergeLyricsResolutionCandidates(results.map(result => result.candidates)),
+    warnings: results.map(result => result.warning).filter(Boolean),
   };
 }
 

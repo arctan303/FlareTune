@@ -1,3 +1,5 @@
+import { chineseScriptSql } from './policy.js';
+import { getCurrentLyricTranslationDecision } from '../../services/lyricTranslationPolicy.js';
 import { createLyricArtifactStore, validateLyricArtifact } from '../../services/lyricArtifactStore.js';
 import { ensureExternalLyricTrack, isColdSourceId } from '../externalTrackRegistration.js';
 import { InstanceRequestError, liveNormalSession } from '../freshAuth.js';
@@ -43,11 +45,12 @@ export async function assertLyricDraftCurrent(context, record) {
   if (!match) throw conflict();
 }
 
-export async function readLyricTrack(context, trackId, { signal = context.signal, resolveExternal = true } = {}) {
+export async function readLyricTrack(context, trackId, { signal = context.signal, resolveExternal = true, includeScript = false } = {}) {
   const read = () => context.db.prepare(`SELECT t.id, t.source, t.source_id AS sourceId, t.availability, t.title, t.artist_display AS artist, t.album_display AS album,
       t.duration_sec AS duration, t.language, t.media_type, t.recording_version AS current_recording_version,
       l.recording_version, l.status, l.source AS lyric_source, l.r2_key, l.r2_etag, l.retry_after, COALESCE(l.revision, 0) AS revision,
-      ${verifiedTrack} AS verified
+      ${verifiedTrack} AS verified${includeScript ? `,
+      ${chineseScriptSql} AS chineseScript` : ''}
     FROM tracks t LEFT JOIN lyric_records l ON l.track_id = t.id
     WHERE t.id = ?`).bind(trackId).first();
   let record = await read();
@@ -130,6 +133,16 @@ export async function releaseAutomaticLyricsClaim({ db }, record) {
     .bind(record.id, record.current_recording_version, record.revision, record.retry_after).first();
 }
 
+// Only a verified, saved decision for these exact lyrics and this recording
+// qualifies. A UI preview, translation target or unsigned client tag never does.
+export function sungLanguage(record, artifact) {
+  if (record.language || artifact?.songId !== record.id || artifact.translationDecision?.basis !== 'ai') return null;
+  const decision = getCurrentLyricTranslationDecision(artifact, record, {
+    targetLanguage: artifact.translationDecision.targetLanguage,
+  });
+  return decision?.sourceLanguage ?? null;
+}
+
 export async function publishLyric(context, record, artifact, options) {
   const { db, env } = context;
   if (!canWriteLyrics(context, options?.automatic)) throw cannotWrite();
@@ -155,7 +168,7 @@ export async function publishLyric(context, record, artifact, options) {
   // failed or interrupted save never overwrites the object readers already hold.
   const guard = publicationGuard(record, options);
   const authority = lyricWriteAuthority(context, new Date().toISOString());
-  const next = await db.prepare(`INSERT INTO lyric_records (
+  const commit = db.prepare(`INSERT INTO lyric_records (
       track_id, recording_version, status, source, r2_key, r2_etag, revision, has_translation, updated_at
     ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ${guard.clause} AND ${authority.clause}
@@ -164,7 +177,20 @@ export async function publishLyric(context, record, artifact, options) {
       has_translation = excluded.has_translation, retry_after = NULL, updated_at = excluded.updated_at
     RETURNING revision`).bind(record.id, record.current_recording_version, artifact ? 'ready' : 'not_found',
     source, key, etag, record.revision + 1, artifact?.translation ? 1 : 0,
-    artifact?.updatedAt ?? new Date().toISOString(), ...guard.args, ...authority.args).first();
+    artifact?.updatedAt ?? new Date().toISOString(), ...guard.args, ...authority.args);
+  const language = sungLanguage(record, artifact);
+  const updated = language ? await db.batch([
+    commit,
+    db.prepare(`UPDATE tracks SET language = ?, updated_at = ?,
+      metadata_json = json_set(metadata_json, '$.languageSource', 'lyrics')
+      WHERE id = ? AND recording_version = ? AND NULLIF(trim(language), '') IS NULL
+        AND json_extract(metadata_json, '$.languageSource') IS NOT 'manual'
+        AND EXISTS (SELECT 1 FROM lyric_records WHERE track_id = tracks.id
+          AND recording_version = tracks.recording_version AND r2_key = ? AND r2_etag = ?) RETURNING language`)
+      .bind(language, new Date().toISOString(), record.id, record.current_recording_version, key, etag),
+  ]) : null;
+  const next = updated ? updated[0].results?.[0] : await commit.first();
+  if (updated?.[1]?.results?.[0]) record.language = updated[1].results[0].language;
   if (!next) {
     // It is safe to remove a unique staged file only after D1 confirms the CAS
     // changed no row. On an ambiguous storage failure leave it unreferenced.

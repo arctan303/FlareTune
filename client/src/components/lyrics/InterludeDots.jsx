@@ -64,7 +64,7 @@ export default function InterludeDots({
     return (
         <div
             ref={rootRef}
-            className={`classic-lyrics__interlude-dots flex items-center justify-start gap-1 select-none py-1 ${className}`}
+            className={`classic-lyrics__interlude-dots flex items-center justify-start select-none py-1.5 ${className}`}
             aria-label={t("间奏进度第 {p0} 阶段", { p0: stage })}
             onClick={stopPropagation}
             onMouseDown={stopPropagation}
@@ -86,7 +86,7 @@ export default function InterludeDots({
                     onMouseDown={stopPropagation}
                     onTouchStart={stopPropagation}
                     onPointerDown={stopPropagation}
-                    className="classic-interlude-button group/dot relative min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 p-2 md:p-2.5 flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded-full cursor-pointer"
+                    className="classic-interlude-button group/dot relative flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded-full cursor-pointer"
                 >
                     <span
                         ref={node => { dotRefs.current[index] = node; }}

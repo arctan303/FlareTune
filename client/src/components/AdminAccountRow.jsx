@@ -60,32 +60,28 @@ export default function AccountRow({ account, csrfToken, onSaved, onMessage, bus
   };
 
   return (
-    <div className={`wallpaper-content-surface rounded-2xl border transition-all ${
-      editOpen || resetOpen
-        ? 'border-[var(--line-strong)] bg-[var(--surface-raised)] shadow-xs'
-        : 'border-[var(--line)] bg-[var(--surface)] hover:border-[var(--line-strong)]'
-    } p-3.5 sm:p-4 space-y-3`}>
+    <div className="py-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-full bg-[var(--surface-raised)] border border-[var(--line)] flex items-center justify-center font-bold text-xs text-[var(--accent)] shrink-0">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-9 h-9 rounded-full bg-[var(--surface)] border border-[var(--line)] flex items-center justify-center font-semibold text-sm text-[var(--ink)] shrink-0">
             {(account.username || 'U').slice(0, 1).toUpperCase()}
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <strong className="text-xs font-bold text-[var(--ink)]">{account.username}</strong>
+              <strong className="text-[15px] font-semibold text-[var(--ink)]">{account.username}</strong>
               {account.displayName && (
-                <span className="text-xs text-[var(--muted)] truncate">({account.displayName})</span>
+                <span className="text-[14px] text-[var(--muted)] truncate">({account.displayName})</span>
               )}
             </div>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+            <div className="flex items-center gap-1.5 mt-1">
+              <span className={`text-[11px] px-2 py-0.5 rounded font-medium ${
                 account.role === 'admin'
                   ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold'
                   : 'bg-[var(--line)] text-[var(--muted)]'
               }`}>
                 {account.role === 'admin' ? t("系统管理员") : t("普通成员")}
               </span>
-              <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+              <span className={`text-[11px] px-2 py-0.5 rounded font-medium ${
                 account.status === 'active'
                   ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                   : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
@@ -96,11 +92,14 @@ export default function AccountRow({ account, csrfToken, onSaved, onMessage, bus
           </div>
         </div>
 
-        {/* 操作按钮组 */}
+        {/* 操作按钮组（无边框纯图标） */}
         <SettingsActions>
           <SettingsButton
             type="button"
-            variant={editOpen ? 'primary' : 'secondary'}
+            variant="icon"
+            title={editOpen ? t("收起") : t("编辑")}
+            aria-label={editOpen ? t("收起") : t("编辑")}
+            className={editOpen ? '!opacity-100 !text-[var(--accent)]' : ''}
             onClick={() => {
               setRowError('');
               setEditOpen((v) => !v);
@@ -108,13 +107,15 @@ export default function AccountRow({ account, csrfToken, onSaved, onMessage, bus
             }}
             aria-expanded={editOpen}
           >
-            <Edit3 size={12} />
-            <span>{editOpen ? t("收起") : t("编辑")}</span>
+            <Edit3 size={18} aria-hidden="true" />
           </SettingsButton>
 
           <SettingsButton
             type="button"
-            variant={resetOpen ? 'primary' : 'secondary'}
+            variant="icon"
+            title={resetOpen ? t("收起重置") : t("重置密码")}
+            aria-label={resetOpen ? t("收起重置") : t("重置密码")}
+            className={resetOpen ? '!opacity-100 !text-[var(--accent)]' : ''}
             onClick={() => {
               setRowError('');
               setResetOpen((v) => !v);
@@ -122,8 +123,7 @@ export default function AccountRow({ account, csrfToken, onSaved, onMessage, bus
             }}
             aria-expanded={resetOpen}
           >
-            <KeyRound size={12} />
-            <span>{resetOpen ? t("收起重置") : t("重置密码")}</span>
+            <KeyRound size={18} aria-hidden="true" />
           </SettingsButton>
         </SettingsActions>
       </div>

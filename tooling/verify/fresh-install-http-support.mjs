@@ -28,14 +28,15 @@ export function photoFixturePng(width, height) {
     chunk('IDAT', deflateSync(Buffer.alloc(height * (1 + 3 * width)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-export async function runtime(t, outboundService = () => { throw new Error('External requests are disabled in this fixture'); }) {
+export async function runtime(t, outboundService = () => { throw new Error('External requests are disabled in this fixture'); },
+  { measureD1 = false } = {}) {
   const sourceRoot = process.env.FLARETUNE_WORKER_SOURCE_ROOT || fileURLToPath(new URL('../../', import.meta.url));
   const config = readWranglerConfig({ config: resolve(sourceRoot, 'wrangler.toml') });
   const mediaRuntime = config.durable_objects.bindings.find(({ name }) => name === 'YTM_MEDIA_RUNTIME');
   assert.ok(mediaRuntime && !mediaRuntime.script_name, 'Fresh installations need a same-Worker YouTube media runtime');
   const useSQLite = config.migrations.some(({ new_sqlite_classes }) => new_sqlite_classes?.includes(mediaRuntime.class_name));
   assert.ok(useSQLite, 'Fresh installations must create the YouTube media runtime with SQLite storage');
-  const entryPoint = resolve(sourceRoot, config.main);
+  const entryPoint = resolve(sourceRoot, measureD1 ? 'tooling/verify/multisource-meter.mjs' : config.main);
   const bundle = await bundleWorkerModules({ esbuild, entryPoint, buildOptions: { absWorkingDir: sourceRoot } });
   const workers = [{
     name: 'fresh-install',

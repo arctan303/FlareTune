@@ -7,7 +7,7 @@ import { TRANSLATION_TARGETS, translationTargetLabel, installationTranslationTar
 import LyricSourceQuickTest from "./LyricSourceQuickTest.jsx";
 
 const inputClass = 'w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]';
-const cardClass = 'wallpaper-content-surface rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3';
+const cardClass = 'rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3';
 
 export default function LyricSourcesSettings({ setting, host, onSaved, onlineEnabled = true }) {
   const locale = useLocale();

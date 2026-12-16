@@ -9,7 +9,7 @@ const encodeOwner = owner => btoa(String.fromCharCode(...new TextEncoder().encod
 
 // A narrow capability facade for trusted bundled modules. JSON configuration
 // here is plaintext: credentials still require a purpose-specific encrypted
-// adapter, such as Xiaomi's existing account store.
+// adapter.
 export async function createPluginContext({ env, session, pluginId, registry = pluginRegistry, authorization }) {
   const request = authorization === 'request' ? requestAuthorizationSnapshot(env, session) : null;
   const once = Boolean(request);

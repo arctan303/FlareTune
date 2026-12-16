@@ -88,7 +88,7 @@ test('dirty account playlist closing uses one registered guard while identity cl
   assert.match(store, /registerAccountPlaylistBeforeClose/);
   assert.match(store, /accountPlaylistBeforeCloseGuard\?\.\(\) === false/);
   assert.match(store, /openLyricsWorkspace:[\s\S]*setIsAccountPlaylistOpen\(false\) === false/);
-  assert.ok((store.match(/setIsAccountPlaylistOpen\(false\) === false/g) || []).length >= 5);
+  assert.ok((store.match(/setIsAccountPlaylistOpen\(false\) === false/g) || []).length >= 4);
   assert.match(drawer, /setIsOpen\(false, \{ force: true \}\)/);
   assert.match(app, /\['isAccountPlaylistOpen', 'setIsAccountPlaylistOpen'\]/);
   assert.match(app, /if \(!closeTopOverlay\(state\)\)[\s\S]*history\.pushState\(\{ hermes_overlay: true \}/);
@@ -103,7 +103,7 @@ test('drawer focuses on shelf sorting while playlist detail view provides in-pla
   assert.match(drawer, /歌单排序/);
   assert.match(drawer, /updateShelfOrder/);
   assert.doesNotMatch(drawer, /handleToggleVisibility/);
-  assert.match(detail, /isPersonalPlaylist && \{\s*key: 'edit',[\s\S]*?onClick: [^\n]*handleStartEdit\(\)/);
+  assert.match(detail, /isPersonalPlaylist && playlist\?\.kind === 'regular' && \{\s*key: 'edit',[\s\S]*?onClick: [^\n]*handleStartEdit\(\)/);
   assert.match(detail, /usePlaylistEditor/);
   assert.match(editor, /store\.updatePlaylist\(base\.id, \{ \.\.\.edits, expectedRevision: base\.revision \}\)/);
   assert.match(editor, /accountPlaylistsStore\.getState\(\)\.deletePlaylist/);

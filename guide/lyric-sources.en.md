@@ -2,7 +2,7 @@
 
 [简体中文](lyric-sources.md) · [English](lyric-sources.en.md)
 
-FlareTune includes **LRCLIB** out of the box. To improve hit rates for Chinese, Japanese, Korean, or word-by-word lyrics, admins can add up to **8 custom lyric sources** under **Settings → Feature Settings → Lyric Settings**.
+FlareTune includes **LRCLIB** out of the box. To improve hit rates for Chinese, Japanese, Korean, or word-by-word lyrics, admins can open **Settings → Administration → Services & sources → Lyrics service → Lyric sources** and add up to **8 custom lyric sources**.
 
 ---
 
@@ -117,4 +117,3 @@ Example response:
 ---
 
 Curious how FlareTune scores and picks the best candidate across sources? Read [How Lyric Matching Works](lyric-workbench-principles.en.md) · [Back to Administration](administration.en.md)
-

@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rejectDuplicateDecisionAfterCheckFailure } from './duplicateIngestDecision.js';
+import { excludeUnreviewedDuplicates, rejectDuplicateDecisionAfterCheckFailure } from './duplicateIngestDecision.js';
 import { setUiLanguage, t } from '../i18n/index.js';
+
+test('bulk exclusion keeps saved songs and explicit alternate-version choices', () => {
+  const entries = [
+    { key: 'keep', status: 'ready', duplicateMatches: [] },
+    { key: 'remove', status: 'duplicate', duplicateMatches: [{}] },
+    { key: 'changed', status: 'ready', reviewStale: true },
+    { key: 'saved', status: 'saved', duplicateMatches: [{}] },
+    { key: 'alternate', status: 'ready', duplicateMatches: [{}], allowDuplicate: true },
+  ];
+  assert.deepEqual(excludeUnreviewedDuplicates(entries).map(entry => entry.key), ['keep', 'saved', 'alternate']);
+});
 
 test('failed recheck revokes a previously selected replacement and exposes explicit add choice', () => {
   const entry = { allowDuplicate: true, replaceTarget: { id: 'old', version: 'a'.repeat(64) },

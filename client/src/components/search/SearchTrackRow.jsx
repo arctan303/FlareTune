@@ -1,3 +1,4 @@
+import { trackSourceLabel } from '../../utils/catalogIdentity.js';
 import { isYouTubeEntity, canReferenceAccountSong } from '../../utils/musicSource.js';
 import { formatDuration } from '../../utils.js';
 import { t } from '../../i18n/index.js';
@@ -56,6 +57,7 @@ export function SearchTrackRow({
   const selecting = isBulkSelecting && canReferenceAccountSong(song);
   const isCurrent = currentSong?.id === song.id;
   const songLang = resolveSongLanguage(song);
+  const source = trackSourceLabel(song);
   const artistLabel = song.artist || t('歌手未设置');
   const displayTitle = isYouTubeEntity(song) && typeof song.displayTitle === 'string' && song.displayTitle.trim()
     ? song.displayTitle : song.title;
@@ -123,13 +125,13 @@ export function SearchTrackRow({
             >
               <HighlightText text={song.artist} query={query} />
             </button> : <span>{artistLabel}</span>}
+            {source && <span> · {source}</span>}
             {song.album ? (
               <span>
                 {' · '}
                 <HighlightText text={song.album} query={query} />
               </span>
             ) : null}
-            {isYouTubeEntity(song) && <span> · YouTube Music</span>}
           </p>
         </div>
         <div className="track-row__actions relative z-10 flex items-center justify-end gap-2">

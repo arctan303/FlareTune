@@ -46,6 +46,37 @@ test('preview and search only read, and a visited artist is registered by verifi
   assert.equal(displayed.artists[0].coverUrl, '/media/covers/0123456789abcdef.jpg');
 });
 
+test('large artist groups bound external reads and preserve deferred profiles across opaque cursors', async t => {
+  const { context, sqlite } = fixture(t);
+  const ids = Array.from({ length: 9 }, (_, n) => remote + n);
+  const insert = sqlite.prepare("INSERT INTO artists(id,source,source_id,name,created_at,updated_at) VALUES(?,'youtube',?,?,?,?)");
+  for (const id of ids) insert.run(id, id.slice(12), 'Alias', stamp, stamp);
+  sqlite.prepare("INSERT INTO instance_settings(key,value_json,revision,updated_at) VALUES ('catalog.artistLinks', ?, 2, ?)")
+    .run(JSON.stringify(Object.fromEntries(ids.map(id => [id, local]))), stamp);
+  const calls = [];
+  const provider = { async getArtist(_ctx, id, page) {
+    calls.push(id);
+    return { id, source: 'youtube', tracks: [{ id: id + (page.cursor || '') }], nextCursor: page.cursor ? null : '1' };
+  } };
+  const open = cursor => readArtistCatalog(context, local, { cursor }, {
+    visit: false, registry: { get: () => provider }, loadRequested: async () => ({ source: 'local', id: local, tracks: [{ id: 'here' }] }),
+  });
+  const seen = [];
+  let cursor = null;
+  do {
+    calls.length = 0;
+    const page = await open(cursor);
+    assert.ok(calls.length <= 3);
+    seen.push(...page.tracks.map(item => item.id));
+    cursor = page.nextCursor;
+    assert.ok(seen.length <= 19);
+  } while (cursor);
+  assert.equal(new Set(seen).size, 19);
+  const stale = (await open(null)).nextCursor;
+  sqlite.exec("UPDATE instance_settings SET revision=3 WHERE key='catalog.artistLinks'");
+  await assert.rejects(open(stale), { status: 409 });
+});
+
 test('confirmed links collapse all-source cards and combine original works under either detail URL', async t => {
   const { context, link, activate } = fixture(t);
   activate();
@@ -56,7 +87,8 @@ test('confirmed links collapse all-source cards and combine original works under
   const data = { artists: [phoenix, localProfile] };
   const merged = await withLinkedArtistCards(context, data);
   assert.deepEqual(merged.artists.map(artist => artist.id), [local]);
-  assert.deepEqual((await withLinkedArtistCards(context, { artists: [phoenix] }, 'youtube')).artists.map(artist => [artist.id, artist.canonicalArtistId]), [[remote, local]]);
+  assert.equal(merged.artists[0].merged, true);
+  assert.deepEqual((await withLinkedArtistCards(context, { artists: [phoenix] }, 'youtube')).artists.map(artist => [artist.id, artist.canonicalArtistId, artist.merged]), [[remote, local, true]]);
 
   let remoteAvailable = true;
   const provider = { local: { getArtist: async () => localProfile }, youtube: { getArtist: async (_context, _id, { cursor }) => {

@@ -3,6 +3,8 @@ import { createYouTubeCache } from './cache.js';
 import { streamTarget, videoOf, YouTubeError } from './core.js';
 import { applySamsungProfile, SAMSUNG_UA } from './tv-profile.js';
 
+import { originalAudioLanguage } from './audioLanguage.js';
+
 export const PROFILE = 'TV_SAMSUNG_QJS';
 
 const pending = new Map();
@@ -142,7 +144,8 @@ export function createPlayer({ env, manager, ctx, cache = createYouTubeCache(env
       if (Number.isFinite(upstreamExpiry) && upstreamExpiry > Date.now()) expirations.push(upstreamExpiry);
 
       const expiresAt = expirations.length ? Math.min(...expirations) : Date.now() + 60000;
-      const value = { id, formats, expiresAt };
+      const audioLanguage = originalAudioLanguage(info);
+      const value = { id, formats, expiresAt, ...(audioLanguage && { audioLanguage }) };
       const ttl = Math.min(12600, Math.floor((expiresAt - Date.now()) / 1000) - 120);
       if (ttl >= 60) {
         await cache.set(key, value, ttl, ctx);
@@ -154,5 +157,10 @@ export function createPlayer({ env, manager, ctx, cache = createYouTubeCache(env
     return work;
   };
 
-  return { resolve, keyFor };
+  // Only called on verified registration/backfill, never on a search page.
+  async function cachedAudioLanguage(id) {
+    const value = await cache.get(await keyFor(id));
+    return validCached(value, id) ? value.audioLanguage ?? null : null;
+  }
+  return { resolve, keyFor, cachedAudioLanguage };
 }

@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { getPlugin, getPlugins, getPluginSections, createPluginRegistry, getPluginEntryRoute, getPrimaryPluginSettingsPageId, localizePlugin } from './registry.js';
 
 test('compiled selected packages declare compatibility and capabilities without installing themselves', () => {
-  const plugin = getPlugin('xiaomi-speaker');
-  assert.deepEqual(getPlugins().map(item => item.id).sort(), ['xiaomi-speaker', 'youtube-music', 'roam', 'ai-gateway', 'assistant', 'lyrics-workbench'].sort()); assert.equal(getPlugin('external-package'), null);
-  assert.equal(plugin.hostApiVersion, 2); assert.ok(plugin.icon);
-  assert.deepEqual(plugin.capabilities.supportedFormats, ['mp3']);
-  assert.equal(plugin.capabilities.state, 'unknown'); assert.equal(plugin.capabilities.metadata, false);
-  assert.equal(plugin.capabilities.remoteControls, false); assert.equal(plugin.installed, undefined);
+  assert.deepEqual(getPlugins().map(item => item.id).sort(), ['ai-gateway', 'lyrics-workbench', 'youtube-music']);
+  assert.equal(getPlugin('xiaomi-speaker'), null);
+  assert.equal(getPlugin('external-package'), null);
+  for (const plugin of getPlugins()) {
+    assert.ok(plugin.hostApiVersion > 0);
+    assert.ok(plugin.icon);
+    assert.equal(plugin.installed, undefined);
+  }
 });
 
 test('YouTube is a settings-only source with administrator connection access', () => {
@@ -86,21 +88,21 @@ test('entry conditions are declarative AND checks and optional features require 
 });
 
 test('uninstalled plugins expose only overview while installed user sections share the host navigation contract', () => {
-  const plugin = getPlugin('xiaomi-speaker');
+  const plugin = getPlugin('lyrics-workbench');
   assert.deepEqual(getPluginSections(plugin, { isAdmin: true, installed: false }).map(section => section.id), ['overview']);
-  assert.deepEqual(getPluginSections(plugin, { installed: true }).map(section => section.id), ['overview', 'connection', 'devices', 'playback']);
-  assert.ok(getPluginSections(plugin, { installed: true }).every(section => section.icon && section.scope === 'account'));
+  assert.deepEqual(getPluginSections(plugin, { installed: true }).map(section => section.id), ['overview', 'current', 'tools', 'candidates']);
+  assert.ok(getPluginSections(plugin, { installed: true }).every(section => section.icon && section.scope !== 'admin'));
   assert.deepEqual(getPluginSections(null), []);
 });
 
 test('localized labels preserve plugin identity and fall back to the plugin default without inventing legacy locale support', () => {
-  const plugin = getPlugin('xiaomi-speaker');
+  const plugin = getPlugin('lyrics-workbench');
   const english = localizePlugin(plugin, 'en'), chinese = localizePlugin(plugin, 'zh'), fallback = localizePlugin(plugin, 'fr');
-  assert.equal(english.id, chinese.id); assert.equal(english.name, 'Xiaomi speakers'); assert.equal(chinese.name, '小米音箱');
-  assert.equal(english.pages.find(page => page.id === 'connection').label, 'Account connection');
-  assert.equal(chinese.pages.find(page => page.id === 'connection').label, '账号连接');
+  assert.equal(english.id, chinese.id); assert.equal(english.name, 'Lyrics workspace'); assert.equal(chinese.name, '歌词工作台');
+  assert.equal(english.pages.find(page => page.id === 'current').label, 'Current lyrics');
+  assert.equal(chinese.pages.find(page => page.id === 'current').label, '当前歌词');
   assert.deepEqual(fallback.localization, { locale: 'en', fallback: true });
-  assert.equal(fallback.name, english.name); assert.equal(plugin.name, '小米音箱');
+  assert.equal(fallback.name, english.name); assert.equal(plugin.name, '歌词工作台');
   const legacy = localizePlugin(fixture, 'ja');
   assert.equal(legacy.name, 'Reading room'); assert.equal(legacy.supportedLocales, undefined);
 });

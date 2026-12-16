@@ -27,11 +27,11 @@ const retiredWebServices = new Set([
   'localLyricsWorkspaceApi', 'plugins', 'systemUpdate',
 ]);
 const nativeWorkerSuites = [
-  /^server\/src\/instance\/(?:fresh[^/]*\.test\.|(?:ai|google|lyrics|subsonic|xiaomi)\/)/u,
-  /^server\/src\/instance\/(?:artistPhotoKugou|credentialFormat|externalTrackRegistration|httpSecurity)\.test\./u,
+  /^server\/src\/instance\/(?:fresh[^/]*\.test\.|(?:ai|google|lyrics|subsonic)\/)/u,
+  /^server\/src\/instance\/(?:artistPhotoKugou|catalogIdentity|catalogManagement|catalogScript|credentialFormat|externalTrackRegistration|httpSecurity)\.test\./u,
   /^server\/src\/sources\//u,
   /^server\/src\/(?:auth\/local\/rateLimit|routes\/localCatalogMedia)\.test\./u,
-  /^server\/src\/utils\/(?:lyricDocument|lyricsParsing|songLanguage)\.test\./u,
+  /^server\/src\/utils\/(?:artistParser|lyricDocument|lyricsParsing|songLanguage)\.test\./u,
   /^server\/src\/services\/(?:customLrcLyricLoader|jsonTaskResponse|lrclibRequestCoordinator|namedLyricSourceLoader|lyric(?:ArtifactStore|AssetWorkflow|AutomaticSelection|CandidateInspection|DominantLanguage|RequestBudget|Resolution|SourceAutomatic|SourceDurationRounding|SourceHttp|SourceLoader|SourceLoaderLimits|SourceMatching|SourceProgress|TranslationDecision|TranslationPolicy))\.test\./u,
 ];
 const legacyWorkerChecks = new Set([

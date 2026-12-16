@@ -235,16 +235,6 @@ html.dark .player-console__lyric {
   transform: scale(1.15);
 }
 
-.music-shell[data-has-wallpaper="true"] .player-console {
-  --player-text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 1px rgba(0, 0, 0, 0.5);
-  --player-icon-filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.15));
-}
-
-html.dark .music-shell[data-has-wallpaper="true"] .player-console {
-  --player-text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65), 0 0 2px rgba(0, 0, 0, 0.85);
-  --player-icon-filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3));
-}
-
 .player-console__play:active {
   transform: scale(0.92);
 }

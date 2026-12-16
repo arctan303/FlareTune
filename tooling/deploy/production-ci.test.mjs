@@ -52,7 +52,7 @@ test('future repository routes propagate without replacing private bindings', ()
   assert.equal(output.replace(routeLine, ''), oldConfig.replace(routeLine, ''));
 });
 test('template keeps every Worker-dispatched prefix ahead of the SPA fallback', () => {
-  for (const route of ['/api', '/api/*', '/auth', '/auth/*', '/media', '/media/*', '/rest', '/rest/*', '/speaker-media', '/speaker-media/*']) {
+  for (const route of ['/api', '/api/*', '/auth', '/auth/*', '/media', '/media/*', '/rest', '/rest/*']) {
     assert.ok(routesOf(template).includes(route), route);
   }
 });
@@ -64,7 +64,7 @@ for (const [name, config, source, env, encoded] of [
   ['wrong Worker', oldConfig.replace('name = "flaretune"', 'name = "other"'), template, environment],
   ['variables not preserved', oldConfig.replace('keep_vars = true', 'keep_vars = false'), template, environment],
   ['missing public routes', oldConfig, withoutRoutes(template, ['/rest', '/rest/*']), environment],
-  ['missing speaker media routes', oldConfig, withoutRoutes(template, ['/speaker-media', '/speaker-media/*']), environment],
+  ['missing media routes', oldConfig, withoutRoutes(template, ['/media', '/media/*']), environment],
   ['missing assets', oldConfig.replace('[assets]', '[other]'), template, environment],
   ['ambiguous routes', oldConfig, template.replace('[assets]', '[assets]\nrun_worker_first = []'), environment],
   ['invalid JSON', oldConfig, template.replace('run_worker_first = [', 'run_worker_first = [bad,'), environment],

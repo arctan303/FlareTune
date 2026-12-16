@@ -8,7 +8,6 @@ import { RemoteCatalog } from '../batch-ingest/remote.mjs';
 import { IngestAgent, configureAgent, readAgentConfig } from './agent.mjs';
 import { analyzePendingAudio } from './audio-analysis.mjs';
 import { openIngestHistory } from './history.mjs';
-import { classifyDeviceFiles } from '../../client/src/utils/deviceIngestClassification.js';
 
 const setupSecret = 'local-preview-only-claim-secret-not-for-deployment-2026';
 const password = 'a private local test passphrase 2026';
@@ -116,7 +115,8 @@ test('one selected file travels from local Node to the existing catalog while an
     const afterTransfer = await remote.json(`/api/admin/ingest/devices/${deviceId}/manifest`);
     const transferred = afterTransfer.files.find((file) => file.id === selected.id);
     assert.equal(transferred.ingest.audio.id, job.id);
-    assert.equal(classifyDeviceFiles([transferred], [])[0].ingestStatus, 'unfinished');
+    assert.equal(transferred.ingest.audio.url, result.job.url);
+    assert.ok(!(await remote.listSongs()).some(song => song.audio_url === result.job.url));
     const songId = 'agent-selected';
     await remote.createSong({ id: songId, title: basename(selected.name, '.mp3'),
       audio_url: result.job.url, artist: null, album: null, duration: null, cover_url: null,
@@ -126,7 +126,9 @@ test('one selected file travels from local Node to the existing catalog while an
     history = await openIngestHistory(historyPath, preview.origin, remote.account.accountId);
     const finalAgent = new IngestAgent({ config: { deviceId, name: '测试设备', roots: [directory] }, remote, history, log: () => {} });
     const finalFiles = await finalAgent.scan();
-    assert.equal(classifyDeviceFiles(finalFiles, await remote.listSongs()).find((file) => file.id === selected.id).ingestStatus, 'saved');
+    const scanned = finalFiles.find(file => file.id === selected.id);
+    assert.equal(scanned.ingest.audio.url, result.job.url);
+    assert.ok((await remote.listSongs()).some(song => song.id === songId && song.audio_url === result.job.url));
     assert.equal((await remote.json(`/api/admin/ingest/devices/${deviceId}/poll`)).jobs.length, 0);
     assert.ok(!(await remote.listSongs()).some((song) => song.title === 'untouched'));
     await remote.logout();

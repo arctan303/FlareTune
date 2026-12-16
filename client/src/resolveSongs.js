@@ -20,6 +20,7 @@ export async function resolveSongs(songIds, {
   fetchImpl = runtimeFetch,
   apiBase,
   hydrateSong = trackToSong,
+  expectedAccountId,
   signal,
 } = {}) {
   const normalizedIds = normalizeSongIds(songIds);
@@ -31,6 +32,7 @@ export async function resolveSongs(songIds, {
   const response = await authenticatedFetch(`${resolvedApiBase}/api/tracks/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'FlareTune',
+      ...(expectedAccountId ? { 'X-FlareTune-Expected-Account': expectedAccountId } : {}),
       ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) },
     credentials: 'include',
     body: JSON.stringify({ trackIds: normalizedIds }),

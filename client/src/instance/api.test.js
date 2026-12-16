@@ -22,6 +22,22 @@ test('all instance requests stay on same-origin API and never put secrets into U
   assert.doesNotMatch(calls[1][1].body, /private-value/);
 });
 
+test('changing credentials cancels older session probes before the login request', async () => {
+  let finish, signal;
+  const probe = getSession((url, init) => {
+    signal = init.signal;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  let abortedAtLogin;
+  await login({}, async () => {
+    abortedAtLogin = signal.aborted;
+    return respond({ ok: true, data: {} });
+  });
+  assert.equal(abortedAtLogin, true);
+  finish(respond({ ok: true, data: { authenticated: false } }));
+  await assert.rejects(probe, { name: 'AbortError' });
+});
+
 test('authenticated mutation sends session CSRF token', async () => {
   const calls = [];
   await instanceRequest('auth/change-password', {

@@ -4,12 +4,13 @@ import { useUIStore, showToast } from '../store/useUIStore.js';
 import { changePassword, logout, messageForError, updateOwnProfile } from '../instance/api.js';
 import { validLocalPassword } from '../instance/state.js';
 import { AUTH_SESSION_INVALIDATED_EVENT } from '../authNavigation.js';
-import SettingsSection from './SettingsSection.jsx';
+import SettingsSection, { SettingsGroup } from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import AccountAvatar from './AccountAvatar.jsx';
 import UserImageEditor from './UserImageEditor.jsx';
 import { GoogleAccountSettings } from './GoogleLogin.jsx';
+import SubsonicSettings from './SubsonicSettings.jsx';
 import { t, useLocale } from '../i18n/index.js';
 import { Edit3, KeyRound, LogOut } from 'lucide-react';
 
@@ -112,11 +113,12 @@ export default function AccountSettings() {
   };
 
   return (
-    <div className="space-y-6 sm:space-y-7 animate-[fade-in_0.2s_ease-out]">
+    <div className="space-y-6 animate-[fade-in_0.2s_ease-out]">
       <header className="border-b border-[var(--line)] pb-4">
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">{t('账号与安全')}</h1>
+        <h1 className="text-[22px] font-semibold tracking-tight text-[var(--ink)]">{t('账号与安全')}</h1>
       </header>
 
+      <SettingsGroup>
       <SettingsSection title={t('账号信息')}>
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-4">
@@ -138,37 +140,46 @@ export default function AccountSettings() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 pt-2 sm:pt-0">
-            <SettingsButton variant="primary"
+          <div className="flex items-center gap-1 pt-2 sm:pt-0">
+            <SettingsButton variant="icon"
               type="button"
               ref={profileButtonRef}
+              title={t('编辑个人信息')}
+              aria-label={t('编辑个人信息')}
               onClick={() => { setNickname(user?.displayName || ''); setNicknameError(''); setIsProfileDialogOpen(true); }}
             >
-              <Edit3 size={13} className="shrink-0" />
-              <span>{t('编辑个人信息')}</span>
+              <Edit3 size={16} className="shrink-0" aria-hidden="true" />
             </SettingsButton>
-            <SettingsButton
+            <SettingsButton variant="icon"
               type="button"
+              title={t('修改密码')}
+              aria-label={t('修改密码')}
               onClick={() => { setError(''); setIsPasswordDialogOpen(true); }}
             >
-              <KeyRound size={13} className="shrink-0" />
-              <span>{t('修改密码')}</span>
+              <KeyRound size={16} className="shrink-0" aria-hidden="true" />
             </SettingsButton>
-            <div className="h-5 w-px bg-[var(--line)] hidden sm:block mx-1" />
-            <SettingsButton variant="danger"
+            <SettingsButton variant="icon"
               type="button"
+              className="hover:!text-[var(--danger)]"
+              title={t(busy && errorContext === 'logout' ? '正在退出…' : '退出登录')}
+              aria-label={t(busy && errorContext === 'logout' ? '正在退出…' : '退出登录')}
               onClick={handleLogout}
               disabled={busy}
             >
-              <LogOut size={13} className="shrink-0" />
-              <span>{t(busy && errorContext === 'logout' ? '正在退出…' : '退出登录')}</span>
+              <LogOut size={16} className="shrink-0" aria-hidden="true" />
             </SettingsButton>
           </div>
         </div>
-        {error && errorContext === 'logout' && <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">{t(error)}</p>}
+        {error && errorContext === 'logout' && <p role="alert" className="mt-3 text-[13px] text-red-600 dark:text-red-400">{t(error)}</p>}
       </SettingsSection>
+      </SettingsGroup>
 
-      {user?.accountId && <GoogleAccountSettings key={`google-${user.accountId}`} session={authSession} />}
+      {user?.accountId && (
+        <SettingsGroup title={t('登录与接入')}>
+          <GoogleAccountSettings key={`google-${user.accountId}`} session={authSession} />
+          <SubsonicSettings key={`subsonic-${user.accountId}`} session={authSession} />
+        </SettingsGroup>
+      )}
 
       {isPasswordDialogOpen && (
         <SettingsEditDialog title={t('修改密码')} onClose={closePasswordDialog} busy={busy} size="small">

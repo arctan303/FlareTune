@@ -16,27 +16,35 @@ export default function AccountMenu({ onNavigate }) {
   const authSession = useUIStore((state) => state.authSession);
   const setAuthSession = useUIStore((state) => state.setAuthSession);
   const authRequestRef = React.useRef(0);
+  const checking = React.useRef(null);
   const lastFocusCheckAt = React.useRef(Date.now());
 
   const checkAuthSession = React.useCallback(async () => {
     if (globalThis.navigator?.onLine === false || quotaRetryAt('/api/auth/session')) return;
+    const scope = useUIStore.getState().authSession.csrfToken;
+    if (!scope || checking.current === scope) return;
+    checking.current = scope;
     const requestId = ++authRequestRef.current;
     try {
       const data = await getSession();
-      if (requestId !== authRequestRef.current) return;
+      const current = useUIStore.getState().authSession;
+      if (requestId !== authRequestRef.current || current.csrfToken !== scope) return;
       if (!data.authenticated) {
         window.dispatchEvent(new Event(AUTH_SESSION_INVALIDATED_EVENT));
         return;
       }
-      if (data.mustChangePassword || data.user.accountId !== useUIStore.getState().authSession.user?.accountId) {
+      if (data.mustChangePassword || data.user.accountId !== current.user?.accountId || data.csrfToken !== scope) {
         window.dispatchEvent(new CustomEvent(AUTH_SESSION_UPDATED_EVENT, { detail: data }));
         return;
       }
       setAuthSession(toShellAuthSession(data));
     } catch (error) {
-      if (requestId === authRequestRef.current && error?.code !== D1_QUOTA_CODE) {
+      if (requestId === authRequestRef.current && useUIStore.getState().authSession.csrfToken === scope
+        && error?.code !== D1_QUOTA_CODE && error?.status === 503) {
         window.dispatchEvent(new Event(AUTH_SESSION_CHECK_FAILED_EVENT));
       }
+    } finally {
+      if (requestId === authRequestRef.current) checking.current = null;
     }
   }, [setAuthSession]);
 
@@ -52,6 +60,7 @@ export default function AccountMenu({ onNavigate }) {
     window.addEventListener('tune-auth-check-requested', explicitCheck);
     return () => {
       authRequestRef.current += 1;
+      checking.current = null;
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('tune-auth-check-requested', explicitCheck);
     };

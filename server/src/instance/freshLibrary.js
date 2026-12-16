@@ -1,3 +1,4 @@
+import { joinedTrackColumns } from '../sources/catalogRows.js';
 import { formatCoverUrl, formatUnifiedTrack } from '../sources/registry.js';
 import { unavailableYouTubeTrackState, YOUTUBE_EXTENSION_ID } from '../sources/youtube/extension-store.js';
 import { assertRegistrationSourceCurrent, prepareExternalRegistration, registrationStatements, trackReferenceScope } from './externalTrackRegistration.js';
@@ -83,7 +84,7 @@ function playlistDetailStatements(db, accountId, id) {
   return [
     db.prepare(`SELECT l.*, ${coverFields} FROM member_playlists l ${joinCover}
       WHERE l.account_id = ? AND l.id = ?`).bind(accountId, id),
-    db.prepare(`SELECT t.*, p.added_at, p.sort_order, e.enabled AS extension_enabled, e.status AS extension_status
+    db.prepare(`SELECT ${joinedTrackColumns}, p.added_at, p.sort_order, e.enabled AS extension_enabled, e.status AS extension_status
       FROM member_playlists l JOIN member_playlist_items p ON p.playlist_id = l.id
       JOIN tracks t ON t.id = p.track_id LEFT JOIN extensions e ON e.id = t.source AND e.kind = 'source'
       WHERE l.account_id = ? AND l.id = ?
@@ -240,7 +241,8 @@ export async function updateAccountPlaylist(db, session, id, mode, body, { proto
     return { outcome: 'noop', playlist, addedTrackIds, noopTrackIds };
   }
 
-  const newIds = mode === 'replace' ? ordered.filter(track => !current.includes(track)) : addedTrackIds;
+  const positions = new Map(playlist.tracks.map(track => [track.id, track.sortOrder]));
+  const newIds = mode === 'replace' ? ordered.filter(track => !positions.has(track)) : addedTrackIds;
   const encoded = JSON.stringify(newIds);
   const plan = await prepareExternalRegistration(db, newIds, sourceContext, { requireAll: true });
   const time = new Date().toISOString();
@@ -255,13 +257,24 @@ export async function updateAccountPlaylist(db, session, id, mode, body, { proto
   const guard = `${playlistAuthority} AND ${references.predicate}`;
   const guardArgs = [...owner, ...active, ...references.bindings];
   if (changedOrder) {
-    const items = JSON.stringify(ordered);
-    statements.push(db.prepare(`DELETE FROM member_playlist_items WHERE playlist_id = ?
-      AND track_id NOT IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(id, items, ...guardArgs));
-    statements.push(db.prepare(`INSERT INTO member_playlist_items (playlist_id, track_id, sort_order, added_at)
-      SELECT ?, value, CAST(key AS INTEGER), ? FROM json_each(?) WHERE ${guard}
-      ON CONFLICT(playlist_id, track_id) DO UPDATE SET sort_order = excluded.sort_order`)
-      .bind(id, time, items, ...guardArgs));
+    const removed = current.filter(track => !next.has(track));
+    if (removed.length) {
+      statements.push(db.prepare(`DELETE FROM member_playlist_items WHERE playlist_id = ?
+        AND track_id IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(id, JSON.stringify(removed), ...guardArgs));
+    }
+    // Deletions leave gaps. Append after the last retained position. Only a
+    // legacy full-order replacement may explicitly reposition existing rows.
+    const retained = current.filter(track => next.has(track));
+    const start = retained.length ? positions.get(retained.at(-1)) + 1 : 0;
+    const append = start + newIds.length <= 0x7fffffff && retained.every((track, i) => ordered[i] === track);
+    const changes = append ? newIds.map((track, i) => [track, start + i])
+      : ordered.flatMap((track, i) => positions.get(track) === i ? [] : [[track, i]]);
+    if (changes.length) {
+      statements.push(db.prepare(`INSERT INTO member_playlist_items (playlist_id, track_id, sort_order, added_at)
+        SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), ? FROM json_each(?) WHERE ${guard}
+        ON CONFLICT(playlist_id, track_id) DO UPDATE SET sort_order = excluded.sort_order`)
+        .bind(id, time, JSON.stringify(changes), ...guardArgs));
+    }
   }
   const updateIndex = statements.length;
   statements.push(db.prepare(`UPDATE member_playlists SET name = ?, description = ?, revision = revision + 1, updated_at = ?

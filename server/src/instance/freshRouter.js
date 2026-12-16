@@ -23,6 +23,7 @@ import { createAiProfile, createAiProvider, deleteAiProfile, deleteAiProvider,
   listAiProfiles, listAiProviderModels, listAiProviders, updateAiProfile, updateAiProvider,
   createAiPlan, deleteAiPlan, listAiPlanModels, listAiPlans, updateAiPlan } from './freshAi.js';
 import { readLyricSourceSettings, testLyricSourceSettings, writeLyricSourceSettings } from './lyrics/settings.js';
+import { handleListeningHistory } from './freshHistory.js';
 import { readPlaybackEvents, recordPlaybackEvents } from './freshPlayEvents.js';
 import { archivePlayedYouTubeAlbums } from './freshPlayedAlbums.js';
 import { readArtistCatalog, withLinkedArtistCards } from './freshArtistCatalog.js';
@@ -31,19 +32,23 @@ import { isD1ReadQuotaError, isTransientD1Error, retryAfterDailyD1Reset } from '
 import { readFreshSyncState } from './freshSyncState.js';
 import { deletePlaybackCheckpoint, readPlaybackCheckpoint, readPlaybackCheckpointSummary, writePlaybackCheckpoint } from './freshPlaybackCheckpoint.js';
 import { resolveUncachedYouTubeTracks, unresolvedYouTubeTrackIds } from './freshTrackResolution.js';
+import { searchCatalog } from './catalogSearch.js';
+import { projectCatalog } from './catalogProjection.js';
+import { readStoredDetail, withAssignedRecordings } from './catalogDetails.js';
+import { handleArchiveAdmin } from './catalogArchiveAdmin.js';
+import { handleCatalogIdentity } from './catalogIdentityAdmin.js';
 import { registerVisitedYouTubeArtist, withStoredYouTubeArtwork } from './freshVisitedArtists.js';
 import { acquireVisitedArtistPhoto, chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotos, readArtistPhotoWorkspace,
   resolveArtistPhotoIdentity, selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto } from './freshArtistPhotos.js';
 import { handleFreshGoogle, isPublicFreshGoogleRoute } from './freshGoogle.js';
 import { handleFreshSubsonic, readFreshSubsonicSettings, writeFreshSubsonicSettings } from './freshSubsonic.js';
-import { handleFreshXiaomi, handleFreshXiaomiMedia } from './freshXiaomi.js';
 import { allowsFreshOrigin, readFreshLyricSettings, readFreshSettings, writeFreshLyricSettings, writeFreshSetting } from './freshSettings.js';
 import { handleFreshListeningPreferences, handleFreshProfile, readFreshUiLanguage } from './freshProfile.js';
 import { handleFreshAccountAvatar, readFreshAvatarSlot } from './freshAccountAvatar.js';
 import {
   authenticatePassword, changeFreshPassword, claimFreshInstance, createFreshAccount, FRESH_SCHEMA_VERSION,
   InstanceRequestError, listFreshAccounts, readFreshInstance, readFreshSession, resetFreshAccountPassword,
-  revokeFreshSession, updateFreshAccount,
+  renewFreshSession, revokeFreshSession, updateFreshAccount,
 } from './freshAuth.js';
 
 const local = createLocalSourceProvider();
@@ -97,8 +102,10 @@ function catalogBody(body) {
     || !/^[a-z0-9_-]{1,128}$/iu.test(body.clientRequestId))) {
     throw new InstanceRequestError('INVALID_REQUEST', 400, 'Invalid upload request ID');
   }
-  const { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId, trackGainDb, trackPeak } = body;
-  return { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId, trackGainDb, trackPeak };
+  const { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId, trackGainDb, trackPeak,
+    artistIds, albumId, albumArtistId, albumArtist, year } = body;
+  return { title, artist, album, trackNumber, discNumber, duration, language, mediaRef, coverRef, clientRequestId, trackGainDb, trackPeak,
+    artistIds, albumId, albumArtistId, albumArtist, year };
 }
 
 async function handleMedia(request, path, context) {
@@ -124,6 +131,8 @@ async function handleMedia(request, path, context) {
 
 async function handleCatalog(request, url, context) {
   const path = url.pathname;
+  const catalog = async (data, options) =>
+    success(await projectCatalog(context.db, await withStoredYouTubeArtwork(context.db, data), options));
   const limit = url.searchParams.get('limit');
   const cursor = url.searchParams.get('cursor');
   const language = url.searchParams.get('language');
@@ -135,11 +144,10 @@ async function handleCatalog(request, url, context) {
     }
     const query = url.searchParams.get('q') ?? '';
     if (query.length > 250 || (cursor?.length ?? 0) > 8192) return failure('INVALID_REQUEST', 400, 'Invalid search parameters');
-    const results = await registry.searchAll(context, {
+    const { data, links, cards } = await searchCatalog(context, registry, {
       ...options, query, type, source: url.searchParams.get('source'), language,
     });
-    const cards = await withLinkedArtistCards(context, results, url.searchParams.get('source'));
-    return success(await withStoredYouTubeArtwork(context.db, cards));
+    return catalog(data, { links, cards });
   }
   if (request.method === 'GET' && path === '/api/tracks') {
     if (url.searchParams.get('counts') === 'language') {
@@ -156,19 +164,21 @@ async function handleCatalog(request, url, context) {
       if (state) result.tracks = result.tracks.map(track => track.source === youtube.id && track.availability.status === 'available'
         ? { ...track, availability: state } : track);
     }
-    return success(await withStoredYouTubeArtwork(context.db, result));
+    return catalog(result);
   }
   if (request.method === 'GET' && path === '/api/tracks/random') {
     const excludeIds = (url.searchParams.get('exclude') ?? '').split(',').slice(0, 100);
     const tracks = await local.sampleRandom(context, { limit, excludeIds,
       externalSources: await unavailableYouTubeTrackState(context) ? [] : [youtube.id] });
-    return success({ tracks });
+    return catalog({ tracks });
   }
   if (request.method === 'GET' && path === '/api/artists') {
-    return success(await withLinkedArtistCards(context, await local.listArtists(context, { ...options, language }), 'local'));
+    const list = await local.listArtists(context, { ...options, language, includeExternal: true });
+    return catalog(await withLinkedArtistCards(context, list, language && language !== 'all' ? null : 'local'));
   }
   if (request.method === 'GET' && path === '/api/albums') {
-    return success(await local.listAlbums(context, { ...options, language, artistId: url.searchParams.get('artist') }));
+    return catalog(await local.listAlbums(context, { ...options, language, includeExternal: true,
+      artistId: url.searchParams.get('artist') }));
   }
   if (request.method === 'POST' && path === '/api/tracks/resolve') {
     const { trackIds } = await readBoundedJson(request, 60 * 1024);
@@ -204,8 +214,8 @@ async function handleCatalog(request, url, context) {
         }
       }
     }
-    return success(await withStoredYouTubeArtwork(context.db,
-      { tracks: ids.flatMap(id => rows.has(id) ? [rows.get(id)] : []), sourceWarnings }));
+    return catalog(
+      { tracks: ids.flatMap(id => rows.has(id) ? [rows.get(id)] : []), sourceWarnings });
   }
   const resource = /^\/api\/(tracks|artists|albums)\/([A-Za-z0-9_-]+)$/u.exec(path);
   if (request.method === 'GET' && resource) {
@@ -219,7 +229,13 @@ async function handleCatalog(request, url, context) {
         || isTrustedMutationRequest(request, context.cors ? [context.cors] : []));
     const loadRequested = async page => {
       const state = visit && provider === youtube ? await youtube.getStatus(context) : null;
-      const result = await read.call(provider, context, id, page);
+      let result;
+      try {
+        result = await read.call(provider, context, id, page);
+      } catch (error) {
+        if (provider !== youtube || page.cursor || !(error instanceof YouTubeError) || error.status !== 503) throw error;
+        return readStoredDetail(context, type, id, error);
+      }
       if (result?.id !== id) return null;
       if (visit && provider === local) {
         const photo = await acquireVisitedArtistPhoto(context, id, page.signal);
@@ -234,7 +250,7 @@ async function handleCatalog(request, url, context) {
     const result = type === 'artists' ? await readArtistCatalog(context, id, options, { registry, visit, loadRequested })
       : await loadRequested(options);
     if (result?.id !== id) return failure('NOT_FOUND', 404, 'Catalog item not found');
-    return success(await withStoredYouTubeArtwork(context.db, result));
+    return catalog(await withAssignedRecordings(context, result, options));
   }
   return null;
 }
@@ -322,6 +338,14 @@ async function handleAdmin(request, url, context, session) {
   if (resetTarget && request.method === 'POST') {
     return success(await resetFreshAccountPassword(db, session, resetTarget, await readBoundedJson(request)));
   }
+  if (/^\/api\/admin\/catalog\/(?:artists|albums)(?:\/|$)/u.test(path)) {
+    return handleCatalogIdentity(request, url, context, success);
+  }
+  const catalog = async data => success(await projectCatalog(db, data, { admin: true }));
+  if (path.startsWith('/api/admin/catalog/')) {
+    const archive = await handleArchiveAdmin(request, url, context, catalog, success);
+    if (archive) return archive;
+  }
   if (path.startsWith('/api/admin/catalog/media/')) {
     return handleLocalCatalogMediaRoute(request, url, null, {}, session, env);
   }
@@ -329,10 +353,10 @@ async function handleAdmin(request, url, context, session) {
     const query = url.searchParams.get('q');
     const includeTotal = url.searchParams.get('includeTotal') === '1';
     if (query?.trim()) {
-      return success(await local.search(context, { query, type: 'tracks',
+      return catalog(await local.search(context, { query, type: 'tracks',
         cursor: url.searchParams.get('cursor'), limit: url.searchParams.get('limit'), signal: request.signal, includeTotal }));
     }
-    return success(await local.listTracks(context, {
+    return catalog(await local.listTracks(context, {
       cursor: url.searchParams.get('cursor'),
       limit: url.searchParams.get('limit'),
       includeUnavailable: true,
@@ -344,7 +368,7 @@ async function handleAdmin(request, url, context, session) {
     const body = catalogBody(await readBoundedJson(request, 32 * 1024));
     if (!body.mediaRef || !body.clientRequestId) return failure('INVALID_REQUEST', 400, 'An uploaded file and request ID are required');
     const result = await local.createTrackIdempotent(context, body);
-    return success(result, result.created ? 201 : 200);
+    return success({ ...result, track: await projectCatalog(db, result.track, { admin: true }) }, result.created ? 201 : 200);
   }
   const trackLoudness = /^\/api\/admin\/catalog\/tracks\/(trk_loc_[A-Za-z0-9_-]+)\/loudness$/u.exec(path)?.[1];
   if (trackLoudness && request.method === 'PUT') {
@@ -357,19 +381,19 @@ async function handleAdmin(request, url, context, session) {
       trackPeak: input.trackPeak,
       expectedRecordingVersion: input.expectedRecordingVersion,
     });
-    return value ? success(value) : failure('NOT_FOUND', 404, 'Track not found');
+    return value ? catalog(value) : failure('NOT_FOUND', 404, 'Track not found');
   }
   const track = /^\/api\/admin\/catalog\/tracks\/(trk_loc_[A-Za-z0-9_-]+)$/u.exec(path)?.[1];
   if (track && request.method === 'GET') {
     const value = await local.getTrack(context, track);
-    return value ? success(value) : failure('NOT_FOUND', 404, 'Track not found');
+    return value ? catalog(value) : failure('NOT_FOUND', 404, 'Track not found');
   }
   if (track && request.method === 'PUT') {
     const input = await readBoundedJson(request, 32 * 1024);
     if (typeof input.expectedUpdatedAt !== 'string') return failure('INVALID_REQUEST', 400, 'A track revision is required');
     const patch = { ...catalogBody(input), expectedUpdatedAt: input.expectedUpdatedAt };
     const value = await local.updateTrack(context, track, patch);
-    return value ? success(value) : failure('NOT_FOUND', 404, 'Track not found');
+    return value ? catalog(value) : failure('NOT_FOUND', 404, 'Track not found');
   }
   if (track && request.method === 'DELETE') {
     const input = await readBoundedJson(request);
@@ -386,26 +410,28 @@ async function handleAccountPlaylists(request, path, context) {
   const method = request.method;
   const { db, session } = context;
   const accountId = session.account.accountId;
+  const send = async (data, status) => success(data.playlist
+    ? { ...data, playlist: await projectCatalog(db, data.playlist) } : data, status);
   const options = { sourceContext: { ...context, signal: request.signal, youtube } };
   if (path === '/api/account/playlists') {
-    if (method === 'GET') return success(await readAccountPlaylists(db, accountId));
+    if (method === 'GET') return send(await readAccountPlaylists(db, accountId));
     if (method === 'POST') {
       const result = await createAccountPlaylist(db, session, await readBoundedJson(request, 150_000), options);
-      return success(result, result.outcome === 'applied' ? 201 : 200);
+      return send(result, result.outcome === 'applied' ? 201 : 200);
     }
   }
   const playlist = /^\/api\/account\/playlists\/([A-Za-z0-9_-]{1,240})(\/items)?$/u.exec(path);
   if (!playlist) return null;
   const [, id, items] = playlist;
-  if (!items && method === 'GET') return success(await readAccountPlaylist(db, accountId, id, context));
+  if (!items && method === 'GET') return send(await readAccountPlaylist(db, accountId, id, context));
   const mode = items ? { POST: 'add', DELETE: 'remove', PUT: 'replace' }[method]
     : { PATCH: 'metadata', DELETE: 'delete' }[method];
-  return mode ? success(await updateAccountPlaylist(db, session, id, mode, await readBoundedJson(request, 150_000), options)) : null;
+  return mode ? send(await updateAccountPlaylist(db, session, id, mode, await readBoundedJson(request, 150_000), options)) : null;
 }
 
 export async function routeFreshRequest(request, env, executionContext) {
   const url = new URL(request.url);
-  if (!/^\/(?:api|auth|media|rest|speaker-media)(?:\/|$)/u.test(url.pathname)) return null;
+  if (!/^\/(?:api|auth|media|rest)(?:\/|$)/u.test(url.pathname)) return null;
   const origin = request.headers.get('Origin');
   const cors = origin && origin !== url.origin && await allowsFreshOrigin(env.DB, origin) ? origin : null;
   const response = await routeInstanceRequest(request, env, executionContext, url, cors);
@@ -457,7 +483,6 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
     }
     if (instance.state !== 'ready') return failure('INTERNAL_ERROR', 503, 'Instance unavailable');
     if (path.startsWith('/rest/')) return await handleFreshSubsonic(request, env, executionContext);
-    if (path === '/speaker-media/audio.mp3') return await handleFreshXiaomiMedia(request, { db, env });
     if (isMutation && !isTrustedMutationRequest(request, cors ? [cors] : [])) return failure('FORBIDDEN', 403, 'Untrusted request origin');
     if (isPublicFreshGoogleRoute(path, method)) {
       return await handleFreshGoogle(request, { db, env, executionContext, session: null }, success);
@@ -478,8 +503,14 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
       return failure('ACCOUNT_MISMATCH', 409, 'The session account changed', { 'X-FlareTune-Session-State': 'ACCOUNT_MISMATCH' });
     }
     if (request.method === 'GET' && path === '/api/auth/session') {
-      const [offline, payload] = await Promise.all([offlineDeviceSession(db, request, session, token), sessionPayload(db, session)]);
-      return success({ ...payload, ...offline });
+      const origin = request.headers.get('Origin');
+      const trusted = cors || (origin ? origin === url.origin : request.headers.get('Sec-Fetch-Site') !== 'cross-site');
+      const current = trusted ? await renewFreshSession(db, session, token) : session;
+      const [offline, payload] = await Promise.all([offlineDeviceSession(db, request, current, token), sessionPayload(db, current)]);
+      // Sync the remaining lifetime even when a previous renewal response was lost.
+      return success({ ...payload, ...offline }, 200, trusted && current?.mode === 'normal' ? {
+        'Set-Cookie': sessionCookie(token, { expiresAt: current.expiresAt, sameSite: cors ? 'None' : 'Strict' }),
+      } : {});
     }
     if (!session) return failure('UNAUTHORIZED', 401, 'Sign in first');
     if (isMutation && !await verifyCsrfToken(token, request.headers.get('X-CSRF-Token'))) {
@@ -497,6 +528,7 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
     const context = { db, env, executionContext, session, cors, accountId: session.account.accountId, youtube, signal: request.signal };
     if (method === 'GET' && path === '/api/account/sync-state') {
       return success(await readFreshSyncState(db, context.accountId, {
+        includeHistory: true,
         includePlaybackCheckpoint: url.searchParams.get('includePlaybackCheckpoint') !== '0',
       }));
     }
@@ -521,9 +553,6 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
       if (image) return image;
     }
     if (path.startsWith('/media/')) return await handleMedia(request, path, context);
-    if (path === '/api/speakers' || path.startsWith('/api/speakers/')) {
-      return await handleFreshXiaomi(request, context, success) ?? failure('NOT_FOUND', 404, 'Unknown speaker endpoint');
-    }
     if (path.startsWith('/api/admin/')) {
       if (session.account.role !== 'admin') return failure('FORBIDDEN', 403, 'Administrator role required');
       return await handleAdmin(request, url, context, session) ?? failure('NOT_FOUND', 404, 'Unknown administrative endpoint');
@@ -541,10 +570,12 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
     if (path.startsWith('/api/account/playlists')) {
       return await handleAccountPlaylists(request, path, context) ?? failure('NOT_FOUND', 404, 'Unknown playlist endpoint');
     }
+    if (path === '/api/account/history') return await handleListeningHistory(request, context, success);
     if (path === '/api/account/play-events') {
-      if (method === 'GET') return success(await readPlaybackEvents(db, context.accountId, url.searchParams, Date.now(), context));
+      if (method === 'GET') return success(await projectCatalog(db,
+        await readPlaybackEvents(db, context.accountId, url.searchParams, Date.now(), context)));
       if (method === 'POST') {
-        const input = await readBoundedJson(request, 24 * 1024);
+        const input = await readBoundedJson(request, 32 * 1024);
         let background;
         const receipt = await recordPlaybackEvents(db, session, input, Date.now(), {
           sourceContext: { ...context, signal: request.signal, youtube },

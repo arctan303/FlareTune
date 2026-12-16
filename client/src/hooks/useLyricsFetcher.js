@@ -14,6 +14,8 @@ const NO_LYRICS = [{ time: 0, text: '纯音乐，请欣赏' }];
 const EMPTY_LYRICS = [{ time: 0, text: '暂无歌词' }];
 const ERROR_LYRICS = [{ time: 0, text: '歌词加载失败' }];
 const LYRICS_RETRY_DELAYS_MS = [1_500, 3_000];
+const isTransientLyricsError = error => error instanceof TypeError
+    || [408, 425, 429, 500, 502, 503, 504].includes(Number(error?.status));
 const PLACEHOLDER_LYRIC_PATTERN = /^(?:暂无歌词|无歌词|纯音乐(?:\s*[，,、-]?\s*请欣赏)?|此歌曲为纯音乐)[。.!！]?$/;
 const VALID_SYNC_MODES = new Set(['word', 'line', 'none']);
 const validResolvedSource = source => isLyricSourceId(source) || source === 'manual' || source === 'youtube'
@@ -361,6 +363,8 @@ export function createLyricsTranslationPoller({
     let deadlineReached = false;
     let requestGeneration = 0;
     let activeRequest = null;
+    let pendingReads = 0;
+    let consecutiveErrors = 0;
 
     const getMatchingPendingState = () => {
         const state = getPlayerState();
@@ -399,7 +403,11 @@ export function createLyricsTranslationPoller({
         clearScheduled();
         if (!isCurrentPending() || !isVisible()) return;
         const remaining = resultRef ? Number.POSITIVE_INFINITY : getTranslationPollRemaining(startedAt, now());
-        timer = setTimer(() => void poll(remaining <= intervalMs), Math.min(intervalMs, remaining));
+        // Keep short translations responsive. Slow down after each three pending
+        // reads or each consecutive outage, up to eight times the initial delay.
+        const step = Math.min(3, Math.max(Math.floor(pendingReads / 3), consecutiveErrors));
+        const delay = intervalMs * (2 ** step);
+        timer = setTimer(() => void poll(remaining <= delay), Math.min(delay, remaining));
     };
     const poll = async (finalRead = false) => {
         clearScheduled();
@@ -407,8 +415,9 @@ export function createLyricsTranslationPoller({
         const generation = ++requestGeneration;
         const request = { generation, controller: new AbortController() };
         activeRequest = request;
+        let result = null;
         try {
-            await loadDocument(request.controller.signal);
+            result = await loadDocument(request.controller.signal);
         } catch (error) {
             if (generation === requestGeneration && error?.name !== 'AbortError' && finalRead) expire();
         } finally {
@@ -416,6 +425,12 @@ export function createLyricsTranslationPoller({
         }
         if (generation !== requestGeneration) return;
         if (!isCurrentPending()) return;
+        if (result === null) {
+            consecutiveErrors++;
+        } else {
+            consecutiveErrors = 0;
+            pendingReads++;
+        }
         if (!resultRef && (finalRead || getTranslationPollRemaining(startedAt, now()) <= 0)) {
             expire();
             return;
@@ -602,10 +617,7 @@ export async function loadLyricsDocumentIntoStore({
                 result = await fetchLyrics(currentSong, signal ? { signal } : undefined);
                 break;
             } catch (error) {
-                const status = Number(error?.status);
-                const retryable = error instanceof TypeError
-                    || [408, 425, 429, 500, 502, 503, 504].includes(status);
-                if (preserveExisting || !retryable || attempt >= LYRICS_RETRY_DELAYS_MS.length || !isCurrent()) {
+                if (preserveExisting || !isTransientLyricsError(error) || attempt >= LYRICS_RETRY_DELAYS_MS.length || !isCurrent()) {
                     throw error;
                 }
                 await waitBeforeRetry(LYRICS_RETRY_DELAYS_MS[attempt], signal);
@@ -613,16 +625,13 @@ export async function loadLyricsDocumentIntoStore({
         }
         if (!isCurrent()) return null;
         const currentState = store();
-        if (preserveExisting && currentState.lyricsResultRef && !hasSameOriginalDocument(currentState, result)) {
-            // Polling owns the selected result; a later chain result must not
-            // replace its body or attach translation to a different document.
-            return result;
-        }
+        const sameOriginal = preserveExisting && hasSameOriginalDocument(currentState, result);
         const syncQuality = { none: 0, line: 1, word: 2 };
-        if (preserveExisting && currentState.lyrics?.length > 0
-            && (syncQuality[result.syncMode] ?? 0) > (syncQuality[currentState.lyricSyncMode] ?? 0)) {
-            // A background upgrade belongs to the next playback. In-flight
-            // translation polling must not replace this playback's timeline.
+        const upgraded = currentState.lyrics?.length > 0
+            && (syncQuality[result.syncMode] ?? 0) > (syncQuality[currentState.lyricSyncMode] ?? 0);
+        if (preserveExisting && !sameOriginal && (currentState.lyricsResultRef || upgraded)) {
+            // The published original changed. Its translation cannot be applied
+            // to this timeline, so stop polling and keep the playing version.
             setTranslationSnapshot(currentState, {
                 available: Boolean(currentState.translationAvailable),
                 state: currentState.translationAvailable ? 'ready' : 'unavailable',
@@ -630,7 +639,7 @@ export async function loadLyricsDocumentIntoStore({
             });
             return result;
         }
-        if (preserveExisting && hasSameOriginalDocument(currentState, result)) {
+        if (sameOriginal) {
             const currentLyrics = currentState.lyrics;
             const mergedLyrics = mergeTranslationIntoExistingLyrics(currentLyrics, result.lyrics, {
                 allowClear: result.translationState === 'ready',
@@ -651,7 +660,8 @@ export async function loadLyricsDocumentIntoStore({
             store().setLyrics(ERROR_LYRICS);
             store().setLyricsStatus('error');
             resetDocumentMetadata();
-        } else if (error?.name !== 'AbortError' && Number(error?.status) >= 400) {
+        } else if (error?.name !== 'AbortError' && Number(error?.status) >= 400
+            && !(store().lyricsResultRef && isTransientLyricsError(error))) {
             setTranslationSnapshot(store(), {
                 available: Boolean(store().translationAvailable),
                 supported: store().translationSupported,

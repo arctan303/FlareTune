@@ -1,4 +1,4 @@
-import { isYouTubeEntity } from '../../utils/musicSource.js';
+import { sourceLabel } from '../../utils/catalogIdentity.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
 import { User } from 'lucide-react';
@@ -47,7 +47,7 @@ export default function ArtistCard({ artist, onOpen }) {
           {artist.name}
         </span>
         <span className="mt-0.5 text-[12px] text-[var(--muted)] truncate">
-          {subtitle}{isYouTubeEntity(artist) ? ' · YouTube Music' : ''}
+          {[artist.merged ? '' : sourceLabel(artist.source), subtitle].filter(Boolean).join(' · ')}
         </span>
       </div>
     </button>

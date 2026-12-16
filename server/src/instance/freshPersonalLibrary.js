@@ -3,7 +3,9 @@ import { ALBUM_ID_PREFIX, ARTIST_ID_PREFIX, extractBrowseId } from '../sources/y
 import { readBoundedJson } from './httpSecurity.js';
 import { InstanceRequestError } from './freshAuth.js';
 import { accountPlaylistIndexStatement, playlistSummary } from './freshLibrary.js';
-import { withStoredYouTubeArtwork } from './freshVisitedArtists.js';
+import { registerVisitedYouTubeArtist } from './freshVisitedArtists.js';
+import { readArtistLinks } from './freshArtistLinks.js';
+import { projectCatalog } from './catalogProjection.js';
 
 const libraryPath = '/api/account/library';
 const shelfPath = '/api/account/playlist-shelf';
@@ -59,20 +61,35 @@ async function readLayout({ db, accountId }) {
     items: projectLayout(row ? JSON.parse(row.metadata_json) : [], playlists) };
 }
 
-async function withCurrentArtistCovers(db, data) {
-  const artists = data.items.filter(item => item.kind === 'artist' && item.source === 'local');
-  if (!artists.length) return withStoredYouTubeArtwork(db, data);
-  const [projected, { results }] = await Promise.all([
-    withStoredYouTubeArtwork(db, data),
-    db.prepare(`SELECT id, cover_ref, metadata_json FROM artists
-      WHERE source = 'local' AND id IN (SELECT value FROM json_each(?))`)
-      .bind(JSON.stringify(artists.map(item => item.id))).all(),
-  ]);
-  const covers = new Map(results.map(row => [row.id, libraryCoverUrl(formatUnifiedArtist(row).coverUrl)]));
-  return { ...projected, items: projected.items.map(item =>
-    item.kind === 'artist' && item.source === 'local' && covers.has(item.id)
-      ? { ...item, coverUrl: covers.get(item.id) }
-      : item) };
+const groupKey = (item, links) => item.kind === 'artist' ? 'artist:' + (links[item.id] ?? item.id) : key(item);
+
+function grouped(items, links) {
+  const groups = new Map();
+  for (const item of items) {
+    const id = groupKey(item, links);
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(item);
+  }
+  return groups;
+}
+
+// Only collapse for display. Pins are stored by original source identity so
+// members can independently reorder, unpin or later split the same group.
+async function visibleLibrary(db, data, links) {
+  const visible = [...grouped(data.items, links).values()].map(([item]) =>
+    item.kind === 'artist' && links[item.id] ? { ...item, id: links[item.id] } : item);
+  const { albums, artists } = await projectCatalog(db, {
+    albums: visible.filter(item => item.kind === 'album'),
+    artists: visible.filter(item => item.kind === 'artist'),
+  }, { links, pins: true });
+  const entities = new Map([...artists, ...albums].map(item => [key(item), item]));
+  const items = visible.map(item => {
+    const row = entities.get(key(item));
+    if (!row) return item;
+    return { ...item, source: row.source, title: row.name ?? row.title,
+      subtitle: row.artist ?? item.subtitle, coverUrl: libraryCoverUrl(row.coverUrl) };
+  });
+  return { ...data, items };
 }
 
 async function resolvePin(context, ref, youtube, signal) {
@@ -94,6 +111,7 @@ async function resolvePin(context, ref, youtube, signal) {
     if (row) entity = album ? formatUnifiedAlbum(row) : formatUnifiedArtist(row);
   }
   if (entity?.id !== ref.id) throw new InstanceRequestError('LIBRARY_ITEM_NOT_FOUND', 404, 'Album or artist not found');
+  if (epoch && !album) await registerVisitedYouTubeArtist(context, { ...entity, coverUrl: null }, epoch);
   const title = album ? entity.title : entity.name;
   if (typeof title !== 'string' || !title.trim()) {
     throw new InstanceRequestError('LIBRARY_ITEM_UNAVAILABLE', 503, 'Album or artist metadata is unavailable');
@@ -104,7 +122,7 @@ async function resolvePin(context, ref, youtube, signal) {
     localTable: ref.source === 'local' ? (album ? 'albums' : 'artists') : null };
 }
 
-async function storeLayout({ db, accountId, session }, current, items, pin) {
+async function storeLayout({ db, accountId, session }, current, items, pin, linkRevision) {
   const now = new Date().toISOString();
   const stored = items.map(item => isPlaylist(item) ? playlistRef(item.id) : item);
   const playlistIds = items.filter(isPlaylist).map(item => item.id);
@@ -114,6 +132,7 @@ async function storeLayout({ db, accountId, session }, current, items, pin) {
       (account_id, ref_type, ref_id, sort_order, metadata_json, created_at)
     SELECT ?, 'layout', 'personal', ?, ?, ?
     WHERE COALESCE((SELECT sort_order FROM member_library_refs WHERE account_id = ? AND ${layout}), 0) = ?
+      AND COALESCE((SELECT revision FROM instance_settings WHERE key = 'catalog.artistLinks'), 0) = ?
       AND EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
         JOIN account_credentials c USING (account_id) WHERE s.token_hash = ? AND s.account_id = ?
           AND s.revoked_at IS NULL AND s.expires_at > ? AND s.mode = 'normal'
@@ -126,7 +145,7 @@ async function storeLayout({ db, accountId, session }, current, items, pin) {
     ON CONFLICT(account_id, ref_type, ref_id) DO UPDATE SET
       sort_order = excluded.sort_order, metadata_json = excluded.metadata_json, created_at = excluded.created_at
     RETURNING sort_order`)
-    .bind(accountId, current.revision + 1, JSON.stringify(stored), now, accountId, current.revision,
+    .bind(accountId, current.revision + 1, JSON.stringify(stored), now, accountId, current.revision, linkRevision,
       session.tokenHash, accountId, now, accountId, playlistIds.length, accountId, JSON.stringify(playlistIds),
       pin?.epoch ?? null, pin?.epoch ?? null, pin?.sourceVersion ?? null,
       ...(pin?.localTable ? [pin.item.id] : [])).first();
@@ -153,7 +172,8 @@ export async function handleFreshPersonalLibrary(request, url, context, youtube,
   const shelfOnly = url.pathname === shelfPath;
   if (!shelfOnly && url.pathname !== libraryPath) return null;
   if (url.search) throw invalid();
-  const respond = async data => success(shelfOnly ? shelfProjection(data) : await withCurrentArtistCovers(context.db, data));
+  const { links, revision: linkRevision } = await readArtistLinks(context);
+  const respond = async data => success(shelfOnly ? shelfProjection(data) : await visibleLibrary(context.db, data, links));
   if (request.method === 'GET') return respond(await readLayout(context));
   if (request.method !== 'PUT') throw new InstanceRequestError('METHOD_NOT_ALLOWED', 405, 'Use GET or PUT');
   const body = await readBoundedJson(request, 64 * 1024);
@@ -165,14 +185,14 @@ export async function handleFreshPersonalLibrary(request, url, context, youtube,
     let pin;
     for (let attempt = 0; attempt < 3; attempt++) {
       const current = await readLayout(context);
-      const present = current.items.some(item => key(item) === key(ref));
+      const present = current.items.some(item => groupKey(item, links) === groupKey(ref, links));
       if (present === add) return respond(current);
       if (add && current.items.filter(item => !isPlaylist(item)).length >= maxPins) {
         throw new InstanceRequestError('LIBRARY_LIMIT_REACHED', 409, 'Personal library pin limit reached');
       }
       if (add) pin ??= await resolvePin(context, ref, youtube, request.signal);
-      const items = add ? [...current.items, pin.item] : current.items.filter(item => key(item) !== key(ref));
-      const saved = await storeLayout(context, current, items, pin);
+      const items = add ? [...current.items, pin.item] : current.items.filter(item => groupKey(item, links) !== groupKey(ref, links));
+      const saved = await storeLayout(context, current, items, pin, linkRevision);
       if (saved) return respond(saved);
       if (pin?.epoch) {
         const latest = await youtube.getStatus(context);
@@ -190,9 +210,18 @@ export async function handleFreshPersonalLibrary(request, url, context, youtube,
   });
   const current = await readLayout(context);
   if (current.revision !== body.expectedRevision) throw conflict();
-  const items = reorder(requested, current.items, shelfOnly);
+  let items;
+  if (shelfOnly) items = reorder(requested, current.items, true);
+  else {
+    const groups = grouped(current.items, links);
+    const wanted = requested.map(item => groupKey(item, links));
+    if (new Set(wanted).size !== wanted.length) throw invalid();
+    if (wanted.length !== groups.size || wanted.some(id => !groups.has(id))) throw conflict();
+    if (wanted.every((id, i) => id === [...groups.keys()][i])) return respond(current);
+    items = wanted.flatMap(id => groups.get(id));
+  }
   if (items.every((item, index) => item === current.items[index])) return respond(current);
-  const saved = await storeLayout(context, current, items);
+  const saved = await storeLayout(context, current, items, null, linkRevision);
   if (!saved) throw conflict();
   return respond(saved);
 }

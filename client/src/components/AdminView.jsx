@@ -7,7 +7,6 @@ import { useUIStore } from '../store/useUIStore.js';
 import { getInstanceStatus } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
 import { validLocalPassword } from '../instance/state.js';
-import AdminCatalogSection from './AdminCatalogSection.jsx';
 import PageBackButton from './PageBackButton.jsx';
 import Section from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
@@ -23,7 +22,7 @@ import {
 } from '../instance/adminApi.js';
 
 const tabs = [
-  ['general', '常规'], ['access', '访问'], ['catalog', '曲库'],
+  ['general', '常规'], ['access', '访问'],
   ['accounts', '账号'], ['system', '系统'],
 ];
 export default function AdminView({ onBack, embeddedTab, onTabChange }) {
@@ -33,7 +32,7 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
   const isAdmin = authSession.user?.role === 'admin';
   const [selectedTab, setTab] = React.useState('general');
   const tab = embeddedTab || selectedTab;
-  const resource = tab === 'accounts' ? 'accounts' : tab === 'catalog' ? null : 'settings';
+  const resource = tab === 'accounts' ? 'accounts' : 'settings';
   const showStatus = tab === 'system';
   const load = React.useCallback(signal => {
     if (!isAdmin || !resource) return null;
@@ -252,41 +251,40 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
           )}
 
           {/* 曲库 */}
-          {tab === 'catalog' && <AdminCatalogSection />}
 
           {/* 账号 */}
           {tab === 'accounts' && (
-            <div className="space-y-4">
-              {/* 顶部操作与概览栏 */}
-              <div className="wallpaper-content-surface flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] shadow-2xs">
+            <div>
+              {/* 顶部操作与概览栏（扁平无框） */}
+              <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-[var(--line)]">
                 <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-bold text-[var(--ink)]">{t("账号列表")}</h2>
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--line)] text-[var(--muted)] font-mono font-medium">
+                  <h2 className="text-[15px] font-semibold text-[var(--ink)]">{t("账号列表")}</h2>
+                  <span className="text-[13px] text-[var(--muted)] font-mono">
                     {overview.accounts?.length || 0}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
+                <SettingsActions>
+                  <SettingsButton
                     type="button"
+                    variant="icon"
                     onClick={() => void refresh()}
                     disabled={loading || busy}
                     aria-label={t("刷新数据")}
                     title={t("刷新数据")}
-                    className="inline-flex items-center justify-center h-8 w-8 rounded-xl border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-raised)] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer transition-all shadow-2xs disabled:opacity-50"
                   >
-                    <RefreshCw size={13} className={loading ? 'animate-spin text-[var(--accent)]' : ''} />
-                  </button>
+                    <RefreshCw size={18} className={loading ? 'animate-spin text-[var(--accent)]' : ''} aria-hidden="true" />
+                  </SettingsButton>
                   <SettingsButton
                     type="button"
-                    variant="primary"
+                    variant="icon"
                     onClick={() => { setMessage(''); setIsCreatingAccount(true); }}
-                    className="inline-flex items-center gap-1.5"
+                    aria-label={t("创建新账号")}
+                    title={t("创建新账号")}
                   >
-                    <UserPlus size={14} />
-                    <span>{t("创建新账号")}</span>
+                    <UserPlus size={19} aria-hidden="true" />
                   </SettingsButton>
-                </div>
+                </SettingsActions>
               </div>
 
               {/* 创建账号弹窗 */}
@@ -318,8 +316,8 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
                 </SettingsEditDialog>
               )}
 
-              {/* 现有账号列表 */}
-              <div className="space-y-2.5">
+              {/* 现有账号列表（扁平细线分隔） */}
+              <div className="divide-y divide-[var(--line)] border-b border-[var(--line)]">
                 {overview.accounts?.length ? (
                   overview.accounts.map((account) => (
                     <AccountRow
@@ -336,7 +334,7 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
                     />
                   ))
                 ) : (
-                  <div className="wallpaper-content-surface p-8 text-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--muted)]">{t("暂无账号数据。")}</div>
+                  <div className="py-8 text-center text-[14px] text-[var(--muted)]">{t("暂无账号数据。")}</div>
                 )}
               </div>
             </div>
@@ -344,58 +342,57 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
 
           {/* 系统 */}
           {tab === 'system' && (
-            <div className="space-y-6">
+            <div className="divide-y divide-[var(--line)] border-b border-[var(--line)]">
               <Section
                 title={t("实例与网络配置")}
                 action={
-                  <button
+                  <SettingsButton
                     type="button"
+                    variant="icon"
                     onClick={() => void refresh()}
                     disabled={loading || busy}
                     aria-label={t("刷新数据")}
                     title={t("刷新数据")}
-                    className="inline-flex items-center justify-center h-8 w-8 rounded-xl border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-raised)] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer transition-all shadow-2xs disabled:opacity-50"
                   >
-                    <RefreshCw size={13} className={loading ? 'animate-spin text-[var(--accent)]' : ''} />
-                  </button>
+                    <RefreshCw size={18} className={loading ? 'animate-spin text-[var(--accent)]' : ''} aria-hidden="true" />
+                  </SettingsButton>
                 }
               >
                 <div className="divide-y divide-[var(--line)]">
-                  <div className="flex flex-wrap items-center justify-between gap-4 py-3 first:pt-0">
+                  <div className="settings-row">
                     <div>
-                      <span className="block text-xs font-semibold text-[var(--muted)]">{t("实例名称")}</span>
-                      <strong className="text-sm font-bold text-[var(--ink)] mt-0.5 block">{overview.settings['instance.name']?.value || t("未命名实例")}</strong>
+                      <span className="settings-row__label block">{t("实例名称")}</span>
+                      <span className="mt-0.5 block text-[14px] text-[var(--muted)]">{overview.settings['instance.name']?.value || t("未命名实例")}</span>
                     </div>
                     <SettingsButton
                       type="button"
+                      variant="icon"
+                      title={t("修改名称")}
+                      aria-label={t("修改名称")}
                       onClick={() => { setMessage(''); settingRevision.current['instance.name'] = overview.settings['instance.name'].revision; setNameEditorOpen(true); }}
-                      className="inline-flex items-center gap-1.5"
                     >
-                      <Edit3 size={13} className="shrink-0" />
-                      <span>{t("修改名称")}</span>
+                      <Edit3 size={18} aria-hidden="true" />
                     </SettingsButton>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-4 py-3 last:pb-0">
+                  <div className="settings-row">
                     <div className="min-w-0">
-                      <span className="block text-xs font-semibold text-[var(--muted)]">{t("附加允许来源 (CORS)")}</span>
-                      <div className="mt-0.5 text-xs text-[var(--ink)]">
+                      <span className="settings-row__label block">{t("附加允许来源 (CORS)")}</span>
+                      <div className="mt-0.5 text-[14px] text-[var(--muted)]">
                         {overview.settings['cors.allowed_origins']?.value?.length ? (
-                          <>
-                            <strong className="font-semibold">{overview.settings['cors.allowed_origins'].value.length} {t("个来源")}</strong>
-                            <p className="mt-0.5 break-all text-[11px] text-[var(--muted)]">{overview.settings['cors.allowed_origins'].value.slice(0, 3).join(' · ')}</p>
-                          </>
+                          <span>{overview.settings['cors.allowed_origins'].value.length} {t("个来源")} · {overview.settings['cors.allowed_origins'].value.slice(0, 3).join(' · ')}</span>
                         ) : (
-                          <span className="text-[var(--muted)]">{t("未配置附加来源")}</span>
+                          <span>{t("未配置附加来源")}</span>
                         )}
                       </div>
                     </div>
                     <SettingsButton
                       type="button"
+                      variant="icon"
+                      title={t("管理来源")}
+                      aria-label={t("管理来源")}
                       onClick={() => { setMessage(''); settingRevision.current['cors.allowed_origins'] = overview.settings['cors.allowed_origins'].revision; setOriginsEditorOpen(true); }}
-                      className="inline-flex items-center gap-1.5"
                     >
-                      <Globe size={13} className="shrink-0" />
-                      <span>{t("管理来源")}</span>
+                      <Globe size={18} aria-hidden="true" />
                     </SettingsButton>
                   </div>
                 </div>
@@ -410,24 +407,24 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
           )}
         </>
       )}
-      {isAdmin && showStatus && <div className="space-y-6">
+      {isAdmin && showStatus && <div className="divide-y divide-[var(--line)] border-b border-[var(--line)]">
         <GoogleAdminSettings key={`google:${accountId}`} session={authSession} />
         <Section title={t("运行概况")}>
-          <dl className="grid gap-4 sm:grid-cols-2">
-            <div className="wallpaper-content-surface p-4 rounded-2xl bg-[var(--surface)] border border-[var(--line)]">
-              <dt className="text-xs text-[var(--muted)]">{t("应用版本")}</dt>
-              <dd className="mt-1 text-sm font-bold text-[var(--ink)]">FlareTune {__APP_VERSION__}</dd>
+          <div className="divide-y divide-[var(--line)]">
+            <div className="settings-row">
+              <span className="settings-row__label">{t("应用版本")}</span>
+              <span className="text-[14px] text-[var(--muted)]">FlareTune {__APP_VERSION__}</span>
             </div>
-            <div className="wallpaper-content-surface p-4 rounded-2xl bg-[var(--surface)] border border-[var(--line)]">
-              <dt className="text-xs text-[var(--muted)]">{t("实例状态")}</dt>
-              <dd className="mt-1 text-sm font-bold flex items-center gap-1.5">
+            <div className="settings-row">
+              <span className="settings-row__label">{t("实例状态")}</span>
+              <span className="inline-flex items-center gap-1.5 text-[14px]">
                 <span className={`w-2 h-2 rounded-full ${status?.state === 'ready' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                 <span className={status?.state === 'ready' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'}>
                   {status?.state === 'ready' ? t("就绪 (Ready)") : t("暂时无法验证")}
                 </span>
-              </dd>
+              </span>
             </div>
-          </dl>
+          </div>
         </Section>
       </div>}
     </div>

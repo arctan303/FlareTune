@@ -1,5 +1,5 @@
 import { parseBlob } from 'music-metadata';
-import { AUDIO_TYPES, COVER_TYPES, WORKER_MAX_BYTES, catalogDuplicateMatches, catalogSaveApplied, duplicateMatches, fileIdentity, folderLanguage, replacementSongBody } from '../core.mjs';
+import { AUDIO_TYPES, COVER_TYPES, WORKER_MAX_BYTES, catalogDuplicateMatches, catalogSaveApplied, duplicateMatches, fileIdentity, folderLanguage, formatIngestArtist, replacementSongBody } from '../core.mjs';
 import { suggestSongLanguage } from '../../../client/src/utils/songLanguageSuggestion.js';
 import { catalogSongBody } from '../../../client/src/utils/catalogSongDraft.js';
 import { compareSongIdentity, duplicateReviewSignature } from '../../../client/src/utils/songDuplicateCheck.js';
@@ -327,7 +327,7 @@ async function readEntry(file) {
   const language = languageMode === 'folder' ? folder || suggested.code : suggested.code;
   const draft = old.draft || {
     id: `song_${crypto.randomUUID()}`, title: common.title?.trim() || file.name.replace(/\.[^.]+$/, ''),
-    artist: common.artist?.trim() || common.artists?.join('、') || '', album: common.album?.trim() || '',
+    artist: formatIngestArtist(common), album: common.album?.trim() || '',
     duration, language,
   };
   if (old.draft && languageMode !== 'manual') draft.language = language;

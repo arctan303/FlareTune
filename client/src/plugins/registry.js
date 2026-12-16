@@ -1,10 +1,10 @@
-import { Speaker, Info, Link2, Play, Puzzle, Settings, Activity, Library, ListMusic, Music, Shuffle, MessageCircle, Languages, Trash2 } from 'lucide-react';
+import { Info, Link2, Play, Puzzle, Settings, Activity, Library, ListMusic, Music, Shuffle, MessageCircle, Languages, Trash2 } from 'lucide-react';
 import { compiledPluginManifests } from '../../../shared/plugins/catalog.js';
 import { validatePluginManifests, resolvePluginAvailability, canAccessPluginDeclaration, isPluginVisibleToRole } from '../../../shared/plugins/manifest.js';
 export { canAccessPluginDeclaration, isPluginVisibleToRole } from '../../../shared/plugins/manifest.js';
 import { pluginBindings } from './compiled.js';
 
-const hostIcons = Object.freeze({ speaker: Speaker, info: Info, link: Link2, play: Play, puzzle: Puzzle,
+const hostIcons = Object.freeze({ info: Info, link: Link2, play: Play, puzzle: Puzzle,
   settings: Settings, activity: Activity, library: Library, list: ListMusic, music: Music, shuffle: Shuffle, message: MessageCircle, lyrics: Languages, trash: Trash2 });
 const roleFor = ({ isAdmin = false, authenticated = true, role } = {}) => authenticated ? role || (isAdmin ? 'admin' : 'member') : null;
 const canAccess = (declaration, options) => canAccessPluginDeclaration(declaration, roleFor(options));

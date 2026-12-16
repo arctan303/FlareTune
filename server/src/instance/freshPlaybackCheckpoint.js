@@ -1,3 +1,4 @@
+import { projectCatalog } from './catalogProjection.js';
 import { formatUnifiedTrack } from '../sources/registry.js';
 import { unavailableYouTubeTrackState, YOUTUBE_EXTENSION_ID } from '../sources/youtube/extension-store.js';
 import { InstanceRequestError, liveNormalSession } from './freshAuth.js';
@@ -180,20 +181,21 @@ async function resolveCheckpointTracks(db, ids, sourceContext) {
       },
   ));
 
-  const resolved = new Map(formatted.map(track => [track.id, track]));
+  let resolved = new Map(formatted.map(track => [track.id, track]));
   if (remoteIds.length && sourceContext?.youtube && !youtubeState) {
     await resolveUncachedYouTubeTracks(sourceContext, remoteIds, resolved, { signal: sourceContext.signal });
   }
   if ([...resolved.values()].some(track => track.source === YOUTUBE_EXTENSION_ID)) {
     try {
       const enriched = await withStoredYouTubeArtwork(db, { tracks: [...resolved.values()] });
-      if (Array.isArray(enriched?.tracks)) return new Map(enriched.tracks.map(track => [track.id, track]));
+      if (Array.isArray(enriched?.tracks)) resolved = new Map(enriched.tracks.map(track => [track.id, track]));
     } catch {
       // Keep resolved tracks if optional artwork lookup fails.
     }
   }
 
-  return resolved;
+  const { tracks } = await projectCatalog(db, { tracks: [...resolved.values()] });
+  return new Map(tracks.map(track => [track.id, track]));
 }
 
 export async function readPlaybackCheckpoint(db, accountId, sourceContext) {
@@ -230,31 +232,36 @@ export async function readPlaybackCheckpoint(db, accountId, sourceContext) {
   };
 }
 
-export async function deletePlaybackCheckpoint(db, session, now = Date.now()) {
-  const { accountId } = session.account;
-  const updatedAt = Math.trunc(now);
-  const isoNow = new Date(updatedAt).toISOString();
-  const active = [session.tokenHash, accountId, isoNow];
-  let results;
+// A returned row already proves the session was active at the write. Only a
+// no-op needs another read to distinguish a revoked writer from an empty queue.
+async function guardedCheckpointChange(db, sql, values, active) {
+  let row;
   try {
-    results = await db.batch([
-      // Keep the account's revision so a later queue is newer for every client.
-      db.prepare(`UPDATE member_playback_checkpoint SET track_id = '', position_sec = 0,
-          queue_track_ids_json = '[]', queue_index = 0, device_id = '', device_label = '',
-          revision = revision + 1, updated_at = ?
-        WHERE account_id = ? AND track_id <> '' AND ${liveNormalSession}`)
-        .bind(updatedAt, accountId, ...active),
-      db.prepare(`SELECT ${liveNormalSession} AS allowed`).bind(...active),
-    ]);
+    row = await db.prepare(sql).bind(...values, ...active).first();
   } catch (error) {
     if (isMissingTableError(error)) {
       throw new InstanceRequestError('CHECKPOINT_UNAVAILABLE', 404, 'Playback checkpoint migration is pending');
     }
     throw error;
   }
-  if (results[1]?.results?.[0]?.allowed !== 1) {
+  if (row) return row;
+  const check = await db.prepare(`SELECT ${liveNormalSession} AS allowed`).bind(...active).first();
+  if (check?.allowed !== 1) {
     throw new InstanceRequestError('UNAUTHORIZED', 401, 'Session is no longer active');
   }
+  return null;
+}
+
+export async function deletePlaybackCheckpoint(db, session, now = Date.now()) {
+  const { accountId } = session.account;
+  const updatedAt = Math.trunc(now);
+  const active = [session.tokenHash, accountId, new Date(updatedAt).toISOString()];
+  // Keep the account's revision so a later queue is newer for every client.
+  await guardedCheckpointChange(db, `UPDATE member_playback_checkpoint SET track_id = '', position_sec = 0,
+      queue_track_ids_json = '[]', queue_index = 0, device_id = '', device_label = '',
+      revision = revision + 1, updated_at = ?
+    WHERE account_id = ? AND track_id <> '' AND ${liveNormalSession}
+    RETURNING revision`, [updatedAt, accountId], active);
   return { cleared: true, checkpoint: null };
 }
 
@@ -265,51 +272,27 @@ export async function writePlaybackCheckpoint(db, session, body, now = Date.now(
   const input = normalizeCheckpointInput(body);
   const { accountId } = session.account;
   const updatedAt = Math.trunc(now);
-  const isoNow = new Date(updatedAt).toISOString();
-  const active = [session.tokenHash, accountId, isoNow];
-  let results;
-  try {
-    results = await db.batch([
-      db.prepare(`INSERT INTO member_playback_checkpoint (
-          account_id, track_id, position_sec, queue_track_ids_json, queue_index,
-          device_id, device_label, revision, updated_at
-        )
-        SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?
-        WHERE ${liveNormalSession}
-        ON CONFLICT(account_id) DO UPDATE SET
-          track_id = excluded.track_id,
-          position_sec = excluded.position_sec,
-          queue_track_ids_json = excluded.queue_track_ids_json,
-          queue_index = excluded.queue_index,
-          device_id = excluded.device_id,
-          device_label = excluded.device_label,
-          revision = member_playback_checkpoint.revision + 1,
-          updated_at = excluded.updated_at
-        RETURNING track_id, position_sec, queue_track_ids_json, queue_index,
-          device_id, device_label, revision, updated_at`)
-        .bind(
-          accountId,
-          input.trackId,
-          input.positionSec,
-          JSON.stringify(input.queueTrackIds),
-          input.queueIndex,
-          input.deviceId,
-          input.deviceLabel,
-          updatedAt,
-          ...active,
-        ),
-      db.prepare(`SELECT ${liveNormalSession} AS allowed`).bind(...active),
-    ]);
-  } catch (error) {
-    if (isMissingTableError(error)) {
-      throw new InstanceRequestError('CHECKPOINT_UNAVAILABLE', 404, 'Playback checkpoint migration is pending');
-    }
-    throw error;
-  }
-  if (results[1]?.results?.[0]?.allowed !== 1) {
-    throw new InstanceRequestError('UNAUTHORIZED', 401, 'Session is no longer active');
-  }
-  const saved = results[0]?.results?.[0];
+  const active = [session.tokenHash, accountId, new Date(updatedAt).toISOString()];
+  const saved = await guardedCheckpointChange(db, `INSERT INTO member_playback_checkpoint (
+      account_id, track_id, position_sec, queue_track_ids_json, queue_index,
+      device_id, device_label, revision, updated_at
+    )
+    SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?
+    WHERE ${liveNormalSession}
+    ON CONFLICT(account_id) DO UPDATE SET
+      track_id = excluded.track_id,
+      position_sec = excluded.position_sec,
+      queue_track_ids_json = excluded.queue_track_ids_json,
+      queue_index = excluded.queue_index,
+      device_id = excluded.device_id,
+      device_label = excluded.device_label,
+      revision = member_playback_checkpoint.revision + 1,
+      updated_at = excluded.updated_at
+    RETURNING track_id, position_sec, queue_track_ids_json, queue_index,
+      device_id, device_label, revision, updated_at`, [
+    accountId, input.trackId, input.positionSec, JSON.stringify(input.queueTrackIds),
+    input.queueIndex, input.deviceId, input.deviceLabel, updatedAt,
+  ], active);
   if (!saved) {
     throw new InstanceRequestError('INTERNAL_ERROR', 503, 'Playback checkpoint unavailable');
   }

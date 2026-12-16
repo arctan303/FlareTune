@@ -5,12 +5,13 @@ import { createBackgroundModuleHarness, flushBackgroundAsync } from '../test/ful
 const flatten = node => node && typeof node === 'object'
   ? [node, ...(node.props?.children || []).flat(Infinity).flatMap(flatten)] : [];
 const text = node => typeof node === 'string' ? node : node?.props?.children?.flat(Infinity).map(text).join('') ?? '';
-const button = (tree, label) => flatten(tree).find(node => node.type === 'button' && text(node) === label);
+const button = (tree, label) => flatten(tree).find(node => node.type === 'button' && (text(node) === label || node.props?.['aria-label'] === label));
 
-function settingsHarness(request, { currentSong = () => null, exportName } = {}) {
-  return createBackgroundModuleHarness({ file: new URL('./LyricWorkbenchSettings.jsx', import.meta.url), exportName, globals: { AbortController, AbortSignal },
+function settingsHarness(request, { currentSong = () => null, exportName, file = './LyricWorkbenchSettings.jsx' } = {}) {
+  return createBackgroundModuleHarness({ file: new URL(file, import.meta.url), exportName, globals: { AbortController, AbortSignal },
     modules: {
-      '../../../shared/lyricSources.js': { LYRIC_TRANSLATION_TARGETS: ['zh'], MAX_LYRIC_SOURCES: 8 },
+      'lucide-react': new Proxy({}, { get: () => 'icon' }),
+      '../../../shared/lyricSources.js': { LYRIC_TRANSLATION_TARGETS: ['zh', 'en'], MAX_LYRIC_SOURCES: 8 },
       '../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js': { translationTargetLabel: value => value },
       '../i18n/index.js': { t: (value, fields) => value.replace(/\{(\w+)\}/gu, (_, key) => fields?.[key] ?? key),
         useLocale: () => 'zh', formatNumber: value => new Intl.NumberFormat('zh').format(value) },
@@ -50,6 +51,71 @@ test('editing lyric policy survives a same-account session refresh and saves wit
   harness.unmount();
 });
 
+test('inline translation language cancels locally and retries without losing the shared policy', async () => {
+  const writes = [];
+  const policy = { revision: 4, value: { onlineEnabled: true, targetLanguage: 'zh' } };
+  const harness = settingsHarness(async (_path, options) => {
+    if (options.method !== 'PUT') return policy;
+    writes.push(options.body);
+    if (writes.length === 1) throw new Error('offline');
+    return { revision: 5, value: options.body.value };
+  }, { file: './LyricTranslationLanguageSettings.jsx' });
+  harness.render({ session: { user: { accountId: 'admin' }, csrfToken: 'csrf' } });
+  await flushBackgroundAsync();
+  const field = type => flatten(harness.render()).find(node => node.type === type);
+  const change = () => field('select').props.onChange({ target: { value: 'en' } });
+  assert.equal(field('dialog'), undefined);
+  change();
+  button(harness.render(), '取消').props.onClick();
+  assert.equal(field('select').props.value, 'zh');
+  assert.equal(writes.length, 0);
+  change();
+  await field('form').props.onSubmit({ preventDefault() {} });
+  assert.equal(field('select').props.value, 'en');
+  assert.ok(button(harness.render(), '保存'));
+  await field('form').props.onSubmit({ preventDefault() {} });
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].expectedRevision, 4);
+  assert.equal(writes[1].value.onlineEnabled, true);
+  assert.equal(writes[1].value.targetLanguage, 'en');
+  assert.equal(button(harness.render(), '保存'), undefined);
+  harness.unmount();
+});
+
+test('content language submits only confirmed changes and detects a server ignoring script preferences', async () => {
+  const writes = [];
+  const policy = { revision: 3, value: { onlineEnabled: true, targetLanguage: 'ja', chineseScript: 'original' } };
+  const harness = settingsHarness(async (_path, options) => {
+    if (options.method !== 'PUT') return policy;
+    writes.push(options.body);
+    if (writes.length === 1) throw new Error('offline');
+    if (writes.length === 2) return { revision: 4, value: options.body.value };
+    return { revision: 5, value: { onlineEnabled: true, targetLanguage: 'ja' } };
+  }, { file: './LyricTranslationLanguageSettings.jsx' });
+  harness.render({ session: { user: { accountId: 'admin' }, csrfToken: 'csrf' } });
+  await flushBackgroundAsync();
+  const view = () => flatten(harness.render());
+  const script = () => view().find(node => node.props?.['aria-label'] === '中文简繁转换');
+  const change = value => script().props.onChange({ target: { value } });
+  const save = () => view().find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  change('traditional');
+  button(harness.render(), '取消').props.onClick();
+  assert.equal(script().props.value, 'original');
+  assert.equal(writes.length, 0);
+  change('simplified');
+  await save();
+  assert.equal(script().props.value, 'simplified');
+  await save();
+  assert.equal(writes[1].value.targetLanguage, 'ja');
+  assert.equal(writes[1].value.chineseScript, 'simplified');
+  assert.equal(button(harness.render(), '保存'), undefined);
+  change('traditional');
+  await save();
+  assert.equal(script(), undefined);
+  assert.match(text(harness.render()), /简繁转换未保存/);
+  harness.unmount();
+});
+
 test('DeepSeek thinking starts off and shares the lyric settings draft and save lifecycle', async () => {
   const mutations = [];
   const plans = [
@@ -68,11 +134,11 @@ test('DeepSeek thinking starts off and shares the lyric settings draft and save 
   const open = () => view().find(node => node.type === 'section').props.action.props.onClick();
   const thinking = () => view().find(node => node.type === 'toggle' && node.props.label === '思考模式');
   const select = value => view().find(node => node.type === 'select').props.onChange({ target: { value } });
-  const summaryState = () => text(view().filter(node => node.type === 'dd')[2]);
+  const summaryState = () => view().find(node => node.type === 'section').props.meta;
   harness.render({ session: { user: { accountId: 'admin' }, csrfToken: 'csrf' } });
   await flushBackgroundAsync();
 
-  assert.equal(summaryState(), '已停用');
+  assert.equal(summaryState(), '联网获取歌词 · 歌词 AI');
   open();
   assert.equal(thinking().props.checked, false);
   assert.equal(thinking().props['aria-describedby'], thinking().props.description.props.id);
@@ -82,7 +148,7 @@ test('DeepSeek thinking starts off and shares the lyric settings draft and save 
   assert.equal(thinking(), undefined);
   select('deepseek');
   assert.equal(thinking().props.checked, true);
-  assert.equal(summaryState(), '已停用');
+  assert.equal(summaryState(), '联网获取歌词 · 歌词 AI');
   view().find(node => node.type === 'dialog').props.onClose();
   assert.equal(mutations.length, 0);
 
@@ -94,7 +160,9 @@ test('DeepSeek thinking starts off and shares the lyric settings draft and save 
   assert.equal(mutations.length, 1);
   assert.equal(mutations[0].value.thinkingEnabled, true);
   assert.equal(mutations[0].expectedRevision, 4);
-  assert.equal(summaryState(), '已启用');
+  assert.equal(summaryState(), '联网获取歌词 · 歌词 AI');
+  open();
+  assert.equal(thinking().props.checked, true);
   harness.unmount();
 });
 

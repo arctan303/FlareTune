@@ -107,3 +107,14 @@ test('browser source metadata retains public stable references without transient
     artists:[{id:'yt:artist:UCtest',name:'A'}],albumId:'yt:album:MPREb_a'});
   assert.deepEqual(songSourceMetadata({id:'local'}),{});
 });
+
+test('credits retain a canonical artist independent of the recording source', () => {
+  const primary = { id: 'art_loc_jay', name: '周杰伦', source: 'local' };
+  const recording = { source: 'youtube', id: 'trk_youtube_test', artists: [primary], artist: primary.name };
+  assert.deepEqual(artistFromSong(recording), { ...primary, coverUrl: undefined });
+  assert.deepEqual(songSourceMetadata(recording).artists, [primary]);
+  const external = { source: 'local', id: 'trk_loc_song', artistId: 'art_youtube_UCtest', artist: 'Artist' };
+  assert.equal(artistFromSong(external).source, 'youtube');
+  assert.equal(artistFromSong(external).id, 'art_youtube_UCtest');
+  assert.equal(artistIdentity({ ...primary, canonicalArtistId: 'art_youtube_UCtest' }), 'art_youtube_UCtest');
+});

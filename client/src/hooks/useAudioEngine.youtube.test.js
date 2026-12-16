@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBackgroundModuleHarness } from '../test/fullscreenBackgroundHarness.js';
 import { usePlayStatsStore, resetStats, resetSyncBackoff } from '../store/playStatsTestSupport.js';
+import { createListeningClock, createListeningSession } from '../store/listeningSession.js';
 
 function engine(song,duration=200) {
   const audio={currentTime:0,duration,paused:false,playbackRate:1};
+  const recorded=[];
+  const account={authenticated:true,user:{accountId:'A'}};
   const state={currentSong:song,duration,shouldAutoPlay:false,lyrics:[],lyricSyncMode:'none',currentLyricIndex:0,
+    listeningSession:createListeningSession(),
     setProgress(){},setIsBuffering(){},setIsPlaying(){},setShouldAutoPlay(){},playNext(){},tryPlay(){}};
   const player=selector=>selector(state);player.getState=()=>state;player.subscribe=()=>()=>{};
   const fixture=createBackgroundModuleHarness({file:new URL('./useAudioEngine.js',import.meta.url),exportName:'useAudioEngine',
@@ -13,8 +17,9 @@ function engine(song,duration=200) {
       '../i18n/index.js':{t:value=>value},'zustand/react/shallow':{useShallow:value=>value},
       '../store/usePlayerStore.js':{usePlayerStore:player},
       '../store/usePlayStatsStore.js':{usePlayStatsStore},
-      '../store/usePlayHistoryStore.js':{usePlayHistoryStore:{getState:()=>({addSong(){}})}},
-      '../store/useUIStore.js':{useUIStore:{getState:()=>({authSession:{authenticated:true}})},showToast(){}},
+      '../store/listeningSession.js':{createListeningClock},
+      '../store/usePlayHistoryStore.js':{usePlayHistoryStore:{getState:()=>({recordQualifiedPlay(...args){recorded.push(args);}})}},
+      '../store/useUIStore.js':{useUIStore:{getState:()=>({authSession:account})},showToast(){}},
       '../components/fullscreen/audioAnalyserResource.js':{invalidateAudioAnalyser(){},markAudioAnalyserPlaying(){}},
       '../services/lyricPlaybackClock.js':{lyricPlaybackClock:{attach(){},detach(){},sample(){},subscribe:()=>()=>{}}},
       '../store/useSleepTimerStore.js':{useSleepTimerStore:{getState:()=>({consumeEndOfTrack:()=>false})}},
@@ -24,7 +29,7 @@ function engine(song,duration=200) {
   });
   const props={audioRef:{current:audio},claimPlayback(){},persistPosition(){},persistPositionThrottled(){},persistSeekPosition(){},restorePosition(){}};
   const {audioHandlers}=fixture.render(props);
-  return {...fixture,audio,state,tick(time){audio.currentTime=time;audioHandlers.onTimeUpdate();}};
+  return {...fixture,audio,state,audioHandlers,recorded,account,tick(time){audio.currentTime=time;audioHandlers.onTimeUpdate();}};
 }
 
 test('YT playback counts only qualified listening, ignoring seeks/paused progress and preserving one event per play', () => {
@@ -44,6 +49,37 @@ test('YT playback counts only qualified listening, ignoring seeks/paused progres
     for(let second=51;second<=70;second++)fixture.tick(second);
     assert.equal(usePlayStatsStore.getState().pendingQueue.length,1);
   }finally{fixture.unmount();resetSyncBackoff();}
+});
+
+test('play and seek events cannot manufacture history or restart a qualified play', () => {
+  resetStats({ ownerSubject:'A', identityReady:true });
+  const song = { id:'track', title:'Song', audio_url:'/media/song.mp3' };
+  const fixture = engine(song);
+  const { state, audioHandlers, audio, recorded, tick } = fixture;
+  const origin = { kind:'playlist', id:'small' };
+  try {
+    state.listeningSession.begin(song, { list:[song], origin });
+    audioHandlers.onPlay();
+    audioHandlers.onPlaying({ currentTarget:audio });
+    for (let n=1;n<=15;n++) tick(n);
+    audio.currentTime += 1;
+    audioHandlers.onSeeking({ currentTarget:audio });
+    audioHandlers.onSeeked({ currentTarget:audio });
+    for (let n=17;n<=30;n++) tick(n);
+    assert.equal(recorded.length, 0);
+    tick(31);
+    const receipt = usePlayStatsStore.getState().pendingQueue[0];
+    assert.deepEqual(recorded, [['A', receipt, song, origin]]);
+    assert.deepEqual([receipt.mode, receipt.originKind, receipt.originId], ['manual','playlist','small']);
+    tick(10);
+    for (let n=11;n<=60;n++) tick(n);
+    assert.equal(recorded.length, 1);
+    state.listeningSession.begin(song, { repeat:true });
+    for (let n=0;n<=30;n++) tick(n);
+    assert.equal(recorded.length, 2);
+    assert.equal(recorded[1][1].mode, 'repeat');
+    assert.notEqual(recorded[1][1].event_id, receipt.event_id);
+  } finally { fixture.unmount(); resetSyncBackoff(); }
 });
 
 for(const song of [{id:'local-short',audio_url:'/media/audio/local.mp3'},

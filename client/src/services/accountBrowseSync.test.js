@@ -63,6 +63,39 @@ test('a failed library refresh leaves its revision pending, and an old identity 
   assert.deepEqual(saved, { catalogRevision: 2, libraryRevision: 1 });
 });
 
+test('only changed history is fetched, with independent retry after a catalog metadata refresh fails', async () => {
+  let now = 1;
+  let saved = { catalogRevision: 1, libraryRevision: 1, historyRevision: 2 };
+  let remote = { ...saved, historyRevision: 3 };
+  const history = [], library = [];
+  const check = createBrowseSync({
+    subject: 'member', now: () => now, read: () => remote, catalogChanged() {},
+    openSnapshot: () => saved, saveSnapshot: value => { saved = value; },
+    refreshLibrary: ({ revision }) => library.push(revision),
+    refreshHistory: options => {
+      history.push(options);
+      if (history.length === 2) throw new Error('temporary read failure');
+      return true;
+    },
+  });
+  await Promise.all([check(), check()]);
+  assert.deepEqual(history, [{ revision: 3, force: false }]);
+  assert.deepEqual(library, []);
+  now += sevenMinutes;
+  remote = { ...remote, catalogRevision: 2, libraryRevision: 2 };
+  await check();
+  assert.equal(saved.libraryRevision, 2);
+  assert.deepEqual(library, [2]);
+  assert.equal(saved.historyCatalogPending, true);
+  now += sevenMinutes;
+  await check();
+  assert.deepEqual(history.slice(1), [{ revision: 3, force: true }, { revision: 3, force: true }]);
+  assert.deepEqual(saved, { ...remote, checkedAt: now });
+  now += sevenMinutes;
+  await check();
+  assert.equal(history.length, 3);
+});
+
 test('browse snapshots are isolated by instance and member', () => {
   const values = new Map();
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

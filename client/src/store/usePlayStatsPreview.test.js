@@ -5,6 +5,22 @@ import { memoryStore, resetStats, usePlayStatsStore, useUIStore, resetSyncBackof
 const statsResponse = (data) => Response.json({ ok: true, data });
 const rankedTrack = (id, title, playCount = 0) => ({ id, title, playCount });
 
+test('home summaries can signal a remote history change without regressing an acknowledged revision', async () => {
+  resetStats({ ownerSubject: 'account-a', identityReady: true });
+  const get = usePlayStatsStore.getState;
+  try {
+    for (const [value, expected] of [[0, 0], [7, 7], [4, 7], [null, 7], ['9', 7], [undefined, 7], [8, 8]]) {
+      globalThis.fetch = async () => statsResponse({ tracks: [], historyRevision: value });
+      assert.equal((await get().synchronizeListeningPreview()).ok, true);
+      assert.equal(get().historyRevision, expected);
+    }
+    get().setSubject('account-b');
+    assert.equal(get().historyRevision, null);
+  } finally {
+    resetSyncBackoff();
+  }
+});
+
 test('preview refresh preserves the complete ledger and pending events even when counts are present', async () => {
   resetStats({ ownerSubject: 'account-a', identityReady: true,
     playCounts: { low: 4 }, totalPlays: 4, totalUniqueSongs: 1 });
@@ -101,8 +117,9 @@ test('an old account preview cannot publish into a new account or clear its pend
   const pending = store.synchronizeListeningPreview();
   store.setSubject('account-b');
   store.recordQualifiedPlay({ id: 'new', title: 'New' });
-  resolvePreview(statsResponse({ tracks: [rankedTrack('old', 'Old')] }));
+  resolvePreview(statsResponse({ tracks: [rankedTrack('old', 'Old')], historyRevision: 42 }));
   assert.equal((await pending).reason, 'identity-changed');
+  assert.equal(usePlayStatsStore.getState().historyRevision, null);
   assert.deepEqual(usePlayStatsStore.getState().listeningPreview, []);
   assert.equal(usePlayStatsStore.getState().getPlayCount('new'), 1);
   assert.equal(usePlayStatsStore.getState().pendingQueue.length, 1);

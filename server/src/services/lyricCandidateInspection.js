@@ -1,5 +1,5 @@
 import { createLyricDocument } from '../utils/lyricDocument.js';
-import { createLyricRequestBudget } from './lyricRequestBudget.js';
+import { lyricSourceBudgets } from './lyricRequestBudget.js';
 import { safeLyricRetryAfterSeconds } from './lyricSourceError.js';
 
 export const LYRIC_CANDIDATE_INSPECTION_LIMITS = Object.freeze({
@@ -216,7 +216,7 @@ export async function inspectLyricCandidates(song, candidates, {
   upstreamTimeoutMs = LYRIC_CANDIDATE_INSPECTION_LIMITS.upstreamTimeoutMs,
   batchTimeoutMs = LYRIC_CANDIDATE_INSPECTION_LIMITS.batchTimeoutMs,
   maxResponseBytes = LYRIC_CANDIDATE_INSPECTION_LIMITS.maxResponseBytes,
-  requestBudget = createLyricRequestBudget(),
+  requestBudget,
   isCandidateSource = isLyricSourceId,
   projectDetails,
 } = {}) {
@@ -252,18 +252,25 @@ export async function inspectLyricCandidates(song, candidates, {
     Math.min(upstreamTimeoutMs, batchTimeoutMs - (Date.now() - startedAt)),
   );
 
+  const sources = [...new Set(normalized.map(({ source }) => source))];
+  const budgets = lyricSourceBudgets(sources, requestBudget);
   try {
-    const sources = [...new Set(normalized.map(({ source }) => source))];
     const snapshots = new Map();
     await Promise.all(sources.map(async (source) => {
       const timeoutMs = operationTimeout();
+      const budget = budgets.get(source);
       try {
         const snapshot = await runTimed(
-          (operationSignal) => createProviderSnapshot(source, song, { signal: operationSignal, requestBudget, executionContext }),
+          (operationSignal) => createProviderSnapshot(source, song, { signal: operationSignal, requestBudget: budget, executionContext }),
           { signal: batchController.signal, timeoutMs },
         );
-        snapshots.set(source, { snapshot: normalizeSnapshot(snapshot, source) });
+        const fresh = normalizeSnapshot(snapshot, source);
+        snapshots.set(source, { snapshot: fresh });
+        if (!normalized.some(item => item.source === source && fresh.providerLyricIds.has(item.providerLyricId))) {
+          budget.release?.();
+        }
       } catch (error) {
+        budget.release?.();
         snapshots.set(source, { error, batchLimited: timeoutMs < upstreamTimeoutMs });
       }
     }));
@@ -293,7 +300,7 @@ export async function inspectLyricCandidates(song, candidates, {
         try {
           items[index] = await runTimed(
             async (operationSignal) => projectDocument(candidate, await sourceSnapshot.snapshot.loadDocument(
-              candidate.providerLyricId, { signal: operationSignal, requestBudget, executionContext },
+              candidate.providerLyricId, { signal: operationSignal, requestBudget: budgets.get(candidate.source), executionContext },
             ), projectDetails),
             { signal: batchController.signal, timeoutMs },
           );
@@ -313,6 +320,7 @@ export async function inspectLyricCandidates(song, candidates, {
     if (signal?.aborted) throw createAbortError('aborted');
     return enforceResponseLimit(items, maxResponseBytes);
   } finally {
+    for (const budget of budgets.values()) budget.release?.();
     clearTimeout(batchTimer);
     unlink();
   }

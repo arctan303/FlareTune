@@ -99,7 +99,7 @@ export async function fetchLimitedJson(fetchImpl, url, {
     let response;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (controller.signal.aborted) throw controller.signal.reason;
-      requestBudget?.consume(provider);
+      requestBudget?.consume(provider, stage);
       response = await fetchImpl(url, init);
       // LRCLIB intermittently answers a fresh search with 503/Retry-After.
       // Retry once within the original timeout and shared subrequest budget.

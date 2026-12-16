@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readTrackLyrics, saveTrackLyrics, translateTrackLyrics } from '../freshLyrics.js';
+import { readLyricWorkspace, readTrackLyrics, saveTrackLyrics, translateTrackLyrics } from '../freshLyrics.js';
 import { fixture, newRevision, trackId } from './nativeLyrics.fixture.js';
 
 test('draft AI repairs malformed language detection once, then translates and signs the draft', async t => {
-  const { first, current, files } = fixture(t, null);
+  const { first, current, files, sqlite } = fixture(t, null);
   const requested = [];
   const complete = async (_context, messages) => {
     requested.push(messages[0].content);
@@ -24,7 +24,11 @@ test('draft AI repairs malformed language detection once, then translates and si
     aiReceipt: draft.receipt }, { workspace: true });
   assert.equal(saved.asset.translationDecision.sourceLanguage, 'en');
   assert.equal(saved.asset.translationDecision.status, 'translated');
-  assert.equal(saved.song.language, null);
+  assert.equal(saved.song.language, 'en');
+  const row = sqlite.prepare('SELECT language, metadata_json FROM tracks WHERE id = ?').get(trackId);
+  assert.equal(row.language, 'en');
+  assert.equal(JSON.parse(row.metadata_json).languageSource, 'lyrics');
+  assert.equal(requested.length, 3);
 });
 
 test('AI sees the full song in order and saves only corresponding translations without changing any timing', async t => {
@@ -85,16 +89,23 @@ test('a lyric consisting only of credits and vocalizations needs no model reques
   assert.deepEqual(draft.lines, lines);
 });
 
-test('an aligned AI draft can keep any row empty or unchanged through workbench save', async t => {
+test('an aligned AI draft keeps empty rows and gently blanks echoed lines without rejecting the song', async t => {
   const { first } = fixture(t);
-  const lines = [{ time: 1, text: 'I hear the wind' }, { time: 3, text: 'Until morning' }];
-  const translated = ['', 'Until morning'];
-  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines },
-    { complete: async () => JSON.stringify({ lines: translated }) });
-  assert.deepEqual(draft.lines.map(line => line.tlyric), translated);
+  const lines = [{ time: 1, text: 'I hear the wind' }, { time: 3, text: 'Until morning' }, { time: 5, text: 'Oh oh oh' }];
+  let calls = 0;
+  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
+    complete: async () => {
+      calls++;
+      if (calls === 1) return JSON.stringify({ lines: ['我听见风声', 'Until morning', ''] });
+      // Repair still echoes the line; gentle post-processing blanks only that row instead of failing the song.
+      return JSON.stringify({ lines: ['Until morning.'] });
+    },
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(draft.lines.map(line => line.tlyric), ['我听见风声', '', '']);
   await saveTrackLyrics(first, trackId, { ...newRevision, lines: draft.lines, aiReceipt: draft.receipt });
   const read = await readTrackLyrics(first, trackId);
-  assert.deepEqual(read.translation.lines, translated);
+  assert.deepEqual(read.translation.lines, ['我听见风声', '', '']);
 });
 
 test('an AI receipt for different translation text does not change manual draft validation', async t => {
@@ -196,8 +207,106 @@ test('malformed or empty translations fail once and keep the saved lyrics availa
   assert.equal(read.etag, saved.etag);
   assert.deepEqual(read.translation.lines, ['我仍然需要你', '直到天亮']);
   const retried = await translateTrackLyrics(first, trackId, { resultRef: saved.resultRef },
-    { complete: async () => '{"lines":["直到清晨","Until morning"]}' });
-  assert.deepEqual(retried.translation.lines, ['直到清晨', 'Until morning']);
+    { complete: async () => '{"lines":["我仍然需要你","直到清晨"]}' });
+  assert.deepEqual(retried.translation.lines, ['我仍然需要你', '直到清晨']);
+});
+
+test('mixed-language song prompts for foreign inserts and repairs echoed English lines once while leaving vocalizations blank', async t => {
+  const { first } = fixture(t, 'ko');
+  const lines = [
+    { time: 1, text: 'Oh oh oh' },
+    { time: 3, text: '내 곁에 있어줘' },
+    { time: 6, text: "Don't you let me go" },
+    { time: 9, text: "Baby don't you let me down" },
+    { time: 12, text: '제발 가지 마' },
+    { time: 15, text: 'You never say goodbye' },
+  ];
+  const requests = [];
+  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
+    complete: async (_context, messages) => {
+      requests.push(messages);
+      if (requests.length === 1) {
+        assert.match(messages[0].content, /English or other foreign-language lines/iu);
+        assert.match(messages[0].content, /Never copy or echo an original line unchanged/iu);
+        return JSON.stringify({ lines: ['', '留在我身边吧', "Don't you let me go.", "baby don't you let me down!", '请不要离开', 'You never say goodbye'] });
+      }
+      const payload = JSON.parse(messages[1].content);
+      assert.deepEqual(payload.items.map(item => item.index), [2, 3, 5]);
+      assert.equal(payload.items[0].before, '내 곁에 있어줘');
+      assert.equal(payload.items[0].after, "Baby don't you let me down");
+      return JSON.stringify({ lines: ['别让我走', '宝贝别让我失望', '你从不说再见'] });
+    },
+  });
+  assert.equal(requests.length, 2);
+  assert.deepEqual(draft.lines.map(line => line.tlyric), [
+    '', '留在我身边吧', '别让我走', '宝贝别让我失望', '请不要离开', '你从不说再见',
+  ]);
+});
+
+test('targeted echo repair failure falls back gently to blanking echoed lines and skips already-target-script lines', async t => {
+  const { first } = fixture(t, 'ko');
+  const lines = [
+    { time: 1, text: '우리 다시 만나자' },
+    { time: 4, text: '永远在一起' },
+    { time: 7, text: "Don't you let me go" },
+  ];
+  const requests = [];
+  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
+    complete: async (_context, messages) => {
+      requests.push(messages);
+      if (requests.length === 1) {
+        return JSON.stringify({ lines: ['我们再见吧', '永远在一起', "Don't you let me go"] });
+      }
+      throw new Error('upstream hiccup');
+    },
+  });
+  assert.equal(requests.length, 2);
+  // Only the English line is sent to repair; the Han-script line is skipped and stripped directly.
+  assert.deepEqual(JSON.parse(requests[1][1].content).items.map(item => item.index), [2]);
+  assert.deepEqual(draft.lines.map(line => line.tlyric), ['我们再见吧', '', '']);
+});
+
+test('whole-song echoed translation is rejected after repair fails to produce any non-echoed line', async t => {
+  const { first } = fixture(t, 'ko');
+  const saved = await saveTrackLyrics(first, trackId, { ...newRevision,
+    lines: [{ time: 1, text: "Don't you let me go", tlyric: '别让我走' }, { time: 4, text: 'You never say goodbye', tlyric: '你从不说再见' }] });
+  let calls = 0;
+  await assert.rejects(() => translateTrackLyrics(first, trackId, { resultRef: saved.resultRef }, {
+    complete: async () => {
+      calls++;
+      return JSON.stringify({ lines: ["Don't you let me go", 'You never say goodbye'] });
+    },
+  }), { code: 'INVALID_LYRIC_AI_OUTPUT' });
+  assert.equal(calls, 2);
+  const read = await readTrackLyrics(first, trackId);
+  assert.deepEqual(read.translation.lines, ['别让我走', '你从不说再见']);
+});
+
+test('reading a stored dirty artifact strips echoed translation lines without breaking valid rows', async t => {
+  const { first, files, current } = fixture(t, 'ko');
+  await saveTrackLyrics(first, trackId, { ...newRevision, lines: [
+    { time: 1, text: '내 곁에 있어줘', tlyric: '留在我身边吧' },
+    { time: 4, text: "Don't you let me go", tlyric: '别让我走' },
+  ] });
+  const record = current();
+  const stored = JSON.parse(files.get(record.r2_key).text);
+  stored.translation.lines = ['留在我身边吧', "Don't you let me go."];
+  files.set(record.r2_key, { text: JSON.stringify(stored), etag: record.r2_etag });
+
+  const playback = await readTrackLyrics(first, trackId);
+  assert.equal(playback.translationAvailable, true);
+  assert.deepEqual(playback.translation.lines, ['留在我身边吧', '']);
+
+  const workspace = await readLyricWorkspace(first, trackId);
+  assert.deepEqual(workspace.lyrics.lines.map(line => line.tlyric ?? ''), ['留在我身边吧', '']);
+  assert.equal(workspace.lyrics.tlyric, '留在我身边吧\n');
+
+  // If every stored translation line was an echo, playback hides the fake ready layer.
+  stored.translation.lines = ['내 곁에 있어줘', "Don't you let me go"];
+  files.set(record.r2_key, { text: JSON.stringify(stored), etag: record.r2_etag });
+  const allEchoed = await readTrackLyrics(first, trackId);
+  assert.equal(allEchoed.translationAvailable, false);
+  assert.equal(allEchoed.translationState, 'unavailable');
 });
 
 test('completed translation uses the latest authorized CAS and never overwrites a newer manual draft', async t => {

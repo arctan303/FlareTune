@@ -56,6 +56,23 @@ export function folderLanguage(relativePath, mappings = {}) {
   return mappings[code] ?? ({ zh: 'zh', en: 'en', jp: 'ja', ja: 'ja', ko: 'ko', yue: 'yue' }[code] || '');
 }
 
+export function formatIngestArtist(common = {}) {
+  const list = Array.isArray(common?.artists)
+    ? common.artists.map((value) => String(value ?? '').trim()).filter(Boolean)
+    : [];
+  const seen = new Set();
+  const distinct = [];
+  for (const name of list) {
+    const key = name.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ');
+    if (!seen.has(key)) {
+      seen.add(key);
+      distinct.push(name);
+    }
+  }
+  if (distinct.length > 1) return distinct.join(' / ');
+  return String(common?.artist ?? '').trim() || distinct[0] || '';
+}
+
 export function duplicateMatches(candidate, catalog, prior) {
   return [
     ...prior.flatMap((song) => {

@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Search, Play, Loader2, X, FolderPlus, CheckSquare, MoreHorizontal, History, Music, Trash2, ChevronRight, Sparkles } from 'lucide-react';
 import { useUIStore, showToast } from '../store/useUIStore';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { planQueueEdit } from '../store/playerQueue.js';
 import { useAccountPlaylists } from '../accountPlaylists.js';
 import { useShallow } from 'zustand/react/shallow';
 import { isPlayableSong, trackToSong } from '../utils.js';
@@ -559,12 +560,13 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
       handlePlayAll();
       return;
     }
-    const currentIdx = currentList.findIndex((s) => s.id === current.id);
-    const nextList = [...currentList];
-    const insertIdx = currentIdx !== -1 ? currentIdx + 1 : nextList.length;
-    nextList.splice(insertIdx, 0, ...filteredSongs);
-    usePlayerStore.getState().setPlaylist(nextList);
-    showToast(t("已将 {p0} 首歌曲加入下一首播放", { p0: (filteredSongs.length) }));
+    const plan = planQueueEdit(currentList, current, filteredSongs, 'insert_next');
+    if (plan.action !== 'update') {
+      showToast(t('歌曲已在播放队列中'));
+      return;
+    }
+    usePlayerStore.getState().setPlaylist(plan.playlist, { affectedSongIds: plan.affectedSongIds });
+    showToast(t('已将 {p0} 首歌曲加入下一首播放', { p0: plan.affectedSongIds.length }));
   };
 
   const toggleBulkSong = (song, event) => {

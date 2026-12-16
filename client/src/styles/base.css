@@ -285,51 +285,6 @@ html.dark .music-shell {
   background: var(--page);
 }
 
-.shell-wallpaper {
-  --wallpaper-mask-color: rgba(255, 255, 255, var(--wallpaper-opacity, 0.45));
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-  contain: strict;
-  animation: shellWallpaperFadeIn 450ms ease-out forwards;
-}
-
-html.dark .shell-wallpaper {
-  --wallpaper-mask-color: rgba(9, 9, 11, var(--wallpaper-opacity, 0.45));
-}
-
-@keyframes shellWallpaperFadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.shell-wallpaper__image {
-  position: absolute;
-  inset: -32px;
-  width: calc(100% + 64px);
-  height: calc(100% + 64px);
-  object-fit: cover;
-  filter: blur(var(--wallpaper-blur, 16px)) brightness(var(--wallpaper-brightness, 0.9));
-  transform: scale(1.06);
-  transition: filter 240ms ease-out, opacity 360ms ease;
-  will-change: filter;
-  pointer-events: none;
-}
-
-.shell-wallpaper__overlay {
-  position: absolute;
-  inset: 0;
-  background-color: var(--wallpaper-mask-color);
-  transition: background-color 300ms ease;
-  pointer-events: none;
-}
-
 .music-shell[data-motion-phase='theme-transition'] .player-console,
 .music-shell[data-motion-phase='fullscreen-enter'] .player-console,
 .music-shell[data-motion-phase='fullscreen-exit'] .player-console,

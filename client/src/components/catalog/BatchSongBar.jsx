@@ -16,6 +16,7 @@ export default function BatchSongBar({
   onDestructiveAction,
   destructiveLabel,
   destructiveBusy = false,
+  playbackOptions,
 }) {
   const playSong = usePlayerStore((state) => state.playSong);
   const selectedSongs = React.useMemo(
@@ -34,13 +35,13 @@ export default function BatchSongBar({
 
   const handlePlay = () => {
     if (!playableSelected.length) return;
-    playSong(playableSelected[0], playableSelected);
+    playSong(playableSelected[0], playableSelected, playbackOptions);
     onExit?.();
   };
 
   const handleEnqueue = (event) => {
     if (!playableSelected.length) return;
-    enqueueWithFeedback(playableSelected, event);
+    enqueueWithFeedback(playableSelected, event, playbackOptions);
     onExit?.();
   };
 

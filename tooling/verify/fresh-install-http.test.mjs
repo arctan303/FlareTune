@@ -551,11 +551,25 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   await inspect(await call('/api/admin/google', { session: admin }), 200);
   const googleSelf = await inspect(await call('/api/account/google', { session: member }), 200);
   assert.equal(googleSelf.bound, false);
-  await inspect(await call('/api/speakers'), 401);
-  await inspect(await call('/api/speakers/unknown', { session: member }), 404);
-  const speakerStatus = await inspect(await call('/api/speakers', { session: member }), 200);
-  assert.equal(speakerStatus.connected, false);
-  assert.equal((await call('/speaker-media/audio.mp3', { method: 'HEAD' })).status, 403);
+  // Google signs into FT only. Neither role can start a platform grant or sync a playlist.
+  for (const session of [admin, member]) {
+    await inspect(await call('/api/account/sources', { session }), 404);
+    await inspect(await call('/api/account/sources/youtube/start', { session, method: 'POST', body: {} }), 404);
+    await inspect(await call('/api/account/playlists/mix/bindings', { session }), 404);
+    await inspect(await call('/api/account/playlists/mix/bindings/youtube/sync',
+      { session, method: 'POST', body: {} }), 404);
+    await inspect(await call('/api/admin/ingest/devices', { session }), session === member ? 403 : 404);
+    await inspect(await call('/api/admin/ingest/devices/register',
+      { session, method: 'POST', body: {} }), session === member ? 403 : 404);
+  }
+  // Signed-in legacy clients cannot request a device list, issue commands or obtain audio by ticket.
+  await inspect(await call('/api/speakers', { session: member }), 404);
+  await inspect(await call('/api/speakers/play', { session: member, method: 'POST', body: {} }), 404);
+  for (const method of ['HEAD', 'GET']) {
+    const retired = await call('/speaker-media/audio.mp3?ticket=obsolete', { method, headers: { Range: 'bytes=0-1' } });
+    assert.equal(retired.status, 404);
+    assert.equal(retired.headers.has('Content-Range'), false);
+  }
   const subsonicPath = '/api/account/subsonic';
   const subsonic = await inspect(await call(subsonicPath, { session: member }), 200);
   assert.equal(subsonic.enabled, false);
@@ -835,6 +849,36 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   await inspect(await call(resetPath, { method: 'POST', session: admin, body: { temporaryPassword } }), 200);
   await inspect(await call(url, { session: renewed }), 401);
   assert.equal((await signIn(call, 'listener', temporaryPassword)).data.mustChangePassword, true);
+});
+
+test('real Worker renews a returning device, saves progress and rejects it after logout', { timeout: 30_000 }, async t => {
+  const worker = await runtime(t);
+  const call = client(worker);
+  const { DB } = await worker.getBindings('fresh-install');
+  const setup = await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 200);
+  await inspect(await call('/api/auth/setup', {
+    method: 'POST', body: { proof: setup.proof, username: 'owner', password: adminPassword },
+  }), 201);
+  const session = await signIn(call, 'owner', adminPassword);
+  await DB.prepare('UPDATE account_sessions SET expires_at=?').bind(new Date(Date.now() + 60000).toISOString()).run();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await call('/api/auth/session', { session });
+    assert.equal((await inspect(response, 200)).csrfToken, session.data.csrfToken);
+    const cookie = response.headers.get('Set-Cookie');
+    assert.equal(cookie.split(';')[0], session.cookie);
+    assert.ok(Number(/Max-Age=(\d+)/u.exec(cookie)[1]) > 179 * 86400);
+  }
+  const expires = await DB.prepare('SELECT expires_at FROM account_sessions').first('expires_at');
+  assert.ok(Date.parse(expires) > Date.now() + 179 * 86400000);
+  const path = '/api/account/playback-checkpoint';
+  const save = () => call(path, { method: 'PUT', session, body: { trackId: 'song', positionSec: 16 } });
+  assert.equal((await inspect(await save(), 200)).checkpoint.positionSec, 16);
+  assert.equal((await inspect(await call(path, { method: 'DELETE', session }), 200)).cleared, true);
+  await inspect(await call('/api/auth/logout', { method: 'POST', session }), 200);
+  await inspect(await save(), 401);
+  const expired = await call('/api/auth/session', { session });
+  assert.equal((await inspect(expired, 200)).authenticated, false);
+  assert.equal(expired.headers.has('Set-Cookie'), false);
 });
 
 test('unknown existing D1 content fails closed and is preserved', { timeout: 10_000 }, async t => {

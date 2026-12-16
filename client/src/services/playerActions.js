@@ -18,11 +18,11 @@ export const insertNextWithFeedback = createInsertNextWithFeedback({
   emitBounce: emitQueueBounce,
 });
 
-export function enqueueWithFeedback(songsOrSong, event) {
+export function enqueueWithFeedback(songsOrSong, event, options) {
   event?.stopPropagation?.();
   const list = Array.isArray(songsOrSong) ? songsOrSong : (songsOrSong ? [songsOrSong] : []);
   if (!list.length) return false;
-  const result = usePlayerStore.getState().enqueueSongs(list);
+  const result = usePlayerStore.getState().enqueueSongs(list, options);
   if (result.action === 'reject') return false;
   if (result.action === 'noop') {
     showToast(t('歌曲已在播放队列中'));

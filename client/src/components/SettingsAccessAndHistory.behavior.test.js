@@ -10,16 +10,6 @@ const flatten = (tree) => (tree && typeof tree === 'object'
 function renderSettingsHarness(role = 'member') {
   const synced = [];
   const authSession = { authenticated: true, user: { accountId: 'acc-1', role, uiLanguage: 'zh' }, csrfToken: 'csrf-1' };
-  const wallpaper = {
-    enabled: false, imageStatus: 'idle', setImageStatus() {}, toggleEnabled() {},
-    activeSource: 'preset', activePresetId: 'p1', customUrl: '', hasLocalImage: false,
-    localImageName: '', localImageUrl: '', localImagePersistence: 'durable',
-    setPreset() {}, setCustomUrl() {}, setLocalImage: async () => ({ ok: true }),
-    removeLocalImage: async () => ({ ok: true }), setActiveSource() {},
-    blur: 0, setBlur() {}, opacity: 0, setOpacity() {}, brightness: 100, setBrightness() {},
-    resetDefaults() {}, cardBlur: 0, setCardBlur() {}, cardSaturate: 100, setCardSaturate() {},
-    cardOpacity: 100, setCardOpacity() {}, setCardGlassPreset() {}, resetCardGlassDefaults() {},
-  };
   const icons = new Proxy({}, { get: () => 'icon' });
   const harness = createBackgroundModuleHarness({
     file: new URL('./SettingsView.jsx', import.meta.url),
@@ -27,7 +17,7 @@ function renderSettingsHarness(role = 'member') {
       '../i18n/index.js': { setUiLanguage: async () => true, t: (v) => v, useLocale: () => 'zh' },
       'lucide-react': icons,
       '../utils/navigation.js': {
-        formatPath: (route) => `/settings/${route.section}`,
+        formatPath: (route) => route.page === 'catalog' ? '/catalog' : `/settings/${route.section}`,
         syncBrowserHistory: (path, options) => synced.push({ path, options }),
       },
       '../store/useUIStore.js': {
@@ -39,27 +29,20 @@ function renderSettingsHarness(role = 'member') {
       },
       '../instance/api.js': { instanceRequest: async () => ({}), updateOwnUiLanguage: async () => ({}) },
       '../hooks/useSettingsResource.js': { useSettingsResource: () => ({ data: null, loading: false, error: null, refresh: async () => {} }) },
-      '../store/useWallpaperStore.js': { useWallpaperStore: (sel) => sel(wallpaper) },
       '../store/usePlayerStore.js': { usePlayerStore: (sel) => sel({ currentSong: null }) },
-      '../constants/wallpaperPresets.js': {
-        WALLPAPER_PRESETS: [],
-        WALLPAPER_LIMITS: { blur: { min: 0, max: 10, step: 1 }, opacity: { min: 0, max: 100, step: 1 }, brightness: { min: 0, max: 100, step: 1, default: 100 } },
-        CARD_GLASS_LIMITS: { blur: { min: 0, max: 10, step: 1, default: 0 }, opacity: { min: 0, max: 100, step: 1, default: 100 }, saturate: { min: 0, max: 200, step: 1, default: 100 } },
-        CARD_GLASS_PRESETS: [],
-      },
       '../constants/playerModes.js': { AVAILABLE_PLAYER_MODES: [], PLAYER_MODE_META: {} },
       '../utils.js': { resolveCoverUrl: (v) => v },
       './AccountSettings.jsx': 'account-settings',
-      './ConnectionsSettings.jsx': 'connections-settings',
-      './ListeningPreferences.jsx': 'listening-preferences',
+      './ListeningPreferences.jsx': { default: 'listening-preferences', ListeningPreferenceRows: 'listening-preference-rows' },
       './LanguagePicker.jsx': 'language-picker',
+      './SelectControl.jsx': 'select-control',
       './PrivateCoverImage.jsx': 'private-cover',
-      './SettingsSection.jsx': 'settings-section',
+      './SettingsSection.jsx': { default: 'settings-section', SettingsGroup: 'settings-group' },
       './SettingsEditDialog.jsx': 'settings-dialog',
       './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button' },
       './SettingsSkeleton.jsx': 'skeleton',
       './AdminView.jsx': 'admin-view',
-      './ExtensionSettings.jsx': 'extension-settings',
+      './CatalogSourcesSettings.jsx': { default: 'extension-settings', CatalogSourcesConfig: 'extension-settings' },
       './LyricTranslationLanguageSettings.jsx': 'lyric-lang-settings',
       './LyricWorkbenchSettings.jsx': 'lyric-workbench-settings',
       './NativeAiSettings.jsx': 'native-ai-settings',
@@ -71,7 +54,7 @@ function renderSettingsHarness(role = 'member') {
 
 test('SettingsView blocks non-admin users from admin feature and site sections and normalizes URL', () => {
   const { harness, synced } = renderSettingsHarness('member');
-  for (const section of ['admin-ai', 'admin-lyrics', 'admin-extensions', 'admin-system', 'admin-catalog', 'admin-accounts']) {
+  for (const section of ['admin-catalog', 'admin-lyric-sources', 'admin-ai-plans', 'admin-ai', 'admin-lyrics', 'admin-extensions', 'admin-system', 'admin-add-song', 'admin-accounts']) {
     const tree = harness.render({ route: { type: 'page', page: 'settings', section }, section });
     const types = flatten(tree).map((n) => n.type);
     assert.equal(types.includes('native-ai-settings'), false);
@@ -84,37 +67,43 @@ test('SettingsView blocks non-admin users from admin feature and site sections a
   harness.unmount();
 });
 
-test('SettingsView mounts connections for members and dedicated feature views for admins', () => {
+test('SettingsView redirects legacy connections to personal and mounts unified services for admins', () => {
   const member = renderSettingsHarness('member');
   const connTree = member.harness.render({ route: { type: 'page', page: 'settings', section: 'connections' }, section: 'connections' });
-  assert.equal(flatten(connTree).some((n) => n.type === 'connections-settings'), true);
+  assert.equal(flatten(connTree).some((n) => n.type === 'account-settings'), true);
   member.harness.unmount();
 
   const admin = renderSettingsHarness('admin');
-  const aiTree = admin.harness.render({ route: { type: 'page', page: 'settings', section: 'admin-ai' }, section: 'admin-ai' });
-  assert.equal(flatten(aiTree).some((n) => n.type === 'native-ai-settings'), true);
-  const extTree = admin.harness.render({ route: { type: 'page', page: 'settings', section: 'admin-extensions' }, section: 'admin-extensions' });
-  assert.equal(flatten(extTree).some((n) => n.type === 'extension-settings'), true);
+  const servicesTree = admin.harness.render({ route: { type: 'page', page: 'settings', section: 'admin-services' }, section: 'admin-services' });
+  assert.equal(flatten(servicesTree).some((n) => n.type === 'native-ai-settings'), true);
+  assert.equal(flatten(servicesTree).some((n) => n.type === 'extension-settings'), true);
+  flatten(servicesTree).find(n => n.type === 'native-ai-settings').props.onManage();
+  assert.equal(admin.synced.at(-1).path, '/settings/admin-ai-plans');
+  const sources = flatten(servicesTree).find(n => n.type === 'extension-settings');
+  sources.props.onOpenCatalog();
+  assert.equal(admin.synced.at(-1).path, '/settings/admin-catalog');
   admin.harness.unmount();
 });
 
 test('usePlayHistoryStore records all four categories and clears everything on account switch', () => {
   const store = usePlayHistoryStore.getState();
   store.setSubject('account-a');
-  store.addSong({ id: 's1', title: 'Song 1', artist: 'Artist A' });
-  store.recordArtistVisit({ id: 'a1', name: 'Artist A' });
-  store.recordCollectionPlay({ id: 'pl-1', kind: 'playlist', source: 'system', title: 'System List', songCount: 3 });
+  const song = { id: 's1', title: 'Song 1', artist: 'Artist A' };
+  const play = (eventId, origin) => store.recordQualifiedPlay('account-a', {
+    event_id: eventId, song_id: song.id, played_at: Date.now(), mode: 'manual', originKind: origin.kind, originId: origin.id,
+  }, song, origin);
+  play('artist-play', { id: 'a1', kind: 'artist', name: 'Artist A' });
+  play('playlist-play', { id: 'pl-1', kind: 'playlist', source: 'member', title: 'Small list' });
   store.recordPastQueue({ songs: [{ id: 's1', title: 'Song 1', artist: 'Artist A' }], currentSong: { id: 's1', title: 'Song 1' } });
 
   let state = usePlayHistoryStore.getState();
   assert.equal(state.history.length, 1);
   assert.equal(state.artistHistory.length, 1);
   assert.equal(state.collectionHistory.length, 1);
-  assert.equal(state.collectionHistory[0].source, 'system');
+  assert.equal(state.collectionHistory[0].source, 'member');
   assert.equal(state.pastQueues.length, 1);
 
-  state.removeSongs(['s1']);
-  assert.equal(usePlayHistoryStore.getState().history.length, 0);
+  assert.equal(state.history[0].playCount, 2);
 
   state.setSubject('account-b');
   state = usePlayHistoryStore.getState();

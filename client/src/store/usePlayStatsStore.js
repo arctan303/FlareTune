@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { createResilientStorage } from '../utils/browserStorage.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
+import { listeningEventFields } from './listeningSession.js';
 import { D1_QUOTA_CODE, quotaRetryAt } from '../services/d1Quota.js';
 import {
   fetchAccountPlayStats,
@@ -12,7 +13,9 @@ import {
 const EVENT_MAX_DELAY_MS = 600_000;
 const STATS_REFRESH_INTERVAL_MS = 3_600_000;
 const EVENT_BATCH_THRESHOLD = 10;
-const PENDING_EVENT_PREFIX = 'music-play-stats-pending-v1:';
+const storageScope = getApiBaseUrl() ? ':' + encodeURIComponent(getApiBaseUrl()) : '';
+const PENDING_EVENT_PREFIX = 'music-play-stats-pending-v1' + storageScope + ':';
+const STATS_STORAGE_KEY = 'music-play-stats-v2' + storageScope;
 const MAX_SYNC_BATCH_SIZE = 25;
 const TOP_SONG_LIMIT = 50;
 const INITIAL_BACKOFF_MS = 30_000;
@@ -176,6 +179,7 @@ function emptyIdentityState(ownerSubject = null, identityReady = false) {
   return {
     ownerSubject,
     identityReady,
+    historyRevision: null,
     playCounts: {},
     pendingQueue: [],
     pendingBySubject: {},
@@ -329,7 +333,8 @@ export const usePlayStatsStore = create(
             const id = String(item?.id || '').trim();
             if (!id) continue;
             const existing = nextMetaMap[id] || {};
-            if (item.language && existing.language !== item.language) {
+            if (existing.id && ['title', 'artist', 'artistId', 'artists', 'album', 'albumId', 'cover_url', 'language']
+              .some(field => Object.hasOwn(item, field) && JSON.stringify(existing[field]) !== JSON.stringify(item[field]))) {
               nextMetaMap[id] = cleanSongMeta(id, { ...existing, ...item }, existing.last_played_at);
               hasChange = true;
             }
@@ -458,7 +463,7 @@ export const usePlayStatsStore = create(
         };
       },
 
-      recordQualifiedPlay: (songOrId, songMeta = null) => {
+      recordQualifiedPlay: (songOrId, songMeta = null, session = {}) => {
         let cleanId = '';
         let meta = null;
         if (songOrId && typeof songOrId === 'object') {
@@ -473,7 +478,8 @@ export const usePlayStatsStore = create(
         const state = get();
         if (!state.identityReady || !state.ownerSubject) return;
         const now = Date.now();
-        const event = { event_id: createEventId(), song_id: cleanId, played_at: now };
+        const event = { event_id: createEventId(), song_id: cleanId, played_at: now,
+          ...listeningEventFields({ mode: session.mode, originKind: session.origin?.kind, originId: session.origin?.id }) };
         const durable = savePendingEvent(state.ownerSubject, event);
         set((state) => {
           if (!state.identityReady || !state.ownerSubject) return {};
@@ -499,7 +505,7 @@ export const usePlayStatsStore = create(
 
         if (!durable) void get().flushQueue({ force: true });
         else scheduleNextFlush();
-
+        return event;
       },
 
       flushQueue: ({ keepalive = false, force = false } = {}) => {
@@ -545,6 +551,7 @@ export const usePlayStatsStore = create(
           let submitted = 0;
           let unconfirmed = 0;
           let rejected = 0;
+          let historyRevision = null;
           const attemptedIds = new Set();
           set({ isSyncing: true });
 
@@ -563,6 +570,9 @@ export const usePlayStatsStore = create(
                 keepalive,
                 expectedSubject: syncSubject,
               });
+              if (Number.isSafeInteger(response?.historyRevision) && response.historyRevision >= 0) {
+                historyRevision = Math.max(historyRevision ?? 0, response.historyRevision);
+              }
               const acknowledgedIds = new Set(Array.isArray(response?.acceptedEventIds) ? response.acceptedEventIds : []);
               const refusedIds = new Set(Array.isArray(response?.rejectedEventIds) ? response.rejectedEventIds : []);
               // An acknowledgement can retire only ids actually sent by this owner.
@@ -655,7 +665,9 @@ export const usePlayStatsStore = create(
           } finally {
             const current = get();
             if (current.ownerSubject === syncSubject) {
-              set({ isSyncing: false });
+              set({ isSyncing: false, ...(historyRevision === null ? {} : {
+                historyRevision: Math.max(current.historyRevision ?? 0, historyRevision),
+              }) });
             }
             scheduleNextFlush();
           }
@@ -731,7 +743,14 @@ export const usePlayStatsStore = create(
                   // Retain only the limited ranking weights used by top artists.
                   play_count: Number(song.play_count) || 0,
                 }));
-              if (summaryOnly) return { listeningPreview };
+              if (summaryOnly) {
+                // The preview can be newer than the seven-minute browsing snapshot.
+                // An older response must not undo a receipt acknowledged in flight.
+                const revision = data.historyRevision;
+                return { listeningPreview, ...(Number.isSafeInteger(revision) && revision >= 0 && {
+                  historyRevision: Math.max(state.historyRevision ?? 0, revision),
+                }) };
+              }
               return { ...rebuildFromRemote(data, {
                 ...state,
                 pendingQueue: readPendingEvents(subject),
@@ -776,7 +795,7 @@ export const usePlayStatsStore = create(
       },
     }),
     {
-      name: 'music-play-stats-v2',
+      name: STATS_STORAGE_KEY,
       version: 2,
       storage: createJSONStorage(() => statsStorage),
       partialize: (state) => ({
@@ -797,7 +816,7 @@ export const usePlayStatsStore = create(
       onRehydrateStorage: () => (state, error) => {
         if (error || !state) return;
         try {
-          const persisted = JSON.parse(getLocalStorage().getItem('music-play-stats-v2') || '{}').state || {};
+          const persisted = JSON.parse(getLocalStorage().getItem(STATS_STORAGE_KEY) || '{}').state || {};
           if (
             persisted.pendingQueue?.length
             || persisted.legacyUnownedPending?.length

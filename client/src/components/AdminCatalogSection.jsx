@@ -1,512 +1,189 @@
-import { SettingsInput, SettingsWriteButton } from './SettingsReadOnly.jsx';
-import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
-import SelectControl from './SelectControl.jsx';
-import SettingsEditDialog from './SettingsEditDialog.jsx';
-import SettingsSkeleton from './SettingsSkeleton.jsx';
-import { t } from '../i18n/index.js';
 import React from 'react';
-import {
-  Music,
-  Search,
-  X,
-  Edit3,
-  Trash2,
-  Upload,
-  AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
-  Check,
-  Disc,
-} from 'lucide-react';
-import { ALL_LANGUAGES, getLanguageLabel } from '../constants/language.js';
-import { createLatestRequest } from '../utils/latestRequest.js';
+import { ChevronLeft, ChevronRight, CircleMinus, Edit3, Music, Search, Trash2, X } from 'lucide-react';
+import { getLanguageLabel } from '../constants/language.js';
+import { t } from '../i18n/index.js';
+import { deleteCatalogSong, listCatalogSongs } from '../services/catalogAdminApi.js';
 import { formatDuration, resolveCoverUrl } from '../utils.js';
-import { catalogSongBody } from '../utils/catalogSongDraft.js';
+import { trackSourceLabel } from '../utils/catalogIdentity.js';
+import { createLatestRequest } from '../utils/latestRequest.js';
+import { isLocalCatalogSong } from '../utils/musicSource.js';
+import { publishSongUpdate } from '../utils/quickSongEditPatch.js';
 import PrivateCoverImage from './PrivateCoverImage.jsx';
-import {
-  deleteCatalogSong,
-  getCatalogSong,
-  listCatalogSongs,
-  updateCatalogSong,
-  uploadCatalogMedia,
-} from '../services/catalogAdminApi.js';
+import QuickSongEditDialog from './QuickSongEditDialog.jsx';
+import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
+import SettingsEditDialog from './SettingsEditDialog.jsx';
+import { SettingsInput, SettingsWriteButton } from './SettingsReadOnly.jsx';
+import SettingsSkeleton from './SettingsSkeleton.jsx';
 
-const blankSong = { id: '', title: '', artist: '', album: '', duration: '', language: '', audio_url: '', cover_url: '' };
-
-export default function AdminCatalogSection() {
-  const [page, setPage] = React.useState(1);
-  const [pageCursors, setPageCursors] = React.useState([null]);
-  const cursor = pageCursors[page - 1];
+export default function AdminCatalogSection({ source = 'all' } = {}) {
+  const [cursors, setCursors] = React.useState([null]);
+  const cursor = cursors.at(-1);
   const [query, setQuery] = React.useState('');
   const [search, setSearch] = React.useState('');
-  const [list, setList] = React.useState({ songs: [], total: null });
-  const [editor, setEditor] = React.useState(null); // { version, draft }
-  const [itemToDelete, setItemToDelete] = React.useState(null); // song
-  const [busy, setBusy] = React.useState(false);
+  const [list, setList] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
-  const [loaded, setLoaded] = React.useState(false);
   const [listError, setListError] = React.useState('');
   const [message, setMessage] = React.useState('');
-  const [uploadNotice, setUploadNotice] = React.useState('');
-
+  const [editingId, setEditingId] = React.useState(null);
+  const [removing, setRemoving] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const [removeError, setRemoveError] = React.useState('');
   const listRequest = React.useRef(createLatestRequest());
   const lastCount = React.useRef(null);
-  const editRequest = React.useRef(createLatestRequest());
-  const editorId = React.useId();
-
-  function invalidateList() {
-    listRequest.current.invalidate();
-    setLoading(true);
-  }
 
   const load = React.useCallback(async ({ refreshTotal = false } = {}) => {
     const isCurrent = listRequest.current.begin();
     setLoading(true);
     setListError('');
     try {
-      const includeTotal = refreshTotal || lastCount.current?.search !== search;
-      const result = await listCatalogSongs({ cursor, q: search, includeTotal });
-      if (isCurrent()) {
-        if (includeTotal) lastCount.current = { search, total: result.total ?? null };
-        setList({ ...result, search, total: lastCount.current?.total ?? null });
-        setLoaded(true);
+      const includeTotal = refreshTotal || lastCount.current?.search !== search || lastCount.current?.source !== source;
+      const result = await listCatalogSongs({ cursor, q: search, source, includeTotal });
+      if (!isCurrent()) return;
+      if (includeTotal) lastCount.current = { source, search, total: result.total ?? null };
+      if (cursor && !result.songs.length) {
+        setCursors(stack => stack.slice(0, -1));
+        return;
       }
+      setList({ ...result, search, total: lastCount.current?.total ?? null });
     } catch (error) {
       if (isCurrent()) setListError(error.message || '曲库数据加载失败，请重试。');
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [cursor, search]);
+  }, [cursor, search, source]);
 
   React.useEffect(() => {
     void load();
-    return () => { listRequest.current.invalidate(); };
+    const refresh = event => {
+      const removed = event.detail?.removedId;
+      if (removed) setList(previous => previous && ({
+        ...previous, songs: previous.songs.filter(item => item.id !== removed), total: null,
+      }));
+      lastCount.current = null;
+      void load();
+    };
+    window.addEventListener('flaretune:catalog-song-updated', refresh);
+    return () => {
+      listRequest.current.invalidate();
+      window.removeEventListener('flaretune:catalog-song-updated', refresh);
+    };
   }, [load]);
 
-  React.useEffect(() => () => { editRequest.current.invalidate(); }, []);
-
-  const closeEditor = () => { if (!busy) { editRequest.current.invalidate(); setEditor(null); } };
-
-  async function openEdit(item) {
-    const isCurrent = editRequest.current.begin();
-    setBusy(true);
+  function applySearch(value) {
     setMessage('');
-    setUploadNotice('');
-    try {
-      const detail = (await getCatalogSong(item.id)).song;
-      if (!isCurrent()) return;
-      setEditor({
-        version: detail.version,
-        draft: Object.fromEntries(Object.entries(blankSong).map(([key]) => [key, detail[key] ?? ''])),
-      });
-    } catch (error) {
-      if (isCurrent()) setMessage(error.message);
-    } finally {
-      if (isCurrent()) setBusy(false);
-    }
+    setQuery(value);
+    setSearch(value.trim());
+    setCursors([null]);
+    if (!cursor && search === value.trim()) void load({ refreshTotal: true });
   }
 
-  async function handleSave(event) {
-    event.preventDefault();
-    if (!editor) return;
+  async function confirmRemove() {
+    if (busy || !removing) return;
     setBusy(true);
-    setMessage('');
+    setRemoveError('');
     try {
-      const { draft } = editor;
-      const value = catalogSongBody(draft, false);
-      await updateCatalogSong(draft.id, { ...value, audio_url: draft.audio_url, expectedVersion: editor.version });
-      window.dispatchEvent(new Event('flaretune:catalog-song-updated'));
-      setEditor(null);
-      setMessage(t("歌曲已成功保存到曲库。"));
-      await load({ refreshTotal: true });
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirmDelete() {
-    if (!itemToDelete) return;
-    const item = itemToDelete;
-    const label = t("歌曲「{p0}」", { p0: (item.title) });
-    setBusy(true);
-    setMessage('');
-    try {
-      await deleteCatalogSong(item.id, item.version);
-      window.dispatchEvent(new Event('flaretune:catalog-song-updated'));
-      setMessage(t("{p0}元数据已删除；关联媒体文件已安全保留。", { p0: (label) }));
-      setItemToDelete(null);
-      await load({ refreshTotal: true });
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleUpload(kindToUpload, file) {
-    if (!file) return;
-    setBusy(true);
-    setUploadNotice('正在上传媒体资源…');
-    try {
-      const result = await uploadCatalogMedia(kindToUpload, file);
-      setEditor((current) => current && ({
-        ...current,
-        draft: {
-          ...current.draft,
-          [kindToUpload === 'audio' ? 'audio_url' : 'cover_url']: result.path,
-        },
+      await deleteCatalogSong(removing.id, removing.version);
+      const local = isLocalCatalogSong(removing);
+      window.dispatchEvent(new CustomEvent('flaretune:catalog-song-updated', {
+        detail: { removedId: removing.id, identityChanged: !local },
       }));
-      setUploadNotice(t("文件上传成功！请点击底部「保存」以写入曲库。"));
+      setMessage(local
+        ? t('{p0}元数据已删除；关联媒体文件已安全保留。', { p0: t('歌曲「{p0}」', { p0: removing.title }) })
+        : t('《{title}》已移出曲库。', { title: removing.title }));
+      setRemoving(null);
     } catch (error) {
-      setUploadNotice(t("上传失败：{p0}", { p0: (error.message) }));
+      setRemoveError(error.message || '曲库操作失败');
+      if (error.status === 409 || error.status === 404) void load({ refreshTotal: true });
     } finally {
       setBusy(false);
     }
   }
 
-  const items = list.songs || [];
-  const setDraft = (key, value) => setEditor((current) => current && ({ ...current, draft: { ...current.draft, [key]: value } }));
-
-  return (
-    <div className="admin-catalog space-y-6">
-      {/* 分类切换与搜索栏 */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <span className="text-xs font-semibold text-[var(--muted)]">
-          {t('单曲')}
-          {list.search === search && list.total != null && <> · {t('{p0} 首歌曲', { p0: list.total })}</>}
-        </span>
-
-        {/* 搜索框 */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            invalidateList();
-            setPage(1);
-            setPageCursors([null]);
-            setSearch(query.trim());
-            if (page === 1 && search === query.trim()) void load({ refreshTotal: true });
-          }}
-          className="relative flex-1 max-w-xs"
-        >
-          <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />
-          <SettingsInput allowInReadOnly
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("搜索标题、歌手或专辑…")}
-            className="w-full pl-9 pr-8 py-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none focus:border-[var(--accent)]"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery('');
-                setSearch('');
-                invalidateList();
-                setPage(1);
-                setPageCursors([null]);
-              }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-            >
-              <X size={13} />
-            </button>
-          )}
-        </form>
-      </div>
-
-      {listError && <div role="alert" className="app-inline-notice text-sm text-[var(--danger)]">
-        <span>{t(listError)}</span><SettingsButton disabled={loading} onClick={() => void load()}>{t('重试')}</SettingsButton>
-      </div>}
-      {loading && loaded && <p role="status" className="text-xs text-[var(--muted)]">{t('正在更新曲库数据…')}</p>}
-
-      {/* 消息提示 */}
-      {message && (
-        <div
-          role="status"
-          className="rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] p-4 text-xs text-[var(--ink)] flex items-center justify-between gap-3"
-        >
-          <span>{t(message)}</span>
-          <button type="button" onClick={() => setMessage('')} className="text-[var(--muted)] hover:text-[var(--ink)]">
-            <X size={14} />
-          </button>
-        </div>
-      )}
-
-      {/* 内联删除确认卡片（替代原生 window.confirm 弹窗） */}
-      {itemToDelete && (
-        <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-600 dark:text-rose-400">
-          <div className="flex items-center gap-2.5">
-            <AlertTriangle size={16} className="shrink-0" />
-            <span>{t("确定删除")}<strong>「{itemToDelete.title}」</strong>{t("的元数据？媒体文件会保留，存在引用时删除会被拒绝。")}</span>
+  const items = list?.songs ?? [];
+  const localRemoval = removing && isLocalCatalogSong(removing);
+  const searchLabel = t('搜索标题、歌手或专辑…');
+  return <div className="admin-catalog min-w-0 space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <form className="flex min-w-0 flex-1 basis-52 items-center gap-2"
+        onSubmit={event => { event.preventDefault(); applySearch(query); }}>
+        <SettingsInput type="text" className="settings-field min-w-0 flex-1" value={query} maxLength={256}
+          aria-label={searchLabel} placeholder={searchLabel} allowInReadOnly onChange={event => setQuery(event.target.value)} />
+        {(query || search) && <SettingsButton variant="quiet" aria-label={t('清除搜索条件')}
+          onClick={() => applySearch('')}><X size={16} /></SettingsButton>}
+        <SettingsButton type="submit" aria-label={t('搜索')} title={t('搜索')}><Search size={16} /></SettingsButton>
+      </form>
+      {list?.search === search && list.total != null && <span className="text-xs text-[var(--muted)]">
+        {t('{p0} 首歌曲', { p0: list.total })}
+      </span>}
+    </div>
+    {listError && <div role="alert" className="app-inline-notice text-sm text-[var(--danger)]">
+      <span>{t(listError)}</span><SettingsButton disabled={loading} onClick={() => void load()}>{t('重试')}</SettingsButton>
+    </div>}
+    {loading && list && <p role="status" className="text-xs text-[var(--muted)]">{t('正在更新曲库数据…')}</p>}
+    {message && <div role="status" className="flex items-center justify-between gap-3 border-b border-[var(--line)] pb-2 text-sm text-[var(--ink)]">
+      <span className="min-w-0 break-words">{message}</span>
+      <SettingsButton variant="quiet" aria-label={t('关闭')} onClick={() => setMessage('')}><X size={16} /></SettingsButton>
+    </div>}
+    {loading && !list && <SettingsSkeleton compact rows={5} label="正在加载曲库数据…" />}
+    {!loading && !listError && !items.length && <p role="status" className="py-6 text-center text-sm text-[var(--muted)]">
+      {t('暂无符合条件的歌曲')}
+    </p>}
+    <div className="divide-y divide-[var(--line)]" aria-busy={loading}>
+      {items.map(item => {
+        const local = isLocalCatalogSong(item);
+        const removeLabel = local ? t('删除') : t('移出曲库');
+        const details = [item.artist || t('未知歌手'), item.album, item.duration && formatDuration(item.duration)].filter(Boolean).join(' · ');
+        return <div key={item.id} className="flex min-w-0 items-center gap-2 py-2.5 sm:gap-3 sm:px-2">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]">
+            {item.cover_url ? <PrivateCoverImage src={resolveCoverUrl(item.cover_url)} alt="" className="h-full w-full object-cover" loading="lazy" />
+              : <Music size={16} className="text-[var(--muted)]" />}
           </div>
-          <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-            <button
-              type="button"
-              onClick={() => setItemToDelete(null)}
-              className="px-3 py-1.5 rounded-xl border border-[var(--line)] text-xs text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer bg-[var(--surface)]"
-            >{t("取消")}</button>
-            <SettingsWriteButton
-              type="button"
-              disabled={busy}
-              onClick={confirmDelete}
-              className="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 cursor-pointer shadow-xs"
-            >
-              {busy ? t("正在删除…") : t("确认删除")}
+          <div className="min-w-0 flex-1">
+            <strong className="block truncate text-sm font-semibold" title={item.title}>{item.title}</strong>
+            <p className="truncate text-xs text-[var(--muted)]" title={details}>{details}</p>
+            {(source === 'all' || item.language) && <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
+              {[source === 'all' && trackSourceLabel(item), item.language && getLanguageLabel(item.language)].filter(Boolean).join(' · ')}
+            </p>}
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <SettingsWriteButton type="button" title={t('编辑歌曲信息')} aria-label={t('编辑歌曲信息') + ' · ' + item.title}
+              className="grid h-10 w-10 place-items-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+              onClick={() => { setMessage(''); setEditingId(item.id); }}><Edit3 size={16} /></SettingsWriteButton>
+            <SettingsWriteButton type="button" title={removeLabel} aria-label={removeLabel + ' · ' + item.title}
+              className="grid h-10 w-10 place-items-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--danger)]"
+              onClick={() => { setMessage(''); setRemoveError(''); setRemoving(item); }}>
+              {local ? <Trash2 size={16} /> : <CircleMinus size={16} />}
             </SettingsWriteButton>
           </div>
-        </div>
-      )}
-
-      {/* 数据列表 */}
-      <div className="wallpaper-content-surface rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] overflow-hidden shadow-xs">
-        {loading && !loaded ? (
-          <div className="p-4"><SettingsSkeleton compact rows={5} label="正在加载曲库数据…" /></div>
-        ) : !items.length && listError ? null : items.length === 0 ? (
-          <div className="py-16 text-center text-xs text-[var(--muted)] space-y-2">
-            <p>{t("暂无符合条件的歌曲")}</p>
-            {search && (
-              <button
-                type="button"
-                onClick={() => { setQuery(''); setSearch(''); invalidateList(); }}
-                className="text-[var(--accent)] underline hover:opacity-80"
-              >{t("清除搜索条件")}</button>
-            )}
-          </div>
-        ) : (
-          <div className="divide-y divide-[var(--line)]">
-            {items.map((item) => {
-              const cover = resolveCoverUrl(item.cover_url);
-              return (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between p-3.5 sm:p-4 hover:bg-current/3 transition-colors gap-3"
-                >
-                  {/* 左侧：封面与元信息 */}
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-10 h-10 rounded-xl overflow-hidden bg-[var(--surface)] border border-[var(--line)] shrink-0 flex items-center justify-center">
-                      {cover ? (
-                        <PrivateCoverImage src={cover} alt="" className="w-full h-full object-cover" loading="lazy" />
-                      ) : (
-                        <Music size={16} className="text-[var(--muted)]" />
-                      )}
-                    </div>
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <strong className="text-xs font-bold text-[var(--ink)] truncate max-w-[200px] sm:max-w-xs">
-                          {item.title}
-                        </strong>
-                        {item.language && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 font-medium">
-                            {getLanguageLabel(item.language)}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[var(--muted)] truncate">
-                        {`${item.artist || t("未知歌手")} · ${item.album || t("无专辑")} · ${formatDuration(item.duration) || t("时长未知")}`}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* 右侧：管理操作 */}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void openEdit(item)}
-                      className="p-2 text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)] rounded-xl transition-colors cursor-pointer"
-                      title={t("编辑")}
-                      aria-label={t("编辑")}
-                    >
-                      <Edit3 size={15} />
-                    </button>
-                    <SettingsWriteButton
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setItemToDelete(item)}
-                      className="p-2 text-[var(--muted)] hover:text-rose-500 hover:bg-rose-500/10 rounded-xl transition-colors cursor-pointer"
-                      title={t("删除")}
-                      aria-label={t("删除")}
-                    >
-                      <Trash2 size={15} />
-                    </SettingsWriteButton>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* 分页控制栏 */}
-      {items.length > 0 && (
-        <div className="flex items-center justify-between text-xs text-[var(--muted)] pt-1">
-          <span>{t("第")}{' '}{page}{' '}{t("页")}</span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={page <= 1 || loading || busy}
-              onClick={() => { invalidateList(); setPage(page - 1); }}
-              className="p-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] hover:bg-[var(--surface)] disabled:opacity-30 cursor-pointer"
-              title={t("上一页")}
-            >
-              <ChevronLeft size={15} />
-            </button>
-            <span className="px-2 font-mono text-[var(--ink)]">{page}</span>
-            <button
-              type="button"
-              disabled={!list.nextCursor || loading || busy}
-              onClick={() => {
-                invalidateList();
-                setPageCursors(current => [...current.slice(0, page), list.nextCursor]);
-                setPage(page + 1);
-              }}
-              className="p-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] hover:bg-[var(--surface)] disabled:opacity-30 cursor-pointer"
-              title={t("下一页")}
-            >
-              <ChevronRight size={15} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 编辑歌曲弹窗 */}
-      {editor && <SettingsEditDialog title={t('编辑歌曲')} busy={busy} onClose={closeEditor} closeOnBackdrop size="medium">
-            <form onSubmit={handleSave} className="space-y-4">
-              {/* 歌曲特有字段 */}
-              {(
-                <>
-                  <div>
-                    <label htmlFor={`${editorId}-title`} className="settings-field-label">{t("歌曲标题")}<span className="text-rose-500 ml-1">*</span>
-                    </label>
-                    <SettingsInput
-                      id={`${editorId}-title`}
-                      type="text"
-                      required
-                      value={editor.draft.title || ''}
-                      onChange={(e) => setDraft('title', e.target.value)}
-                      placeholder={t("歌曲名称")}
-                      className="settings-field"
-                    />
-                  </div>
-
-                  <div className="settings-form-grid">
-                    <div className="min-w-0">
-                      <label htmlFor={`${editorId}-artist`} className="settings-field-label">{t("歌手")}</label>
-                      <SettingsInput
-                        id={`${editorId}-artist`}
-                        type="text"
-                        value={editor.draft.artist || ''}
-                        onChange={(e) => setDraft('artist', e.target.value)}
-                        placeholder={t("主要艺术家")}
-                        className="settings-field"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <label htmlFor={`${editorId}-album`} className="settings-field-label">{t("专辑")}</label>
-                      <SettingsInput
-                        id={`${editorId}-album`}
-                        type="text"
-                        value={editor.draft.album || ''}
-                        onChange={(e) => setDraft('album', e.target.value)}
-                        placeholder={t("所属专辑名称")}
-                        className="settings-field"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="settings-form-grid">
-                    <div className="min-w-0">
-                      <label htmlFor={`${editorId}-duration`} className="settings-field-label">{t("时长（秒）")}</label>
-                      <SettingsInput
-                        id={`${editorId}-duration`}
-                        type="number"
-                        min="0"
-                        value={editor.draft.duration || ''}
-                        onChange={(e) => setDraft('duration', e.target.value)}
-                        placeholder={t("如 215")}
-                        className="settings-field font-mono"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <label htmlFor={`${editorId}-language`} className="settings-field-label">{t("歌曲语言")}</label>
-                      <SelectControl id={`${editorId}-language`} aria-label={t("歌曲语言")}
-                        value={editor.draft.language || ''}
-                        onChange={(e) => setDraft('language', e.target.value)}
-                        className="settings-field"
-                      >
-                        <option value="">{t("未设置")}</option>
-                        {ALL_LANGUAGES.map(({ code, label }) => (
-                          <option key={code} value={code}>{t(label)}</option>
-                        ))}
-                      </SelectControl>
-                    </div>
-                  </div>
-
-                </>
-              )}
-
-              {/* 封面地址与上传 */}
-              <div className="space-y-2 pt-3 border-t border-[var(--line)]">
-                <label className="settings-field-label">{t("封面图片")}</label>
-                <div className="flex items-center gap-3.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
-                  {editor.draft.cover_url ? (
-                    <PrivateCoverImage
-                      src={resolveCoverUrl(editor.draft.cover_url)}
-                      alt={t("预览")}
-                      className="w-14 h-14 rounded-lg object-cover border border-[var(--line)] shrink-0 bg-[var(--surface-raised)]"
-                    />
-                  ) : (
-                    <div className="w-14 h-14 rounded-lg border border-dashed border-[var(--line)] flex items-center justify-center shrink-0 text-[var(--muted)] bg-[var(--surface-raised)]">
-                      <Disc size={20} />
-                    </div>
-                  )}
-                  <div className="flex-1 min-w-0">
-                    <label className="settings-button cursor-pointer">
-                      <Upload size={14} />
-                      <span>{editor.draft.cover_url ? t("替换封面") : t("上传封面")}</span>
-                      <SettingsInput
-                        type="file"
-                        accept=".jpg,.jpeg,.png,.webp"
-                        disabled={busy}
-                        className="sr-only"
-                        onChange={(e) => {
-                          void handleUpload('cover', e.target.files?.[0]);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              {/* 上传反馈 */}
-              {uploadNotice && (
-                <div className="text-xs px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--line)] text-[var(--accent)]">
-                  {t(uploadNotice)}
-                </div>
-              )}
-              {message && <div role="alert" className="rounded-xl border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-sm text-[var(--danger)]">{t(message)}</div>}
-
-              {/* 底部提交栏 */}
-              <SettingsActions className="settings-actions--footer">
-                <SettingsButton
-                  type="button"
-                  variant="quiet"
-                  onClick={() => { editRequest.current.invalidate(); setEditor(null); }}
-                  disabled={busy}
-                >{t("取消")}</SettingsButton>
-                <SettingsWriteButton
-                  type="submit"
-                  disabled={busy}
-                  className="settings-button settings-button--primary primary-button"
-                >
-                  {busy ? t("正在处理…") : t("保存到曲库")}
-                </SettingsWriteButton>
-              </SettingsActions>
-            </form>
-      </SettingsEditDialog>}
+        </div>;
+      })}
     </div>
-  );
+    {(cursors.length > 1 || list?.nextCursor) && <SettingsActions>
+      <SettingsButton disabled={loading || cursors.length <= 1} aria-label={t('上一页')}
+        onClick={() => setCursors(stack => stack.slice(0, -1))}><ChevronLeft size={16} /></SettingsButton>
+      <span className="text-xs text-[var(--muted)]">{cursors.length}</span>
+      <SettingsButton disabled={loading || !!listError || !list?.nextCursor} aria-label={t('下一页')}
+        onClick={() => setCursors(stack => [...stack, list.nextCursor])}><ChevronRight size={16} /></SettingsButton>
+    </SettingsActions>}
+    {editingId && <QuickSongEditDialog key={editingId} songId={editingId} management onClose={() => setEditingId(null)}
+      onSaved={song => { publishSongUpdate(song); setMessage(t('歌曲信息已更新')); }} />}
+    {removing && <SettingsEditDialog title={localRemoval ? t('确认删除') : t('移出曲库')} busy={busy}
+      onClose={() => setRemoving(null)} message={removeError}>
+      <strong className="block break-words text-sm">{removing.title}</strong>
+      <p className="mb-3 break-words text-xs text-[var(--muted)]">{[trackSourceLabel(removing), removing.artist, removing.album].filter(Boolean).join(' · ')}</p>
+      <p className="text-sm leading-relaxed">
+        {localRemoval ? t('仅删除歌曲元数据，媒体文件会保留。有其他引用时无法删除。')
+          : t('移出后会清除这首歌在 FlareTune 中的手动修改。来源歌曲、收藏、歌单、历史和歌词都会保留。')}
+      </p>
+      {!localRemoval && <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
+        {t('下次有效收听、新增收藏或加入歌单时，这首歌可以重新入库。')}
+      </p>}
+      <SettingsActions className="settings-actions--footer">
+        <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
+        <SettingsButton variant="danger" disabled={busy} onClick={confirmRemove}>
+          {localRemoval ? (busy ? t('正在删除…') : t('确认删除')) : (busy ? t('正在移出…') : t('移出曲库'))}
+        </SettingsButton>
+      </SettingsActions>
+    </SettingsEditDialog>}
+  </div>;
 }

@@ -183,7 +183,7 @@ export function formatUnifiedArtist(row) {
     id: row.id,
     source: row.source ?? 'local',
     sourceId: row.source_id ?? row.sourceId ?? row.id,
-    name: row.name ?? '',
+    name: metadata.displayName || row.name || '',
     coverUrl: photo ?? (row.coverUrl !== undefined ? row.coverUrl : formatCoverUrl(row.cover_ref ?? null)),
     ...(thumbnailUrl && { thumbnailUrl }),
     metadata,
@@ -191,16 +191,17 @@ export function formatUnifiedArtist(row) {
 }
 
 export function formatUnifiedAlbum(row) {
+  const metadata = row.metadata ?? safeJsonParse(row.metadata_json, {});
   return {
     id: row.id,
     source: row.source ?? 'local',
     sourceId: row.source_id ?? row.sourceId ?? row.id,
-    title: row.title ?? '',
+    title: metadata.displayName || row.title || '',
     artist: row.artist_display ?? row.artist ?? '',
     artistId: row.artist_id ?? row.artistId ?? null,
     year: row.year ?? null,
     coverUrl: row.coverUrl !== undefined ? row.coverUrl : formatCoverUrl(row.cover_ref ?? null),
-    metadata: row.metadata ?? safeJsonParse(row.metadata_json, {}),
+    metadata,
   };
 }
 
@@ -227,6 +228,10 @@ function formatExtensionRow(row, provider) {
   return {
     id: row.id,
     kind: row.kind,
+    ...(row.kind === 'source' && { capabilities: {
+      search: Boolean(provider?.search), details: Boolean(provider?.getTrack), stream: Boolean(provider?.streamMedia),
+      lyrics: Boolean(provider?.getTrack), manageTracks: Boolean(provider?.createTrackIdempotent || provider?.manageArchivedTracks),
+    } }),
     enabled: alwaysEnabled ? true : Boolean(row.enabled),
     epoch: row.epoch ?? '0',
     status: alwaysEnabled ? 'ready' : row.status,
@@ -427,7 +432,9 @@ export class SourceRegistry {
     const timeoutMs = Math.max(50, Number.parseInt(String(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS), 10) || DEFAULT_TIMEOUT_MS);
     const parentSignal = opts.signal ?? null;
 
-    const statesList = ctx?.db ? await this.listExtensionStates(ctx.db, { kind: 'source' }) : [];
+    // A query scoped to a built-in, always-enabled source never needs external account state.
+    const fixed = sourceFilter && this.get(sourceFilter)?.alwaysEnabled;
+    const statesList = ctx?.db && !fixed ? await this.listExtensionStates(ctx.db, { kind: 'source' }) : [];
     const stateMap = new Map(statesList.map((s) => [s.id, s]));
 
     const sourceWarnings = [];

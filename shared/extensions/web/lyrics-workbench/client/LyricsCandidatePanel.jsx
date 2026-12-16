@@ -2,7 +2,7 @@ import React from 'react';
 import { Loader2, Search } from 'lucide-react';
 import { t, useLocale, SelectControl } from "@flaretune/plugin-sdk";
 import { candidateTranslationLanguage, filterLyricsCandidates, sortLyricsCandidates, projectProviderWarnings,
-  projectCandidateInspectionError, lyricRetryAt } from "./candidates.js";
+  initialLyricInspections, projectCandidateInspectionError, lyricRetryAt } from "./candidates.js";
 import { normalizeTranslationTarget, translationLanguageMatches, translationTargetLabel } from '../shared/translation-languages.js';
 
 const SOURCES = { custom_krc: '自定义逐字源', custom_lrc: '自定义逐行源', lrclib: 'LRCLIB', youtube: 'YouTube Music' };
@@ -50,19 +50,21 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
   const [selectedKey, setSelectedKey] = React.useState('');
   const [searching, setSearching] = React.useState(false);
   const [inspecting, setInspecting] = React.useState([]);
-  const [targetRevision, setTargetRevision] = React.useState(0);
+  const [automatic, setAutomatic] = React.useState([]);
   const [error, setError] = React.useState('');
   const [warnings, setWarnings] = React.useState([]);
   const [clock, setClock] = React.useState(Date.now);
   const requests = React.useRef({ generation: 0, inspectionVersion: 0, disposed: false });
   const current = React.useRef({});
-  current.current = { snapshot, candidates, inspections, targetLanguage };
+  current.current = { snapshot, candidates, inspections };
   const filtered = mode !== 'all' || translation !== 'all';
   const translationLanguages = React.useMemo(() => [...new Set(Object.values(inspections)
     .map(candidateTranslationLanguage).filter(Boolean))].sort(), [inspections]);
   const sorted = React.useMemo(() => sortLyricsCandidates(candidates, inspections, { targetLanguage }), [candidates, inspections, targetLanguage]);
   const visible = React.useMemo(() => filterLyricsCandidates(sorted, inspections, mode, translation), [sorted, inspections, mode, translation]);
-  const selected = visible.find(item => keyOf(item) === selectedKey) || visible[0] || null;
+  const selected = visible.find(item => keyOf(item) === selectedKey)
+    || visible.find(item => inspections[keyOf(item)]?.state === 'ready')
+    || visible.find(item => inspections[keyOf(item)]) || visible[0] || null;
   const selectedIndex = visible.indexOf(selected);
   const inspection = selected && inspections[keyOf(selected)];
   const inspectionTarget = inspection?.targetLanguage || targetLanguage;
@@ -142,11 +144,7 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
           ...(retryAt ? { error: { ...item.error, retryAt } } : {}) }];
       }));
       setClock(Date.now());
-      if (inspectedTarget) {
-        const previousTarget = current.current.targetLanguage;
-        if (previousTarget && previousTarget !== inspectedTarget) setTargetRevision(revision => revision + 1);
-        setTargetLanguage(inspectedTarget);
-      }
+      if (inspectedTarget) setTargetLanguage(inspectedTarget);
       setInspections(previous => ({
         ...Object.fromEntries(Object.entries(previous).filter(([, item]) => !inspectedTarget
           || !item.targetLanguage || item.targetLanguage === inspectedTarget)),
@@ -157,34 +155,45 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
       if (isCurrent()) setInspections(previous => ({ ...previous,
         ...Object.fromEntries(requested.map(item => [keyOf(item), { ...item, state: 'error' }])) }));
     } finally {
-      if (isCurrent()) setInspecting([]);
+      if (isCurrent()) {
+        const completed = new Set(requested.map(keyOf));
+        setAutomatic(previous => previous.filter(item => !completed.has(keyOf(item))));
+        setInspecting([]);
+      }
     }
   };
 
   const search = async (query = { title: title.trim(), artist: artist.trim(), source }, { retry = false } = {}) => {
     if (!authenticated || !song.id || !query.title) return;
     const state = requests.current;
-    const generation = retry ? state.generation : ++state.generation;
+    const generation = ++state.generation;
     state.search?.abort();
-    if (!retry) { state.inspection?.abort(); state.inspectionVersion += 1; }
+    state.inspection?.abort();
     const controller = new AbortController(); state.search = controller;
     const isCurrent = () => !state.disposed && !controller.signal.aborted && generation === state.generation;
     setSearching(true); setError('');
-    if (!retry) setInspecting([]);
-    if (!retry) setWarnings([]);
-    if (!retry) { setCandidates([]); setInspections({}); setSelectedKey(''); setSnapshot(query); }
+    setInspecting([]);
+    if (!retry) {
+      setCandidates([]); setInspections({}); setSelectedKey(''); setSnapshot(query);
+      setAutomatic([]); setWarnings([]);
+    }
     try {
       const response = await lyricsWorkspaceApi.getLyricsCandidates(song.id, { ...query, signal: controller.signal });
       if (!isCurrent()) return;
-      const found = sortLyricsCandidates(response.data?.candidates, {}, { targetLanguage });
+      const found = Array.isArray(response.data?.candidates) ? response.data.candidates : [];
+      const merged = retry
+        ? [...current.current.candidates.filter(item => item.source !== query.source), ...found]
+        : found;
+      setCandidates(merged);
+      setAutomatic(initialLyricInspections(merged, BATCH_SIZE).filter(item =>
+        !retry || item.source === query.source || !current.current.inspections[keyOf(item)]));
       const nextWarnings = projectProviderWarnings(response.data?.warnings, Date.now());
       setClock(Date.now());
       if (retry) {
-        setCandidates(previous => sortLyricsCandidates([...previous.filter(item => item.source !== query.source), ...found], {}, { targetLanguage }));
         setInspections(previous => Object.fromEntries(Object.entries(previous).filter(([, item]) => item.source !== query.source)));
         setWarnings(previous => [...previous.filter(item => item.source !== query.source), ...nextWarnings]);
       } else {
-        setCandidates(found); setWarnings(nextWarnings);
+        setWarnings(nextWarnings);
       }
     } catch (failure) {
       if (isCurrent()) setError(failure?.message || '查找歌词失败');
@@ -195,18 +204,28 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
     void search({ ...snapshot, source: item.source }, { retry: true });
   };
 
-  // Only navigation, a submitted search or changed filters schedule one batch.
-  // Results do not recursively trigger more downloads: continuing is explicit.
   React.useEffect(() => {
+    if (active && authenticated) return;
+    requests.current.generation += 1;
+    requests.current.search?.abort();
     requests.current.inspection?.abort();
-    requests.current.inspectionVersion += 1;
-    setInspecting([]);
-    if (!active || !snapshot || !candidates.length) return;
-    const start = Math.max(0, candidates.findIndex(item => keyOf(item) === selectedKey));
-    const nearby = filtered ? candidates : candidates.slice(start, start + BATCH_SIZE);
-    const missing = nearby.filter(item => !current.current.inspections[keyOf(item)]);
-    if (missing.length) void inspect(missing);
-  }, [active, snapshot, candidates, selectedKey, mode, translation, targetRevision]);
+    setSearching(false); setInspecting([]);
+    if (!authenticated) {
+      setSnapshot(null); setCandidates([]); setInspections({}); setSelectedKey('');
+      setAutomatic([]); setWarnings([]); setError('');
+    }
+  }, [active, authenticated]);
+
+  // Completing a batch advances the bounded plan, including on errors. Do
+  // not interrupt a batch when the user selects a card or changes a filter.
+  React.useEffect(() => {
+    if (!active || !authenticated || !snapshot || searching || inspecting.length) return;
+    if (automatic.length) void inspect(automatic);
+    else if (selectedKey && !inspections[selectedKey]) {
+      const chosen = candidates.find(item => keyOf(item) === selectedKey);
+      if (chosen) void inspect([chosen]);
+    }
+  }, [active, authenticated, snapshot, searching, inspecting, automatic, selectedKey, candidates, inspections]);
 
   const changeSource = (nextSource) => {
     setSource(nextSource);
@@ -260,7 +279,7 @@ export default function LyricsCandidatePanel({ song, authenticated, canEdit, sav
       {failed.length > 0 && <span>{t('{count} 份检查失败', { count: failed.length })}</span>}
       {targetLanguage && <span>{t('目标译文 · {language}', { language: languageName(targetLanguage, locale) })}</span>}
       {inspecting.length > 0 ? <span>{t('正在检查候选…')}</span> : <>
-        {filtered && unknown.length > 0 && <button type="button" onClick={() => void inspect(unknown)}>{t('继续检查')}</button>}
+        {unknown.length > 0 && <button type="button" onClick={() => void inspect(unknown)}>{t('继续检查')}</button>}
         {failed.length > 0 && <button type="button" disabled={!retryable.length} onClick={() => void inspect(retryable)}>{t('重试失败项')}</button>}
       </>}
     </div>}

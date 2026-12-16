@@ -7,7 +7,7 @@ FlareTune is a personal music streaming hub that runs on Cloudflare. One deploym
 - **Start with your own music.** Administrators can upload small batches of audio files in the browser, review each result, and retry individual failures.
 - **Play multiple sources in one player.** An administrator can enable YouTube Music. Members can search the local library and enabled sources together and mix tracks from different sources in a playlist. Favorites and playlists belong to each account, and members can pin albums and artists to their personal library.
 - **Follow along with the lyrics.** The web player supports line and word timing. The lyrics workspace lets you look up lyrics, preview candidates, and adjust timing. Administrators can also configure AI translation.
-- **Connect what you use.** Google sign-in, Subsonic clients, and Xiaomi speakers are optional.
+- **Connect what you use.** Google sign-in and Subsonic clients are optional.
 
 ## Deploy your own instance
 

@@ -10,7 +10,7 @@ In addition to the official Web and Android apps, FlareTune supports the **Subso
 
 For security, Subsonic access is **off by default** and enabled per account:
 
-1. In the FlareTune Web app, open **Settings → Connections & Devices → Third-Party Music Clients**.
+1. In the FlareTune Web app, open **Settings → Account & security → Sign-in & access → Third-party music clients**.
 2. Turn on **Allow Subsonic client connections** and verify with your current login password.
 3. In your Subsonic client, choose **Subsonic** as the server type and enter:
    - **Server URL**: Your FlareTune root URL (e.g., `https://music.example.com`, **without** `/rest`).
@@ -64,4 +64,3 @@ References: [Subsonic API](https://www.subsonic.org/pages/api.jsp) · [OpenSubso
 Subsonic passes authentication tokens (`t` and `s`) in URL query strings. Keep query-string invocation logs disabled on Cloudflare and any reverse proxy or log collector, and never share full URLs containing `t` or `s` in public issue reports.
 
 [Back to User Guide](using-flaretune.en.md)
-

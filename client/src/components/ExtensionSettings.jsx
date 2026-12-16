@@ -1,4 +1,5 @@
 import React from 'react';
+import { Settings2 } from 'lucide-react';
 import { t, useLocale } from '../i18n/index.js';
 import { YOUTUBE_CONTENT_LOCALES } from '../../../shared/youtubeContentLocales.js';
 import { instanceRequest } from '../instance/api.js';
@@ -16,10 +17,10 @@ function connectionLabel(status) {
   if (!status.enabled) return t('已停用');
   if (status.authExpired || status.needsReconnect) return t('授权需要更新');
   if (status.status === 'error') return t('来源暂不可用');
-  return status.connected ? t('YouTube Music 已连接') : t('YouTube Music 未连接');
+  return status.connected ? t('已连接') : t('未连接');
 }
 
-export default function ExtensionSettings({ session }) {
+export default function ExtensionSettings({ session, description }) {
   const accountId = session.user.accountId;
   const load = React.useCallback(signal => instanceRequest(youtubePath, { expectedAccountId: accountId, signal }), [accountId]);
   const { data, loading, error: loadError, setData, refresh } = useSettingsResource(load);
@@ -89,12 +90,12 @@ export default function ExtensionSettings({ session }) {
     }
   }
 
-  return <SettingsSection title="YouTube Music" meta={status ? connectionLabel(status) : undefined}
-    action={status && <SettingsButton disabled={unavailable} onClick={() => {
+  return <SettingsSection title="YouTube Music" description={description} meta={status ? connectionLabel(status) : undefined}
+    action={status && <SettingsButton variant="icon" disabled={unavailable} title={t('配置')} aria-label={t('配置')} onClick={() => {
       setError('');
       const { contentLocale, lyricsEnabled } = status.config;
       setDialog({ draft: { contentLocale, lyricsEnabled }, revision: status.revision, confirmDisconnect: false });
-    }}>{t('配置')}</SettingsButton>}>
+    }}><Settings2 size={16} aria-hidden="true" /></SettingsButton>}>
     {error && (!dialog || !status) && <p role="alert" className="text-sm text-[var(--danger)]">{t(error)}</p>}
     {loadError && !denied && !dialog && <p role="alert" className="text-sm text-[var(--danger)]">{t('无法读取 YouTube Music 状态。')}</p>}
     {(!status || (loadError && !dialog)) && <SettingsButton disabled={loading || busy}
@@ -171,7 +172,7 @@ function YouTubeConfigForm({ draft, legacyConfig, busy, stale, change, save }) {
       <SelectControl className="settings-field w-full" value={draft.contentLocale} disabled={busy || stale}
         onChange={event => change('contentLocale', event.target.value)}>
         {Object.entries(YOUTUBE_CONTENT_LOCALES).map(([key, preset]) => <option value={key} key={key}>
-          {key === 'auto' ? t('智能') : presetLabel(preset)}
+          {key === 'auto' ? t('智能（优先原名）') : presetLabel(preset)}
         </option>)}
         {legacyConfig.contentLocale === 'legacy' && <option value="legacy">{presetLabel(legacyConfig)}</option>}
       </SelectControl>
