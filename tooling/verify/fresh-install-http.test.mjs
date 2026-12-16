@@ -373,10 +373,10 @@ test('native lyrics use the admin-configured model and publish a member draft on
     const input = await request.json();
     assert.equal(input.model, 'deepseek-chat');
     assert.equal(input.stream, true);
-    assert.deepEqual(JSON.parse(input.messages.at(-1).content), { lines: ['The moon above the harbor'] });
+    assert.deepEqual(JSON.parse(input.messages.at(-1).content), { lines: { '0': 'The moon above the harbor' } });
     modelRequests++;
     await beforeModelResponse?.();
-    const content = '{"lines":["港湾上空的月亮"]}';
+    const content = '{"lines":{"0":"港湾上空的月亮"}}';
     const delta = JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: null }] });
     const finished = JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
     return new Response(`data: ${delta}\n\ndata: ${finished}\n\ndata: [DONE]\n\n`, {

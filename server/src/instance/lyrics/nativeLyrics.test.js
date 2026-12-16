@@ -831,7 +831,7 @@ test('automatic translation fails once and an explicit rescrape starts a fresh a
     async hasLyricsAi() { return true; },
     async completeLyricsAi() {
       translations++;
-      return translations === 1 ? '{"lines":["第一行"]}' : '{"lines":["","第二行"]}';
+      return translations <= 2 ? '{"lines":["第一行"]}' : '{"lines":["","第二行"]}';
     },
   } };
   const pending = await readTrackLyrics(context, trackId);
@@ -841,7 +841,7 @@ test('automatic translation fails once and an explicit rescrape starts a fresh a
   assert.equal(failed.translation.state, 'failed');
   assert.deepEqual(failed.lines, pending.lines);
   assert.equal(lookups, 1);
-  assert.equal(translations, 1);
+  assert.equal(translations, 2);
 
   const replaced = await rescrapeTrackLyrics(context, trackId, { expectedRevision: failed.revision, etag: failed.etag,
     recordingVersion: failed.recordingVersion });
@@ -851,7 +851,7 @@ test('automatic translation fails once and an explicit rescrape starts a fresh a
   assert.deepEqual(ready.translation.lines, ['', '第二行']);
   assert.deepEqual(ready.lines, pending.lines);
   assert.equal(lookups, 2);
-  assert.equal(translations, 2);
+  assert.equal(translations, 3);
 });
 
 test('a durable miss lease bounds provider repeats across independent instances', async t => {

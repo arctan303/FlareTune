@@ -48,8 +48,8 @@ test('AI sees the full song in order and saves only corresponding translations w
   let calls = 0;
   const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, { complete: async (_context, messages) => {
     calls++;
-    assert.deepEqual(JSON.parse(messages[1].content), { lines: lines.map(({ text }) => text) });
-    assert.match(messages[0].content, /Simplified Chinese.*Read all original lines in order.*preserve original spellings.*empty string/isu);
+    assert.deepEqual(JSON.parse(messages[1].content), { lines: Object.fromEntries(lines.map(({ text }, i) => [String(i), text])) });
+    assert.match(messages[0].content, /Simplified Chinese.*Read all original lines in order.*preserve original spellings/isu);
     return JSON.stringify({ lines: expected });
   } });
   assert.equal(calls, 1);
@@ -136,8 +136,8 @@ test('an opening sung title and a short word in a cross-line phrase keep their t
   ];
   const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
     complete: async (_context, messages) => {
-      assert.deepEqual(JSON.parse(messages[1].content), { lines: ['Written by Anna', 'Lo', 'necesito', 'La-la-la'] });
-      return '{"lines":["","我需要的","是它",""]}';
+      assert.deepEqual(JSON.parse(messages[1].content), { lines: { 0: 'Written by Anna', 1: 'Lo', 2: 'necesito', 3: 'La-la-la' } });
+      return '{"lines":{"1":"我需要的","2":"是它"}}';
     },
   });
   assert.deepEqual(draft.lines, lines.map((line, index) => ({ ...line, tlyric: ['', '我需要的', '是它', ''][index] })));
@@ -149,8 +149,8 @@ test('a standalone performer name keeps its original row without failing the oth
   const lines = [{ time: 42, text: 'Anna Song!' }, { time: 44, text: 'Will we meet again?' }];
   const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
     complete: async (_context, messages) => {
-      assert.deepEqual(JSON.parse(messages[1].content), { lines: ['Anna Song!', 'Will we meet again?'] });
-      return '{"lines":["","我们还会再见吗"]}';
+      assert.deepEqual(JSON.parse(messages[1].content), { lines: { 0: 'Anna Song!', 1: 'Will we meet again?' } });
+      return '{"lines":{"1":"我们还会再见吗"}}';
     },
   });
   assert.deepEqual(draft.lines, [{ ...lines[0], tlyric: '' }, { ...lines[1], tlyric: '我们还会再见吗' }]);
@@ -170,7 +170,7 @@ test('AI can leave the opening credit blank and keep a later line with the same 
   const expected = ['仔细听', '演出快开始了', '', '我们再见吧', '银声和卢娜'];
   const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
     complete: async (_context, messages) => {
-      assert.deepEqual(JSON.parse(messages[1].content), { lines: lines.map(line => line.text) });
+      assert.deepEqual(JSON.parse(messages[1].content), { lines: Object.fromEntries(lines.map((line, i) => [String(i), line.text])) });
       return JSON.stringify({ lines: expected });
     },
   });
@@ -185,30 +185,63 @@ test('the complete original of a long draft stays within the model request size 
   const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
     complete: async (_context, messages) => {
       assert.ok(Buffer.byteLength(JSON.stringify(messages)) <= 96 * 1024);
-      return JSON.stringify({ lines: ['我们听见音乐', ...lines.slice(1).map(() => '')] });
+      return JSON.stringify({ lines: { 0: '我们听见音乐' } });
     },
   });
   assert.equal(draft.lines.length, lines.length);
   assert.equal(draft.lines[0].tlyric, '我们听见音乐');
 });
 
-test('malformed or empty translations fail once and keep the saved lyrics available for a manual retry', async t => {
+test('malformed or empty translations retry once then keep the saved lyrics available for a manual retry', async t => {
   const { first } = fixture(t);
   const saved = await saveTrackLyrics(first, trackId, { ...newRevision,
     lines: [{ time: 1, text: 'I still need you', tlyric: '我仍然需要你' }, { time: 4, text: 'Until morning', tlyric: '直到天亮' }] });
-  for (const invalidReply of ['invalid JSON', '{"lines":["你好"]}', '{"lines":[null,"你好"]}',
-    '{"lines":["你好\\n再见","你好"]}', '{"lines":[" ",""]}']) {
+  for (const invalidReply of ['invalid JSON', '{"lines":["你好"]}', '{"lines":{"0":123}}', '{"lines":[" ",""]}']) {
     let calls = 0;
     await assert.rejects(() => translateTrackLyrics(first, trackId, { resultRef: saved.resultRef },
       { complete: async () => { calls++; return invalidReply; } }), { code: 'INVALID_LYRIC_AI_OUTPUT' });
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
   }
   const read = await readTrackLyrics(first, trackId);
   assert.equal(read.etag, saved.etag);
   assert.deepEqual(read.translation.lines, ['我仍然需要你', '直到天亮']);
-  const retried = await translateTrackLyrics(first, trackId, { resultRef: saved.resultRef },
-    { complete: async () => '{"lines":["我仍然需要你","直到清晨"]}' });
-  assert.deepEqual(retried.translation.lines, ['我仍然需要你', '直到清晨']);
+  // Retrying once recovers from a malformed first reply, and normalizes embedded newlines / null values.
+  let recoveryCalls = 0;
+  const retried = await translateTrackLyrics(first, trackId, { resultRef: saved.resultRef }, {
+    complete: async () => {
+      recoveryCalls++;
+      return recoveryCalls === 1 ? 'not json' : '{"lines":{"0":"我仍然\\n需要你","1":null}}';
+    },
+  });
+  assert.equal(recoveryCalls, 2);
+  assert.deepEqual(retried.translation.lines, ['我仍然 需要你', '']);
+});
+
+test('indexed replies omit repeated trailing vocalizations cleanly and chunk long songs with global indices', async t => {
+  const { first } = fixture(t, 'ja');
+  const lines = [
+    ...Array.from({ length: 105 }, (_, i) => ({ time: i, text: `歌詞行${i}` })),
+    ...Array.from({ length: 14 }, (_, i) => ({ time: 105 + i, text: 'La-la-la, la-la-la-la' })),
+  ];
+  const seenChunks = [];
+  const draft = await translateTrackLyrics(first, trackId, { ...newRevision, lines }, {
+    complete: async (_context, messages) => {
+      const payload = JSON.parse(messages[1].content).lines;
+      const keys = Object.keys(payload);
+      seenChunks.push([Number(keys[0]), Number(keys.at(-1))]);
+      // Omit all La-la-la lines instead of counting empty strings.
+      const out = {};
+      for (const [k, v] of Object.entries(payload)) {
+        if (!v.startsWith('La-la-la')) out[k] = `译文${k}`;
+      }
+      return JSON.stringify({ lines: out });
+    },
+  });
+  assert.deepEqual(seenChunks, [[0, 99], [100, 118]]);
+  assert.equal(draft.lines[0].tlyric, '译文0');
+  assert.equal(draft.lines[104].tlyric, '译文104');
+  assert.equal(draft.lines[105].tlyric, '');
+  assert.equal(draft.lines[118].tlyric, '');
 });
 
 test('mixed-language song prompts for foreign inserts and repairs echoed English lines once while leaving vocalizations blank', async t => {
