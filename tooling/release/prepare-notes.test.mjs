@@ -15,9 +15,21 @@ test('release notes retain both complete UTF-8 sections without older releases',
 });
 
 test('noncanonical or executable tag names are rejected', () => {
-  for (const tag of ['v1.1.3', '01.1.3', '1.1.3-beta', '1.1.3\n', '1.1.3;echo x', undefined]) {
-    assert.throws(() => createReleaseNotes({ ...fixture(), tag }), /stable X.Y.Z/);
+  for (const tag of ['vv1.1.3', '01.1.3', '1.1.3-beta', 'v1.1.3-beta', '1.1.3\n', 'v1.1.3\n', '1.1.3;echo x', undefined]) {
+    assert.throws(() => createReleaseNotes({ ...fixture(), tag }), /stable vX\.Y\.Z/);
   }
+});
+
+test('v-prefixed stable tags share the changelog path with legacy numeric tags', () => {
+  const notes = createReleaseNotes({ ...fixture(), tag: 'v1.1.3' });
+  assert.match(notes, /## 简体中文\n\n新增功能。/);
+  const release = { tag: 'v1.0.4', packageJson: { version: '1.0.4' },
+    lockfile: { version: '1.0.4', packages: { '': { version: '1.0.4' } } },
+    chinese: '# 更新日志\n\n## 1.0.4 — 2026-12-18\n\n新增内容。\n',
+    english: '# Changelog\n\n## 1.0.4 — 2026-12-18\n\nNew content.\n' };
+  assert.equal(createReleaseNotes(release),
+    '## 简体中文\n\n新增内容。\n\n---\n\n## English\n\nNew content.\n');
+  assert.throws(() => createReleaseNotes({ ...release, packageJson: { version: '1.0.1' } }), /must match/);
 });
 
 test('each package and lockfile version is an independent release guard', () => {

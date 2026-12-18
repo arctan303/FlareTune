@@ -82,10 +82,10 @@ test('both release stages reject remote lightweight and off-main tags', (t) => {
 
 test('v1.0.0 validates the bilingual introduction for a main PR, a tag push, and recovery', (t) => {
   const candidate = fixture(t, { releaseTag: 'v1.0.0' });
-  assert.ok(workflow.on.push.tags.includes('v1.0.0'));
+  assert.ok(workflow.on.push.tags.includes('v[0-9]*.[0-9]*.[0-9]*'));
   const recovery = workflow.jobs.validate.steps.find((step) => step.name === 'Validate recovery input').run;
   assert.equal(candidate.run(recovery).status, 0);
-  assert.notEqual(candidate.run(recovery, 'v1.0.1').status, 0);
+  assert.notEqual(candidate.run(recovery, 'v1.0.01').status, 0);
 
   for (const [script, input] of [[stages[0], ''], [stages[0], 'v1.0.0'], [stages[1], 'v1.0.0']]) {
     const result = candidate.run(script, input);
@@ -93,6 +93,24 @@ test('v1.0.0 validates the bilingual introduction for a main PR, a tag push, and
     assert.match(result.stdout, /Validated bilingual release notes for v1\.0\.0/);
     assert.equal(readFileSync(join(candidate.root, 'release-notes.md'), 'utf8'),
       '## 简体中文\n\n部署并开始听歌。\n\n---\n\n## English\n\nDeploy and start listening.\n');
+  }
+});
+
+test('v-prefixed 1.0 patch tags validate PR, tag push, recovery, and publication stages', (t) => {
+  const candidate = fixture(t, { releaseTag: 'v1.0.4' });
+  const recovery = workflow.jobs.validate.steps.find((step) => step.name === 'Validate recovery input').run;
+  assert.equal(candidate.run(recovery, 'v1.0.4').status, 0);
+  assert.equal(candidate.run(recovery, '1.0.4').status, 0);
+  assert.notEqual(candidate.run(recovery, 'v1.0.04').status, 0);
+  for (const [script, input, expected] of [
+    [stages[0], '', /Validated bilingual release notes for 1\.0\.4/],
+    [stages[0], 'v1.0.4', /Validated bilingual release notes for v1\.0\.4/],
+    [stages[1], 'v1.0.4', /Validated bilingual release notes for v1\.0\.4/],
+    [stages[2], 'v1.0.4', /Validated bilingual release notes for v1\.0\.4/],
+  ]) {
+    const result = candidate.run(script, input);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, expected);
   }
 });
 
@@ -111,7 +129,7 @@ test('Server 1.0 patch releases use the native runtime suite, and later release 
   const step = workflow.jobs.validate.steps.find(({ name }) => name === 'Test release runtime');
   const stub = 'npm() { printf "%s\\n" "$*"; }\n';
   for (const [releaseTag, expected] of [
-    ['v1.0.0', 'run test:release'], ['1.0.1', 'run test:release'], ['1.0.12', 'run test:release'],
+    ['v1.0.0', 'run test:release'], ['v1.0.4', 'run test:release'], ['1.0.1', 'run test:release'], ['1.0.12', 'run test:release'],
     ['1.1.4', 'test'], ['1.2.0', 'test'], ['1.3.0', 'test'], ['2.0.0', 'test'],
   ]) {
     const result = spawnSync(bash, ['-e', '-c', stub + step.run], {
