@@ -1,5 +1,5 @@
 import { buildTrackSearchFields } from '../sources/normalize.js';
-import { ALBUM_ID_PREFIX, extractBrowseId, TRACK_ID_PREFIX, YOUTUBE_SOURCE_ID } from '../sources/youtube/core.js';
+import { ALBUM_ID_PREFIX, ARTIST_ID_PREFIX, extractBrowseId, TRACK_ID_PREFIX, YOUTUBE_SOURCE_ID } from '../sources/youtube/core.js';
 import { assertExtensionReady } from '../sources/youtube/extension-store.js';
 import { assertPublicVideo } from '../sources/youtube/public-visibility.js';
 import { isValidSongLanguage } from '../utils/songLanguage.js';
@@ -26,7 +26,25 @@ const proofs = `SELECT value AS payload, json_extract(value, '$.id') AS track_id
 
 const text = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 
-function toSnapshot(track, id, sourceId, epoch) {
+function verifiedCredits(track, fallback) {
+  const entries = track.artists?.length ? track.artists : [{ id: track.artistId, name: fallback }];
+  const seen = new Set();
+  const result = [];
+  for (const item of entries.slice(0, 32)) {
+    const name = text(item?.name, 500);
+    const id = item?.id;
+    if (!name || typeof id !== 'string' || !id.startsWith(ARTIST_ID_PREFIX) || seen.has(id)) continue;
+    let sourceId;
+    try { sourceId = extractBrowseId(id, 'artist'); } catch { continue; }
+    if (item.sourceId && item.sourceId !== sourceId) continue;
+    const fields = buildTrackSearchFields({ title: name });
+    seen.add(id);
+    result.push({ id, sourceId, name, normalized: fields.title_norm, romanized: fields.romanized_norm, grams: fields.search_grams });
+  }
+  return result.length ? result : undefined;
+}
+
+export function toSnapshot(track, id, sourceId, epoch) {
   const title = text(track?.title, 1024);
   if (!title || track.id !== id || track.source !== YOUTUBE_SOURCE_ID || track.sourceId !== sourceId
     || track.mediaType !== 'audio' || track.availability?.status !== 'available') return null;
@@ -39,9 +57,15 @@ function toSnapshot(track, id, sourceId, epoch) {
     try { youtubeAlbumId = ALBUM_ID_PREFIX + extractBrowseId(track.albumId, 'album'); }
     catch { /* Some recordings lack a usable album ID. */ }
   }
+  const youtubeArtists = verifiedCredits(track, artist);
+  const known = new Set(youtubeArtists?.map(a => a.id));
+  const youtubeArtistLine = youtubeArtists && track.artists?.some(a => !known.has(a.id))
+    ? track.artists.slice(0, 32).map(a => ({ id: known.has(a.id) ? a.id : null,
+      name: text(a.name, 500), source: 'youtube' })).filter(a => a.name) : undefined;
   return { id, sourceId, epoch, title, artist, album, duration, recordingVersion: text(track.recordingVersion, 256),
     coverRef: coverRef.startsWith('/media/covers/youtube?') ? coverRef : null,
-    metadata: { youtubeAlbumId },
+    metadata: { youtubeAlbumId, youtubeArtists, youtubeArtistLine,
+      languageSource: isValidSongLanguage(track.language) ? 'provider' : undefined },
     language: isValidSongLanguage(track.language) ? track.language : null,
     search: buildTrackSearchFields({ title, artist, album }),
   };
@@ -51,7 +75,7 @@ export async function prepareExternalRegistration(db, ids, sourceContext, { requ
   const wanted = [...new Set(ids.filter(isColdSourceId))];
   if (!wanted.length || !sourceContext?.youtube) return noPlan;
   const trackIds = JSON.stringify(wanted);
-  const { results = [] } = await db.prepare(`SELECT t.id FROM json_each(?) j JOIN tracks t ON t.id = j.value
+  const { results = [] } = await db.prepare(`SELECT t.id FROM json_each(?) j CROSS JOIN tracks t ON t.id = j.value
     WHERE t.source = 'youtube' AND t.id = 'trk_youtube_' || t.source_id
       AND t.availability <> 'deleted' AND t.source_verified_at IS NOT NULL`).bind(trackIds).all();
   const known = new Set(results.map(row => row.id));
@@ -80,7 +104,7 @@ export async function prepareExternalRegistration(db, ids, sourceContext, { requ
   const lookups = await Promise.allSettled(batch.map(async id => {
     const sourceId = id.slice(TRACK_ID_PREFIX.length);
     await verifyPublic(sourceId, signal);
-    const track = await sourceContext.youtube.getTrack(sourceContext, id, { signal });
+    const track = await sourceContext.youtube.getTrack(sourceContext, id, { signal, creditEvidence: true });
     return toSnapshot(track, id, sourceId, state.epoch);
   }));
   const snapshots = lookups.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
@@ -150,11 +174,14 @@ export function registrationStatements(db, plan, time, operation) {
   if (!plan.trackIds) return [];
   const statements = [];
   if (plan.snapshots) statements.push(storeVerifiedSnapshots(db, plan, time, time, operation));
-  statements.push(db.prepare(`UPDATE tracks SET cataloged_at = ? WHERE cataloged_at IS NULL
-    AND source = 'youtube' AND id = 'trk_youtube_' || source_id
-    AND availability <> 'deleted' AND source_verified_at IS NOT NULL
-    AND id IN (SELECT proof.track_id FROM (SELECT value AS track_id FROM json_each(?)) proof
-      WHERE ${operation.predicate})`).bind(time, plan.trackIds, ...operation.bindings));
+  // Select only the submitted primary keys inside the guarded transaction.
+  // A top-level source predicate makes SQLite walk the entire channel.
+  statements.push(db.prepare(`UPDATE tracks SET cataloged_at = ? WHERE rowid IN (
+    SELECT t.rowid FROM (SELECT value AS track_id FROM json_each(?)) proof
+      CROSS JOIN tracks t ON t.id = proof.track_id
+      WHERE t.cataloged_at IS NULL AND t.source = 'youtube' AND t.id = 'trk_youtube_' || t.source_id
+        AND t.availability <> 'deleted' AND t.source_verified_at IS NOT NULL AND (${operation.predicate})
+    )`).bind(time, plan.trackIds, ...operation.bindings));
   return statements;
 }
 

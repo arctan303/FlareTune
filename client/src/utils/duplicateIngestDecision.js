@@ -1,3 +1,8 @@
+export function excludeUnreviewedDuplicates(entries) {
+  return entries.filter(entry => entry.status === 'saved' || entry.allowDuplicate
+    || !entry.reviewStale && !entry.duplicateMatches?.length);
+}
+
 export function rejectDuplicateDecisionAfterCheckFailure(entry, error) {
   return {
     ...entry,

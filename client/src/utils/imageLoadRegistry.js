@@ -22,7 +22,9 @@ export const createImageLoadRegistry = ({
   origin = () => globalThis.location?.origin || '',
   routeKey = () => globalThis.location?.pathname || '/',
   verifySession = getSession,
-  onSessionRejected = () => globalThis.window?.dispatchEvent(new Event(AUTH_SESSION_INVALIDATED_EVENT)),
+  onSessionRejected = session => globalThis.window?.dispatchEvent(session?.authenticated
+    ? new CustomEvent(AUTH_SESSION_UPDATED_EVENT, { detail: session })
+    : new Event(AUTH_SESSION_INVALIDATED_EVENT)),
 } = {}) => {
   const entries = new Map();
   const inflight = new Map();
@@ -184,7 +186,7 @@ export const createImageLoadRegistry = ({
           sessionScope = null;
           authorizedRoute = null;
           clearAll();
-          onSessionRejected();
+          onSessionRejected(session);
           throw new Error('Private cover session invalidated');
         }
         authorizedRoute = requestedRoute;
@@ -544,4 +546,4 @@ if (typeof window !== 'undefined') {
   });
 }
 import { getSession } from '../instance/api.js';
-import { AUTH_SESSION_INVALIDATED_EVENT } from '../authNavigation.js';
+import { AUTH_SESSION_INVALIDATED_EVENT, AUTH_SESSION_UPDATED_EVENT } from '../authNavigation.js';

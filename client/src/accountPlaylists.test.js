@@ -9,6 +9,70 @@ const response = (data, status = 200) => new Response(JSON.stringify(data), {
   headers: { 'Content-Type': 'application/json' },
 });
 
+test('a changed catalog revalidates only opened cached lists, keeps offline tracks and survives a snapshot reload', async t => {
+  const snapshots = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => snapshots.get(key), setItem: (key, value) => snapshots.set(key, value),
+  } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage; });
+  const base = '/fixture';
+  const summary = { id: 'p', kind: 'regular', revision: 2 };
+  let revision = 1, offline = false;
+  const reads = [];
+  const open = () => {
+    const store = createAccountPlaylistStore({ apiBase: base, cacheSnapshots: true, fetchImpl: async url => {
+      if (url.endsWith('/playlist-shelf')) return response({ ok: true, data: { shelf: { revision: 1, items: [] } } });
+      if (url.endsWith('/playlists')) return response({ ok: true, data: { playlists: [summary] } });
+      reads.push(revision);
+      if (offline) throw new TypeError('offline');
+      return response({ ok: true, data: { playlist: { ...summary,
+        tracks: [{ id: 'trk_loc_hidden', artist: 'Artist ' + revision }] } } });
+    } });
+    store.getState().setSubject('me');
+    return store;
+  };
+  const read = store => store.getState().loadDetail('p', { reuse: true });
+  const update = () => createBrowseSync({ base, subject: 'me', now: () => revision * 600_000,
+    read: async () => ({ catalogRevision: revision, libraryRevision: 2 }) })();
+  const store = open();
+  await update();
+  await store.getState().refresh();
+  await read(store);
+  await read(store);
+  assert.deepEqual(reads, [1]);
+  revision = 2;
+  await update();
+  const reloaded = open();
+  assert.deepEqual(reads, [1]);
+  offline = true;
+  assert.equal((await read(reloaded)).songs[0].artist, 'Artist 1');
+  offline = false;
+  assert.equal((await read(reloaded)).songs[0].artist, 'Artist 2');
+  assert.equal((await read(open())).songs[0].artist, 'Artist 2');
+  assert.deepEqual(reads, [1, 2, 2]);
+});
+
+test('same playlist revision cannot let an earlier catalog response replace newer metadata after a local edit', async () => {
+  const reads = [];
+  const summary = { id: 'p', kind: 'regular', revision: 3 };
+  const store = createAccountPlaylistStore({ fetchImpl: () => new Promise(resolve => reads.push(artist => {
+    resolve(response({ ok: true, data: { playlist: { ...summary, tracks: [{ id: 'trk_loc_a', artist }] } } }));
+  })) });
+  store.getState().setSubject('me');
+  store.setState({ playlists: [summary] });
+  const pending = store.getState().loadDetail('p');
+  store.getState().invalidateCatalog();
+  const updated = store.getState().loadDetail('p', { reuse: true });
+  assert.equal(reads.length, 2);
+  reads[1]('Edited');
+  await updated;
+  reads[0]('Old');
+  assert.equal((await pending).songs[0].artist, 'Edited');
+  assert.equal(store.getState().details.p.songs[0].artist, 'Edited');
+  assert.equal(reads.length, 2);
+});
+
 test('a stalled playlist read times out so an explicit retry can start a new request', async t => {
   const deadlines = [];
   t.mock.method(AbortSignal, 'timeout', ms => {
@@ -282,7 +346,6 @@ test('store retains lists, details and shelf and exposes CRUD/song/shelf actions
   await store.getState().removeSong('fav', 's1', 2);
   await store.getState().replaceSongs('fav', ['s2'], 2);
   await store.getState().clearPlaylist('fav', 3);
-  await store.getState().reorderSongs('fav', [], 3);
   await store.getState().updateShelfOrder([], 1);
   await store.getState().deletePlaylist('p1', 0);
   assert.equal(store.getState().details.fav.id, 'fav');

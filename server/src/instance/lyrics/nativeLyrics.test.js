@@ -106,7 +106,13 @@ test('native YouTube candidate is opted in, scoped to its recording and preserve
   assert.equal(modelReads, 0);
   const requests = argumentsSeen.length;
   sqlite.prepare("UPDATE extensions SET enabled=0, epoch=NULL, status='disabled' WHERE id='youtube'").run();
-  first.db.beforeQuery = sql => assert.doesNotMatch(sql, /FROM extensions|lyrics\.ai/u);
+  first.db.beforeQuery = sql => {
+    assert.doesNotMatch(sql, /FROM extensions/u);
+    if (sql.includes('lyrics.ai')) {
+      assert.match(sql, /FROM tracks t LEFT JOIN lyric_records/u);
+      assert.match(sql, /json_extract\(value_json, '\$\.chineseScript'\)/u);
+    }
+  };
   assert.equal((await readTrackLyrics({ ...ctx, ...second }, ytTrack)).translation.language, 'ja');
   assert.equal(argumentsSeen.length, requests);
 
@@ -421,7 +427,13 @@ test('older YouTube files expose standardized intervals without publication, and
   legacy.original.source = 'youtube';
   file.text = JSON.stringify(legacy);
   const sourceVersion = current().r2_etag;
-  first.db.beforeQuery = sql => assert.doesNotMatch(sql, /FROM extensions|lyrics\.ai/u);
+  first.db.beforeQuery = sql => {
+    assert.doesNotMatch(sql, /FROM extensions/u);
+    if (sql.includes('lyrics.ai')) {
+      assert.match(sql, /FROM tracks t LEFT JOIN lyric_records/u);
+      assert.match(sql, /json_extract\(value_json, '\$\.chineseScript'\)/u);
+    }
+  };
   const projected = await readTrackLyrics(first, trackId);
   assert.equal(projected.etag, sourceVersion);
   assert.deepEqual(projected.interludes, [{ time: 0, endTime: 2 }, { time: 6.59, endTime: 11.52 }]);
@@ -819,7 +831,7 @@ test('automatic translation fails once and an explicit rescrape starts a fresh a
     async hasLyricsAi() { return true; },
     async completeLyricsAi() {
       translations++;
-      return translations === 1 ? '{"lines":["第一行"]}' : '{"lines":["","第二行"]}';
+      return translations <= 2 ? '{"lines":["第一行"]}' : '{"lines":["","第二行"]}';
     },
   } };
   const pending = await readTrackLyrics(context, trackId);
@@ -829,7 +841,7 @@ test('automatic translation fails once and an explicit rescrape starts a fresh a
   assert.equal(failed.translation.state, 'failed');
   assert.deepEqual(failed.lines, pending.lines);
   assert.equal(lookups, 1);
-  assert.equal(translations, 1);
+  assert.equal(translations, 2);
 
   const replaced = await rescrapeTrackLyrics(context, trackId, { expectedRevision: failed.revision, etag: failed.etag,
     recordingVersion: failed.recordingVersion });
@@ -839,7 +851,7 @@ test('automatic translation fails once and an explicit rescrape starts a fresh a
   assert.deepEqual(ready.translation.lines, ['', '第二行']);
   assert.deepEqual(ready.lines, pending.lines);
   assert.equal(lookups, 2);
-  assert.equal(translations, 2);
+  assert.equal(translations, 3);
 });
 
 test('a durable miss lease bounds provider repeats across independent instances', async t => {

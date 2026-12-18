@@ -1,6 +1,6 @@
 import { useMusicSourcesRevision } from './useMusicSourcesRevision.js';
 import { getMusicSourcesRevision, subscribeMusicSources } from '../services/musicSources.js';
-import { isYouTubeEntity } from '../utils/musicSource.js';
+import { canonicalArtist, isYouTubeEntity } from '../utils/musicSource.js';
 import React from 'react';
 import { readCatalog } from '../services/catalogRead.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
@@ -74,7 +74,8 @@ function mergeArtistPages(previous, next) {
   const byId = new Map();
   const items = [];
   const artworkQuality = url => /^\/media\/(?:artist-photos\/|covers\/[a-f0-9]{16}\.)/u.test(url) ? 2 : Number(Boolean(url));
-  for (const artist of [...previous, ...next]) {
+  for (const member of [...previous, ...next]) {
+    const artist = canonicalArtist(member);
     if (!artist.id || !byId.has(artist.id)) {
       if (artist.id) byId.set(artist.id, items.length);
       items.push(artist);
@@ -93,10 +94,13 @@ function mergeArtistPages(previous, next) {
 
 if (typeof window !== 'undefined') {
   const clearPageCache = () => pageCache.clear();
+  const clearOnRevision = event => { if (event.detail?.changed) clearPageCache(); };
+  window.addEventListener(CATALOG_REVISION_EVENT, clearOnRevision);
   window.addEventListener(AUTH_SESSION_INVALIDATED_EVENT, clearPageCache);
   window.addEventListener(AUTH_SESSION_UPDATED_EVENT, clearPageCache);
   window.addEventListener('flaretune:catalog-song-updated', clearCatalogSnapshots);
   import.meta.hot?.dispose(() => {
+    window.removeEventListener(CATALOG_REVISION_EVENT, clearOnRevision);
     window.removeEventListener(AUTH_SESSION_INVALIDATED_EVENT, clearPageCache);
     window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, clearPageCache);
     window.removeEventListener('flaretune:catalog-song-updated', clearCatalogSnapshots);

@@ -1,4 +1,4 @@
-import { canUseLocalSongLibrary, canReferenceAccountSong } from '../../utils/musicSource.js';
+import { canEditCatalogSong, canReferenceAccountSong } from '../../utils/musicSource.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
 import { FolderPlus, Info, ListEnd, ListPlus, Pencil, Puzzle, Star, Trash2 } from 'lucide-react';
@@ -114,7 +114,7 @@ export default function SongActionsMenu({
           </button>
         );
       })}
-      {isAdmin && canUseLocalSongLibrary(song) && (
+      {isAdmin && canEditCatalogSong(song) && (
         <button
           type="button"
           role="menuitem"
@@ -122,7 +122,7 @@ export default function SongActionsMenu({
           onClick={(event) => {
             event.stopPropagation();
             onClose?.();
-            openQuickSongEdit(song.id, anchorRef.current);
+            openQuickSongEdit(song, anchorRef.current);
           }}
         >
           <Pencil size={16} aria-hidden="true" />

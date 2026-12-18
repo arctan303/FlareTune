@@ -8,26 +8,22 @@ import { ALL_LANGUAGES, getLanguageLabel } from '../constants/language.js';
 import { saveSingleSong } from '../utils/singleSongIngest.js';
 import { compareSongIdentity, duplicateReviewSignature, findCatalogDuplicates, findQueueDuplicates } from '../utils/songDuplicateCheck.js';
 import { suggestSongLanguage } from '../utils/songLanguageSuggestion.js';
-import { resolveDeviceLanguage } from '../utils/deviceFolderLanguage.js';
-import { excludeUnreviewedDuplicates } from '../utils/deviceIngestClassification.js';
+import PageBackButton from './PageBackButton.jsx';
 import { createCatalogSong as createSong, getCatalogSong as getSong, listCatalogSongs as listSongs,
   updateCatalogSong as updateSong, uploadCatalogMedia as uploadMedia } from '../services/catalogAdminApi.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { createIngestSessionGuard } from '../utils/ingestSessionGuard.js';
 import { usePageActivity } from '../hooks/usePageActivity.js';
 import { hydrateSong } from '../utils.js';
-import { rejectDuplicateDecisionAfterCheckFailure } from '../utils/duplicateIngestDecision.js';
-import IngestDeviceSource from './IngestDeviceSource.jsx';
+import { isLocalCatalogSong } from '../utils/musicSource.js';
+import { excludeUnreviewedDuplicates, rejectDuplicateDecisionAfterCheckFailure } from '../utils/duplicateIngestDecision.js';
 import PrivateCoverImage from './PrivateCoverImage.jsx';
-import { runDeviceJob as deviceJob } from '../services/ingestDeviceApi.js';
 import { useModalFocus } from '../hooks/useModalFocus.js';
 
 const AUDIO_EXTENSIONS = new Set(['mp3', 'flac', 'wav', 'ogg', 'm4a', 'aac', 'wma']);
 const COVER_EXTENSIONS = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const MAX_WORKER_UPLOAD_BYTES = 100_000_000;
-const MAX_QUEUE = 500;
 const MAX_BROWSER_QUEUE = 20;
-const PREVIEW_PAGE_SIZE = 25;
 const emptyDraft = () => ({
   id: 'song_' + crypto.randomUUID(), title: '', artist: '', album: '', duration: '', language: '',
 });
@@ -38,7 +34,7 @@ const statusLabel = {
   ready: '待入库', uploading: '入库中', saved: '已入库', error: '需重试',
 };
 
-function CoverThumbnail({ file, previewUrl = '' }) {
+function CoverThumbnail({ file }) {
   const [url, setUrl] = React.useState('');
   React.useEffect(() => {
     if (!(file instanceof Blob)) { setUrl(''); return undefined; }
@@ -47,7 +43,7 @@ function CoverThumbnail({ file, previewUrl = '' }) {
     return () => URL.revokeObjectURL(next);
   }, [file]);
   return <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)]">
-    {url || previewUrl ? <PrivateCoverImage src={url || previewUrl} alt="" className="h-full w-full object-cover" />
+    {url ? <PrivateCoverImage src={url} alt="" className="h-full w-full object-cover" />
       : <Disc size={21} className="text-[var(--muted)]" aria-hidden="true" />}
   </div>;
 }
@@ -63,7 +59,7 @@ function LocalAudioPreview({ file }) {
   return url ? <audio controls preload="none" src={url} className="mt-2 w-full" aria-label={t("试听本次文件")} /> : null;
 }
 
-export default function AdminSongCreatePage() {
+export default function AdminSongCreatePage({ onBack }) {
   const readOnly = useSettingsReadOnly();
   const pageActive = usePageActivity();
   const sessionGuardRef = React.useRef(null);
@@ -83,8 +79,6 @@ export default function AdminSongCreatePage() {
   const updateCatalogSong = (...args) => guarded(() => updateSong(...args));
   const uploadCatalogMedia = (kind, file, fetchImpl, onProgress) =>
     guarded((signal) => uploadMedia(kind, file, fetchImpl, onProgress, signal));
-  const runDeviceJob = (id, value, options) =>
-    guarded((signal) => deviceJob(id, value, { ...options, signal }));
   const [entries, setEntries] = React.useState([]);
   const [editingId, setEditingId] = React.useState(null);
   const [reviewingId, setReviewingId] = React.useState(null);
@@ -98,18 +92,14 @@ export default function AdminSongCreatePage() {
   const [editorError, setEditorError] = React.useState('');
   const [activeUploadId, setActiveUploadId] = React.useState(null);
   const [view, setView] = React.useState('source');
-  const [source, setSource] = React.useState('browser');
-  const [loadingCoverId, setLoadingCoverId] = React.useState(null);
   const [previewQuery, setPreviewQuery] = React.useState('');
   const [previewStatus, setPreviewStatus] = React.useState('all');
   const [previewLanguage, setPreviewLanguage] = React.useState('all');
-  const [previewPage, setPreviewPage] = React.useState(1);
   const entriesRef = React.useRef([]);
   const savingRef = React.useRef(false);
   const pauseRequestedRef = React.useRef(false);
   const fileInput = React.useRef(null);
   const titleInput = React.useRef(null);
-  const returnFocus = React.useRef(null);
   const editorModalRef = React.useRef(null);
   const reviewModalRef = React.useRef(null);
   const editing = pageActive ? entries.find((entry) => entry.key === editingId) : null;
@@ -127,7 +117,7 @@ export default function AdminSongCreatePage() {
     && entry.selected !== false && entry.status !== 'saved').length;
   const previewRows = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => {
     const query = previewQuery.trim().toLocaleLowerCase();
-    if (query && ![entry.draft.title, entry.draft.artist, entry.draft.album, entry.agent?.path]
+    if (query && ![entry.draft.title, entry.draft.artist, entry.draft.album, entry.audioFile.name]
       .some((part) => String(part || '').toLocaleLowerCase().includes(query))) return false;
     if (previewLanguage !== 'all' && entry.draft.language !== previewLanguage) return false;
     if (previewStatus === 'duplicate') return Boolean(entry.reviewStale || entry.duplicateMatches?.length);
@@ -135,29 +125,24 @@ export default function AdminSongCreatePage() {
     if (previewStatus === 'pending') return entry.status !== 'saved' && entry.status !== 'error';
     return previewStatus === 'all' || entry.status === previewStatus;
   });
-  const previewPageCount = Math.max(1, Math.ceil(previewRows.length / PREVIEW_PAGE_SIZE));
-  const shownPreviewRows = previewRows.slice((previewPage - 1) * PREVIEW_PAGE_SIZE,
-    previewPage * PREVIEW_PAGE_SIZE);
-  React.useEffect(() => {
-    setPreviewPage((current) => Math.min(current, previewPageCount));
-  }, [previewPageCount]);
 
   const commitEntries = (update) => {
     const next = update(entriesRef.current);
     entriesRef.current = next;
     setEntries(next);
+    if (!next.length) {
+      setView('source');
+      setPreviewQuery('');
+      setPreviewStatus('all');
+      setPreviewLanguage('all');
+    }
   };
   const updateEntry = (key, update) => commitEntries((current) => current.map((entry) =>
     entry.key === key ? update(entry) : entry));
 
-  const showView = (nextView) => {
-    setView(nextView);
-  };
-
   const openEditor = (key) => {
     if (savingRef.current) return;
     setEditorError('');
-    returnFocus.current = document.activeElement;
     setEditingId(key);
   };
 
@@ -278,9 +263,8 @@ export default function AdminSongCreatePage() {
         issues.push(t('{file}：超过单文件 100 MB 限制', { file: file.name }));
       } else if (known.has(fileKey(file))) {
         issues.push(t('{file}：已在清单中', { file: file.name }));
-      } else if (entriesRef.current.filter((entry) => !entry.agent).length + accepted.length >= MAX_BROWSER_QUEUE
-        || entriesRef.current.length + accepted.length >= MAX_QUEUE) {
-        issues.push(t('浏览器文件最多放入 20 首，整个清单最多 500 首，其余文件未加入'));
+      } else if (entriesRef.current.length + accepted.length >= MAX_BROWSER_QUEUE) {
+        issues.push(t('清单最多放入 20 首歌曲，其余文件未加入。'));
         break;
       } else {
         const draft = emptyDraft();
@@ -299,7 +283,7 @@ export default function AdminSongCreatePage() {
       commitEntries((current) => [...current, ...accepted]);
       setPausedKeys((current) => current.length
         ? [...current, ...accepted.map((entry) => entry.key)] : current);
-      showView('queue');
+      setView('queue');
       void (async () => {
         for (const entry of accepted) await readEntry(entry);
         if (priorCount === 0 && accepted.length === 1 && entriesRef.current.length === 1) {
@@ -312,69 +296,11 @@ export default function AdminSongCreatePage() {
       : t('已加入 {count} 首音频。请核对预览，必要时点击“编辑”。', { count: accepted.length }));
   };
 
-  const addDeviceFiles = (files, device, folderMappings = {}) => {
-    if (savingRef.current) return;
-    const known = new Set(entriesRef.current.map((entry) => entry.fileKey));
-    const added = [];
-    for (const file of files) {
-      if (entriesRef.current.length + added.length >= MAX_QUEUE) break;
-      const identity = `device:${device.id}:${file.id}`;
-      if (known.has(identity)) continue;
-      const common = file.common || {};
-      const languageGuess = resolveDeviceLanguage(file, folderMappings);
-      const audioFile = { name: file.name, size: file.size, lastModified: file.lastModified };
-      const coverFile = file.cover ? { ...file.cover, agent: true } : null;
-      added.push({
-        key: crypto.randomUUID(), fileKey: identity, agent: { deviceId: device.id, fileId: file.id,
-          deviceName: device.name, path: file.path }, audioFile, coverFile, coverPreviewUrl: '',
-        draft: { ...emptyDraft(), title: common.title?.trim() || file.name.replace(/\.[^.]+$/, ''),
-          artist: common.artist?.trim() || common.artists?.join('、') || '',
-          album: common.album?.trim() || '', duration: file.duration || '',
-          language: languageGuess.code },
-        selected: true, languageGuess, languageEdited: false,
-        deviceJobs: Object.fromEntries(['audio', 'cover'].filter((kind) => file.ingest?.[kind]?.id)
-          .map((kind) => [kind, file.ingest[kind].id])),
-        duplicateMatches: [], duplicateState: 'unchecked', allowDuplicate: false,
-        replaceTarget: null, reviewStale: false, checkToken: 0,
-        uploaded: { audio: null, cover: null }, status: 'ready',
-        message: '来自本地设备，等待核对。', progress: null,
-      });
-      known.add(identity);
-    }
-    if (!added.length) { setMessage(t("所选歌曲已在入库清单中，或清单已满。")); return; }
-    commitEntries((current) => [...current, ...added]);
-    setPausedKeys((current) => current.length
-      ? [...current, ...added.map((entry) => entry.key)] : current);
-    showView('queue');
-    setMessage(t("已从“{p0}”加入 {p1} 首，请核对并勾选要入库的歌曲。", { p0: (device.name), p1: (added.length) }));
-    void (async () => { for (const entry of added) await checkEntry(entry.key); })();
-  };
-
-  const loadDeviceCover = async (entry) => {
-    if (!entry.agent || !entry.coverFile || loadingCoverId) return;
-    setLoadingCoverId(entry.key);
-    try {
-      const job = await runDeviceJob(entry.agent.deviceId,
-        { kind: 'cover', fileId: entry.agent.fileId }, {
-          jobId: entry.deviceJobs?.cover,
-          onJob: (created) => updateEntry(entry.key, (current) => ({
-            ...current, deviceJobs: { ...current.deviceJobs, cover: created.id },
-          })),
-        });
-      updateEntry(entry.key, (current) => ({
-        ...current, coverPreviewUrl: job.url,
-        uploaded: { ...current.uploaded, cover: { file: current.coverFile, url: job.url } },
-      }));
-    } catch (error) { setMessage(t('读取封面失败：{reason}', { reason: t(error.message) })); }
-    finally { setLoadingCoverId(null); }
-  };
-
   const removeEntry = (key) => {
     if (savingRef.current) return;
     const removedIndex = entriesRef.current.findIndex((entry) => entry.key === key);
     commitEntries((current) => current.filter((entry) => entry.key !== key));
     setPausedKeys((current) => current.filter((item) => item !== key));
-    if (entriesRef.current.length === 0) setView('source');
     if (editingId === key) setEditingId(null);
     refreshLaterQueueMatches(removedIndex);
   };
@@ -399,7 +325,7 @@ export default function AdminSongCreatePage() {
     }
     setEditorError('');
     updateEntry(editingId, (entry) => ({
-      ...entry, coverFile: file, coverPreviewUrl: '',
+      ...entry, coverFile: file,
       uploaded: { ...entry.uploaded, cover: null },
     }));
   };
@@ -490,7 +416,7 @@ export default function AdminSongCreatePage() {
               && item.id === confirmed.replaceTarget.id && item.version === confirmed.replaceTarget.version);
             if (!match) throw new Error('替换目标已变化，请重新核对');
             replaceTarget = (await getCatalogSong(match.id)).song;
-            if (!replaceTarget || replaceTarget.version !== match.version
+            if (!replaceTarget || !isLocalCatalogSong(replaceTarget) || replaceTarget.version !== match.version
               || !compareSongIdentity(confirmed.draft, replaceTarget)) {
               throw new Error('替换目标已变化，请重新核对');
             }
@@ -501,33 +427,13 @@ export default function AdminSongCreatePage() {
           await saveSingleSong({
             audioFile: current.audioFile, coverFile: current.coverFile,
             draft: current.draft, uploaded: current.uploaded,
-            uploadMedia: async (kind, file, onProgress) => {
-              if (current.agent && !(file instanceof File)) {
-                const latest = entriesRef.current.find((entry) => entry.key === current.key);
-                const job = await runDeviceJob(current.agent.deviceId,
-                  { kind, fileId: current.agent.fileId }, {
-                    jobId: latest?.deviceJobs?.[kind],
-                    onJob: (created) => updateEntry(current.key, (entry) => ({
-                      ...entry, deviceJobs: { ...entry.deviceJobs, [kind]: created.id },
-                    })),
-                    onProgress: (progress) => {
-                      if (progress?.kind !== kind) return;
-                      updateEntry(current.key, (entry) => ({ ...entry,
-                        progress: { kind, loaded: progress.loaded, total: progress.total },
-                      }));
-                    },
-                  });
-                return { path: job.path };
-              }
-              return uploadCatalogMedia(kind, file, undefined, onProgress);
-            },
+            uploadMedia: (kind, file, onProgress) => uploadCatalogMedia(kind, file, undefined, onProgress),
             createSong: createCatalogSong,
             replaceTarget, updateSong: updateCatalogSong,
             onUploaded: (uploaded) => updateEntry(current.key, (entry) => ({ ...entry, uploaded })),
             onStage: (stage) => updateEntry(current.key, (entry) => ({
-              ...entry, message: current.agent && stage.includes('上传')
-                ? stage.replace('正在上传', '设备正在上传') : stage,
-              progress: !current.agent && stage.includes('上传')
+              ...entry, message: stage,
+              progress: stage.includes('上传')
                 ? { kind: stage.includes('封面') ? 'cover' : 'audio', loaded: 0,
                   total: stage.includes('封面') ? current.coverFile?.size : current.audioFile.size }
                 : null,
@@ -579,40 +485,27 @@ export default function AdminSongCreatePage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 pb-24 text-[var(--ink)]">
-      <header className="border-b border-[var(--line)] pb-4">
-        <h1 className="text-xl font-bold tracking-tight text-[var(--ink)] sm:text-2xl">{t("歌曲入库")}</h1>
+      <header className="flex flex-wrap items-center gap-3 border-b border-[var(--line)] pb-4">
+      <PageBackButton label="曲库管理" onClick={onBack} />
+        <h1 className="text-xl font-bold tracking-tight text-[var(--ink)] sm:text-2xl">{t("上传歌曲")}</h1>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2" aria-label={t("歌曲入库步骤")}>
+      {entries.length > 0 && <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("歌曲入库步骤")}>
         <button type="button" aria-pressed={view === 'source'} disabled={saving}
-          onClick={() => showView('source')}
+          onClick={() => setView('source')}
           className={'rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-50 ' +
             (view === 'source' ? 'primary-button' : 'border border-[var(--line)] bg-[var(--surface-raised)]')}>{t("选歌")}</button>
         <button type="button" aria-pressed={view === 'queue'} disabled={!entries.length}
-          onClick={() => showView('queue')}
+          onClick={() => setView('queue')}
           className={'rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-50 ' +
             (view === 'queue' ? 'primary-button' : 'border border-[var(--line)] bg-[var(--surface-raised)]')}>{t('入库清单（{count}）', { count: entries.length })}
         </button>
-        {entries.length > 0 && <span className="ml-auto text-xs text-[var(--muted)]">{t("已入库")}{' '}{savedCount} / {entries.length}</span>}
-      </div>
+        <span className="ml-auto text-xs text-[var(--muted)]">{t("已入库")}{' '}{savedCount} / {entries.length}</span>
+      </div>}
 
-      <div hidden={view !== 'source'}>
-      <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface-raised)] p-5 shadow-xs">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-bold">{t("选择歌曲来源")}</h2>
-        </div>
-        <div className="mt-4 flex gap-2" role="tablist" aria-label={t("歌曲来源")}>
-          <button type="button" role="tab" aria-selected={source === 'browser'}
-            onClick={() => setSource('browser')}
-            className={'rounded-xl px-4 py-2 text-sm font-semibold ' +
-              (source === 'browser' ? 'primary-button' : 'border border-[var(--line)]')}>{t("此设备文件")}</button>
-          <button type="button" role="tab" aria-selected={source === 'device'}
-            onClick={() => setSource('device')}
-            className={'rounded-xl px-4 py-2 text-sm font-semibold ' +
-              (source === 'device' ? 'primary-button' : 'border border-[var(--line)]')}>{t("已连接设备目录")}</button>
-        </div>
-        {source === 'device' ? <div className="mt-4"><IngestDeviceSource disabled={saving} onAdd={addDeviceFiles} sessionGuardRef={sessionGuardRef} queueEntries={entries} /></div> : <div
-          className={'mt-3 rounded-2xl border-2 border-dashed px-6 py-5 text-center transition-colors ' +
+      <div hidden={view !== 'source'} className="min-w-0 break-words">
+        <div
+          className={'rounded-2xl border-2 border-dashed px-6 py-8 text-center transition-colors ' +
             (dragging ? 'border-[var(--accent)] bg-[var(--surface)]' : 'border-[var(--line)]')}
           onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
           onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }}
@@ -629,9 +522,8 @@ export default function AdminSongCreatePage() {
             className="primary-button mt-4 rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50">{t("选择音频文件")}</button>
           <SettingsInput ref={fileInput} type="file" multiple accept=".mp3,.flac,.wav,.ogg,.m4a,.aac,.wma" className="sr-only"
             onChange={(event) => { addFiles(event.target.files); event.target.value = ''; }} />
-        </div>}
-      </div>
-      {message && <p role="status" className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] px-4 py-3 text-sm">{t(message)}</p>}
+        </div>
+        {message && <p role="status" className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] px-4 py-3 text-sm">{t(message)}</p>}
       </div>
 
       {entries.length > 0 && <section hidden={view !== 'queue'}
@@ -677,18 +569,18 @@ export default function AdminSongCreatePage() {
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
-          <SettingsInput aria-label={t("筛选预览歌曲")} placeholder={t("筛选歌名、歌手、专辑或路径")} value={previewQuery}
-            onChange={(event) => { setPreviewQuery(event.target.value); setPreviewPage(1); }}
-            className={inputClass + ' min-w-48 flex-1'} />
+          <SettingsInput aria-label={t("筛选预览歌曲")} placeholder={t("筛选歌名、歌手、专辑或文件名")} value={previewQuery}
+            onChange={event => setPreviewQuery(event.target.value)}
+            className={inputClass + ' min-w-0 flex-1 basis-48'} />
           <SelectControl aria-label={t("筛选入库状态")} value={previewStatus}
-            onChange={(event) => { setPreviewStatus(event.target.value); setPreviewPage(1); }}
+            onChange={event => setPreviewStatus(event.target.value)}
             className={inputClass + ' w-auto'}>
             <option value="all">{t("全部状态")}</option><option value="selected">{t("已勾选")}</option>
             <option value="pending">{t("待处理")}</option><option value="duplicate">{t("疑似重复")}</option>
             <option value="error">{t("失败")}</option><option value="saved">{t("已入库")}</option>
           </SelectControl>
           <SelectControl aria-label={t("筛选歌曲语言")} value={previewLanguage}
-            onChange={(event) => { setPreviewLanguage(event.target.value); setPreviewPage(1); }}
+            onChange={event => setPreviewLanguage(event.target.value)}
             className={inputClass + ' w-auto'}>
             <option value="all">{t("全部语言")}</option>
             {ALL_LANGUAGES.map((item) => <option key={item.code} value={item.code}>{t(item.label)}</option>)}
@@ -718,11 +610,10 @@ export default function AdminSongCreatePage() {
         </div>
 
         <div className="mt-4 space-y-2">
-          {shownPreviewRows.map(({ entry, index }) => {
+          {previewRows.map(({ entry, index }) => {
             const source = entry.languageEdited ? t("人工修改")
               : entry.languageGuess?.source === 'tag' ? t("标签")
-                : entry.languageGuess?.source === 'text' ? t("文字推测")
-                  : entry.languageGuess?.source === 'folder' ? t("文件夹") : t("待确认");
+                : entry.languageGuess?.source === 'text' ? t("文字推测") : t("待确认");
             const percent = entry.progress?.total
               ? Math.min(100, Math.round(entry.progress.loaded / entry.progress.total * 100)) : 0;
             return <article key={entry.key}
@@ -734,7 +625,7 @@ export default function AdminSongCreatePage() {
                     ...current, selected: event.target.checked,
                   }))} />
               </label>
-              <CoverThumbnail file={entry.coverFile} previewUrl={entry.coverPreviewUrl} />
+              <CoverThumbnail file={entry.coverFile} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-bold" title={entry.draft.title}>
                   {index + 1}. {entry.draft.title}
@@ -745,7 +636,6 @@ export default function AdminSongCreatePage() {
                     String(Number(entry.draft.duration) % 60).padStart(2, '0') : ''}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                  {entry.agent && <span className="text-[var(--muted)]">{t("来自")}{' '}{entry.agent.deviceName} · {entry.agent.path}</span>}
                   <span className="rounded-full border border-[var(--line)] px-2 py-0.5">
                     {getLanguageLabel(entry.draft.language, t("语言未设置"))} · {source}
                   </span>
@@ -755,14 +645,9 @@ export default function AdminSongCreatePage() {
                   </span>
                 </div>
                 {(entry.status === 'error' || entry.status === 'uploading') &&
-                  <p role="status" className="mt-2 text-xs text-[var(--muted)]">{t(entry.message, entry.messageValues?.reason
+                  <p role={entry.status === 'error' ? 'alert' : 'status'}
+                    className={'mt-2 break-words text-xs ' + (entry.status === 'error' ? 'text-[var(--danger)]' : 'text-[var(--muted)]')}>{t(entry.message, entry.messageValues?.reason
                     ? { ...entry.messageValues, reason: t(entry.messageValues.reason) } : entry.messageValues)}</p>}
-                {entry.agent && entry.coverFile && !entry.coverPreviewUrl && entry.status !== 'saved' &&
-                  <button type="button" disabled={loadingCoverId === entry.key || saving}
-                    onClick={() => void loadDeviceCover(entry)}
-                    className="mt-2 text-xs text-[var(--accent)] disabled:opacity-50">
-                    {loadingCoverId === entry.key ? t("正在读取封面…") : t("查看这首的封面")}
-                  </button>}
                 {entry.duplicateState === 'error' && !entry.allowDuplicate && !saving && <button type="button"
                   className="mt-2 rounded-lg border border-[var(--line)] px-2.5 py-1 text-xs font-semibold"
                   onClick={() => updateEntry(entry.key, (current) => ({
@@ -789,7 +674,7 @@ export default function AdminSongCreatePage() {
                     onClick={() => void openReview(entry.key)}>{t("核对并选择处理方式")}</button>}
                 </div>}
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:ml-auto sm:w-auto">
                 <button type="button" disabled={saving || entry.status === 'reading' || entry.status === 'saved'}
                   onClick={() => openEditor(entry.key)}
                   className="rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-semibold disabled:opacity-50">{t("编辑")}</button>
@@ -805,13 +690,8 @@ export default function AdminSongCreatePage() {
               </div>
             </article>;
           })}
-          {!shownPreviewRows.length && <p className="rounded-xl border border-[var(--line)] px-4 py-8 text-center text-sm text-[var(--muted)]">{t("没有符合筛选条件的歌曲。")}</p>}
+          {!previewRows.length && <p className="rounded-xl border border-[var(--line)] px-4 py-8 text-center text-sm text-[var(--muted)]">{t("没有符合筛选条件的歌曲。")}</p>}
         </div>
-        {previewRows.length > PREVIEW_PAGE_SIZE && <div className="mt-4 flex items-center justify-end gap-3 text-xs">
-          <button type="button" disabled={previewPage === 1} onClick={() => setPreviewPage(previewPage - 1)}>{t("上一页")}</button>
-          <span>{previewPage} / {previewPageCount}</span>
-          <button type="button" disabled={previewPage >= previewPageCount} onClick={() => setPreviewPage(previewPage + 1)}>{t("下一页")}</button>
-        </div>}
       </section>}
 
       {reviewing && createPortal(<>
@@ -824,7 +704,7 @@ export default function AdminSongCreatePage() {
             <div className="rounded-xl border border-[var(--line)] p-3"><strong>{t("本次文件：")}{reviewing.draft.title}</strong>
               <p className="mt-1 text-xs">{reviewing.draft.artist || t("歌手未设置")} · {reviewing.draft.album || t("专辑未设置")} · {reviewing.draft.duration || t("时长未知")}{' '}{t("秒 ·")}{' '}{getLanguageLabel(reviewing.draft.language, t("语言未设置"))}</p>
               <p className="mt-1 break-all text-xs text-[var(--muted)]">{t("文件：")}{reviewing.audioFile.name}{' '}{t("· 音频将使用本次文件")}</p>
-              <div className="mt-2 flex items-center gap-2"><CoverThumbnail file={reviewing.coverFile} previewUrl={reviewing.coverPreviewUrl} /><span className="text-xs text-[var(--muted)]">{t("本次封面；无封面时替换会保留旧封面")}</span></div>
+              <div className="mt-2 flex items-center gap-2"><CoverThumbnail file={reviewing.coverFile} /><span className="text-xs text-[var(--muted)]">{t("本次封面；无封面时替换会保留旧封面")}</span></div>
               <LocalAudioPreview file={reviewing.audioFile} /></div>
             <label className="flex gap-2 rounded-xl border border-[var(--line)] p-3"><SettingsInput type="radio" name="duplicate-choice" value="skip"
               checked={reviewChoice === 'skip'} onChange={() => setReviewChoice('skip')} /><span>{t("跳过此首（默认）")}</span></label>
@@ -867,7 +747,7 @@ export default function AdminSongCreatePage() {
               className="rounded-lg p-2 text-[var(--muted)] hover:text-[var(--ink)]"><X size={18} /></button>
           </div>
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
-            {editorError && <p role="alert" className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm">{t(editorError)}</p>}
+            {editorError && <p role="alert" className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--danger)]">{t(editorError)}</p>}
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="text-sm font-medium sm:col-span-2">{t("歌曲标题")}{' '}<span aria-hidden="true">*</span>
                 <SettingsInput ref={titleInput} className={inputClass + ' mt-1.5'} value={editing.draft.title}

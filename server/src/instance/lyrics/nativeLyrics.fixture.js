@@ -22,7 +22,15 @@ export function fixture(t, language = 'en') {
     VALUES (?, 'local', 'fixture', 'audio-1', 'Fixture', ?, ?, ?)`).run(trackId, language, stamp, stamp);
   sqlite.prepare("INSERT INTO instance_settings (key, value_json, revision, updated_at) VALUES ('lyrics.ai', ?, 1, ?)")
     .run('{"onlineEnabled":false}', stamp);
-  const db = { beforeQuery: null, prepare(sql) {
+  const db = { beforeQuery: null, async batch(statements) {
+    sqlite.exec('BEGIN');
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.all());
+      sqlite.exec('COMMIT');
+      return results;
+    } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+  }, prepare(sql) {
     db.beforeQuery?.(sql);
     const statement = sqlite.prepare(sql);
     return { async first() { return statement.get(); }, bind(...params) {

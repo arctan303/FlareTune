@@ -1,7 +1,7 @@
 import english from './en.js';
 
 const requestLabels = new Set([
-  '歌词请求失败', '个人歌单请求失败', '入库设备操作失败',
+  '歌词请求失败', '个人歌单请求失败',
   '曲库操作失败', '获取播放统计失败', '提交播放统计失败',
 ]);
 const commonErrors = {
@@ -9,6 +9,7 @@ const commonErrors = {
   UNAUTHORIZED: '登录会话已失效，请重新登录。',
   DATABASE_UNAVAILABLE: '数据库暂时不可用，请稍后重试。',
   METHOD_NOT_ALLOWED: '此操作暂不支持。',
+  TRACK_IN_USE: '歌曲仍被歌单、播放记录、收听历史、接力或歌词引用，无法删除。',
 };
 const lyricErrors = {
   FORBIDDEN: '只有管理员可以修改共享歌词。',

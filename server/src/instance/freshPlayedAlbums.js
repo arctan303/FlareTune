@@ -45,13 +45,15 @@ async function registerPlayedAlbum(context, id, epoch, signal) {
   } catch { /* A temporary image failure still permits the verified album metadata to be used. */ }
   const time = new Date().toISOString();
   await db.prepare(`INSERT INTO albums
-      (id, source, source_id, title, title_norm, romanized_norm, search_grams, artist_display, year, cover_ref, created_at, updated_at)
-    SELECT ?, 'youtube', ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${currentSource}
+      (id, source, source_id, title, title_norm, romanized_norm, search_grams, artist_display, artist_id, year, cover_ref, created_at, updated_at)
+    SELECT ?, 'youtube', ?, ?, ?, ?, ?, ?,
+      (SELECT id FROM artists WHERE id = ? AND source = 'youtube' AND id = 'art_youtube_' || source_id),
+      ?, ?, ?, ? WHERE ${currentSource}
       AND NOT EXISTS (SELECT 1 FROM albums WHERE source = 'youtube' AND source_id = ? AND id <> ?)
     ON CONFLICT(id) DO UPDATE SET cover_ref = excluded.cover_ref, updated_at = excluded.updated_at
     WHERE albums.source = excluded.source AND albums.source_id = excluded.source_id
       AND albums.cover_ref IS NULL AND excluded.cover_ref IS NOT NULL`)
-    .bind(id, sourceId, title, fields.title_norm, fields.romanized_norm, fields.search_grams, artist, year, coverRef,
+    .bind(id, sourceId, title, fields.title_norm, fields.romanized_norm, fields.search_grams, artist, release.artistId ?? null, year, coverRef,
       time, time, epoch, sourceId, id).run();
 }
 
@@ -66,6 +68,7 @@ async function linkPlayedTrack(context, track, albumId, epoch) {
         THEN COALESCE((SELECT cover_ref FROM release), cover_ref) ELSE cover_ref END, updated_at = ?
     WHERE id = ? AND source = 'youtube' AND source_id = ? AND availability <> 'deleted'
       AND cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL
+      AND json_type(metadata_json, '$.catalogOriginal.album') IS NULL
       AND (album_id IS NULL OR (album_id = ? AND (cover_ref IS NULL OR cover_ref LIKE '/media/covers/youtube?%')
         AND (SELECT cover_ref FROM release) IS NOT NULL))
       AND EXISTS (SELECT 1 FROM release) AND ${currentSource}
@@ -84,9 +87,10 @@ export async function archivePlayedYouTubeAlbums(context, trackIds) {
   const { results = [] } = await db.prepare(`SELECT t.id, t.source_id, t.album_id,
       json_extract(t.metadata_json, '$.youtubeAlbumId') AS provider_album_id
     FROM json_each(?) requested
-    JOIN tracks t ON t.id = requested.value AND t.source = 'youtube' AND t.id = 'trk_youtube_' || t.source_id
+    CROSS JOIN tracks t ON t.id = requested.value AND t.source = 'youtube' AND t.id = 'trk_youtube_' || t.source_id
     LEFT JOIN albums a ON a.id = t.album_id AND a.source = 'youtube'
     WHERE t.availability <> 'deleted' AND t.cataloged_at IS NOT NULL AND t.source_verified_at IS NOT NULL
+      AND json_type(t.metadata_json, '$.catalogOriginal.album') IS NULL
       AND (a.cover_ref IS NULL OR t.cover_ref IS NULL OR t.cover_ref LIKE '/media/covers/youtube?%')
       AND EXISTS (SELECT 1 FROM member_play_events WHERE account_id = ? AND track_id = t.id)`)
     .bind(JSON.stringify(ids), context.accountId).all();

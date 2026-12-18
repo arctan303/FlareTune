@@ -31,15 +31,20 @@ test('Vite development entry proxies /media requests to the configured local Wor
       ...baseConfig,
       configFile: false,
       logLevel: 'silent',
+      // This is an HTTP proxy check. File watchers and dependency discovery
+      // can keep the Windows test process alive after both servers close.
+      optimizeDeps: { noDiscovery: true, include: [] },
       server: {
         ...baseConfig.server,
+        watch: null,
+        hmr: false,
         port: 0,
         strictPort: false,
       },
     });
     await vite.listen();
     const viteAddress = vite.httpServer.address();
-    const response = await fetch(`http://127.0.0.1:${viteAddress.port}/media/proxy-probe?range=1`);
+    const response = await fetch(`http://127.0.0.1:${viteAddress.port}/media/proxy-probe?range=1`, { signal: AbortSignal.timeout(10_000) });
 
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('x-flaretune-proxy-probe'), 'worker');

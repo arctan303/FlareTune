@@ -14,8 +14,8 @@ import { getAiProviders, createAiProvider, updateAiProvider, deleteAiProvider } 
 import { providerDraft, changeProviderSource, providerNeedsKey, providerLabel } from "./providerDraft.js";
 
 const inputClass = 'w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]';
-const cardClass = 'wallpaper-content-surface rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4';
-const sectionClass = 'wallpaper-content-surface space-y-3.5 rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] p-4 sm:p-5 shadow-2xs';
+const cardClass = 'rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4';
+const sectionClass = 'space-y-3.5 rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] p-4 sm:p-5 shadow-2xs';
 
 export default function GatewaySettings({ host }) {
   const locale = useLocale();

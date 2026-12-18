@@ -65,10 +65,12 @@ test('members can find registered artists by ID or name and link multiple distin
   await assert.rejects(update('art_youtube_unvisited', local, 0), { status: 404 });
   await update(youtube, local, 0);
   assert.deepEqual(await update(otherSource, youtube, 1), { revision: 2, links: { [youtube]: local, [otherSource]: local } });
-  await assert.rejects(update(otherYoutube, local, 2), { code: 'ARTIST_SOURCE_ALREADY_LINKED', status: 409 });
-  await assert.rejects(update(local, otherSource, 2), { status: 400 });
-  await assert.rejects(update(youtube, otherYoutube, 2), { code: 'ARTIST_ALREADY_LINKED', status: 409 });
-  assert.deepEqual((await update(youtube, null, 2)).links, { [otherSource]: local });
+  assert.deepEqual((await update(otherYoutube, local, 2)).links, { [youtube]: local, [otherSource]: local, [otherYoutube]: local });
+  await assert.rejects(update(local, otherSource, 3), { status: 400 });
+  await assert.rejects(update(youtube, 'art_loc_else', 3), { code: 'ARTIST_ALREADY_LINKED', status: 409 });
+  assert.deepEqual((await update(youtube, null, 3)).links, { [otherSource]: local, [otherYoutube]: local });
+  assert.deepEqual((await update(local, youtube, 4)).links, { [otherSource]: youtube, [otherYoutube]: youtube, [local]: youtube });
+  await assert.rejects(update(youtube, otherSource, 5), { status: 400 });
 });
 
 test('competing link edits share the same revision and never overwrite each other', async t => {

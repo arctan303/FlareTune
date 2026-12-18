@@ -1,4 +1,4 @@
-# FlareTune 1.0.0 HTTP 接口
+# FlareTune HTTP 接口
 
 现行 Worker 从 [flaretune.js](src/flaretune.js) 进入[实例路由](src/instance/freshRouter.js)。浏览器和原生程序使用实例根 HTTPS 地址以及当前账号的会话。
 
@@ -9,6 +9,8 @@
 3. 已登录写请求带可信 `Origin`、`X-Requested-With: FlareTune` 和 `X-CSRF-Token`。客户端可带 `X-FlareTune-Expected-Account` 校验会话对应的账号。
 4. 普通业务 JSON 响应包含 `ok`，成功时读取 `data`，失败时读取 `error`。会话、实例状态、协议接口及媒体有各自的响应形式。
 
+密码与 Google 普通登录有效期为 180 天。`GET /api/auth/session` 在有效期内自动续期，每 24 小时最多延长一次。原生端应保存该响应更新的 Cookie。临时密码会话仅 15 分钟，不续期。业务请求失败时通过会话接口核对身份，网络故障不代表已退出。
+
 ## 业务入口
 
 | 接口 | 用途 |
@@ -18,7 +20,8 @@
 | `GET /api/tracks/{id}`、`/api/artists/{id}`、`/api/albums/{id}` | 读取曲目、歌手或专辑详情 |
 | `GET /api/artists/links?includeCandidates=0` | 只读实例歌手关联映射与修订。打开合并界面后由原候选入口查找歌手。 |
 | `/api/account/playlists`、`/api/account/library` | 操作当前账号的歌单、收藏和个人资料库 |
-| `GET /api/account/sync-state` | 正常会话读取 `catalogRevision`、本账号 `libraryRevision` 及轻量 `playbackCheckpoint` 摘要（单行主键点查，含 `revision`、`updatedAt`、`trackId`、`positionSec`、`deviceId`、`deviceLabel`，无检查点时为 `null`）。浏览版本对账可用 `includePlaybackCheckpoint=0` 省略摘要。 |
+| [曲库身份、收听历史与混合歌单](api/multisource.md) | 管理曲库录音与署名、收听回执、站内歌单权限 |
+| `GET /api/account/sync-state` | 正常会话读取 `catalogRevision`、本账号 `libraryRevision`、`historyRevision` 及轻量 `playbackCheckpoint` 摘要（单行主键点查，含 `revision`、`updatedAt`、`trackId`、`positionSec`、`deviceId`、`deviceLabel`，无检查点时为 `null`）。浏览版本对账可用 `includePlaybackCheckpoint=0` 省略摘要。 |
 | `GET / PUT / DELETE /api/account/playback-checkpoint` | 跨端续听接力单行检查点。`PUT` 保存当前账号的 `trackId`、`positionSec`、`queueTrackIds`（去重保序最多 50 首）、`queueIndex`、`deviceId`、`deviceLabel` 并递增 `revision`（或传 `{ clear: true }` 清除）；`GET` 读取当前账号检查点并尽量解析 `track` 与 `queueTracks`（断源/已删曲目列入 `unavailableTrackIds` 且不报错）；`DELETE` 清除当前账号检查点。所有写请求校验会话、CSRF 与 `X-FlareTune-Expected-Account`。 |
 | `GET /media/tracks/{id}` | 按曲目详情返回的媒体地址取流，支持 HTTP Range |
 | `GET /api/account/playback-checkpoint?summary=1` | 单独读取 `data.checkpoint` 摘要，结构与 `sync-state.playbackCheckpoint` 一致，无曲目展开。 |

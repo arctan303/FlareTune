@@ -5,6 +5,12 @@ export const isYouTubeEntity = (value) => value?.source === 'youtube'
 
 // Editing/importing a catalog record is distinct from retaining an account reference.
 export const canUseLocalSongLibrary = (song) => !isYouTubeEntity(song);
+export const isLocalCatalogSong = song => !isYouTubeEntity(song) && (!song?.source || ['local', 'r2'].includes(song.source));
+// Browsing, saving a reference, or having a track ID alone does not admit a remote song.
+export function canEditCatalogSong(song) {
+  if (!(typeof song === 'object' ? song?.id : song) || song.cataloged === false) return false;
+  return song.cataloged === true || isLocalCatalogSong(song);
+}
 const YOUTUBE_SONG_ID = /^yt:([A-Za-z0-9_-]{11})$/;
 const UNIFIED_TRACK_ID = /^trk_[A-Za-z0-9_-]+$/u;
 export function canReferenceAccountSong(songOrId) {
@@ -17,7 +23,9 @@ export function canReferenceAccountSong(songOrId) {
 // Keep a small public reference in browser history/statistics; never retain signed streams.
 export function songSourceMetadata(song) {
   const artists = (Array.isArray(song?.artists) ? song.artists : []).flatMap(artist =>
-    typeof artist?.id === 'string' && typeof artist?.name === 'string' ? [{ id: artist.id, name: artist.name }] : []);
+    typeof artist?.id === 'string' && typeof artist?.name === 'string' ? [{
+      id: artist.id, name: artist.name, ...(artist.source ? { source: artist.source } : {}),
+    }] : []);
   const album = typeof song?.albumId === 'string' ? { albumId: song.albumId } : {};
   if (UNIFIED_TRACK_ID.test(String(song?.id || ''))) {
     return {
@@ -31,18 +39,32 @@ export function songSourceMetadata(song) {
   return { source: 'youtube', sourceId: match[1], artists, ...album };
 }
 
+// Only trust a confirmed mapping. Name similarity never changes a link.
+export function canonicalArtist(artist) {
+  const id = artist?.canonicalArtistId;
+  if (!/^art_(?:loc|youtube)_[\w-]+$/u.test(id ?? '') || artist.id === id) return artist;
+  const primary = artist.artistAliases?.find(item => item.id === id);
+  return {
+    ...artist, id,
+    source: artist.canonicalSource || primary?.source || (id.startsWith('art_loc_') ? 'local' : 'youtube'),
+    sourceId: primary?.sourceId,
+  };
+}
+
 export function artistIdentity(artist) {
-  return /^(?:yt:artist:|art_(?:youtube|loc)_)/u.test(artist?.id ?? '')
-    ? artist.id : artist?.name || '';
+  const value = canonicalArtist(artist);
+  return /^(?:yt:artist:|art_(?:youtube|loc)_)/u.test(value?.id ?? '')
+    ? value.id : value?.name || '';
 }
 
 export function artistFromSong(song, name = song?.artist || '') {
-  const match = song?.artists?.find(artist => artist.name === name) || song?.artists?.[0];
+  const match = canonicalArtist(song?.artists?.find(artist => artist.name === name) || song?.artists?.[0]);
   const rawId = match?.id || song?.artistId;
-  const id = rawId && isYouTubeEntity(song)
-    ? (/^(?:yt:artist:|art_youtube_)/u.test(rawId) ? rawId : `yt:artist:${rawId}`)
-    : (/^art_loc_/u.test(rawId ?? '') ? rawId : undefined);
-  const source = isYouTubeEntity(song) ? 'youtube' : (id || song?.source === 'local' ? 'local' : null);
+  // A YouTube recording can have a local primary artist, and vice versa.
+  const local = /^art_loc_/u.test(rawId ?? '');
+  const external = /^(?:yt:artist:|art_youtube_)/u.test(rawId ?? '');
+  const source = local ? 'local' : external ? 'youtube' : match?.source || (isYouTubeEntity(song) ? 'youtube' : song?.source);
+  const id = local || external ? rawId : rawId && source === 'youtube' ? 'yt:artist:' + rawId : undefined;
   return { name: match?.name || name, coverUrl: song?.cover_url,
     ...(id ? { id } : {}), ...(source ? { source } : {}) };
 }

@@ -299,7 +299,8 @@ test('Android debug handoff is one-use, independently PKCE-bound and rejects con
   await assert.rejects(() => exchange(nextCode), { code: 'GOOGLE_FAILED' });
 
   const stale = await form(await start(), 'stale-android-code');
-  await configure({ ...configuration, enabled: true, clientSecret: '', revision: 3 });
+  // A new secret advances the configuration revision even when the client stays the same.
+  await configure({ ...configuration, enabled: true, clientSecret: 'rotated-test-client-secret', revision: 3 });
   const previousCalls = tokenCalls();
   const staleCallback = await call(stale.path, { cookie: stale.browser });
   assert.equal(staleCallback.headers.get('Location'), 'flaretune-debug://auth/google/callback?error=failed');

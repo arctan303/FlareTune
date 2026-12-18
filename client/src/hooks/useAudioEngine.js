@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { usePlayStatsStore } from '../store/usePlayStatsStore.js';
 import { usePlayHistoryStore } from '../store/usePlayHistoryStore.js';
+import { createListeningClock } from '../store/listeningSession.js';
 import { showToast, useUIStore } from '../store/useUIStore.js';
 import {
     invalidateAudioAnalyser,
@@ -16,6 +17,12 @@ import { usePlaybackCheckpointStore } from '../store/usePlaybackCheckpointStore.
 import { syncMediaSessionPositionState } from './useMediaSession.js';
 
 const HAVE_CURRENT_DATA = 2;
+
+function listeningAccount() {
+    const session = useUIStore.getState().authSession;
+    const account = session?.authenticated && session.user?.accountId;
+    return account && usePlayStatsStore.getState().ownerSubject === account ? account : null;
+}
 
 export const canClearBufferingAfterSeek = (audio) => (
     Boolean(audio && audio.readyState >= HAVE_CURRENT_DATA)
@@ -53,12 +60,14 @@ export function useAudioEngine({
     const stallCountRef = useRef(0);
     const audioErrorTimerRef = useRef(null);
     const consecutiveAudioErrorsRef = useRef(0);
-    const playQualificationRef = useRef({
-        songId: null,
-        accumulatedSeconds: 0,
-        lastTime: 0,
-        recorded: false,
-    });
+    const clock = useRef(null);
+    if (!clock.current) clock.current = createListeningClock();
+    const anchorListening = useCallback(audio => {
+        const state = usePlayerStore.getState();
+        if (audio && state.currentSong) {
+            clock.current.anchor(state.listeningSession.current(state.currentSong), listeningAccount(), audio.currentTime);
+        }
+    }, []);
 
     const {
         currentSong,
@@ -118,39 +127,17 @@ export function useAudioEngine({
             });
         }
 
-        // 有效收听统计（30秒有效收听判定与防误触防刷）
         const activeSong = state.currentSong;
-        const qual = playQualificationRef.current;
         if (activeSong?.id) {
-            // 当单曲循环重新从头播放（currentTime 归零或大幅跳回开头）且本轮已记录过，重置并开启新一轮有效收听
-            if (qual.recorded && (currentTime < 1.5 || currentTime < qual.lastTime - 3)) {
-                qual.accumulatedSeconds = 0;
-                qual.lastTime = currentTime;
-                qual.recorded = false;
-            }
-
-            if (qual.songId !== activeSong.id) {
-                qual.songId = activeSong.id;
-                qual.accumulatedSeconds = 0;
-                qual.lastTime = currentTime;
-                qual.recorded = false;
-            } else if (!qual.recorded && !audio.paused) {
-                const delta = currentTime - qual.lastTime;
-                if (delta > 0 && delta < 1.5) {
-                    qual.accumulatedSeconds += delta;
-                }
-                const duration = audio.duration || state.duration || 0;
-                const isThirtySeconds = qual.accumulatedSeconds >= 30;
-                const isShortSongHalf = duration > 0 && duration < 60 && qual.accumulatedSeconds >= duration * 0.5;
-
-                if (isThirtySeconds || isShortSongHalf) {
-                    qual.recorded = true;
-                    if (useUIStore.getState().authSession?.authenticated) {
-                        usePlayStatsStore.getState().recordQualifiedPlay(activeSong.id, activeSong);
-                    }
+            const session = state.listeningSession.current(activeSong);
+            const account = listeningAccount();
+            if (clock.current.sample(session, account, audio, state.duration || activeSong.duration)) {
+                const event = usePlayStatsStore.getState().recordQualifiedPlay(activeSong.id, activeSong, session);
+                if (event) {
+                    state.listeningSession.qualified(session);
+                    usePlayHistoryStore.getState().recordQualifiedPlay(account, event, activeSong, session.origin);
                 }
             }
-            qual.lastTime = currentTime;
         }
     }, [audioRef, persistPositionThrottled, setBuffering]);
 
@@ -209,15 +196,9 @@ export function useAudioEngine({
 
     // === 结束与自动下一首 ===
     const handleEnded = useCallback((e) => {
-        // 歌曲播放完毕或循环时重置有效收听状态
-        const activeSong = usePlayerStore.getState().currentSong;
-        playQualificationRef.current = {
-            songId: activeSong?.id || null,
-            accumulatedSeconds: 0,
-            lastTime: 0,
-            recorded: false,
-        };
         if (useSleepTimerStore.getState().consumeEndOfTrack()) {
+            const state = usePlayerStore.getState();
+            if (state.currentSong) state.listeningSession.begin(state.currentSong, { repeat: true });
             return;
         }
         playNext(e);
@@ -237,11 +218,8 @@ export function useAudioEngine({
         }
         setPlaying(true);
         claimPlayback();
-        const active = usePlayerStore.getState().currentSong;
-        if (active?.id && useUIStore.getState().authSession?.authenticated) {
-            usePlayHistoryStore.getState().addSong(active);
-        }
-    }, [audioRef, claimPlayback, restorePosition, setPlaying]);
+        anchorListening(audio);
+    }, [audioRef, claimPlayback, restorePosition, setPlaying, anchorListening]);
 
     const handlePause = useCallback(() => {
         setPlaying(false);
@@ -260,15 +238,12 @@ export function useAudioEngine({
             clearTimeout(audioErrorTimerRef.current);
             audioErrorTimerRef.current = null;
         }
-        const active = usePlayerStore.getState().currentSong;
-        if (active?.id && useUIStore.getState().authSession?.authenticated) {
-            usePlayHistoryStore.getState().addSong(active);
-        }
     }, [clearBuffering]);
 
-    const handleSeeking = useCallback(() => {
+    const handleSeeking = useCallback((event) => {
+        anchorListening(event.currentTarget);
         setBuffering(true);
-    }, [setBuffering]);
+    }, [anchorListening, setBuffering]);
 
     const handleSeeked = useCallback((event) => {
         // seeked only means the playhead move finished. When the target is
@@ -278,8 +253,9 @@ export function useAudioEngine({
         if (canClearBufferingAfterSeek(event.currentTarget)) {
             clearBuffering();
         }
+        anchorListening(event.currentTarget);
         persistSeekPosition();
-    }, [clearBuffering, persistSeekPosition]);
+    }, [anchorListening, clearBuffering, persistSeekPosition]);
 
     const audioHandlers = {
         onTimeUpdate: handleTimeUpdate,
@@ -315,15 +291,6 @@ export function useAudioEngine({
         onError: handleError,
     };
 
-    // 歌曲切换时重置有效收听计时
-    useEffect(() => {
-        playQualificationRef.current = {
-            songId: currentSong?.id || null,
-            accumulatedSeconds: 0,
-            lastTime: 0,
-            recorded: false,
-        };
-    }, [currentSong?.id]);
 
     // 自动播放：currentSong 就绪且应自动播放时启动
     useEffect(() => {

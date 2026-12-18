@@ -340,7 +340,7 @@ test('account playlists and shared plugin transport retain independent Host owne
   assert.match(main, /useFavoriteSongAction\(\)/);
   assert.match(main, /onToggleLiked=\{toggleLikedWithFeedback\}/);
   assert.doesNotMatch(detail, /\?list=|分享歌单|Share2/);
-  assert.match(detail, /onPlaySong\(sortedSongs\[0\], sortedSongs/);
+  assert.match(detail, /onPlaySong\(playable\[0\], playable, playbackOptions\)/);
   assert.match(search, /openAddToPlaylist\(selectedSong\)/);
   assert.doesNotMatch(search, /selectedPickerSongIds|selectedTargetIds|addSelectionToPlaylists/);
   assert.match(addToPlaylistModal, /aria-label=\{t\("选择目标歌单"\)\}/);
@@ -440,7 +440,6 @@ test('all current overlays participate in inertness and browser-back closing', (
   const app = readSource('./app.jsx');
   for (const stateKey of [
     'isAddToPlaylistOpen',
-    'isBackgroundDrawerOpen',
     'isAccountPlaylistOpen',
   ]) {
     assert.match(app, new RegExp(`\\['${stateKey}',`));

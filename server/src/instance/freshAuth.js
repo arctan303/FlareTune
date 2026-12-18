@@ -1,4 +1,5 @@
 import { BASELINE_STATEMENTS } from './baseline.generated.js';
+import { LIMITED_SESSION_MS, NORMAL_SESSION_MS } from '../auth/local/sessionCookie.js';
 import { isD1ReadQuotaError, isMissingInstanceTable, isTransientD1Error } from './freshD1Errors.js';
 import {
   csrfTokenForSession, hashPassword, normalizeUsername, randomSessionToken, samePasswordInput,
@@ -15,8 +16,7 @@ export const liveNormalSession = `EXISTS (SELECT 1 FROM account_sessions s JOIN 
   JOIN account_credentials c USING (account_id)
   WHERE s.token_hash = ? AND s.account_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
     AND s.mode = 'normal' AND a.status = 'active' AND c.must_change_password = 0)`;
-const NORMAL_SESSION_MS = 7 * 24 * 60 * 60_000;
-const LIMITED_SESSION_MS = 15 * 60_000;
+const RENEW_INTERVAL_MS = 24 * 60 * 60_000;
 const KDF_PARAMETERS = JSON.stringify({ iterations: PASSWORD_KDF_MIN_ITERATIONS, rounds: PASSWORD_KDF_ROUNDS });
 const iso = timestamp => new Date(timestamp).toISOString();
 
@@ -151,14 +151,28 @@ export async function authenticatePassword(db, username, password, now = Date.no
 export async function readFreshSession(db, token, now = Date.now()) {
   const hash = await tokenDigest(token);
   if (!hash) return null;
-  const row = await db.prepare(`SELECT a.*, s.token_hash, s.csrf_token, s.mode,
+  const row = await db.prepare(`SELECT a.*, s.token_hash, s.csrf_token, s.mode, s.expires_at,
     c.kdf, c.kdf_iterations, c.salt, c.password_hash, c.must_change_password
     FROM account_sessions s JOIN accounts a USING (account_id) JOIN account_credentials c USING (account_id)
     WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND a.status = 'active'`)
     .bind(hash, iso(now)).first();
   if (!row || row.mode !== (row.must_change_password ? 'must_change_password' : 'normal')
     || !isUsableCredentialMaterial(credentialMaterial(row))) return null;
-  return { tokenHash: row.token_hash, csrfToken: row.csrf_token, mode: row.mode, account: publicAccount(row) };
+  return { tokenHash: row.token_hash, csrfToken: row.csrf_token, mode: row.mode,
+    expiresAt: Date.parse(row.expires_at), account: publicAccount(row) };
+}
+
+// Only the session probe refreshes the cookie. Media, polling and writes stay read-only here.
+export async function renewFreshSession(db, session, token, now = Date.now()) {
+  const expiresAt = now + NORMAL_SESSION_MS;
+  if (session?.mode !== 'normal' || session.expiresAt > expiresAt - RENEW_INTERVAL_MS) return session;
+  const result = await db.prepare(`UPDATE account_sessions SET expires_at = ?
+    WHERE token_hash = ? AND expires_at = ? AND ${liveNormalSession}`)
+    .bind(iso(expiresAt), session.tokenHash, iso(session.expiresAt),
+      session.tokenHash, session.account.accountId, iso(now)).run();
+  if (result.meta?.changes === 1) return { ...session, expiresAt };
+  // A parallel tab renewed first, or the account/session changed while we were reading.
+  return readFreshSession(db, token);
 }
 
 export async function revokeFreshSession(db, session, now = Date.now()) {
@@ -225,7 +239,7 @@ function displayName(value, fallback) {
   return name.trim() || fallback;
 }
 
-const liveAdmin = `EXISTS (SELECT 1 FROM account_sessions s
+export const liveAdmin = `EXISTS (SELECT 1 FROM account_sessions s
       JOIN accounts a USING (account_id) JOIN account_credentials c USING (account_id)
       WHERE s.token_hash = ? AND a.account_id = ? AND a.role = 'admin' AND a.status = 'active'
         AND s.mode = 'normal' AND s.revoked_at IS NULL AND s.expires_at > ? AND c.must_change_password = 0)`;

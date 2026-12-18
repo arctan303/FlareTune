@@ -160,9 +160,13 @@ export default function ArtistDrawer() {
 
   const handleClose = () => setIsArtistDrawerOpen(false);
 
+  const originId = activeArtistData?.canonicalArtistId || activeArtistData?.id;
+  const playbackOptions = originId ? {
+    origin: { kind: 'artist', id: originId, name: artistName, coverUrl: artistPhoto || fallbackCover },
+  } : {};
   const handlePlayAll = () => {
     if (resolvedSongs.length > 0) {
-      playSong(resolvedSongs[0], resolvedSongs);
+      playSong(resolvedSongs[0], resolvedSongs, playbackOptions);
       showToast(t("正在播放 {p0} 全部歌曲 · 共 {p1} 首", { p0: (artistName), p1: (resolvedSongs.length) }));
     }
   };
@@ -171,13 +175,13 @@ export default function ArtistDrawer() {
     if (resolvedSongs.length > 0) {
       const { playlist, currentSong, setPlaylist, playSong } = usePlayerStore.getState();
       if (!currentSong) {
-        playSong(resolvedSongs[0], resolvedSongs);
+        playSong(resolvedSongs[0], resolvedSongs, playbackOptions);
         showToast(t("已开始播放 {p0} 全部歌曲 · 共 {p1} 首", { p0: (artistName), p1: (resolvedSongs.length) }));
         return;
       }
       const plan = planQueueEdit(playlist, currentSong, resolvedSongs, 'insert_next');
       if (plan.action === 'update' || plan.playlist) {
-        setPlaylist(plan.playlist);
+        setPlaylist(plan.playlist, { affectedSongIds: plan.affectedSongIds });
       }
       showToast(t("已将 {p0} 首歌曲加入稍后播放", { p0: (resolvedSongs.length) }));
     }
@@ -348,11 +352,11 @@ export default function ArtistDrawer() {
                     <div
                       key={song.id || index}
                       onClick={() => {
-                        playSong(song, resolvedSongs);
+                        playSong(song, resolvedSongs, playbackOptions);
                         showToast(t("正在播放《{p0}》", { p0: (song.title) }));
                       }}
                       onKeyDown={(event) => handleKeyboardActivation(event, () => {
-                        playSong(song, resolvedSongs);
+                        playSong(song, resolvedSongs, playbackOptions);
                         showToast(t("正在播放《{p0}》", { p0: (song.title) }));
                       })}
                       role="button"

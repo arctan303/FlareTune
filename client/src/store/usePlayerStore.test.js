@@ -74,6 +74,56 @@ test('detail playback keeps the named collection across queue playback and clear
   assert.equal(usePlayerStore.getState().playbackCollectionKey, null);
 });
 
+test('only a qualified queue play consumes its manual visit and inserted songs do not inherit that origin', () => {
+  resetStore();
+  const player = usePlayerStore.getState();
+  const active = () => player.listeningSession.current(usePlayerStore.getState().currentSong);
+  const list = ['skipped', 'second', 'third', 'fourth'].map(makeSong);
+  const origin = { kind: 'artist', id: 'art_1' };
+  player.playSong(list[0], list, { origin });
+  assert.equal(active().mode, 'manual');
+  const stale = active();
+  player.playNext();
+  player.listeningSession.qualified(stale);
+  assert.equal(active().mode, 'manual');
+  assert.equal(active().origin, origin);
+  player.listeningSession.qualified(active());
+  player.playSingleAsNext(makeSong('discovery'));
+  assert.deepEqual([active().mode, active().origin], ['manual', undefined]);
+  player.playNext({ type: 'ended' });
+  assert.deepEqual([active().id, active().mode, active().origin], ['third', 'auto', origin]);
+  player.insertAndPlay(makeSong('inserted'));
+  player.playNext({ type: 'ended' });
+  assert.deepEqual([active().mode, active().origin], ['auto', undefined]);
+  player.playNext({ type: 'ended' });
+  assert.deepEqual([active().id, active().mode, active().origin], ['fourth', 'auto', origin]);
+  player.setQueueContextReady(false);
+  assert.deepEqual([active().mode, active().origin], ['auto', undefined]);
+});
+
+test('one-track replays remain distinct receipts without extra visits or persisted intent', () => {
+  resetStore();
+  const player = usePlayerStore.getState();
+  const song = makeSong('only');
+  const origin = { kind: 'playlist', id: 'tiny' };
+  assert.equal(player.enqueueSongs([song], { origin }).action, 'play');
+  const first = player.listeningSession.current(song);
+  assert.deepEqual([first.mode, first.origin], ['manual', origin]);
+  player.listeningSession.qualified(first);
+  for (const playMode of ['single', 'loop']) {
+    usePlayerStore.setState({ playMode });
+    player.playNext({ type: 'ended' });
+    const next = player.listeningSession.current(song);
+    assert.notStrictEqual(next, first);
+    assert.deepEqual([next.mode, next.origin], ['repeat', origin]);
+  }
+  player.playSong(song, [song], { origin });
+  assert.equal(player.listeningSession.current(song).mode, 'manual');
+  const stored = usePlayerStore.persist.getOptions().partialize(usePlayerStore.getState());
+  assert.equal(stored.listeningSession, undefined);
+  assert.equal(JSON.stringify(stored).includes('tiny'), false);
+});
+
 test('switching songs resets all resolved lyric document metadata', () => {
   resetStore();
   usePlayerStore.setState({

@@ -66,7 +66,7 @@ If you're new to the repo, skim [Architecture & Design](architecture.en.md) firs
 | `server/src/instance/`, `auth/`, `routes/` | Instance lifecycle, session auth, and HTTP routes |
 | `server/src/sources/` | Unified `SourceProvider` implementations (local R2, built-in YouTube Music, etc.) |
 | `server/src/services/`, `subsonic/` | Lyric workbench, AI gateway, media auth, and Subsonic layer |
-| `server/db/migrations-flaretune/` | Single 1.0 empty-database baseline SQL (see [Database Notes](../server/db/README.md)) |
+| `server/db/migrations-flaretune/` | Numbered database migration SQL; fresh-instance schemas are generated from it (see [Database Notes](../server/db/README.md)) |
 | `tooling/` | Preview, asset/HTTP verification, i18n checks, and release scripts |
 
 Local `dev:worker` D1/R2 state lives under `worker/.wrangler/state`. Delete that directory and restart `dev:worker` anytime you want a clean empty instance.
@@ -75,9 +75,11 @@ Local `dev:worker` D1/R2 state lives under `worker/.wrangler/state`. Delete that
 
 ## Database Schema Changes
 
-First-run initialization reads `server/src/instance/baseline.generated.js`. Whenever you update the empty-database schema, keep these in sync:
-1. The baseline SQL under `server/db/migrations-flaretune/`;
-2. The generated baseline module and empty-install tests.
+First-run initialization reads `server/src/instance/baseline.generated.js`, which is generated from `server/db/migrations-flaretune/`. Whenever you update the schema, keep these in sync:
+1. The numbered migration SQL under `server/db/migrations-flaretune/`;
+2. The regenerated baseline module and empty-install tests.
+
+For an existing instance, check its schema and migration records as described in [Database Notes](../server/db/README.md), then apply only the missing increments.
 
 `db:migrations:list:local` and `db:migrations:apply:local` are low-level Wrangler utilities for debugging and do not replace the app's built-in initialization flow.
 
@@ -123,4 +125,3 @@ npm run verify:worker:preview
 - Never commit personal Cloudflare resource IDs, `SETUP_SECRET`, or private `wrangler.toml` bindings. If you use Cloudflare Branch Previews, configure dedicated D1/R2 preview bindings in your own account (see [Cloudflare Previews Configuration](https://developers.cloudflare.com/workers/previews/configuration/)).
 
 See [Contributing](../CONTRIBUTING.en.md) for full guidelines.
-

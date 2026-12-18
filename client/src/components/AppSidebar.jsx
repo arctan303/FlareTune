@@ -2,7 +2,6 @@ import { t, useLocale } from '../i18n/index.js';
 import React from 'react';
 import {
   Activity,
-  Bot,
   Compass,
   Disc,
   Home,
@@ -13,13 +12,11 @@ import {
   Brain,
   PictureInPicture,
   PictureInPicture2,
-  Plug,
-  Plus,
   Puzzle,
   Palette,
-  Music2,
   Search,
   Settings,
+  SlidersHorizontal,
   FileText,
   Trash2,
   UserRound,
@@ -48,20 +45,12 @@ const PRIMARY_ITEMS = [
 
 const PERSONAL_SETTINGS = [
   { id: 'personal', label: '账号与安全', icon: UserRound },
-  { id: 'appearance', label: '常规与外观', icon: Palette },
-  { id: 'listening', label: '播放体验', icon: Music2 },
-  { id: 'connections', label: '连接与设备', icon: Plug },
-];
-
-const FEATURE_SETTINGS = [
-  { id: 'admin-lyrics', label: '歌词服务', icon: Languages },
-  { id: 'admin-ai', label: 'AI 服务', icon: Bot },
-  { id: 'admin-extensions', label: '外部音源', icon: Puzzle },
+  { id: 'appearance', label: '播放与外观', icon: Palette },
 ];
 
 const ADMIN_SETTINGS = [
   { id: 'admin-catalog', label: '曲库管理', icon: Disc },
-  { id: 'admin-add-song', label: '歌曲入库', icon: Plus },
+  { id: 'admin-services', label: '服务与来源', icon: SlidersHorizontal },
   { id: 'admin-accounts', label: '账号管理', icon: Users },
   { id: 'admin-system', label: '系统设置', icon: Activity },
 ];
@@ -83,7 +72,15 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
   const { placement, transition, isPageOverride } = useCompactPlayerPlacement(activePage, activeRoute);
   const isFullScreen = useUIStore((state) => state.isFullScreen);
   const settingsActiveSection = activeRoute?.type === 'page' && activeRoute.page === 'settings'
-    ? activeRoute.section || 'appearance'
+    ? (activeRoute.section === 'connections'
+      ? 'personal'
+      : activeRoute.section === 'listening'
+        ? 'appearance'
+        : activeRoute.section === 'admin-add-song'
+          ? 'admin-catalog'
+          : ['admin-lyrics', 'admin-ai', 'admin-extensions', 'admin-lyric-sources', 'admin-ai-plans'].includes(activeRoute.section)
+            ? 'admin-services'
+            : activeRoute.section || 'appearance')
     : null;
   const lyricsActiveSection = activeRoute?.page === 'lyrics' ? activeRoute.section || 'current' : 'current';
   const assistantActiveSection = activeRoute?.page === 'assistant' ? activeRoute.section || 'conversation' : 'conversation';
@@ -299,16 +296,12 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
                 <p className="app-sidebar__group-label">{t("个人偏好")}</p>
                 {PERSONAL_SETTINGS.map(renderSettingsItem)}
               </div>
-              {isAdmin && <>
-                <div className="app-sidebar__nav-group" aria-label={t('站点服务')}>
-                  <p className="app-sidebar__group-label">{t('站点服务')}</p>
-                  {FEATURE_SETTINGS.map(renderSettingsItem)}
-                </div>
+              {isAdmin && (
                 <div className="app-sidebar__nav-group" aria-label={t("站点管理")}>
                   <p className="app-sidebar__group-label">{t("站点管理")}</p>
                   {ADMIN_SETTINGS.map(renderSettingsItem)}
                 </div>
-              </>}
+              )}
             </>
           ) : <>
           {primaryItems.map(({ id, label, icon: Icon, pluginEntry, ...entry }) => pluginEntry

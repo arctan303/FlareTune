@@ -1,15 +1,17 @@
 import { validateLyricArtifact } from '../services/lyricArtifactStore.js';
 import { buildEditedLyricArtifact, buildReadyLyricArtifact, isFreshLyricAiPending, lyricTextForHash } from '../services/lyricAssetWorkflow.js';
-import { LYRIC_DOCUMENT_LIMITS, parseLrcDocument, splitYouTubeLyricInterludes } from '../utils/lyricDocument.js';
+import { stripEchoedTranslationLines } from '../services/lyricTranslationPolicy.js';
+import { LYRIC_DOCUMENT_LIMITS, parseLrcDocument, projectCanonicalLrc, splitYouTubeLyricInterludes } from '../utils/lyricDocument.js';
+import { convertChinese } from '../services/chineseScript.js';
 import { applyLyricOffset } from '../utils/lyricOffset.js';
 import { computeHash } from '../utils/lyricsParsing.js';
 import { hasLyricsAi } from './freshAi.js';
 import { InstanceRequestError } from './freshAuth.js';
 import { acquireTrackLyrics, publishAcquiredLyrics } from './lyrics/automatic.js';
 import { findTrackLyricDocument, loadSelectedTrackLyric } from './lyrics/candidates.js';
-import { readLyricPolicy } from './lyrics/policy.js';
+import { isChineseScript, readLyricPolicy } from './lyrics/policy.js';
 import { assertAudio, assertLyricDraftCurrent, conflict, invalid, isInstrumental, isLyricManuallyCleared, lyricRevision, publishLyric, readLyricTrack,
-  readPublishedLyric } from './lyrics/storage.js';
+  readPublishedLyric, sungLanguage } from './lyrics/storage.js';
 import { completeLyricLines, completePublishedLyric, verifiedLyricDecision } from './lyrics/translation.js';
 
 export { listTrackLyricCandidates, inspectTrackLyricCandidates, readTrackLyricsSources } from './lyrics/candidates.js';
@@ -46,10 +48,48 @@ async function standardizeYoutubeForWrite(published) {
   return artifact;
 }
 
-function projectLyrics(artifact, version, { timeline = false } = {}) {
+// Convert whole phrases before splitting them back at the original word boundaries.
+// A length-changing substitution cannot safely inherit karaoke timings.
+function displayLine(line, text) {
+  if (text === line.text) return line;
+  if (!line.words?.length) return { ...line, text };
+  const chars = Array.from(text);
+  if (chars.length !== Array.from(line.text).length) return line;
+  let start = 0;
+  const words = line.words.map(word => {
+    const end = start + Array.from(word.text).length;
+    const part = chars.slice(start, end).join('');
+    start = end;
+    return { ...word, text: part };
+  });
+  return { ...line, text, words };
+}
+
+function displayTexts(lines, mode, language) {
+  // Unknown-language tracks can have kanji-only lines alongside kana. Use the
+  // entire layer as evidence. For tagged Chinese, skip only mixed-script lines.
+  if (language && !['unknown', 'und'].includes(language)) {
+    return lines.map(text => convertChinese(text, mode, language));
+  }
+  const converted = convertChinese(lines.join('\n'), mode).split('\n');
+  return converted.length === lines.length ? converted : lines;
+}
+
+function projectLyrics(artifact, version, { timeline = false, playback, mode = playback?.chineseScript } = {}) {
   artifact = standardizeStoredYoutube(artifact);
   const document = applyLyricOffset(artifact.original, artifact.offsetMs);
-  const translation = artifact.translation;
+  let rawTranslation = artifact.translation;
+  if (isChineseScript(mode) && mode !== 'original') {
+    const language = playback.language || sungLanguage(playback, artifact) || '';
+    const texts = displayTexts(document.lines.map(line => line.text), mode, language);
+    const cleaned = rawTranslation && stripEchoedTranslationLines(document.lines, rawTranslation.lines);
+    document.lines = document.lines.map((line, index) => displayLine(line, texts[index]));
+    document.lrc = projectCanonicalLrc(document.lines);
+    if (rawTranslation) rawTranslation = { ...rawTranslation,
+      lines: displayTexts(cleaned, mode, rawTranslation.language) };
+  }
+  const cleanedLines = rawTranslation ? stripEchoedTranslationLines(document.lines, rawTranslation.lines) : null;
+  const translation = rawTranslation && cleanedLines.some(Boolean) ? { ...rawTranslation, lines: cleanedLines } : null;
   const pending = !translation && isFreshLyricAiPending(artifact.aiCompletion);
   const failed = !translation && !pending && ['failed', 'pending'].includes(artifact.aiCompletion?.status);
   const notNeeded = artifact.translationDecision?.status === 'not_needed' && !translation;
@@ -78,12 +118,12 @@ function projectLyrics(artifact, version, { timeline = false } = {}) {
 function workspaceData(record, artifact, version, aiCompletionEnabled = false) {
   artifact = standardizeStoredYoutube(artifact);
   const { id, title, artist, album, duration, language } = record;
+  const projected = artifact ? projectLyrics(artifact, version, { timeline: true }) : null;
   return { ...version, status: artifact ? 'ready' : isInstrumental(record) ? 'instrumental' : 'missing',
     song: { id, title, artist, album, duration, language }, aiCompletionEnabled,
     // Internal retry tokens and review ownership are not editing data.
     asset: artifact ? { ...artifact, aiCompletion: null } : null,
-    lyrics: artifact ? { ...projectLyrics(artifact, version, { timeline: true }),
-      tlyric: artifact.translation?.lines.join('\n') || '' } : null };
+    lyrics: projected ? { ...projected, tlyric: projected.translation?.lines?.join('\n') || '' } : null };
 }
 
 async function canTranslate(context, policy) {
@@ -95,16 +135,16 @@ async function canTranslate(context, policy) {
 }
 
 export async function readTrackLyrics(context, trackId, { signal } = {}) {
-  const record = await readLyricTrack(context, trackId, { signal });
+  const record = await readLyricTrack(context, trackId, { signal, includeScript: true });
   const version = lyricRevision(record);
   const artifact = await readPublishedLyric(context.env, record);
-  if (artifact) return projectLyrics(artifact, version);
+  if (artifact) return projectLyrics(artifact, version, { playback: record });
   const instrumental = isInstrumental(record);
   if (instrumental || record.media_type !== 'audio' || isLyricManuallyCleared(record)) {
     return { ...emptyLyrics(instrumental), ...version };
   }
   const acquired = await acquireTrackLyrics(context, record, { signal });
-  return acquired?.artifact ? projectLyrics(acquired.artifact, acquired.version)
+  return acquired?.artifact ? projectLyrics(acquired.artifact, acquired.version, { playback: record })
     : { ...emptyLyrics(false), ...(acquired?.version ?? version) };
 }
 
@@ -146,7 +186,7 @@ export async function rescrapeTrackLyrics(context, trackId, body, { signal } = {
   if (!document) throw new InstanceRequestError('LYRIC_RESCRAPE_NOT_FOUND', 404, 'No suitable replacement lyrics were found');
   // Keep the published pointer readable during lookup. Only a successful, current save replaces it.
   const { artifact, version } = await publishAcquiredLyrics(context, record, document, policy, { signal });
-  return projectLyrics(artifact, version);
+  return projectLyrics(artifact, version, { playback: record, mode: policy.chineseScript });
 }
 
 export async function applyTrackLyricCandidate(context, trackId, body, { signal } = {}) {
@@ -154,7 +194,7 @@ export async function applyTrackLyricCandidate(context, trackId, body, { signal 
   const { record, policy } = await replacementBase(context, trackId, body, { fields, signal });
   const document = await loadSelectedTrackLyric(context, record, body, policy, { signal });
   const { artifact, version } = await publishAcquiredLyrics(context, record, document, policy, { signal, manualSelection: true });
-  return projectLyrics(artifact, version);
+  return projectLyrics(artifact, version, { playback: record, mode: policy.chineseScript });
 }
 
 function assertEditorLines(lines) {
@@ -199,7 +239,7 @@ async function saveTimeline(context, record, { deltaMs, etag }, workspace) {
     throw new InstanceRequestError('LYRIC_TIMELINE_UNSUPPORTED', 422, 'The track has no synchronized lyrics');
   }
   if (!deltaMs) return workspace ? workspaceData(record, published, version, await canTranslate(context))
-    : projectLyrics(published, version, { timeline: true });
+    : projectLyrics(published, version, { timeline: true, playback: record });
   const artifact = await standardizeYoutubeForWrite(published);
   const lines = shiftSyncedLines(shiftSyncedLines(artifact.original.lines, artifact.offsetMs), deltaMs);
   const interludes = artifact.original.interludes && applyLyricOffset(applyLyricOffset({
@@ -209,7 +249,7 @@ async function saveTimeline(context, record, { deltaMs, etag }, workspace) {
     ...(artifact.original.interludes && { interludes: interludes ?? [] }) }, offsetMs: 0,
     provenance: { ...artifact.provenance, evaluation: 'manual' }, updatedAt: new Date().toISOString() };
   const { artifact: saved, ...next } = await publishLyric(context, record, updated);
-  return workspace ? workspaceData(record, saved, next, await canTranslate(context)) : projectLyrics(saved, next, { timeline: true });
+  return workspace ? workspaceData(record, saved, next, await canTranslate(context)) : projectLyrics(saved, next, { timeline: true, playback: record });
 }
 
 async function checkedBackup(record, value) {
@@ -255,7 +295,7 @@ function isUnchangedBackup(backup, lines) {
 }
 
 export async function saveTrackLyrics(context, trackId, body, { workspace = false } = {}) {
-  const record = await readLyricTrack(context, trackId);
+  const record = await readLyricTrack(context, trackId, { includeScript: !workspace });
   assertAudio(record);
   if (Object.hasOwn(body, 'deltaMs')) return saveTimeline(context, record, body, workspace);
   assertExpected(record, body);
@@ -291,7 +331,7 @@ export async function saveTrackLyrics(context, trackId, body, { workspace = fals
   }
   const { artifact: saved, ...version } = await publishLyric(context, record, artifact);
   return workspace ? workspaceData(record, saved, version, await canTranslate(context, policy))
-    : saved ? projectLyrics(saved, version) : { ...emptyLyrics(false), ...version };
+    : saved ? projectLyrics(saved, version, { playback: record }) : { ...emptyLyrics(false), ...version };
 }
 
 export async function translateTrackLyrics(context, trackId, body, { signal, complete, onModelStart } = {}) {
@@ -316,10 +356,10 @@ export async function translateTrackLyrics(context, trackId, body, { signal, com
   if (!version.etag || body.resultRef !== `${version.revision}.${version.etag}`) throw conflict();
   const published = await readPublishedLyric(context.env, record);
   if (!published) throw conflict();
-  if (isFreshLyricAiPending(published.aiCompletion)) return projectLyrics(published, version);
+  if (isFreshLyricAiPending(published.aiCompletion)) return projectLyrics(published, version, { playback: record, mode: policy.chineseScript });
   const artifact = await standardizeYoutubeForWrite(published);
   const translated = await completePublishedLyric(context, record, artifact, policy.targetLanguage,
     { signal, complete, aiProfileId: policy.aiProfileId, thinkingEnabled: policy.thinkingEnabled, onModelStart });
   const { artifact: saved, ...updated } = await publishLyric(context, record, translated);
-  return projectLyrics(saved, updated);
+  return projectLyrics(saved, updated, { playback: record, mode: policy.chineseScript });
 }

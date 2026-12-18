@@ -55,6 +55,10 @@ The workbench splits matching into two distinct steps:
    - **Anchor-line alignment**: When reference lines are available, the workbench compares timestamps of matching lines spread across the song to catch candidates that align at the intro but drift in later verses.
    - **Skip clear mismatches**: Auto-selection skips candidates with obvious version mismatches, severe timing drift, or unusable bodies—even if they remain previewable manually.
 
+### How providers share the scoring pool
+
+Each enabled search provider gets a first attempt. Candidates are deduplicated by provider and provider ID. Up to three summaries per responding provider get priority within the 60-result pool. Remaining places go to the closest matches. The workbench inspects each provider's first result before moving to the second, in batches of up to four. You can preview the first results while later batches finish. The same ranking rules apply across providers and the current preview stays selected.
+
 ### Timing Precision: Best Available, Never Fabricated
 
 | Precision | Data Shape | Player Behavior |

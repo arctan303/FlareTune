@@ -365,87 +365,6 @@ input.settings-switch:focus-visible { outline: 2px solid var(--accent); outline-
   cursor: not-allowed;
 }
 
-/* ==========================================================================
-   Wallpaper Acrylic Glass Cards (Enabled when data-has-wallpaper="true")
-   ========================================================================== */
-
-.music-shell[data-has-wallpaper='true'] {
-  --card-glass-blur: 36px;
-  --card-glass-saturate: 180%;
-  --card-glass-opacity: 12%;
-}
-
-.music-shell[data-has-wallpaper='true'] .track-row {
-  background: color-mix(in srgb, var(--surface-raised, #ffffff) var(--card-glass-opacity, 12%), transparent);
-  -webkit-backdrop-filter: blur(var(--card-glass-blur, 36px)) saturate(var(--card-glass-saturate, 180%));
-  backdrop-filter: blur(var(--card-glass-blur, 36px)) saturate(var(--card-glass-saturate, 180%));
-  border-color: color-mix(in srgb, var(--line) 70%, rgba(255, 255, 255, 0.5));
-  box-shadow: 0 4px 16px -2px color-mix(in srgb, var(--ink) 6%, transparent),
-              inset 0 1px 0 0 rgba(255, 255, 255, 0.6);
-}
-
-.music-shell[data-has-wallpaper='true'] .wallpaper-content-surface {
-  background: color-mix(in srgb, var(--surface-raised) var(--card-glass-opacity, 12%), transparent);
-  -webkit-backdrop-filter: blur(var(--card-glass-blur, 36px)) saturate(var(--card-glass-saturate, 180%));
-  backdrop-filter: blur(var(--card-glass-blur, 36px)) saturate(var(--card-glass-saturate, 180%));
-  box-shadow: 0 4px 16px -2px color-mix(in srgb, var(--ink) 6%, transparent);
-}
-
-.music-shell[data-has-wallpaper='true'] .wallpaper-content-surface--selected {
-  background: color-mix(in srgb, var(--accent) 8%, color-mix(in srgb, var(--surface-raised) var(--card-glass-opacity, 12%), transparent));
-}
-
-/* Hover States for Acrylic Surfaces */
-.music-shell[data-has-wallpaper='true'] .track-row:hover,
-.music-shell[data-has-wallpaper='true'] .track-row:focus-within {
-  background: color-mix(in srgb, var(--surface-raised, #ffffff) calc(var(--card-glass-opacity, 12%) + 14%), transparent);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--line-strong));
-  box-shadow: 0 6px 20px -2px color-mix(in srgb, var(--ink) 9%, transparent),
-              inset 0 1px 0 0 rgba(255, 255, 255, 0.8);
-}
-
-.music-shell[data-has-wallpaper='true'] .track-row.is-current {
-  background: color-mix(in srgb, var(--accent) 15%, color-mix(in srgb, var(--surface-raised) var(--card-glass-opacity, 12%), transparent));
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  box-shadow: 0 4px 16px -2px color-mix(in srgb, var(--accent) 22%, transparent),
-              inset 0 1px 0 0 rgba(255, 255, 255, 0.6);
-}
-
-.music-shell[data-has-wallpaper='true'] .track-row.is-current:hover,
-.music-shell[data-has-wallpaper='true'] .track-row.is-current:focus-within {
-  background: color-mix(in srgb, var(--accent) 20%, color-mix(in srgb, var(--surface-raised) calc(var(--card-glass-opacity, 12%) + 14%), transparent));
-  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-}
-
-/* Dark Mode Acrylic Overrides */
-html.dark .music-shell[data-has-wallpaper='true'] .track-row {
-  background: color-mix(in srgb, var(--surface-raised, #18181b) var(--card-glass-opacity, 12%), transparent);
-  border-color: color-mix(in srgb, var(--line) 65%, rgba(255, 255, 255, 0.12));
-  box-shadow: 0 4px 18px -2px rgba(0, 0, 0, 0.38),
-              inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
-}
-
-html.dark .music-shell[data-has-wallpaper='true'] .track-row:hover,
-html.dark .music-shell[data-has-wallpaper='true'] .track-row:focus-within {
-  background: color-mix(in srgb, var(--surface-raised, #18181b) calc(var(--card-glass-opacity, 12%) + 18%), transparent);
-  border-color: color-mix(in srgb, var(--accent) 40%, rgba(255, 255, 255, 0.22));
-  box-shadow: 0 6px 22px -2px rgba(0, 0, 0, 0.48),
-              inset 0 1px 0 0 rgba(255, 255, 255, 0.14);
-}
-
-html.dark .music-shell[data-has-wallpaper='true'] .track-row.is-current {
-  background: color-mix(in srgb, var(--accent) 18%, color-mix(in srgb, var(--surface-raised) var(--card-glass-opacity, 12%), transparent));
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow: 0 4px 18px -2px color-mix(in srgb, var(--accent) 26%, transparent),
-              inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
-}
-
-html.dark .music-shell[data-has-wallpaper='true'] .track-row.is-current:hover,
-html.dark .music-shell[data-has-wallpaper='true'] .track-row.is-current:focus-within {
-  background: color-mix(in srgb, var(--accent) 24%, color-mix(in srgb, var(--surface-raised) calc(var(--card-glass-opacity, 12%) + 18%), transparent));
-  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
-}
-
 /* Plugin catalog and overview: local presentation, shared theme and controls. */
 .plugin-catalog-card { min-width: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-raised); padding: 16px 20px; overflow-wrap: anywhere; transition: border-color 150ms ease; }
 .plugin-catalog-card:hover, .plugin-catalog-card:focus-within { border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); }
@@ -1090,6 +1009,106 @@ html.dark .music-shell[data-has-wallpaper='true'] .track-row.is-current:focus-wi
 .library-toolbar-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.library-toolbar-btn--icon {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 9999px;
+}
+
+/* 扁平无框设置页：统一 3 级字阶与右侧基准线对齐 */
+.settings-group + .settings-group {
+  margin-top: 2rem;
+}
+
+.settings-group__card .settings-section {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding-inline: 0;
+}
+
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 58px;
+  padding-block: 12px;
+}
+
+.settings-row__label {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* 右侧下拉触发器：文字与箭头视觉右沿对齐到开关同一垂直线，且绝不截断文字 */
+.settings-page .settings-row .select-control {
+  margin-right: -10px;
+}
+
+.settings-page .settings-row .select-control__trigger {
+  width: auto;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-page .settings-row .select-control__trigger:hover:not(:disabled),
+.settings-page .settings-row .select-control__trigger[aria-expanded='true'] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.settings-button--icon {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--ink);
+  opacity: 0.78;
+  box-shadow: none;
+}
+
+/* 最后一个图标按钮视觉右沿与开关/下拉箭头对齐 */
+.settings-section .settings-button--icon:last-child,
+.settings-group__card li > .settings-button--icon:last-child,
+.settings-row > .settings-button--icon:last-child,
+.settings-actions > .settings-button--icon:last-child {
+  margin-right: -9px;
+}
+
+.settings-button--icon svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2;
+}
+
+.settings-button--icon:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+  opacity: 1;
+}
+
+.settings-button--icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  opacity: 1;
 }
 
 .library-toolbar-btn:disabled {

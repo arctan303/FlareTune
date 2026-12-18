@@ -9,7 +9,7 @@ export async function systemUpdateRequestGate(request, path, env, ctx, {
   // Static files remain available to render the existing maintenance surface.
   // Pipeline endpoints authenticate a purpose-limited capability themselves.
   if (path === '/api' || path === '/auth' || path.startsWith('/api/system-update/') || path.startsWith('/api/admin/system-update')
-    || !/^\/(?:api|auth|media|rest|speaker-media)(?:\/|$)/.test(path)) return null;
+    || !/^\/(?:api|auth|media|rest)(?:\/|$)/.test(path)) return null;
   if (!await maintenanceImpl(env)) return null;
   // Recovery uses ordinary local authentication and the router's unchanged raw
   // schema, session, CSRF and role checks. No business route is reopened.

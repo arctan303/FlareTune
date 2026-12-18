@@ -19,7 +19,7 @@ directory = "dist"
 binding = "ASSETS"
 html_handling = "auto-trailing-slash"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api", "/api/*", "/auth", "/auth/*", "/media", "/media/*", "/rest", "/rest/*", "/speaker-media", "/speaker-media/*"]
+run_worker_first = ["/api", "/api/*", "/auth", "/auth/*", "/media", "/media/*", "/rest", "/rest/*"]
 
 [vars]
 MEDIA_PREFIX = "media"

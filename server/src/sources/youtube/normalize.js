@@ -289,6 +289,7 @@ export function albumResult(result, id, availability = DEFAULT_AVAILABILITY) {
     sourceId: id,
     title,
     artist: author || tracks[0]?.artist || '',
+    ...(artist(header?.author?.channel_id) && { artistId: artistId(header.author.channel_id) }),
     subtitle: safeText(header?.subtitle),
     coverUrl: cover,
     description: safeText(header?.description?.description || header?.description),

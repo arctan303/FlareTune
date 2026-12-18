@@ -1,11 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
 
-import { BASELINE_STATEMENTS } from './baseline.generated.js';
 import { routeFreshRequest } from './freshRouter.js';
-import { claimFreshInstance, FRESH_SCHEMA_VERSION } from './freshAuth.js';
 import { readFreshSyncState } from './freshSyncState.js';
 import { sealExtensionSecrets } from '../sources/youtube/crypto.js';
 import {
@@ -18,140 +15,8 @@ import {
 } from './freshPlaybackCheckpoint.js';
 import { splitSqlStatements } from '../../../tooling/build/generate-migration-bundle.mjs';
 
-const origin = 'https://flaretune.test';
+import { createMemoryD1, headersFor, origin, setupTwoAccounts } from '../../../tooling/verify/fresh-api-fixture.mjs';
 const readMigration = (name) => readFileSync(new URL(`../../db/migrations-flaretune/${name}`, import.meta.url), 'utf8');
-
-class InstrumentedStatement {
-  constructor(sqlite, queries, sql, params = []) {
-    this.sqlite = sqlite;
-    this.queries = queries;
-    this.sql = sql;
-    this.params = params;
-  }
-  bind(...params) {
-    return new InstrumentedStatement(this.sqlite, this.queries, this.sql, params);
-  }
-  async first(column) {
-    this.queries.push(this.sql);
-    const row = this.sqlite.prepare(this.sql).get(...this.params) ?? null;
-    if (!row) return null;
-    return column ? row[column] : row;
-  }
-  async all() {
-    this.queries.push(this.sql);
-    return { results: this.sqlite.prepare(this.sql).all(...this.params) };
-  }
-  async run() {
-    this.queries.push(this.sql);
-    const stmt = this.sqlite.prepare(this.sql);
-    if (/^\s*SELECT\b|\bRETURNING\b/iu.test(this.sql)) return { results: stmt.all(...this.params) };
-    const info = stmt.run(...this.params);
-    return { meta: { changes: Number(info.changes ?? 0) } };
-  }
-}
-
-function createMemoryD1(t, { applyAll = true } = {}) {
-  const sqlite = new DatabaseSync(':memory:');
-  t.after(() => sqlite.close());
-  sqlite.exec('PRAGMA foreign_keys = ON');
-  if (applyAll) {
-    for (const statement of BASELINE_STATEMENTS) sqlite.exec(statement);
-  }
-  const queries = [];
-  return {
-    sqlite,
-    queries,
-    prepare(sql) {
-      return new InstrumentedStatement(sqlite, queries, sql);
-    },
-    async batch(statements) {
-      sqlite.exec('BEGIN');
-      try {
-        const results = [];
-        for (const stmt of statements) results.push(await stmt.run());
-        sqlite.exec('COMMIT');
-        return results;
-      } catch (err) {
-        sqlite.exec('ROLLBACK');
-        throw err;
-      }
-    },
-  };
-}
-
-async function login(env, username, password) {
-  const res = await routeFreshRequest(new Request(`${origin}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin, 'X-Requested-With': 'FlareTune' },
-    body: JSON.stringify({ username, password }),
-  }), env);
-  assert.equal(res.status, 200);
-  const cookie = res.headers.get('set-cookie').split(';', 1)[0];
-  const { data } = await res.json();
-  return {
-    cookie,
-    csrfToken: data.csrfToken,
-    accountId: data.user.accountId,
-    mustChangePassword: data.mustChangePassword,
-  };
-}
-
-function headersFor(session, overrides = {}) {
-  return {
-    Cookie: session.cookie,
-    Origin: origin,
-    'X-Requested-With': 'FlareTune',
-    'X-CSRF-Token': session.csrfToken,
-    'X-FlareTune-Expected-Account': session.accountId,
-    'Content-Type': 'application/json',
-    ...overrides,
-  };
-}
-
-async function setupTwoAccounts(t) {
-  const db = createMemoryD1(t);
-  const env = { DB: db };
-  await claimFreshInstance(db, { state: 'setup_required', schemaVersion: FRESH_SCHEMA_VERSION }, {
-    username: 'alice',
-    displayName: 'Alice',
-    password: 'StrongPassword123!',
-  });
-  const alice = await login(env, 'alice', 'StrongPassword123!');
-
-  // Create second account (bob) via admin HTTP route, then clear must_change_password for normal session.
-  const createBobRes = await routeFreshRequest(new Request(`${origin}/api/admin/accounts`, {
-    method: 'POST',
-    headers: headersFor(alice),
-    body: JSON.stringify({
-      username: 'bob',
-      displayName: 'Bob',
-      role: 'member',
-      temporaryPassword: 'BobPassword123!',
-    }),
-  }), env);
-  assert.equal(createBobRes.status, 201);
-  const createdBob = (await createBobRes.json()).data;
-  db.sqlite.prepare('UPDATE account_credentials SET must_change_password = 0 WHERE account_id = ?')
-    .run(createdBob.account.accountId);
-  const bob = await login(env, 'bob', 'BobPassword123!');
-
-  // Also create a limited account still requiring password change.
-  const createCharlieRes = await routeFreshRequest(new Request(`${origin}/api/admin/accounts`, {
-    method: 'POST',
-    headers: headersFor(alice),
-    body: JSON.stringify({
-      username: 'charlie',
-      displayName: 'Charlie',
-      role: 'member',
-      temporaryPassword: 'CharliePassword123!',
-    }),
-  }), env);
-  assert.equal(createCharlieRes.status, 201);
-  const charlie = await login(env, 'charlie', 'CharliePassword123!');
-  assert.equal(charlie.mustChangePassword, true);
-
-  return { db, env, alice, bob, charlie };
-}
 
 function insertTrack(db, {
   id,
@@ -202,6 +67,26 @@ test('0005_playback_checkpoint.sql applies cleanly on 0001..0004, is idempotent,
   db.sqlite.prepare("DELETE FROM accounts WHERE account_id = 'acct_legacy'").run();
   const leftover = db.sqlite.prepare("SELECT * FROM member_playback_checkpoint WHERE account_id = 'acct_legacy'").get();
   assert.equal(leftover, undefined);
+});
+
+test('successful checkpoint mutations use one guarded statement and reject a subsequently revoked writer', async t => {
+  const { db, alice } = await setupTwoAccounts(t);
+  const tokenHash = db.sqlite.prepare('SELECT token_hash FROM account_sessions WHERE account_id = ?')
+    .get(alice.accountId).token_hash;
+  const session = { account: alice, tokenHash };
+  const save = positionSec => writePlaybackCheckpoint(db, session, { trackId: 'trk_loc_checkpoint', positionSec });
+  const clear = () => deletePlaybackCheckpoint(db, session);
+  db.queries.length = 0;
+  assert.equal((await save(2)).checkpoint.positionSec, 2);
+  assert.equal((await save(8)).checkpoint.revision, 2);
+  assert.equal((await clear()).cleared, true);
+  assert.equal(db.queries.length, 3);
+  assert.equal((await clear()).cleared, true, 'clearing an already empty queue is idempotent');
+  assert.equal((await save(12)).checkpoint.revision, 4);
+  db.sqlite.exec("UPDATE account_sessions SET revoked_at = datetime('now')");
+  await assert.rejects(() => save(21), { status: 401 });
+  await assert.rejects(clear, { status: 401 });
+  assert.equal((await readPlaybackCheckpointSummary(db, alice.accountId)).positionSec, 12);
 });
 
 test('multi-account isolation: A and B cannot read, overwrite, or delete each other checkpoints', async (t) => {

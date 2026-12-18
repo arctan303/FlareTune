@@ -1,3 +1,5 @@
+import { isLocalCatalogSong } from './musicSource.js';
+
 export const normalizeSongIdentityText = (value) => String(value || '').normalize('NFKC').toLocaleLowerCase()
   .replace(/[\p{P}\p{S}\s]/gu, '');
 export const duplicateReviewSignature = (matches) => JSON.stringify(matches.map((match) => {
@@ -39,7 +41,7 @@ async function collectSongs(query, listSongs) {
   let cursor = null;
   do {
     const data = await listSongs({ cursor, q: query });
-    result.push(...data.songs);
+    result.push(...data.songs.filter(isLocalCatalogSong));
     if (result.length > 300 || (data.nextCursor && data.nextCursor === cursor)) {
       throw new Error('同名搜索结果过多，无法自动完成查重');
     }
@@ -52,15 +54,14 @@ export async function findCatalogDuplicates(candidate, listSongs) {
   const title = String(candidate.title || '').trim();
   if (!title) return [];
   const full = await collectSongs(Array.from(title).slice(0, 120).join(''), listSongs);
-  const matches = full.flatMap((song) => {
+  const asMatch = song => {
     const strength = compareSongIdentity(candidate, song);
-    return strength ? [{ source: 'catalog', strength, ...song }] : [];
-  });
+    // The review UI distinguishes catalog matches from queue entries, even when a track has source: 'local'.
+    return strength ? [{ ...song, source: 'catalog', strength }] : [];
+  };
+  const matches = full.flatMap(asMatch);
   if (matches.length || Array.from(title).length <= 4) return matches;
   const prefix = Array.from(title).slice(0, 4).join('');
   const nearby = await collectSongs(prefix, listSongs);
-  return nearby.flatMap((song) => {
-    const strength = compareSongIdentity(candidate, song);
-    return strength ? [{ source: 'catalog', strength, ...song }] : [];
-  });
+  return nearby.flatMap(asMatch);
 }

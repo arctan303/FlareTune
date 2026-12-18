@@ -16,6 +16,8 @@ Missing lyrics, matched to a live version by mistake, or half a second off the b
 1. **Search for candidates**
    The workbench pre-fills the current track's title and artist. If you don't see a good match—for instance, because the title has a `(Live)` or `(Remastered)` tag, or a lyric provider indexes it under an alternate language—edit the search query freely. **No matter what you type in the search box, saving always binds the lyrics to the track you opened the workbench from.**
 
+   The first batch checks up to four candidates. More providers' results are inspected automatically. You can start listening right away. A higher-scoring result arriving later will leave your selection in place. Check another batch to compare more options.
+
 2. **Preview with the "three-spot check"**
    Open any candidate to inspect its timing precision (word-level, line-level, or plain text), duration, match quality, and translation language.
    **Tip**: Don't stop after checking the first line! Listen to the **opening line**, then scrub to the **middle chorus** and **near the end**. Some edits match at the start but drift later—checking three spots catches wrong versions immediately.
@@ -23,9 +25,9 @@ Missing lyrics, matched to a live version by mistake, or half a second off the b
 3. **Apply the candidate**
    Once everything lines up cleanly, apply the candidate to save it.
 
-### Auto Re-Fetch
+### Auto Re-Fetch: Find Replacement Lyrics
 
-Don't want to compare candidates manually? Trigger **Auto Re-Fetch** to let the workbench search all enabled sources and pick the best match automatically. Your current lyrics stay visible during the search and are only replaced if a better version is found and saved.
+Don't want to compare candidates manually? In the player's more menu, choose **Find replacement lyrics** and confirm **Find and replace lyrics**. FlareTune searches all enabled sources and picks the best match automatically. Your current lyrics stay visible during the search and are only replaced if a better version is found and saved. Use **Refresh lyrics** in the same menu to reload the current saved lyrics without replacing them.
 
 ---
 
@@ -55,17 +57,16 @@ When your instance has **AI Lyric Translation** enabled and a candidate lacks a 
 - The player **displays the original lyrics immediately** so you can read along right away.
 - In the background, AI translates the lines aligned to the original timing, and the translation appears automatically a few seconds later.
 
-The target language is configured by your admin in [Lyric Settings](administration.en.md#lyric-settings-and-sources).
+The target language is configured by your admin in [Content Language and Lyrics Service](administration.en.md#content-language-and-lyrics-service).
 
 ---
 
 ## When Something Goes Wrong
 
 - **A source is rate-limited**: Wait for the countdown shown in the UI before retrying that source; you can browse candidates from other sources in the meantime.
-- **Online lyric lookup is disabled**: Ask your admin to check [Lyric Settings](administration.en.md#lyric-settings-and-sources). Previously saved lyrics still load normally.
+- **Online lyric lookup is disabled**: Ask your admin to check [Content Language and Lyrics Service](administration.en.md#content-language-and-lyrics-service). Previously saved lyrics still load normally.
 - **Version conflict on save**: Another member (or another open tab) saved an update while you were editing. Reopen the workbench to review the latest version before submitting so nobody's work gets overwritten.
 
 ---
 
 Want to see how FlareTune filters wrong versions, handles word-level timing, and keeps AI translation fast and affordable? Read **[How Lyric Matching Works](lyric-workbench-principles.en.md)**.
-

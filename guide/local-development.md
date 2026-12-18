@@ -67,7 +67,7 @@ npm run dev
 | `server/src/instance/`、`auth/`、`routes/` | 实例初始化、账号会话鉴权与各业务路由 |
 | `server/src/sources/` | 统一 `SourceProvider` 实现（本地 R2 源、内置 YouTube Music 源等） |
 | `server/src/services/`、`subsonic/` | 歌词工作台、AI 网关、媒体鉴权与 Subsonic 协议层 |
-| `server/db/migrations-flaretune/` | 1.0 单份空库基线 SQL（详见 [数据库说明](../server/db/README.md)） |
+| `server/db/migrations-flaretune/` | 按编号排列的数据库迁移 SQL；新实例结构由它们生成（详见 [数据库说明](../server/db/README.md)） |
 | `tooling/` | 本地预览、产物校验、i18n 检查与发布辅助脚本 |
 
 本地 `dev:worker` 的模拟 D1/R2 数据保存在 `worker/.wrangler/state`；如果想彻底重置本地数据，删掉该目录再重启 `dev:worker` 即可回到全新空库状态。
@@ -76,9 +76,11 @@ npm run dev
 
 ## 三、修改数据库结构时要注意什么？
 
-新实例的首次初始化统一读取 `server/src/instance/baseline.generated.js`。如果你改动了空库表结构，需要同步更新：
-1. `server/db/migrations-flaretune/` 下的基线 SQL；
-2. 对应的生成文件与空库初始化测试。
+新实例的首次初始化统一读取由 `server/db/migrations-flaretune/` 生成的 `server/src/instance/baseline.generated.js`。如果你改动了表结构，需要同步更新：
+1. `server/db/migrations-flaretune/` 下对应编号的迁移 SQL；
+2. 重新生成的基线模块与空库初始化测试。
+
+已有实例按[数据库说明](../server/db/README.md)核对结构和迁移记录，再补齐缺少的增量。
 
 `db:migrations:list:local` 和 `db:migrations:apply:local` 仅作低层调试使用，不会替代应用自身的初始化与版本控制流程。
 

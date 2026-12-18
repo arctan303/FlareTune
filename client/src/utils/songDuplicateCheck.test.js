@@ -41,6 +41,17 @@ test('catalog lookup reads paginated results and falls back to a title prefix', 
   assert.deepEqual(calls, [[null, '昨日之歌啊'], [null, '昨日之歌'], ['second', '昨日之歌']]);
 });
 
+test('a real source field cannot turn a local duplicate into a queue item or an external song into a replacement', async () => {
+  const candidate = { title: '晴天', artist: '周杰伦', duration: 269 };
+  const songs = [
+    { ...candidate, id: 'trk_loc_1', source: 'local', version: 14 },
+    { ...candidate, id: 'trk_youtube_song', source: 'youtube', cataloged: true },
+  ];
+  const matches = await findCatalogDuplicates(candidate, async () => ({ songs }));
+  assert.deepEqual(matches.map(({ id, source, version }) => ({ id, source, version })),
+    [{ id: 'trk_loc_1', source: 'catalog', version: 14 }]);
+});
+
 test('review signature changes when the same strong queue match has edited details', () => {
   const before = { source: 'queue', key: 'first', id: 'song_1', strength: 'strong',
     title: 'Yesterday', artist: 'Singer', album: 'A', duration: 180, language: 'en' };

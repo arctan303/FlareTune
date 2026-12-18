@@ -1,5 +1,6 @@
 import { SettingsInput } from './SettingsReadOnly.jsx';
 import React from 'react';
+import { Settings2 } from 'lucide-react';
 import { instanceRequest, messageForError } from '../instance/api.js';
 import { AUTH_SESSION_INVALIDATED_EVENT } from '../authNavigation.js';
 import { useUIStore } from '../store/useUIStore.js';
@@ -161,7 +162,7 @@ export function GoogleAdminSettings({ session }) {
   };
   const update = (field, value) => setDraft(current => ({ ...current, [field]: value }));
   return <SettingsSection title={t('Google 登录')} action={config && <SettingsActions>
-    {config.ready && <SettingsButton disabled={busy || Boolean(draft)} onClick={() => edit()}>{t('修改配置')}</SettingsButton>}
+    {config.ready && <SettingsButton variant="icon" title={t('修改配置')} aria-label={t('修改配置')} disabled={busy || Boolean(draft)} onClick={() => edit()}><Settings2 size={18} aria-hidden="true" /></SettingsButton>}
     <SettingsInput type="checkbox" role="switch" aria-label={t('启用 Google 登录')} className="settings-switch"
       checked={Boolean(config?.enabled)} disabled={!config?.ready || busy || Boolean(draft)} onChange={event => toggle(event.target.checked)} />
   </SettingsActions>}>

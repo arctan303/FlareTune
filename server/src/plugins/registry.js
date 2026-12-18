@@ -8,9 +8,7 @@ import { preparePluginMigrations } from './migrations.js';
 import { invocationBudget } from '../services/invocationDatabase.js';
 import { lyricRequestSnapshotKey } from '../services/requestAuthorization.js';
 
-export const XIAOMI_PLUGIN_ID = 'xiaomi-speaker';
 export const installationKey = pluginId => `plugin.installation.${pluginId}`;
-export const INSTALLATION_KEY = installationKey(XIAOMI_PLUGIN_ID);
 export const REGISTRY_KEY = 'plugin.registry';
 const validEpoch = value => typeof value === 'string' && /^[0-9a-f-]{36}$/.test(value);
 const readValue = row => {
@@ -69,7 +67,7 @@ export function createPluginRegistry({ manifests = compiledPluginManifests, modu
     }
     return { revision: Number(coordinator?.revision || 0), installations, installedIds, migrationLedgers, delivery };
   }
-  async function readInstallation(env, pluginId = XIAOMI_PLUGIN_ID) {
+  async function readInstallation(env, pluginId) {
     known(pluginId);
     const row = await env.DB.prepare('SELECT value_json,revision FROM instance_settings WHERE key=?').bind(installationKey(pluginId)).first();
     return readValue(row);
@@ -275,8 +273,7 @@ export function createPluginRegistry({ manifests = compiledPluginManifests, modu
 }
 
 export const pluginRegistry = createPluginRegistry({ builds: pluginBuilds, modules: () => deliveryPluginModules });
-export const readInstallation = (env, pluginId = XIAOMI_PLUGIN_ID) => pluginRegistry.readInstallation(env, pluginId);
+export const readInstallation = (env, pluginId) => pluginRegistry.readInstallation(env, pluginId);
 export const requirePluginInstalled = (env, pluginId, expectedEpoch) => pluginRegistry.requirePluginInstalled(env, pluginId, expectedEpoch);
-export const requireInstalled = (env, expectedEpoch) => requirePluginInstalled(env, XIAOMI_PLUGIN_ID, expectedEpoch);
 export const listPlugins = (...args) => pluginRegistry.listPlugins(...args);
 export const setInstalled = (...args) => pluginRegistry.setInstalled(...args);

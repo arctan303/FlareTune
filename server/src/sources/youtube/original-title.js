@@ -66,10 +66,53 @@ function requestSlots() {
   });
 }
 
-function cacheResult(cache, id, generation, title, now) {
+function cacheResult(cache, id, generation, publisher, now) {
   if ((cache.get(id)?.generation || 0) > generation) return;
   if (!cache.has(id) && cache.size >= MAX_ENTRIES) cache.delete(cache.keys().next().value);
-  cache.set(id, { title, generation, expiresAt: now + (title ? 600000 : 30000) });
+  cache.set(id, { publisher, generation, expiresAt: now + (publisher ? 600000 : 30000) });
+}
+
+const creditKey = value => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+const versionLabel = /\b(?:live|remix|version|acoustic|instrumental|remaster(?:ed)?|edit|cover|feat)\b|カバー|现场|現場/iu;
+const eastAsian = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const videoSuffix = /(?:\s*[(【\[]\s*(?:official\s+)?(?:hd\s+|4k\s+)?(?:music video|video|mv|official audio|official visualizer|lyric video)\s*[)】\]]|\s+official (?:music video|video|mv|audio|lyric video))$/iu;
+
+// A video title is evidence for this recording, but its channel and video
+// packaging are not part of the song name. Never infer a name from language.
+function songTitle(track, publisher) {
+  const { title, author } = publisher;
+  const stripped = title.replace(videoSuffix, '').trim();
+  const credits = [track.artist, ...(track.artists || []).map(artist => artist.name),
+    author.replace(/(?:VEVO| - Topic)$/iu, '')].filter(Boolean).map(creditKey);
+  // Topic uploads sometimes expose only the romanized suffix via oEmbed.
+  // Keep the catalog's own prefix (including any English subtitle). A bare
+  // Latin publisher title must not erase an existing Japanese title.
+  const musicTitle = track.title?.trim() || '';
+  const suffix = ' - ' + stripped;
+  if (author.endsWith(' - Topic') && musicTitle.endsWith(suffix) && !versionLabel.test(stripped)
+    && /\p{Script=Latin}/u.test(stripped) && !eastAsian.test(stripped)) {
+    const prefix = musicTitle.slice(0, -suffix.length).trim();
+    if (eastAsian.test(prefix) && !credits.includes(creditKey(prefix))) return prefix;
+  }
+  const quoted = /^(.+?)「([^「」]+)」$/u.exec(stripped);
+  const split = quoted || /^(.+?)\s+[-–—]\s+(.+)$/u.exec(stripped);
+  let candidate = stripped;
+  if (split && credits.includes(creditKey(split[1]))) {
+    candidate = split[2].trim();
+  } else if (split) {
+    // Could be an uncredited uploader, collaboration or a reversed title.
+    return null;
+  }
+  if (!candidate || /(?:\s[|｜]\s|\b(?:official (?:music )?video|lyrics? video|full album)\b|[[(]reaction[)\]])/iu.test(candidate)) return null;
+  if ((track.language === 'ja' || /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(musicTitle))
+    && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(musicTitle)
+    && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(candidate)) return null;
+  // Keep the music catalog's version when a video would lose that distinction.
+  const version = musicTitle.match(/[（(\[【]([^）)\]】]+)[）)\]】]$/u)?.[1]
+    ?? musicTitle.match(/\s+[-–—]\s+(.+)$/u)?.[1];
+  if (version && versionLabel.test(version)
+    && !creditKey(candidate).includes(creditKey(version))) return null;
+  return candidate;
 }
 
 async function publisherTitle(id, signal, fetchImpl) {
@@ -122,13 +165,16 @@ async function publisherTitle(id, signal, fetchImpl) {
       offset += chunk.byteLength;
     }
     const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    const embeddedId = typeof data?.html === 'string'
+      ? /\/embed\/([\w-]{11})(?![\w-])/u.exec(data.html)?.[1] : null;
+    if (embeddedId && embeddedId !== id) return null;
     return data?.provider_name === 'YouTube'
       && data.type === 'video'
       && typeof data.title === 'string'
       && data.title.trim()
       && data.title.length <= 1000
       && !/[\u0000-\u001f\u007f]/u.test(data.title)
-      ? data.title.trim()
+      ? { title: data.title.trim(), author: typeof data.author_name === 'string' ? data.author_name.trim() : '' }
       : null;
   } finally {
     signal.removeEventListener('abort', stopBody);
@@ -157,9 +203,9 @@ function titleWork(id, fetchImpl, cache, now, pending, acquire) {
   };
   entry.promise = Promise.race([load(), interrupted])
     .catch(() => null)
-    .then(title => {
-      if (!controller.signal.aborted) cacheResult(cache, id, generation, title, now);
-      return title;
+    .then(publisher => {
+      if (!controller.signal.aborted) cacheResult(cache, id, generation, publisher, now());
+      return publisher;
     })
     .finally(() => {
       controller.signal.removeEventListener('abort', abort);
@@ -224,9 +270,9 @@ export function createOriginalTitleResolver({
             if (!id) continue;
 
             const cached = cache.get(id);
-            let title;
+            let publisher;
             if (cached && cached.expiresAt > now()) {
-              title = cached.title;
+              publisher = cached.publisher;
             } else {
               if (cached) cache.delete(id);
               let entry = pending.get(id);
@@ -239,8 +285,9 @@ export function createOriginalTitleResolver({
                 requests++;
                 entry = titleWork(id, fetchImpl, cache, now, pending, acquire);
               }
-              title = await subscribe(entry, controller.signal);
+              publisher = await subscribe(entry, controller.signal);
             }
+            const title = publisher && songTitle(track, publisher);
             if (!controller.signal.aborted && title) {
               results[index] = { ...track, title, displayTitle: title };
             }

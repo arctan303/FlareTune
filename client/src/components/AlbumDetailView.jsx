@@ -1,12 +1,12 @@
 import { useMusicSourcesRevision } from '../hooks/useMusicSourcesRevision.js';
 import { getMusicSourcesRevision } from '../services/musicSources.js';
+import { sourceLabel } from '../utils/catalogIdentity.js';
 import { artistFromSong, isYouTubeEntity } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React from 'react';
 import { CheckSquare, FolderPlus, ListPlus, Pause, Play, Shuffle, UserRound } from 'lucide-react';
 import { readAlbum, peekCachedAlbum } from '../services/catalogRead.js';
 import { enqueueWithFeedback, playShuffledWithFeedback } from '../services/playerActions.js';
-import { usePlayHistoryStore } from '../store/usePlayHistoryStore.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { useUIStore } from '../store/useUIStore.js';
 import CollectionDetailSkeleton from './catalog/CollectionDetailSkeleton.jsx';
@@ -66,13 +66,11 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
   }, [album]);
 
   const artistTarget = React.useMemo(() => {
-    if (!album) return null;
-    if (songs[0]) {
-      const target = artistFromSong(songs[0], album.artist || songs[0].artist);
-      if (target?.name) return target;
-    }
-    return album.artist ? { name: album.artist, coverUrl: resolveCoverUrl(album.coverUrl) } : null;
-  }, [album, songs]);
+    if (!album?.artist) return null;
+    // A compilation's artist is independent of the first track's performers.
+    return artistFromSong({ artist: album.artist, artistId: album.artistId, source: album.source,
+      cover_url: resolveCoverUrl(album.coverUrl) });
+  }, [album]);
 
   if (current.status === 'loading') return <CollectionDetailSkeleton onBack={onBack} />;
   if (current.status === 'error' || !album) return <div className="app-page state-panel" role="alert">
@@ -86,21 +84,14 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
     && songs.some(song => String(song.id) === String(currentSong.id)));
   const isAlbumPlaying = isAlbumActive && isPlaying;
 
-  const recordAlbumHistory = () => {
-    usePlayHistoryStore.getState().recordCollectionPlay({
-      id: album.id || id,
-      kind: 'album',
-      title: album.title,
-      subtitle: album.artist || '',
-      coverUrl: resolveCoverUrl(album.coverUrl),
-      songCount: songs.length,
-    });
+  const playbackOptions = {
+    collectionKey,
+    origin: album && canonicalAlbumId ? {
+      kind: 'album', id: canonicalAlbumId, title: album.title, artist: album.artist,
+      source: album.source, coverUrl: resolveCoverUrl(album.coverUrl),
+    } : undefined,
   };
-
-  const playAlbumSong = (selected, list = songs) => {
-    recordAlbumHistory();
-    onPlaySong?.(selected, list, { collectionKey });
-  };
+  const playAlbumSong = (selected, list = songs) => onPlaySong?.(selected, list, playbackOptions);
 
   const handlePlayAll = () => { if (firstPlayableSong) playAlbumSong(firstPlayableSong); };
 
@@ -113,7 +104,7 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
   };
 
   const handleShuffle = (event) => {
-    if (playShuffledWithFeedback(songs, event, { collectionKey })) recordAlbumHistory();
+    playShuffledWithFeedback(songs, event, playbackOptions);
   };
 
   const toggleSelect = (song) => {
@@ -141,14 +132,14 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
           {album.artist}
         </button>
       ) : album.artist}
-      meta={t("{p0} 首歌曲", { p0: songs.length })}
+      meta={[sourceLabel(album.source), album.year, t('{p0} 首歌曲', { p0: songs.length })].filter(Boolean).join(' · ')}
       onBack={onBack}
       topRight={
         <CatalogDetailMenu key={menuKey} session={session} libraryRef={libraryRef}
           extraItems={[
             firstPlayableSong && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
             firstPlayableSong && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
-            songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(songs, e) },
+            songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(songs, e, playbackOptions) },
             songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: (e) => onAddToPlaylist(songs, e) },
             songs.length > 0 && {
               key: 'select',
@@ -188,6 +179,7 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
       {current.error && <div className="app-inline-notice mb-4" role="alert"><span>{t("专辑暂时无法打开。")}</span><SettingsButton onClick={() => setRetry(value => value + 1)}>{t('重试')}</SettingsButton></div>}
       {isSelecting && (
         <BatchSongBar
+          playbackOptions={playbackOptions}
           songs={songs}
           selectedIds={selectedIds}
           onToggleSelectAll={() => setSelectedIds(new Set(songs.map((s) => String(s.id))))}

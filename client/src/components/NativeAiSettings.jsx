@@ -1,10 +1,11 @@
 import React from 'react';
+import { Pencil, Plus } from 'lucide-react';
 import { AI_PROTOCOLS, AI_SOURCES, effectiveAiBaseUrl } from '../../../shared/extensions/web/ai-gateway/shared/aiProtocols.js';
-import { t } from '../i18n/index.js';
+import { formatNumber, t } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
-import SettingsSection from './SettingsSection.jsx';
+import SettingsSection, { SettingsListLink } from './SettingsSection.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 import SelectControl from './SelectControl.jsx';
 import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsControls.jsx';
@@ -24,7 +25,7 @@ function planVersion(plan) {
   return plan ? { expectedUpdatedAt: plan.updatedAt, expectedProviderUpdatedAt: plan.providerUpdatedAt } : {};
 }
 
-export default function NativeAiSettings({ session }) {
+export default function NativeAiSettings({ session, onManage }) {
   const accountId = session.user.accountId;
   const load = React.useCallback(signal => instanceRequest(path, { expectedAccountId: accountId, signal }), [accountId]);
   const { data, setData, loading, error: loadError, refresh } = useSettingsResource(load);
@@ -62,7 +63,10 @@ export default function NativeAiSettings({ session }) {
     }
   }
 
-  return <SettingsSection title={t('AI 模型配置')} action={data && <SettingsButton onClick={() => open(null)}>{t('添加方案')}</SettingsButton>}>
+  if (onManage) return <SettingsListLink title={t('AI 模型配置')} onClick={onManage}
+    count={data ? formatNumber(data.plans.length) : loadError ? t('暂时无法验证') : '…'} />;
+
+  return <SettingsSection title={t('AI 模型配置')} action={data && <SettingsButton variant="icon" title={t('添加方案')} aria-label={t('添加方案')} onClick={() => open(null)}><Plus size={18} aria-hidden="true" /></SettingsButton>}>
     {loadError && <div role="alert" className="flex items-center gap-3 text-sm">
       <p>{t('操作未完成，请重试。')}</p><SettingsButton onClick={reload}>{t('重试')}</SettingsButton>
     </div>}
@@ -76,7 +80,7 @@ export default function NativeAiSettings({ session }) {
           plan.model || t('未设置'), !plan.enabled ? t('已停用') : plan.needsKey ? t('密钥需重新录入') : null,
         ].filter(Boolean).join(' · ')}</p>
       </div>
-      <SettingsButton onClick={() => open(plan)} aria-label={plan.name + ' · ' + t('配置')}>{t('配置')}</SettingsButton>
+      <SettingsButton variant="icon" title={t('配置')} onClick={() => open(plan)} aria-label={plan.name + ' · ' + t('配置')}><Pencil size={15} aria-hidden="true" /></SettingsButton>
     </li>)}</ul>}
     {editor && <SettingsEditDialog title={t(editor.plan ? '配置方案' : '添加方案')} size={editor.confirmDelete ? 'small' : 'medium'} busy={busy} onClose={close} message={error}>
       {editor.confirmDelete ? <div>

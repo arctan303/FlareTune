@@ -457,6 +457,12 @@ export default function InstanceGate({ App }) {
   }, []);
   useEffect(() => {
     const unavailable = () => {
+      if (!busy && status?.state === 'ready' && session?.authenticated) {
+        // A background 503 can indicate maintenance. Keep the current player until confirmed.
+        const generation = updateStatusGeneration.current;
+        void recheckSystemUpdateStatus({ isCurrent: () => updateStatusGeneration.current === generation });
+        return;
+      }
       const generation = ++updateStatusGeneration.current;
       setBusy(false);
       imageLoadRegistry.setSessionScope(null);
@@ -467,14 +473,11 @@ export default function InstanceGate({ App }) {
       void import('../store/useUIStore.js').then(({ useUIStore }) => {
         useUIStore.getState().setAuthSession(toShellAuthSession(null));
       });
-      // Returning focus during a migration can fail the ordinary session check
-      // before the update panel polls. Keep its normal failure behavior, then
-      // enter the waiting screen only after the public status confirms it.
       void recheckSystemUpdateStatus({ isCurrent: () => updateStatusGeneration.current === generation });
     };
     window.addEventListener(AUTH_SESSION_CHECK_FAILED_EVENT, unavailable);
     return () => window.removeEventListener(AUTH_SESSION_CHECK_FAILED_EVENT, unavailable);
-  }, []);
+  }, [busy, status, session]);
   useEffect(() => {
     const updated = (event) => {
       ++updateStatusGeneration.current;

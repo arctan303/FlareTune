@@ -9,12 +9,13 @@ import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 const path = 'artists/links';
 const sourceName = source => source === 'local' ? t('本地曲库') : source === 'youtube' ? 'YouTube Music' : source;
 
-function ArtistIdentity({ artist }) {
+function ArtistIdentity({ artist, disambiguate = false }) {
+  const detail = [sourceName(artist.source), disambiguate && artist.id ? `#${artist.id.slice(-8)}` : ''].filter(Boolean).join(' · ');
   return <div className="flex min-w-0 items-center gap-3">
     <PrivateCoverImage alt="" src={artist.coverUrl} className="h-10 w-10 shrink-0 rounded-full object-cover" />
     <div className="min-w-0 break-words">
       <p className="text-sm font-medium">{artist.name}</p>
-      <p className="text-xs text-[var(--muted)]">{sourceName(artist.source)}</p>
+      {detail && <p className="text-xs text-[var(--muted)]">{detail}</p>}
     </div>
   </div>;
 }
@@ -24,6 +25,7 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
   const [result, setResult] = useState(null);
   const [selected, setSelected] = useState(null);
   const [detachId, setDetachId] = useState(null);
+  const [keepSelected, setKeepSelected] = useState(false);
   const [sample, setSample] = useState(null);
   const [working, setWorking] = useState(null);
   const [message, setMessage] = useState('');
@@ -76,10 +78,10 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
   const primaryId = links[artist.id] ?? artist.id;
   const members = new Map([artist, ...aliases, ...(result?.artists ?? [])].map(item => [item.id, item]));
   const linkedIds = Object.keys(links).filter(id => links[id] === primaryId);
-  const usedSources = new Set([primaryId, ...linkedIds].map(id => members.get(id)?.source).filter(Boolean));
-  const assignedPrimaries = new Set(Object.values(links));
-  const choices = (result?.artists ?? []).filter(item => item.id !== artist.id && item.id !== primaryId
-    && !links[item.id] && !assignedPrimaries.has(item.id) && !usedSources.has(item.source));
+  const choices = (result?.artists ?? []).filter(item => item.id !== artist.id && item.id !== primaryId && !links[item.id]);
+  const choiceKey = item => `${String(item?.name || '').toLowerCase()}\u0000${item?.source || ''}`;
+  const choiceCounts = new Map();
+  for (const item of choices) choiceCounts.set(choiceKey(item), (choiceCounts.get(choiceKey(item)) || 0) + 1);
   const disabled = Boolean(working) || !result || needsReload;
 
   async function apply() {
@@ -91,7 +93,11 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
     try {
       await instanceRequest(path, {
         method: 'PUT', signal, expectedAccountId: accountId, csrfToken: session.csrfToken,
-        body: { artistId: detachId || selected.id, canonicalArtistId: detachId ? null : primaryId, expectedRevision: result.revision },
+        body: {
+          artistId: detachId || (keepSelected ? primaryId : selected.id),
+          canonicalArtistId: detachId ? null : keepSelected ? selected.id : primaryId,
+          expectedRevision: result.revision,
+        },
       });
       if (!signal.aborted) onSaved(Boolean(detachId));
     } catch (error) {
@@ -116,7 +122,7 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
         const signal = lifetime.current?.signal;
         if (signal && !signal.aborted) void find(query, signal);
       }}>
-        <label className="min-w-0 flex-1 text-sm">{t('查找其他来源的歌手')}
+        <label className="min-w-0 flex-1 text-sm">{t('查找歌手')}
           <input className="settings-field mt-1" maxLength={256} value={query} disabled={working === 'save'}
             onChange={event => setQuery(event.target.value)} />
         </label>
@@ -124,19 +130,28 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
       </form>
       {working === 'search' && <p role="status" className="text-sm text-[var(--muted)]">{t('正在加载…')}</p>}
       {result && choices.length === 0 && working !== 'search' && <p role="status" className="text-sm text-[var(--muted)]">
-        {t('没有可合并的结果。可以先打开其他来源的歌手页，再回来查找。')}
+        {t('没有可合并的结果。请尝试其他名称或先打开对应歌手页。')}
       </p>}
-      {choices.length > 0 && <fieldset disabled={disabled} aria-label={t('查找其他来源的歌手')} className="max-h-52 space-y-1 overflow-y-auto">
+      {choices.length > 0 && <fieldset disabled={disabled} aria-label={t('查找歌手')} className="max-h-52 space-y-1 overflow-y-auto">
         {choices.map(candidate => <label key={candidate.id} className="flex cursor-pointer items-center gap-3 rounded-lg p-2 hover:bg-[var(--surface)]">
           <input type="radio" name="artist-link" value={candidate.id} checked={selected?.id === candidate.id}
-            onChange={() => { setSelected(candidate); setDetachId(null); setSample(null); }} />
+            onChange={() => { setSelected(candidate); setKeepSelected(false); setDetachId(null); setSample(null); }} />
           <div className="min-w-0">
-            <ArtistIdentity artist={candidate} />
+            <ArtistIdentity artist={candidate} disambiguate={(choiceCounts.get(choiceKey(candidate)) || 0) > 1} />
             {sample?.id === candidate.id && sample.titles.length > 0 && <p className="mt-1 break-words text-xs text-[var(--muted)]">
               {sample.titles.join(' · ')}
             </p>}
           </div>
         </label>)}
+      </fieldset>}
+      {selected && <fieldset disabled={disabled} className="space-y-2 text-sm">
+        <legend className="font-semibold">{t('保留为主歌手')}</legend>
+        {[members.get(primaryId) || artist, selected].map((candidate, index) =>
+          <label key={candidate.id} className="flex cursor-pointer items-center gap-3">
+            <input type="radio" name="primary-artist" checked={keepSelected === Boolean(index)}
+              onChange={() => setKeepSelected(Boolean(index))} />
+            <ArtistIdentity artist={candidate} />
+          </label>)}
       </fieldset>}
       {linkedIds.length > 0 && <fieldset disabled={disabled} aria-label={t('已合并的来源')} className="space-y-2">
         <legend className="text-sm">{t('已合并的来源')}</legend>
@@ -148,9 +163,6 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
           </SettingsButton>
         </div>)}
       </fieldset>}
-      <p className="text-sm text-[var(--muted)]">{t(detachId
-        ? '确认后，这个来源的歌手会在整个实例中恢复为独立条目。'
-        : '合并后，所有成员都能在同一歌手页查看各来源的作品。')}</p>
       <SettingsActions className="settings-actions--footer">
         <SettingsButton closeDialog variant="quiet" disabled={working === 'save'}>{t('取消')}</SettingsButton>
         <SettingsButton variant="primary" onClick={apply} disabled={disabled || (!selected && !detachId)}>

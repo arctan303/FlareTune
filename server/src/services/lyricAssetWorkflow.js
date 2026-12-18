@@ -12,8 +12,8 @@ import { LEGACY_LYRIC_SOURCES, isCustomLyricSourceId, lyricTranslationLanguageMa
 import { createLyricRequestBudget } from './lyricRequestBudget.js';
 import { lyricLanguageScript, preferredAutomaticDocument } from './lyricAutomaticSelection.js';
 import { LyricSourceError } from './lyricSourceError.js';
-import { meaningfulLyricLines, resolveLyricTranslationNeed, getCurrentLyricTranslationDecision,
-  hasCurrentLyricNoTranslationDecision } from './lyricTranslationPolicy.js';
+import { isEchoedTranslationLine, meaningfulLyricLines, resolveLyricTranslationNeed, getCurrentLyricTranslationDecision,
+  hasCurrentLyricNoTranslationDecision, stripEchoedTranslationLines } from './lyricTranslationPolicy.js';
 export { LYRIC_TRANSLATION_POLICY_VERSION, resolveLyricTranslationNeed, getCurrentLyricTranslationDecision,
   hasCurrentLyricNoTranslationDecision, buildLyricNoTranslationDecision, buildLyricTranslationDecision } from './lyricTranslationPolicy.js';
 
@@ -166,7 +166,12 @@ export async function buildEditedLyricArtifact(song, lines, {
     updatedAt,
   };
   const verified = await verifyAiDraft?.(artifact);
-  if (!verified?.matchesTranslation) {
+  if (verified?.matchesTranslation) {
+    if (artifact.translation) {
+      const cleaned = stripEchoedTranslationLines(artifact.original.lines, artifact.translation.lines);
+      artifact.translation = cleaned.some(Boolean) ? { ...artifact.translation, lines: cleaned } : null;
+    }
+  } else {
     artifact.translation = projectLyricTranslation(artifact.original, artifact.translation, { song, targetLanguage: translationLanguage });
   }
   if (verified && (verified.decision.status === 'not_needed' || artifact.translation)) {
@@ -301,10 +306,9 @@ export function projectLyricTranslation(original, translation, { targetLanguage 
   // Hide old same-language rewrites without deleting user assets. A different
   // target and genuine foreign passages still retain their valid translations.
   if (language && !shouldAiCompleteLyrics(original, song, { targetLanguage: language })) return null;
-  const normalize = text => String(text || '').normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase();
   const semantic = meaningfulLyricLines(original, song);
-  const translatedBody = semantic.filter(({ text, index }) => normalize(translation.lines[index])
-    && normalize(text) !== normalize(translation.lines[index]))
+  const translatedBody = semantic.filter(({ text, index }) => String(translation.lines[index] || '').trim()
+    && !isEchoedTranslationLine(text, translation.lines[index]))
     .map(({ index }) => translation.lines[index]).join('\n');
   if (!translatedBody) return null;
   // A declared language cannot make an obviously incompatible script valid.
@@ -314,7 +318,7 @@ export function projectLyricTranslation(original, translation, { targetLanguage 
   if (script && !script.test(translatedBody)) return null;
   // A translated song may keep a name or phrase unchanged. Render that row
   // once while retaining alignment and the rest of the useful translation.
-  const lines = translation.lines.map((text, index) => normalize(text) === normalize(original.lines[index]?.text) ? '' : text);
+  const lines = stripEchoedTranslationLines(original.lines, translation.lines);
   return { ...translation, lines };
 }
 export function lyricArtifactProjectionSong(artifact, song = {}) {

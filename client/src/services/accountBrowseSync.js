@@ -17,8 +17,10 @@ export function readBrowseSnapshot(base, subject, kind) {
 
 export function writeBrowseSnapshot(base, subject, kind, value) {
   if (!subject) return;
-  try { globalThis.localStorage?.setItem(storageKey(base, subject, kind), JSON.stringify(value)); }
-  catch { /* The in-memory view also works when storage is unavailable. */ }
+  try {
+    globalThis.localStorage?.setItem(storageKey(base, subject, kind), JSON.stringify(value));
+    return true;
+  } catch { return false; }
 }
 
 export function clearBrowseSnapshot(base, subject, kind) {
@@ -49,6 +51,7 @@ export function createBrowseSync({ subject, base = getApiBaseUrl(), now = Date.n
   openSnapshot = () => readBrowseSnapshot(base, subject, 'revisions'),
   saveSnapshot = value => writeBrowseSnapshot(base, subject, 'revisions', value),
   refreshLibrary,
+  refreshHistory,
   catalogChanged = revision => publishCatalogRevision(base, subject, revision, true),
   isCurrent = () => true,
 } = {}) {
@@ -69,16 +72,26 @@ export function createBrowseSync({ subject, base = getApiBaseUrl(), now = Date.n
       saveSnapshot(previous);
       if (catalogNeedsRefresh) catalogChanged(next.catalogRevision);
       else publishCatalogRevision(base, subject, next.catalogRevision, false);
-      if (next.libraryRevision === previous.libraryRevision) {
-        previous = { ...previous, checkedAt };
-        saveSnapshot(previous);
-        return;
-      }
-      const refreshed = await refreshLibrary?.({ revision: next.libraryRevision });
-      if (refreshed !== false && isCurrent()) {
-        previous = { ...previous, libraryRevision: next.libraryRevision, checkedAt };
-        saveSnapshot(previous);
-      }
+      const hasHistory = Number.isSafeInteger(next.historyRevision) && next.historyRevision >= 0;
+      const forceHistory = catalogNeedsRefresh || previous.historyCatalogPending === true;
+      const changedHistory = hasHistory && (forceHistory || next.historyRevision !== previous.historyRevision);
+      const [library, history] = await Promise.allSettled([
+        next.libraryRevision !== previous.libraryRevision
+          ? Promise.resolve().then(() => isCurrent() && refreshLibrary?.({ revision: next.libraryRevision })) : true,
+        changedHistory
+          ? Promise.resolve().then(() => isCurrent() && refreshHistory?.({ revision: next.historyRevision, force: forceHistory })) : true,
+      ]);
+      if (!isCurrent()) return;
+      const libraryReady = library.status === 'fulfilled' && library.value !== false;
+      const historyReady = history.status === 'fulfilled' && history.value !== false;
+      if (historyReady) delete previous.historyCatalogPending;
+      else if (forceHistory) previous.historyCatalogPending = true;
+      previous = { ...previous,
+        ...(libraryReady && { libraryRevision: next.libraryRevision }),
+        ...(hasHistory && historyReady && { historyRevision: next.historyRevision }),
+        ...(libraryReady && historyReady && { checkedAt }),
+      };
+      saveSnapshot(previous);
     }).catch(() => {}).finally(() => { pending = null; });
     return pending;
   };

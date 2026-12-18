@@ -13,6 +13,36 @@ const vocalization = /^(?:ye+a+h+|o+h+|o+o+h+|wo+a+h+|wo+w+|a+h+|u+h+|h+u+h+|m+m
 const chantSyllable = /^(?:la|na|da|du|lo)$/u;
 const productionName = /^(?:[\p{Lu}\p{N}][\p{L}\p{N}.'’-]*\s+){1,3}(?:Sound|Music|Records|Entertainment|Productions?|Studios?)$/u;
 
+export function normalizeLyricLineForEcho(text) {
+  return String(text || '')
+    .normalize('NFKC')
+    .replace(/[\u2018\u2019\u02BC]/gu, "'")
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, '')
+    .toLowerCase();
+}
+
+export function isEchoedTranslationLine(originalText, translatedText) {
+  const translated = String(translatedText || '').trim();
+  if (!translated) return false;
+  const normalizedTranslated = normalizeLyricLineForEcho(translated);
+  if (!normalizedTranslated) return true;
+  return normalizedTranslated === normalizeLyricLineForEcho(originalText);
+}
+
+export function stripEchoedTranslationLines(originalLines, translatedLines) {
+  if (!Array.isArray(translatedLines)) return [];
+  return translatedLines.map((text, index) => {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return '';
+    const original = typeof originalLines?.[index] === 'string'
+      ? originalLines[index]
+      : originalLines?.[index]?.text;
+    return isEchoedTranslationLine(original, trimmed) ? '' : trimmed;
+  });
+}
+
 function isVocalizationLine(text) {
   const tokens = text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}]+|\p{N}+/gu);
   return Boolean(tokens?.length && tokens.every((token, index) => vocalization.test(token) ||
@@ -76,7 +106,9 @@ export function getCurrentLyricTranslationDecision(artifact, song = {}, { target
     || artifact.aiCompletion?.status === 'failed' && artifact.aiCompletion.errorCode === 'language_update_failed'
     || decision.policyVersion !== LYRIC_TRANSLATION_POLICY_VERSION
     || decision.textHash !== artifact.textHash || decision.targetLanguage !== targetOf(targetLanguage)
-    || decision.songLanguage !== tagOf(song) || !['not_needed', 'needed', 'translated'].includes(decision.status)
+    || (decision.songLanguage !== tagOf(song) && !(decision.basis === 'ai'
+      && decision.songLanguage === null && decision.sourceLanguage === tagOf(song)))
+    || !['not_needed', 'needed', 'translated'].includes(decision.status)
     || !['tag', 'ai', 'rules'].includes(decision.basis)) return null;
   if (decision.basis === 'rules') return decision.status === 'not_needed'
     && resolveLyricTranslationNeed(artifact.original, song, { targetLanguage }).reason === 'empty' ? decision : null;

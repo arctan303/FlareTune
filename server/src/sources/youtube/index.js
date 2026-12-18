@@ -145,6 +145,7 @@ export function createYouTubeSourceProvider(factoryOptions = {}) {
   return Object.freeze({
     id: YOUTUBE_SOURCE_ID,
     alwaysEnabled: false,
+    manageArchivedTracks: true,
 
     async getStatus(ctx) {
       const { env } = resolveCtx(ctx);
@@ -244,7 +245,7 @@ export function createYouTubeSourceProvider(factoryOptions = {}) {
       };
     },
 
-    async getTrack(ctx, sourceId, { signal } = {}) {
+    async getTrack(ctx, sourceId, { signal, creditEvidence = false } = {}) {
       signal?.throwIfAborted?.();
       const state = await readMetadataState(ctx);
       const videoId = extractVideoId(sourceId);
@@ -252,6 +253,10 @@ export function createYouTubeSourceProvider(factoryOptions = {}) {
       const availability = availabilityOfState(state);
 
       let track = await service.song(videoId, { hl: state.config.metadataLanguage, signal });
+      if (track && !track.language && creditEvidence && service.cachedAudioLanguage) {
+        const language = await service.cachedAudioLanguage(videoId).catch(() => null);
+        if (language) track = { ...track, language };
+      }
       signal?.throwIfAborted?.();
       await assertMetadataEpochCurrent(ctx, state);
 

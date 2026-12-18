@@ -32,6 +32,7 @@ function resetStats(overrides = {}) {
   resetSyncBackoff();
   usePlayStatsStore.setState({
     ownerSubject: null,
+    historyRevision: null,
     identityReady: false,
     playCounts: {},
     pendingQueue: [],

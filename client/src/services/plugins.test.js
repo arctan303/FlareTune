@@ -6,11 +6,11 @@ import { getLocale, setUiLanguage } from '../i18n/index.js';
 
 test('plugin lists and installation use session-bound authenticated routes with revision and CSRF checks', async () => {
   const calls = [], session = { user: { accountId: 'A' }, csrfToken: 'csrf-A' }, signal = new AbortController().signal;
-  const fetchImpl = async (url, init) => { calls.push({ url, init }); return Response.json({ plugins: [] }); };
+  const fetchImpl = async (url, init) => { calls.push({ url, init }); return Response.json({ ok: true, data: { plugins: [] } }); };
   await pluginsRequest(session, { fetchImpl, signal });
   await pluginsRequest(session, { admin: true, fetchImpl, signal });
-  await pluginsRequest(session, { id: 'xiaomi-speaker', installed: true, revision: 4, fetchImpl, signal });
-  assert.deepEqual(calls.map(call => call.url), ['/api/account/plugins', '/api/admin/plugins', '/api/admin/plugins/xiaomi-speaker']);
+  await pluginsRequest(session, { id: 'youtube-music', installed: true, revision: 4, fetchImpl, signal });
+  assert.deepEqual(calls.map(call => call.url), ['/api/account/plugins', '/api/admin/plugins', '/api/admin/plugins/youtube-music']);
   assert.equal(calls[2].init.method, 'PUT');
   assert.deepEqual(JSON.parse(calls[2].init.body), { installed: true, revision: 4 });
   for (const { init } of calls) { assert.equal(init.signal, signal); assert.equal(init.headers['X-FlareTune-Expected-Account'], 'A'); }
@@ -22,7 +22,7 @@ test('installation and build selection send the current UI language without chan
   await setUiLanguage('ja', { load: async () => ({ default: {} }) });
   t.after(() => setUiLanguage('en'));
   const session = { authenticated: true, user: { accountId: 'A', role: 'admin' }, csrfToken: 'csrf-A' }, calls = [];
-  const fetchImpl = async (url, init) => { calls.push({ url, init }); return Response.json({}); };
+  const fetchImpl = async (url, init) => { calls.push({ url, init }); return Response.json({ ok: true, data: {} }); };
   await pluginsRequest(session, { id: 'youtube-music', installed: true, revision: 2, fetchImpl });
   await pluginDeliveryRequest(session, '/selection', { method: 'PUT',
     body: { pluginId: 'lyrics-workbench', installed: true, revision: 3 }, fetchImpl });

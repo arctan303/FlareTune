@@ -143,14 +143,10 @@ test('introduction validation rejects malformed legacy and localized paragraphs 
     extraData: 'x'.repeat(65536) })]), { code: 'PLUGIN_MANIFEST_INVALID' }, 'the existing whole-manifest size limit still applies');
 });
 
-test('compiled Xiaomi is pure shared data with personal pages and generic entry slots', () => {
+test('compiled manifests are pure shared data and omit retired integrations', () => {
   assert.equal(validatePluginManifests(compiledPluginManifests), compiledPluginManifests);
-  const xiaomi = compiledPluginManifests.find(plugin => plugin.id === 'xiaomi-speaker');
-  assert.equal(xiaomi.version, '1.1.1'); assert.equal(xiaomi.dataVersion, 0);
-  assert.deepEqual(xiaomi.pages.map(page => page.id), ['connection', 'devices', 'playback']);
-  assert.ok(xiaomi.pages.every(page => page.access === 'authenticated'));
-  assert.ok(xiaomi.entries.filter(entry => entry.slot.startsWith('menu.')).every(entry => entry.action === 'output'));
-  assert.ok(!canonicalPluginManifest(xiaomi).includes('loadContent'));
+  assert.ok(!compiledPluginManifests.some(plugin => plugin.id === 'xiaomi-speaker'));
+  for (const plugin of compiledPluginManifests) assert.ok(!canonicalPluginManifest(plugin).includes('loadContent'));
   assert.equal(canonicalPluginManifest({ b: 1, a: { d: 2, c: 3 } }), canonicalPluginManifest({ a: { c: 3, d: 2 }, b: 1 }));
 });
 

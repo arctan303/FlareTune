@@ -49,22 +49,22 @@ test('settings sidebar shows reorganized personal, feature, and admin groups by 
   assert.deepEqual(view.navigations.at(-1), ['settings', undefined]);
 
   tree = view.render({ type: 'page', page: 'settings', section: 'appearance' });
-  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '常规与外观'));
+  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '播放与外观'));
   assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '账号与安全'));
-  assert.ok(nodes(tree).some(node => node.type === 'button' && text(node) === '连接与设备'));
-  assert.equal(nodes(tree).find(node => node.type === 'button' && text(node) === '常规与外观').props['aria-current'], 'page');
-  assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === 'AI 服务'), false);
+  assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === '连接与设备'), false);
+  assert.equal(nodes(tree).find(node => node.type === 'button' && text(node) === '播放与外观').props['aria-current'], 'page');
+  assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === '服务与来源'), false);
   assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === '账号管理'), false);
   assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === '安装插件'), false);
 
   view.ui.authSession.user.role = 'admin';
   tree = view.render({ type: 'page', page: 'settings', section: 'admin-ai' });
   const workspaceNav = nodes(tree).find(node => node.type === 'nav');
-  const featureGroup = nodes(workspaceNav).find(node => node.type === 'div' && node.props['aria-label'] === '站点服务');
-  assert.deepEqual(nodes(featureGroup).filter(node => node.type === 'button').map(text), ['歌词服务', 'AI 服务', '外部音源']);
   const adminGroup = nodes(workspaceNav).find(node => node.type === 'div' && node.props['aria-label'] === '站点管理');
-  assert.deepEqual(nodes(adminGroup).filter(node => node.type === 'button').map(text), ['曲库管理', '歌曲入库', '账号管理', '系统设置']);
-  assert.equal(nodes(workspaceNav).find(node => node.type === 'button' && text(node) === 'AI 服务').props['aria-current'], 'page');
+  assert.deepEqual(nodes(adminGroup).filter(node => node.type === 'button').map(text), ['曲库管理', '服务与来源', '账号管理', '系统设置']);
+  const upload = view.render({ type: 'page', page: 'settings', section: 'admin-add-song' });
+  assert.equal(nodes(upload).find(node => node.type === 'button' && text(node) === '曲库管理').props['aria-current'], 'page');
+  assert.equal(nodes(workspaceNav).find(node => node.type === 'button' && text(node) === '服务与来源').props['aria-current'], 'page');
   assert.ok(nodes(workspaceNav).some(node => node.type === 'back'));
   assert.equal(nodes(tree).some(node => node.type === 'button' && text(node) === 'Reading administration'), false);
   view.unmount();

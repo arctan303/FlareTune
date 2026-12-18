@@ -8,7 +8,7 @@ const gate = (path, options = {}, method = 'GET') => systemUpdateRequestGate(new
 });
 
 test('system update short maintenance closes normal APIs and every media protocol', async () => {
-  for (const path of ['/api/songs', '/api/auth/login', '/auth/google/callback', '/media/song.mp3', '/rest/stream.view', '/speaker-media/key']) {
+  for (const path of ['/api/songs', '/api/auth/login', '/auth/google/callback', '/media/song.mp3', '/rest/stream.view']) {
     const response = await gate(path);
     assert.equal(response.status, 503, path);
     assert.deepEqual(await response.json(), { error: 'maintenance', reason: 'system_update_running' });

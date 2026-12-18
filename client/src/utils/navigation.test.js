@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePathname, parseAppLocation, formatPath, syncBrowserHistory, returnToOriginRoute, returnToParentRoute, returnFromSidebarWorkspace, DEFAULT_PAGE } from './navigation.js';
 
+test('service lists round-trip as distinct settings pages', () => {
+  for (const [name, section] of [['lyrics', 'admin-lyric-sources'], ['models', 'admin-ai-plans']]) {
+    const path = '/settings/features/services/' + name;
+    const route = { type: 'page', page: 'settings', section };
+    assert.deepEqual(parsePathname(path), route);
+    assert.equal(formatPath(route), path);
+  }
+});
+
 test('parsePathname resolves root or empty string to default home page', () => {
   assert.deepEqual(parsePathname(''), { type: 'page', page: DEFAULT_PAGE });
   assert.deepEqual(parsePathname('/'), { type: 'page', page: DEFAULT_PAGE });
@@ -28,7 +37,7 @@ test('parsePathname resolves standard primary pages', () => {
 });
 
 test('settings sections have direct URLs and round-trip through browser history', () => {
-  const sections = ['appearance', 'personal', 'connections', 'admin-lyrics', 'admin-ai', 'admin-extensions', 'admin-catalog', 'admin-add-song', 'admin-accounts', 'admin-system'];
+  const sections = ['appearance', 'personal', 'connections', 'admin-lyrics', 'admin-ai', 'admin-extensions', 'admin-add-song', 'admin-accounts', 'admin-system'];
   for (const section of sections) {
     const route = { type: 'page', page: 'settings', section };
     assert.deepEqual(parsePathname(formatPath(route)), route);
@@ -38,18 +47,28 @@ test('settings sections have direct URLs and round-trip through browser history'
   assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-lyrics' }), '/settings/features/lyrics');
   assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-ai' }), '/settings/features/ai');
   assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-extensions' }), '/settings/features/sources');
+  assert.equal(formatPath(parsePathname('/settings/admin/catalog')), '/settings/admin/catalog');
+  assert.equal(formatPath(parsePathname('/settings/admin/catalog/new')), '/settings/admin/catalog/new');
   assert.deepEqual(parsePathname('/settings/unknown'), { type: 'page', page: 'settings', section: 'appearance' });
   assert.equal(formatPath({ type: 'page', page: 'settings' }), '/settings/appearance');
 });
 
 test('retired plugin pages route to built-in extension settings', () => {
   for (const path of ['/plugins', '/plugins/_/delivery', '/plugins/_/sources', '/plugins/_/install',
-    '/plugins/youtube-music/connection', '/plugins/external/overview?source=remote&version=2.0.0',
-    '/settings/plugins', '/settings/admin/plugins', '/settings/plugins/xiaomi-speaker/overview']) {
+    '/plugins/youtube-music/connection', '/plugins/external/overview?source=remote&version=2.0.0']) {
+    const route = parseAppLocation(new URL(path, 'https://flaretune.test'));
+    assert.deepEqual(route, { type: 'page', page: 'settings', section: 'admin-services' });
+    assert.equal(formatPath(route), '/settings/features/services');
+  }
+  for (const path of ['/settings/plugins', '/settings/admin/plugins', '/settings/plugins/youtube-music/overview']) {
     const route = parseAppLocation(new URL(path, 'https://flaretune.test'));
     assert.deepEqual(route, { type: 'page', page: 'settings', section: 'admin-extensions' });
     assert.equal(formatPath(route), '/settings/features/sources');
   }
+  assert.deepEqual(parsePathname('/catalog'), { type: 'page', page: 'settings', section: 'admin-catalog' });
+  assert.deepEqual(parsePathname('/catalog/upload'), { type: 'page', page: 'settings', section: 'admin-add-song' });
+  assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-catalog' }), '/settings/admin/catalog');
+  assert.equal(formatPath({ type: 'page', page: 'settings', section: 'admin-add-song' }), '/settings/admin/catalog/new');
   for (const path of ['/plugin', '/assistant/memory', '/xiaoa']) {
     assert.deepEqual(parsePathname(path), { type: 'page', page: DEFAULT_PAGE });
   }

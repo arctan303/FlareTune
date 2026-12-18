@@ -70,3 +70,12 @@ test('unmount clears a settings close transition without a late parent callback'
   harness.scheduler.expire(150);
   assert.equal(harness.closes(), 0);
 });
+
+test('closing a nested chooser leaves the outer unsaved editor open', () => {
+  const harness = dialogHarness();
+  const parent = harness.render();
+  parent.props.onCancel({ target: {}, currentTarget: parent, preventDefault() { assert.fail('not the current dialog'); } });
+  harness.scheduler.expire(150);
+  assert.equal(harness.closes(), 0);
+  harness.unmount();
+});

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 // Every prefix dispatched by server/src/flaretune.js must reach the Worker before
 // the SPA asset fallback, or production would answer it with index.html.
 const REQUIRED_BACKEND_ROUTES = Object.freeze(['/api', '/api/*', '/auth', '/auth/*', '/media', '/media/*',
-  '/rest', '/rest/*', '/speaker-media', '/speaker-media/*']);
+  '/rest', '/rest/*']);
 
 // Instance bindings remain in Cloudflare Builds; application routes follow Git.
 export function productionConfig(template, encoded, environment) {

@@ -47,7 +47,7 @@ test('mixed personal playlist transport uses ids and retains readable/removable 
   assert.equal(restored.albumId,yt.albumId);assert.equal(restored.audio_url,yt.mediaUrl);assert.equal(restored.cover_url,yt.coverUrl);
   notifyMusicSourcesChanged();
   assert.equal(store.getState().details.p1.songs.length,2);
-  await store.getState().reorderSongs('p1',[yt.id,local.id],saved.revision);
+  await store.getState().replaceSongs('p1',[yt.id,local.id],saved.revision);
   assert.deepEqual(store.getState().details.p1.songs.map(song=>song.id),[yt.id,local.id]);
   await store.getState().removeSong('p1',yt.id,store.getState().details.p1.revision);
   assert.deepEqual(store.getState().details.p1.songs.map(song=>song.id),[local.id]);

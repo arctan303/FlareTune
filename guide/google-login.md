@@ -2,66 +2,76 @@
 
 [简体中文](google-login.md) · [English](google-login.en.md)
 
-如果你觉得每次换浏览器都要输用户名密码有点麻烦，可以为 FlareTune 开启 **Google 登录**。
+管理员为自己的 FlareTune 实例配置一次，成员各自绑定已有的本站账号。登录直接在本站和 Google 之间完成。成员不用创建云项目，原来的密码仍然能用。
 
-这是一个可选功能，默认关闭。它的设计原则很克制：
-- **只绑定已有账号**：Google 登录不会自动注册新用户，也不会按相同邮箱强行合并账号，完全不影响成员的角色、歌单和私人数据。
-- **本地密码依然保留**：开启 Google 登录后，原来的用户名密码登录照常可用，首次部署初始化也依然需要设置密码。
+**只想用 YouTube Music？** 请看 [YouTube Music 的连接状态](administration.md#外部音源)。Google 登录只验证身份，无需启用 YouTube Data API，也不需要歌单权限。
 
----
+## 1. 先从 FlareTune 复制回调地址
 
-## 第一步：管理员完成配置
+用管理员账号打开 Web 的「设置 → 站点管理 → 系统设置 → Google 登录 → 修改配置」。首次打开会带入当前站点地址。实例有多个入口时，选成员平时登录的那一个。
 
-### 1. 在 Google Cloud 创建 OAuth 客户端
-
-打开 [Google Cloud Console](https://console.cloud.google.com/)（用已有项目即可），配置好 OAuth 同意屏幕后，创建一个类型为 **Web application（Web 应用）** 的 OAuth 客户端，记下生成的 **Client ID** 和 **Client Secret**。
-
-> 如果你的 OAuth 应用还处于「测试（Testing）」状态，记得在 Google 控制台里把需要登录的成员邮箱加进「测试用户（Test users）」名单。
-
-### 2. 在 FlareTune 后台填入配置
-
-1. 用管理员账号登录，进入「设置 → 系统设置 → Google 登录」，点击「修改配置」。
-2. 填入刚才拿到的 **Client ID** 和 **Client Secret**。
-3. 填写**固定回调来源**，例如 `https://music.example.com`。
-   - 只写「协议 + 域名（+ 端口）」，**不要**加路径，也**不要**带末尾斜杠 `/`。
-   - 生产站点必须使用 HTTPS；如果是本地开发调试，可以填 `http://127.0.0.1:8790` 这样的固定地址。
-4. 弹窗里会自动拼出一条完整的回调地址，例如：
-   `https://music.example.com/auth/google/callback`
-   把它完整复制到 Google 控制台的 **Authorized redirect URIs（已获授权的重定向 URI）** 中并保存。登录和绑定共用这一条地址，必须一字不差。
-5. 保存 FlareTune 配置，再打开卡片右侧的启用开关（开关会立即生效）。
-
-配置完成后，访问这个域名的登录页时，就能看到「使用 Google 登录」按钮了。
-
-> **关于密钥安全**
-> - Client Secret 会用 `SETUP_SECRET` 加密存在服务端，不会明文回显。以后修改其他项时留空即可保留原密钥；如果更换了 Client ID，需要同时录入对应的新 Secret。
-> - 如果日后轮换了 `SETUP_SECRET`，需要回来重新填一次 Google Secret（本地密码登录不受影响）。
-> - 关闭开关后，只是隐藏登录入口，成员已有的绑定关系仍会保留。
-
----
-
-## 第二步：成员绑定自己的 Google 账号
-
-管理员开启功能后，每位成员可以按自己的意愿决定要不要绑定：
-
-1. 先用原来的 FlareTune 用户名和密码登录站点。
-2. 进入「设置 → 连接与设备 → Google 登录」，点击「绑定 Google」。
-3. 验证一下当前的本站密码，然后按页面跳转选择你的 Google 账号并确认授权。
-4. 绑定成功后，下次就能直接点「使用 Google 登录」免输本站密码进入站点。
-
-### 几个实用规则
-- **一对一绑定**：一个 Google 账号只能绑定一个 FlareTune 账号。
-- **安全解绑**：想换绑另一个 Google 账号时，先解绑再重新绑定。解绑需要验证本站密码，并会自动退出该账号在其他设备上的登录状态，但你的歌单、收藏和听歌记录全部会保留。
-- **状态保护**：被停用的账号，或者系统要求必须先改密码的账号，暂时无法使用 Google 登录。
-
----
-
-## 常见问题排查
-
-| 遇到什么提示 | 检查哪里 |
+| 填写位置 | 示例 |
 | --- | --- |
-| **redirect_uri_mismatch（回调不匹配）** | 核对你在浏览器打开的网址来源、FlareTune 后台填的固定来源，以及 Google 控制台里的完整回调地址三者是否完全一致。 |
-| **登录页看不到 Google 按钮** | 确认 Google 登录开关已打开、Client ID / Secret 已保存，并且当前访问的域名与后台配置的「固定回调来源」完全一致（注意不要通过另一个反代域名访问，否则浏览器 Cookie 无法完成回调）。 |
-| **提示登录事务已过期或失败** | 直接在当前浏览器重新点一次登录即可，不要把回调链接复制到别的浏览器里打开。如果同时开了多个标签页发起授权，只有最新那一个会生效。 |
-| **提示账号尚未绑定** | 就算你的 Google 邮箱和站内资料一样，也不会自动关联。请先用本站密码登录，去设置里完成绑定。 |
+| FlareTune 的「回调来源」 | `https://music.example.com` |
+| Google 的「已获授权的重定向 URI」 | `https://music.example.com/auth/google/callback` |
 
-协议参考：[Google Web OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) · [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)
+把示例域名换成自己的域名。本站只填协议、主机和必要的端口，末尾不加斜杠或路径。**复制弹窗底部生成的完整地址**，留着第 3 步使用。登录和绑定共用这条回调。
+
+![FlareTune 的回调来源只填站点地址，下方自动补上 /auth/google/callback](images/google-login-origin-zh.jpg)
+
+## 2. 创建项目并设置受众
+
+1. 打开 [Google Cloud 新建项目](https://console.cloud.google.com/projectcreate)，用容易辨认的名称创建项目。个人 Google 账号可以选择「无组织」。已有专用项目时直接选中它。
+2. 打开 [Google Auth Platform 概览](https://console.cloud.google.com/auth/overview)，核对顶部项目名，首次配置点击「开始」。填入成员能认出的应用名称和**用户支持邮箱**。该邮箱会显示给成员。
+
+![Google 应用信息页上的应用名称和用户支持邮箱，示例未填写真实邮箱](images/google-cloud-brand-zh.jpg)
+
+3. 邀请家人朋友时，受众选 **外部（External）**。「内部」面向受限的 Workspace 或 Cloud Identity 组织。只有始终由创建者一个人使用时，才考虑 [Personal 快速配置](https://support.google.com/cloud/answer/15544987?hl=zh-CN)。Personal 无法直接改为多人使用。
+4. 填写接收项目通知的联系邮箱。阅读 [Google API 服务用户数据政策](https://developers.google.com/terms/api-services-user-data-policy?hl=zh-CN)，确认接受后完成创建。
+
+## 3. 创建 Web 客户端
+
+进入[客户端](https://console.cloud.google.com/auth/clients)，点「创建客户端」。应用类型选 **Web 应用**。即使成员在 Android 登录，也由本站服务端接收 Google 回调。客户端名称只供管理员在控制台辨认。
+
+![Google 控制台选择 Web 应用，客户端名称示例为 FlareTune Web](images/google-cloud-web-zh.jpg)
+
+页面上有两处「添加 URI」。找到下方的 **已获授权的重定向 URI**，粘贴第 1 步复制的完整地址。上面的「已获授权的 JavaScript 来源」可以留空。
+
+![JavaScript 来源留空，完整回调地址填在已获授权的重定向 URI 下](images/google-cloud-callback-zh.jpg)
+
+点「创建」后，立即把同一客户端的 Client ID 和 Client Secret 存到安全位置。[Google 仅在创建时显示完整的新密钥](https://support.google.com/cloud/answer/15549257?hl=zh-CN)。不要把凭据放进聊天、截图、仓库或公开教程。
+
+## 4. 保存并验证
+
+1. 回到 FlareTune，在第 1 步的弹窗中填入 Client ID 和 Client Secret，点「保存 Google 配置」。确认 Google 登录开关已打开。开关单独保存，刷新后应显示「已启用」。
+
+![FlareTune 系统设置中显示 Google 登录已启用](images/google-login-enabled-zh.jpg)
+
+2. 成员先用本站密码登录，打开「设置 → 账号与安全 → 登录与接入 → Google 登录」，点「绑定 Google」。验证当前本站密码，再选择本人的 Google 账号。已经绑定的成员可直接进行下一步。
+3. 保持原窗口登录，另开隐私窗口，访问第 1 步选定的地址，点「使用 Google 登录」。回到原账号并看到原有收藏和歌单，才算完成验证。
+
+每个实例内一对一绑定。Google 登录不会自动创建成员、按相同邮箱关联账号或修改角色。换绑时先用本站密码解绑，这会退出该账号在所有设备上的会话。重新用密码登录后即可绑定其他 Google 账号。停用账号和待强制改密账号不能使用 Google 登录。
+
+## 受邀使用和公开发布
+
+FlareTune 登录只请求 `openid email`。仅使用这些基础身份权限时，Google 的 [Testing 例外](https://support.google.com/cloud/answer/15549945?hl=zh-CN)允许成员直接登录，无需逐个添加测试用户，也不适用七天授权过期规则。单位账号仍可能受组织限制。增加其他权限后需要重新核对适用条件。
+
+准备面向公众开放时，在「品牌塑造」核对应用主页、隐私政策、服务条款和授权域名，在「目标对象」检查发布状态。按[品牌验证要求](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification)处理域名所有权和审核。Google 的发布状态与本站开关分别管理。
+
+更换客户端前先确认密码登录可用，保留旧配置的安全备份，在新客户端重新登记精确回调。保存后用已绑定账号走完第 4 步。若验证失败，用仍登录的管理员窗口恢复原 Client ID、配套密钥和回调来源。旧项目仍有其他实例或服务使用时要继续保留。
+
+## 常见问题
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 登录页没有 Google 按钮 | 确认开关已开，密钥可用，浏览器与 Worker 看到的协议、域名和端口都与「回调来源」一致。自定义域名和 `workers.dev` 是两个入口，当前每个实例只配置一个来源。 |
+| `redirect_uri_mismatch` | 核对 Google 控制台中的客户端 ID，重新复制完整 URI，特别检查端口、`/auth/google/callback` 和末尾斜杠。 |
+| 提示尚未绑定 | 先用本站密码完成绑定。邀请新成员时，管理员应先创建站内账号，成员首次登录后完成改密。 |
+| 登录失败或过期 | 在同一个浏览器中重新发起一次，不要转发回调链接或在多个标签页同时授权。 |
+| 更换密钥后不可用 | Client ID 不变时，留空保留已有密钥。更换 Client ID 或轮换 `SETUP_SECRET` 后，重新填入匹配的 Client Secret。关掉登录开关会保留已有绑定。 |
+
+## 本地开发
+
+[本地回环地址可以使用 HTTP](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation)。按 [Google OAuth 政策](https://developers.google.com/identity/protocols/oauth2/policies)，开发与生产环境应分别使用不同的项目。让 Web 页面、Worker 请求和回调共用同一个来源。若站点实际运行在 `http://127.0.0.1:8789`，Google 中填写 `http://127.0.0.1:8789/auth/google/callback`。`localhost` 和 `127.0.0.1` 不能混用。
+
+[日常开发](local-development.md)的 Vite 端口 `3000` 会代理到 Worker 端口 `8789`，两端看到的来源可能不同。`npm run preview` 的隔离环境也会阻止对 Google 的请求。验证真实登录时，优先使用已部署的开发站固定域名。

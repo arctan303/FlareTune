@@ -29,11 +29,11 @@ flowchart LR
 ```
 
 - **Search and organize.** Search your library and enabled external sources together. Mix tracks from different sources in a playlist and pin albums or artists. Saved entries and lyrics stay in your library when a source is temporarily unavailable.
-- **Listen on web and Android.** Sign in to the same instance to access your favorites and playlists. Each client keeps its own queue. Android supports background playback, lock screen controls, and offline downloads.
+- **Listen on web and Android.** Favorites, mixed playlists, listening history and the latest queue follow your account across devices. Search within a playlist and filter songs by source. Android supports background playback, lock-screen controls, lyric caching and resuming after a network interruption.
 - **Follow synchronized lyrics.** Read line- or word-timed lyrics. Search and preview candidates in the lyrics workspace, adjust timing, or enable AI-assisted translation.
 - **Manage your instance.** Upload small batches in the browser with per-file retries, manage member accounts, and enable optional external sources for your instance. YouTube Music is available in the first release.
 
-You can also connect [Google sign-in](guide/google-login.en.md), [Subsonic clients](guide/subsonic.en.md), and [Xiaomi speakers](guide/xiaomi-speaker.en.md). The web player offers five interface languages and light and dark themes.
+You can also connect [Google sign-in](guide/google-login.en.md) and [Subsonic clients](guide/subsonic.en.md). The web player offers five interface languages and light and dark themes.
 
 ## Quick start
 
@@ -41,7 +41,7 @@ You can also connect [Google sign-in](guide/google-login.en.md), [Subsonic clien
 
 1. Enable R2 in your Cloudflare account. Follow the [deployment guide](guide/deployment.en.md) to set up a Worker, an empty D1 database, a private R2 bucket, and the required YouTube Music bindings.
 2. Set a random `SETUP_SECRET` of at least 32 characters. Open your instance in the browser to initialize the database and create the first administrator.
-3. Upload your first tracks in **Add Music**, or connect a source under **Settings → Feature Settings → External Sources**.
+3. Open **Settings → Administration → Music library**. Choose **Upload songs** for local audio, or configure an external source in **Source settings** (under **Services & sources → Library sources**).
 
 Use music you have the right to store and play. External services have their own terms, availability, and costs. See [Cloudflare allowances and costs](guide/deployment.en.md#free-allowances-and-costs).
 

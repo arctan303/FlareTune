@@ -3,7 +3,7 @@ import { inspectLyricCandidates, LyricCandidateInspectionError,
   LYRIC_CANDIDATE_INSPECTION_LIMITS } from '../../services/lyricCandidateInspection.js';
 import { listLyricsResolutionCandidates } from '../../services/lyricResolution.js';
 import { completeTargetTranslation, nativeLyricCandidateScore, preferredAutomaticDocument } from '../../services/lyricAutomaticSelection.js';
-import { createLyricRequestBudget } from '../../services/lyricRequestBudget.js';
+import { lyricSourceBudgets } from '../../services/lyricRequestBudget.js';
 import { lyricSourceLoaderForDb } from '../../services/lyricSourcesConfig.js';
 import { LyricSourceError } from '../../services/lyricSourceError.js';
 import { youtubeSourceProvider } from '../../sources/youtube/index.js';
@@ -15,6 +15,28 @@ const badQuery = () => new InstanceRequestError('INVALID_LYRIC_CANDIDATES', 400,
 const sourceFailure = () => new InstanceRequestError('LYRIC_SOURCE_UNAVAILABLE', 503, 'Lyric sources are temporarily unavailable');
 const youtube = 'youtube';
 const isWorkbenchCandidateSource = source => source === youtube || isLyricSourceId(source);
+const summaryLimit = 60;
+const summariesPerSource = 3;
+
+// Input is already deduplicated and ranked. Preserve that order so clients
+// can schedule the first two rounds separately from the scored preview list.
+function limitSummaries(ranked) {
+  if (ranked.length <= summaryLimit) return ranked;
+  const counts = new Map();
+  const included = new Set();
+  for (const candidate of ranked) {
+    const count = counts.get(candidate.source) || 0;
+    if (count >= summariesPerSource) continue;
+    counts.set(candidate.source, count + 1);
+    included.add(candidate);
+    if (included.size === summaryLimit) break;
+  }
+  for (const candidate of ranked) {
+    if (included.size === summaryLimit) break;
+    included.add(candidate);
+  }
+  return ranked.filter(candidate => included.has(candidate));
+}
 
 async function lookupPolicy(context) {
   const policy = await readLyricPolicy(context.db);
@@ -85,7 +107,7 @@ export async function listTrackLyricCandidates(context, trackId, { title, artist
       executionContext: context.executionContext,
     });
     const result = native ? [nativeSummary(track), ...candidates] : candidates;
-    return { candidates: result.slice(0, 60), warnings, truncated: result.length > 60 };
+    return { candidates: limitSummaries(result), warnings, truncated: result.length > summaryLimit };
   } catch {
     throw sourceFailure();
   }
@@ -168,10 +190,18 @@ export async function findTrackLyricDocument(context, track, { signal, targetLan
   const native = loadNative(prepareNative(context, track), targetLanguage, boundedSignal, 6_000);
   const reference = native.catch(() => null);
   const external = sourceLoader(context).then(loader => {
-    const requestBudget = createLyricRequestBudget();
-    return Promise.allSettled([...loader.enabledSources].sort().map(source => loader.fetchSourceDocument(source, track, {
-      signal: boundedSignal, requestBudget, executionContext: context.executionContext, targetLanguage, reference,
-    })));
+    const sources = [...loader.enabledSources].sort();
+    const budgets = lyricSourceBudgets(sources);
+    return Promise.allSettled(sources.map(async source => {
+      const requestBudget = budgets.get(source);
+      try {
+        return await loader.fetchSourceDocument(source, track, {
+          signal: boundedSignal, requestBudget, executionContext: context.executionContext, targetLanguage, reference,
+        });
+      } finally {
+        requestBudget.release?.();
+      }
+    }));
   });
   const [nativeResult, externalResult] = await Promise.allSettled([native, external]);
   signal?.throwIfAborted();

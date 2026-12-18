@@ -1,4 +1,4 @@
-import { isYouTubeEntity } from '../../utils/musicSource.js';
+import { sourceLabel } from '../../utils/catalogIdentity.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
 import { User } from 'lucide-react';
@@ -20,7 +20,7 @@ export default function CollectionCard({ kind, item, songsMap, onOpen, onPrefetc
         <CollectionCardCover kind={kind} item={item} songsMap={songsMap} />
       </div>
       <h3 className="record-card__title truncate text-sm font-semibold">{title}</h3>
-      <p className="record-card__meta mt-1 truncate text-xs">{meta}{isYouTubeEntity(item) ? ' · YouTube Music' : ''}</p>
+      <p className="record-card__meta mt-1 truncate text-xs">{[!isPlaylist && sourceLabel(item.source), meta].filter(Boolean).join(' · ')}</p>
       {isOpening && <span className="record-card__opening" role="status">{t("正在打开")}</span>}
     </button>
   );

@@ -1,4 +1,5 @@
 import { createQueueContinuationRegistry } from './queueContinuation.js';
+import { createListeningSession } from './listeningSession.js';
 import { t } from '../i18n/index.js';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
@@ -17,11 +18,14 @@ export const usePlayerStore = create(
       const makeSetter = (key) => (val) =>
         set({ [key]: typeof val === 'function' ? val(get()[key]) : val });
 
+      const listeningSession = createListeningSession();
+
       // 歌曲切换只更新状态，由 React 的 <audio src={...}> 负责加载。
       // Store 再写一次 audio.src 会与 React 提交产生竞态并中断首次 play()。
       const selectSongForPlayback = (song, extraState = {}, options = {}) => {
           if (!isPlayableSong(song)) return false;
           const { currentSong, audioRef, playlist: curPlaylist } = get();
+          if (!options.forceReload || currentSong?.id !== song.id) listeningSession.begin(song, options);
           const isSameResource = currentSong?.id === song.id
               && currentSong?.audio_url === song.audio_url;
           const reusesCurrentUrl = currentSong?.audio_url
@@ -105,6 +109,7 @@ export const usePlayerStore = create(
       // Runtime-only ownership. A restored/new playback may reuse the same
       // cached song and audio URL; retired plugin cleanup must distinguish it.
       playbackOwnershipGeneration: 0,
+      listeningSession,
       playbackCollectionKey: null,
       queueContextReady: false,
       queueContextOwner: null,
@@ -112,6 +117,7 @@ export const usePlayerStore = create(
           const ready = value === true;
           const owner = ready ? contextOwner() : null;
           if (!ready) continuation.consumed();
+          if (!ready || get().queueContextOwner !== owner) listeningSession.reset();
           if (get().queueContextReady !== ready || get().queueContextOwner !== owner) snapshotRevision++;
           set({ queueContextReady: ready, queueContextOwner: owner,
               ...(!ready || get().queueContextOwner !== owner ? { playbackCollectionKey: null } : {}),
@@ -124,14 +130,17 @@ export const usePlayerStore = create(
       trimQueueAfterCurrent: () => {
           const { playlist, currentSong } = get();
           const index = playlist.findIndex(song => String(song.id) === String(currentSong?.id));
-          if (index >= 0) set({ playlist: playlist.slice(0, index + 1) });
+          if (index >= 0) {
+              playlist.slice(index + 1).forEach(listeningSession.detach);
+              set({ playlist: playlist.slice(0, index + 1) });
+          }
           return queueSnapshot();
       },
       startQueueContinuation: songs => {
           const playlist = sanitizePlayableQueue(songs);
           if (!playlist.length) return false;
           continuation.prepare();
-          return selectSongForPlayback(playlist[0], { playlist, playMode: 'sequence', playbackCollectionKey: null });
+          return selectSongForPlayback(playlist[0], { playlist, playMode: 'sequence', playbackCollectionKey: null }, { list: playlist });
       },
       appendQueueContinuation: (songs, options = {}) => {
           const snapshot = queueSnapshot();
@@ -156,6 +165,7 @@ export const usePlayerStore = create(
               : [...playlist, ...added];
           const shouldResume = options.resume === true && continuation.canResume();
           if (added.length) {
+              added.forEach(listeningSession.detach);
               const waiting = continuation.isWaiting();
               continuation.consumed();
               if (shouldResume) selectSongForPlayback(added[0], { playlist: next });
@@ -204,8 +214,11 @@ export const usePlayerStore = create(
       },
 
       playlist: [],
-      setPlaylist: (value) => {
+      setPlaylist: (value, { affectedSongIds } = {}) => {
           const nextPlaylist = sanitizePlayableQueue(typeof value === 'function' ? value(get().playlist) : value);
+          if (affectedSongIds) {
+              for (const id of affectedSongIds) listeningSession.detach({ id });
+          } else listeningSession.clearQueue();
           set({ playlist: nextPlaylist, playbackCollectionKey: null });
           notify(nextPlaylist.length ? 'onExplicitPlay' : 'onQueueCleared');
       },
@@ -217,6 +230,7 @@ export const usePlayerStore = create(
           return true;
       },
       clearPlaylist: () => {
+          listeningSession.reset();
           const { audioRef } = get();
           if (audioRef?.current) {
               audioRef.current.pause();
@@ -260,6 +274,7 @@ export const usePlayerStore = create(
           }
           if (index < 0 || index >= playlist.length) return false;
           const removedSong = playlist[index];
+          listeningSession.detach(removedSong);
           const nextPlaylist = playlist.filter((_, itemIndex) => itemIndex !== index);
           if (nextPlaylist.length === 0) {
               set({ playlist: [], playbackCollectionKey: null, currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
@@ -441,6 +456,7 @@ export const usePlayerStore = create(
           const { currentSong, playlist, audioRef, tryPlay } = get();
           const audio = audioRef?.current;
           if (!currentSong && playlist.length > 0) {
+              listeningSession.begin(playlist[0], { list: playlist });
               set({ currentSong: playlist[0], isPlaying: true, shouldAutoPlay: true });
           } else if (currentSong && audio) {
               if (audio.paused) {
@@ -505,7 +521,7 @@ export const usePlayerStore = create(
           return selectSongForPlayback(song, {
               ...(playableList ? { playlist: playableList } : {}),
               playbackCollectionKey: playableList?.length ? options.collectionKey || null : null,
-          });
+          }, playableList?.length ? { list: playableList, origin: options.origin } : { direct: true });
       },
 
       playSingleAsNext: (song) => {
@@ -514,30 +530,33 @@ export const usePlayerStore = create(
           if (!currentSong || !playlist.length) {
               return get().playSong(song, [song]);
           }
+          listeningSession.detach(song);
           if (String(currentSong.id) === String(song.id)) {
               notify('onExplicitPlay');
-              return selectSongForPlayback(song, {});
+              return selectSongForPlayback(song, { playbackCollectionKey: null }, { direct: true });
           }
           const insertion = planInsertNext(playlist, currentSong, song);
           const nextQueue = insertion.action === 'queue' || insertion.action === 'play'
               ? insertion.playlist
               : [song, ...playlist.filter((item) => String(item.id) !== String(song.id))];
           notify('onExplicitPlay');
-          return selectSongForPlayback(song, { playlist: nextQueue, playbackCollectionKey: null });
+          return selectSongForPlayback(song, { playlist: nextQueue, playbackCollectionKey: null }, { direct: true });
       },
 
-      enqueueSongs: (songsOrSong) => {
+      enqueueSongs: (songsOrSong, options = {}) => {
           const list = Array.isArray(songsOrSong) ? songsOrSong : (songsOrSong ? [songsOrSong] : []);
           const playable = sanitizePlayableQueue(list);
           if (!playable.length) return { action: 'reject', count: 0 };
           const { playlist, currentSong } = get();
           if (!currentSong && playlist.length === 0) {
               notify('onExplicitPlay');
-              selectSongForPlayback(playable[0], { playlist: playable, playbackCollectionKey: null });
+              selectSongForPlayback(playable[0], { playlist: playable, playbackCollectionKey: options.collectionKey || null },
+                  { list: playable, origin: options.origin });
               return { action: 'play', count: playable.length };
           }
           const result = planQueueEdit(playlist, currentSong, playable, 'append');
           if (result.action === 'update') {
+              for (const id of result.affectedSongIds) listeningSession.detach({ id });
               set({ playlist: result.playlist });
               return { action: 'append', count: result.affectedSongIds.length || playable.length };
           }
@@ -562,12 +581,13 @@ export const usePlayerStore = create(
 
           if (insertion.action === 'play') {
               notify('onExplicitPlay');
-              return selectSongForPlayback(song, { playlist: insertion.playlist });
+              return selectSongForPlayback(song, { playlist: insertion.playlist }, { list: insertion.playlist });
           }
           if (insertion.action !== 'queue') {
               return false;
           }
 
+          listeningSession.detach(song);
           // 仅更新播放队列，绝对不改变 currentSong 和当前的播放状态
           set({ playlist: insertion.playlist });
           return true;
@@ -596,10 +616,11 @@ export const usePlayerStore = create(
           const applyNext = (song) => selectSongForPlayback(
               song,
               { switchDirection: 'next' },
-              { forceReload: e?.type === 'error' }
+              { forceReload: e?.type === 'error', repeat: e?.type === 'ended' }
           );
           const isAutoAdvance = e?.type === 'ended';
           if (isAutoAdvance && playMode === 'single') {
+              listeningSession.begin(currentSong, { repeat: true });
               if (audioRef?.current) {
                   audioRef.current.currentTime = 0;
                   get().tryPlay();
@@ -631,6 +652,7 @@ export const usePlayerStore = create(
                   applyNext(playlist[0]);
               } else {
                   if (isAutoAdvance) {
+                      listeningSession.begin(currentSong, { repeat: true });
                       set({ isPlaying: false, progress: 0 });
                       if (audioRef?.current) audioRef.current.currentTime = 0;
                   } else {

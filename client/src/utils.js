@@ -13,7 +13,7 @@ export { getApiBaseUrl } from './services/apiBase.js';
 export const hydrateSong = (song) => {
     if (!song) return song;
     const audio_url = mediaUrl(song.audio_url);
-    const cover_url = mediaUrl(song.cover_url) || '/placeholder-album.svg';
+    const cover_url = resolveCoverUrl(song.cover_url);
 
     return {
         ...song,
@@ -45,7 +45,7 @@ export function trackToSong(track) {
 }
 
 export const resolveCoverUrl = (raw) => {
-    if (!raw || raw === '/placeholder-album.svg') return '/placeholder-album.svg';
+    if (!raw || raw === '/placeholder-album.svg' || raw === '/media/placeholder-album.svg') return '/placeholder-album.svg';
     if (typeof raw !== 'string') return '/placeholder-album.svg';
     return mediaUrl(raw);
 };

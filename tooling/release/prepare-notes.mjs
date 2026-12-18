@@ -32,10 +32,10 @@ function introduction(text, language) {
 
 export function createReleaseNotes({ tag, packageJson, lockfile, chinese, english }) {
   const firstRelease = tag === introductionTag;
-  const version = firstRelease ? '1.0.0' : tag;
+  const version = firstRelease ? '1.0.0' : typeof tag === 'string' && tag.startsWith('v') ? tag.slice(1) : tag;
   const stableTag = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
   if (!stableTag || stableTag[0] !== version) {
-    throw new Error('Release tags must use the stable X.Y.Z format or the first release tag v1.0.0');
+    throw new Error('Release tags must use the stable vX.Y.Z format, the legacy X.Y.Z format, or the first release tag v1.0.0');
   }
   if ([packageJson.version, lockfile.version, lockfile.packages?.['']?.version].some((value) => value !== version)) {
     throw new Error('Tag, package version, and both lockfile versions must match');

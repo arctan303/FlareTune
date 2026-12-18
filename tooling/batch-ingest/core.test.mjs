@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { catalogDuplicateMatches, duplicateMatches, fileIdentity, folderLanguage, replacementSongBody, targetUrl, validMediaSignature } from './core.mjs';
+import { catalogDuplicateMatches, duplicateMatches, fileIdentity, folderLanguage, formatIngestArtist, replacementSongBody, targetUrl, validMediaSignature } from './core.mjs';
 
 test('folder aliases and unmapped songs remain editable', () => {
   assert.equal(folderLanguage('music/jp/artist/song.mp3'), 'ja');
@@ -56,4 +56,12 @@ test('instance URLs and media signatures are checked before remote writes', () =
   const file = { webkitRelativePath: 'music/zh/a.mp3', size: 18, lastModified: 20 };
   assert.notEqual(fileIdentity('profile-1', { ...file, localRoot: 'C:\\one\\music' }),
     fileIdentity('profile-1', { ...file, localRoot: 'D:\\other\\music' }));
+});
+
+test('formatIngestArtist preserves structured multi-artist tags cleanly', () => {
+  assert.equal(formatIngestArtist({ artist: '周杰伦', artists: ['周杰伦', '费玉清'] }), '周杰伦 / 费玉清');
+  assert.equal(formatIngestArtist({ artist: '周杰伦', artists: ['周杰伦', '周杰伦'] }), '周杰伦');
+  assert.equal(formatIngestArtist({ artist: '  AC/DC  ', artists: [] }), 'AC/DC');
+  assert.equal(formatIngestArtist({ artist: '', artists: ['米津玄師', '菅田将暉'] }), '米津玄師 / 菅田将暉');
+  assert.equal(formatIngestArtist({}), '');
 });

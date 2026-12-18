@@ -14,6 +14,8 @@
 
 `guide/images/home-desktop.png`、`artist-desktop.png`、`appearance-desktop.png`、`player-current-desktop.png`、`player-current-mobile.png` 和 `lyrics-current-mobile.png` 由维护者提供，展示本地实例中的真实界面。截图出现的曲名、歌词、专辑封面和其他第三方内容仅用于界面展示，不作为 MIT 授权素材或项目随附曲库提供；相关权利仍归原权利人。
 
+`guide/images/google-cloud-*.jpg` 为 Google Cloud 控制台局部截图，用于说明项目配置；Google 界面和商标的相关权利归原权利人。`google-login-*.jpg` 和 `source-youtube-*.jpg` 展示 FlareTune 设置界面，使用示例域名与示例配置，不含真实凭据，仅用于说明配置步骤。
+
 `guide/logo-concepts/` 保留早期的标识探索图（包括原「三条声波」方案）；1.0.0 起正式项目图标已更换为深炭底白色单音符图标（`client/public/favicon.*`）。探索图和正式图标均不纳入 MIT 代码与文档许可。
 
 部署者自行导入的音频、封面、歌词与歌手照片不属于本仓库授权范围；请确认自己有权存储和使用这些内容。

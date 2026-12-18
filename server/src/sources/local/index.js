@@ -18,8 +18,25 @@ import {
 import { decodeCursor, encodeCursor } from '../cursor.js';
 import { buildSongLanguageFilter, PRIMARY_SONG_LANGUAGES } from '../../utils/songLanguage.js';
 
+import { resolveCatalogCredits, sha256Hex, writeContributors } from './credits.js';
+import { joinedTrackColumns, readSourceRows, trackColumns } from '../catalogRows.js';
+
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
+
+// Durable references that keep a local recording reachable from a member's
+// playlists, playback data, resume queue, listening history or saved lyrics.
+// The SQL is used both as a pre-check and inside the DELETE so a reference
+// created between the two cannot be silently cascaded or left dangling.
+const trackReference = id => `(EXISTS (SELECT 1 FROM member_playlist_items WHERE track_id = ${id})
+  OR EXISTS (SELECT 1 FROM member_play_events WHERE track_id = ${id})
+  OR EXISTS (SELECT 1 FROM member_track_plays WHERE track_id = ${id})
+  OR EXISTS (SELECT 1 FROM member_history WHERE kind = 'track' AND item_id = ${id})
+  OR EXISTS (SELECT 1 FROM member_playback_checkpoint WHERE track_id = ${id}
+    OR EXISTS (SELECT 1 FROM json_each(queue_track_ids_json) WHERE value = ${id}))
+  OR EXISTS (SELECT 1 FROM lyric_records WHERE track_id = ${id} AND status = 'ready'))`;
+const trackInUse = () => new SourceError('TRACK_IN_USE',
+  'This local track is still referenced by playlists, playback data, history, checkpoints or lyrics and cannot be deleted', 409);
 
 function clampLimit(raw, fallback = DEFAULT_LIMIT) {
   const n = Number.parseInt(String(raw ?? fallback), 10);
@@ -32,7 +49,7 @@ const browsePrimarySql = PRIMARY_SONG_LANGUAGES.map(value => `'${value}'`).join(
 const catalogMembership = "source = 'local' OR (cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL)";
 const catalogAddedAt = "CASE WHEN source = 'local' THEN created_at ELSE cataloged_at END";
 
-function browseLanguageFilter(language, field) {
+export function browseLanguageFilter(language, field) {
   if (browseLanguages.includes(language)) {
     return {
       sql: `(CASE WHEN ${field} IN (${browsePrimarySql}) THEN ${field} ELSE 'other' END) = ?`,
@@ -42,11 +59,15 @@ function browseLanguageFilter(language, field) {
   return buildSongLanguageFilter(language === 'all' ? null : language, field) ?? { sql: '0', bindings: [] };
 }
 
-function browseEntitySource(table, relation, language, filter, params) {
+const recordingScope = includeExternal => includeExternal
+  ? "(t.source = 'local' OR (t.cataloged_at IS NOT NULL AND t.source_verified_at IS NOT NULL))"
+  : "t.source = 'local'";
+
+function browseEntitySource(table, relation, language, filter, params, scope) {
   if (!browseLanguages.includes(language)) return table;
   // An empty bucket has no matching entity, so avoid scanning the parent list.
   params.push(...filter.bindings);
-  return `(SELECT 1 FROM tracks t WHERE t.source = 'local' AND t.availability = 'available'
+  return `(SELECT 1 FROM tracks t WHERE ${scope} AND t.availability = 'available'
     AND t.${relation} IS NOT NULL AND ${filter.sql} LIMIT 1) AS matching_language CROSS JOIN ${table}`;
 }
 
@@ -68,12 +89,6 @@ function assertNotAborted(signal) {
     err.name = err.name || 'AbortError';
     throw err;
   }
-}
-
-async function sha256Hex(input) {
-  const bytes = new TextEncoder().encode(String(input));
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 async function readMediaProperties(ctx, mediaRef) {
@@ -148,21 +163,12 @@ export class LocalSourceProvider {
 
     const decoded = decodeCursor(cursor);
     const offset = Math.max(0, Number.parseInt(String(decoded?.offset ?? 0), 10) || 0);
+    const { sql: exact = '', bindings = [] } = ctx.catalogMatches ?? {};
     const searchTracks = type === 'tracks' || type === 'all';
     const searchArtists = type === 'artists' || type === 'all';
     const searchAlbums = type === 'albums' || type === 'all';
 
-    const result = {
-      tracks: [],
-      artists: [],
-      albums: [],
-      nextCursor: null,
-    };
-
-    let hasMoreTracks = false;
-    let hasMoreArtists = false;
-    let hasMoreAlbums = false;
-
+    const queries = {};
     if (searchTracks) {
       const filter = browseLanguageFilter(language, 't.language');
       const from = `
@@ -171,54 +177,65 @@ export class LocalSourceProvider {
         WHERE tracks_fts MATCH ?
           AND t.source = 'local'
           AND t.availability = 'available'
+          ${exact ? `AND COALESCE(t.artist_id, '') NOT IN (SELECT id FROM artist_matches)
+            AND COALESCE(t.album_id, '') NOT IN (SELECT id FROM album_matches)
+            AND NOT EXISTS (SELECT 1 FROM track_contributors c WHERE c.track_id = t.id
+              AND c.artist_id IN (SELECT id FROM artist_matches))` : ''}
           ${filter.sql ? `AND ${filter.sql}` : ''}`;
-      const params = [ftsQuery, ...filter.bindings];
-      const { results = [] } = await db.prepare(`
-        SELECT t.*, bm25(tracks_fts, 10.0, 6.0, 4.0, 5.0, 1.0) AS fts_rank ${from}
+      const params = [...bindings, ftsQuery, ...filter.bindings];
+      queries.tracks = db.prepare(`${exact}
+        SELECT ${joinedTrackColumns}, bm25(tracks_fts, 10.0, 6.0, 4.0, 5.0, 1.0) AS fts_rank ${from}
         ORDER BY fts_rank ASC, t.id ASC
         LIMIT ? OFFSET ?
-      `).bind(...params, safeLimit + 1, offset).all();
-      if (includeTotal) {
-        result.total = (await db.prepare(`SELECT COUNT(*) AS total ${from}`).bind(...params).first()).total;
-      }
-
-      assertNotAborted(signal);
-      hasMoreTracks = results.length > safeLimit;
-      result.tracks = results.slice(0, safeLimit).map((row) => formatUnifiedTrack(row));
+      `).bind(...params, safeLimit + 1, offset);
+      if (includeTotal) queries.count = db.prepare(`${exact} SELECT COUNT(*) AS total ${from}`).bind(...params);
     }
 
     if (searchArtists) {
-      const { results = [] } = await db.prepare(`
-        SELECT a.*, ${artistCardCover('a')}
-        FROM artists_fts
+      const from = `FROM artists_fts
         CROSS JOIN artists a ON a.rowid = artists_fts.rowid
         WHERE artists_fts MATCH ? AND a.source = 'local'
-        ORDER BY a.name_norm ASC, a.id ASC
-        LIMIT ? OFFSET ?
-      `).bind(ftsQuery, safeLimit + 1, offset).all();
-      assertNotAborted(signal);
-      hasMoreArtists = results.length > safeLimit;
-      result.artists = results.slice(0, safeLimit).map(formatUnifiedArtist);
+          ${exact ? 'AND a.id NOT IN (SELECT id FROM artist_matches)' : ''}`;
+      const args = [ftsQuery, safeLimit + 1, offset];
+      // Collapse local hits before LIMIT. A run of aliases no longer creates
+      // empty pages. The outer cursor still handles later external channels.
+      const links = ctx.catalogArtistLinks;
+      queries.artists = links ? db.prepare(`
+        ${exact ? exact + ',' : 'WITH'} ranked AS (
+          SELECT a.id, a.name_norm, ROW_NUMBER() OVER (
+            PARTITION BY COALESCE(json_extract(?, '$."' || a.id || '"'), a.id)
+            ORDER BY a.name_norm, a.id) AS ordinal
+          ${from})
+        SELECT a.*, ${artistCardCover('a')}
+        FROM (SELECT id FROM ranked WHERE ordinal = 1 ORDER BY name_norm, id LIMIT ? OFFSET ?) hits
+        CROSS JOIN artists a ON a.id = hits.id
+        ORDER BY a.name_norm, a.id`).bind(...bindings, JSON.stringify(links), ...args)
+        : db.prepare(`${exact} SELECT a.*, ${artistCardCover('a')} ${from}
+          ORDER BY a.name_norm ASC, a.id ASC LIMIT ? OFFSET ?`).bind(...bindings, ...args);
     }
 
     if (searchAlbums) {
-      const { results = [] } = await db.prepare(`
+      queries.albums = db.prepare(`${exact}
         SELECT a.*
         FROM albums_fts
         CROSS JOIN albums a ON a.rowid = albums_fts.rowid
         WHERE albums_fts MATCH ? AND a.source = 'local'
+          ${exact ? 'AND a.id NOT IN (SELECT id FROM album_matches)' : ''}
         ORDER BY a.title_norm ASC, a.id ASC
         LIMIT ? OFFSET ?
-      `).bind(ftsQuery, safeLimit + 1, offset).all();
-      assertNotAborted(signal);
-      hasMoreAlbums = results.length > safeLimit;
-      result.albums = results.slice(0, safeLimit).map(formatUnifiedAlbum);
+      `).bind(...bindings, ftsQuery, safeLimit + 1, offset);
     }
 
-    if (hasMoreTracks || hasMoreArtists || hasMoreAlbums) {
-      result.nextCursor = encodeCursor({ offset: offset + safeLimit });
-    }
-
+    const { tracks = [], artists = [], albums = [], count } = await readSourceRows(db, queries);
+    assertNotAborted(signal);
+    const more = tracks.length > safeLimit || artists.length > safeLimit || albums.length > safeLimit;
+    const result = {
+      tracks: tracks.slice(0, safeLimit).map(row => formatUnifiedTrack(row)),
+      artists: artists.slice(0, safeLimit).map(formatUnifiedArtist),
+      albums: albums.slice(0, safeLimit).map(formatUnifiedAlbum),
+      nextCursor: more ? encodeCursor({ offset: offset + safeLimit }) : null,
+      ...(count && { total: count[0].total }),
+    };
     return result;
   }
 
@@ -242,7 +259,7 @@ export class LocalSourceProvider {
     return row ? formatUnifiedTrack(row) : null;
   }
 
-  async getArtist(ctx, idOrSourceId, { signal } = {}) {
+  async getArtist(ctx, idOrSourceId, { signal, localArtistIds } = {}) {
     assertNotAborted(signal);
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
@@ -255,17 +272,19 @@ export class LocalSourceProvider {
     }
     if (!artist) return null;
 
+    const owner = localArtistIds ? 'IN (SELECT value FROM json_each(?))' : '= ?';
+    const value = localArtistIds ? JSON.stringify(localArtistIds) : artist.id;
     const [{ results: albums = [] }, { results: tracks = [] }] = await Promise.all([
       db.prepare(`
         SELECT * FROM albums
-        WHERE artist_id = ? AND source = 'local'
+        WHERE artist_id ${owner} AND source = 'local'
         ORDER BY year DESC, title_norm ASC, id ASC
-      `).bind(artist.id).all(),
+      `).bind(value).all(),
       db.prepare(`
         SELECT * FROM tracks
-        WHERE artist_id = ? AND source = 'local' AND availability = 'available'
+        WHERE (artist_id ${owner} OR id IN (SELECT track_id FROM track_contributors WHERE artist_id ${owner})) AND source = 'local' AND availability = 'available'
         ORDER BY album_id ASC, disc_number ASC, track_number ASC, id ASC
-      `).bind(artist.id).all(),
+      `).bind(value, value).all(),
     ]);
     assertNotAborted(signal);
 
@@ -326,8 +345,8 @@ export class LocalSourceProvider {
       where.push('(replaygain_track_db IS NULL OR replaygain_track_peak IS NULL)');
     }
     if (artistId) {
-      where.push('artist_id = ?');
-      params.push(artistId);
+      where.push('(artist_id = ? OR id IN (SELECT track_id FROM track_contributors WHERE artist_id = ?))');
+      params.push(artistId, artistId);
     }
     if (albumId) {
       where.push('album_id = ?');
@@ -340,7 +359,7 @@ export class LocalSourceProvider {
     }
     const total = includeTotal ? countCatalogMatches(db, 'tracks', where, params) : null;
     const readRows = async (limit, bounds = '', bindings = []) => (await db.prepare(`
-      SELECT *, ${sortColumn} AS browse_sort_time FROM tracks
+      SELECT ${trackColumns}, ${sortColumn} AS browse_sort_time FROM tracks
       WHERE ${where.join(' AND ')} ${bounds}
       ORDER BY ${sortColumn} ${direction}, id ASC
       LIMIT ?
@@ -366,21 +385,24 @@ export class LocalSourceProvider {
     };
   }
 
-  async listArtists(ctx, { limit = 50, cursor = null, language = null } = {}) {
+  async listArtists(ctx, { limit = 50, cursor = null, language = null, includeExternal = false } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
     const safeLimit = clampLimit(limit, 50);
     const decoded = decodeCursor(cursor);
-    const where = ['source = \'local\''];
     const params = [];
 
     const filter = browseLanguageFilter(language, 't.language');
-    const source = browseEntitySource('artists', 'artist_id', language, filter, params);
+    const scope = recordingScope(includeExternal);
+    const where = includeExternal && filter.sql ? [] : ["source = 'local'"];
+    const source = browseEntitySource('artists', 'artist_id', language, filter, params, scope);
     if (filter.sql) {
-      where.push(`EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = artists.id
-        AND t.source = 'local' AND t.availability = 'available' AND ${filter.sql})`);
-      params.push(...filter.bindings);
+      where.push(`(EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = artists.id
+        AND ${scope} AND t.availability = 'available' AND ${filter.sql})
+        OR EXISTS (SELECT 1 FROM track_contributors c JOIN tracks t ON t.id = c.track_id
+          WHERE c.artist_id = artists.id AND ${scope} AND t.availability = 'available' AND ${filter.sql}))`);
+      params.push(...filter.bindings, ...filter.bindings);
     }
     if (decoded?.nameNorm !== undefined && decoded?.id) {
       where.push('name_norm >= ?');
@@ -404,16 +426,17 @@ export class LocalSourceProvider {
     };
   }
 
-  async listAlbums(ctx, { limit = 50, cursor = null, artistId = null, language = null } = {}) {
+  async listAlbums(ctx, { limit = 50, cursor = null, artistId = null, language = null, includeExternal = false } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
     const safeLimit = clampLimit(limit, 50);
     const decoded = decodeCursor(cursor);
-    const where = ['source = \'local\''];
     const params = [];
     const filter = browseLanguageFilter(language, 't.language');
-    const source = browseEntitySource('albums', 'album_id', language, filter, params);
+    const scope = recordingScope(includeExternal);
+    const where = includeExternal && filter.sql ? [] : ["source = 'local'"];
+    const source = browseEntitySource('albums', 'album_id', language, filter, params, scope);
 
     if (artistId) {
       where.push('artist_id = ?');
@@ -421,7 +444,7 @@ export class LocalSourceProvider {
     }
     if (filter.sql) {
       where.push(`EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = albums.id
-        AND t.source = 'local' AND t.availability = 'available' AND ${filter.sql})`);
+        AND ${scope} AND t.availability = 'available' AND ${filter.sql})`);
       params.push(...filter.bindings);
     }
     if (decoded?.titleNorm !== undefined && decoded?.id) {
@@ -461,15 +484,18 @@ export class LocalSourceProvider {
       throw new SourceError('INVALID_REQUEST', 'Track title is required', 400);
     }
 
-    const artistDisplay = String(payload.artist ?? payload.artistDisplay ?? '').trim();
-    const albumDisplay = String(payload.album ?? payload.albumDisplay ?? '').trim();
+    const rawArtist = String(payload.artist ?? payload.artistDisplay ?? '').trim();
+    const rawAlbum = String(payload.album ?? payload.albumDisplay ?? '').trim();
     const mediaRef = payload.mediaRef ?? payload.media_ref ?? null;
     const coverRef = payload.coverRef ?? payload.cover_ref ?? null;
     const accountId = String(ctx?.session?.account?.accountId || ctx?.accountId || 'system');
     const fingerprint = clientRequestId ? await sha256Hex(JSON.stringify([
-      title, artistDisplay, albumDisplay, mediaRef, coverRef, payload.mediaType ?? 'audio',
+      title, rawArtist, rawAlbum, mediaRef, coverRef, payload.mediaType ?? 'audio',
       payload.duration ?? payload.durationSec ?? null, payload.language ?? null,
       payload.artistId ?? null, payload.albumId ?? null, payload.trackNumber ?? null, payload.discNumber ?? null,
+      ...(payload.artistIds !== undefined || payload.albumArtistId !== undefined
+        || payload.albumArtist !== undefined || payload.year !== undefined || payload.albumId === null
+        ? [payload.artistIds, payload.albumArtistId, payload.albumArtist, payload.year, payload.albumId === null] : []),
     ])) : null;
     const replay = await readUploadReceipt(db, accountId, clientRequestId, fingerprint);
     if (replay) return replay;
@@ -481,70 +507,8 @@ export class LocalSourceProvider {
 
     const statements = [];
 
-    let artistId = payload.artistId ? String(payload.artistId).trim() : null;
-    if (!artistId && artistDisplay) {
-      const { title_norm: artistNorm, romanized_norm: romanized, search_grams: grams } =
-        buildTrackSearchFields({ title: artistDisplay });
-      const artistHash = (await sha256Hex(`local:artist:${artistNorm}`)).slice(0, 24);
-      artistId = `art_loc_${artistHash}`;
-      statements.push(db.prepare(`
-        INSERT INTO artists (id, source, source_id, name, name_norm, romanized_norm, search_grams, cover_ref, metadata_json, created_at, updated_at)
-        VALUES (?, 'local', ?, ?, ?, ?, ?, ?, '{}', ?, ?)
-        ON CONFLICT(source, source_id) DO UPDATE SET
-          name = excluded.name,
-          name_norm = excluded.name_norm,
-          romanized_norm = excluded.romanized_norm,
-          search_grams = excluded.search_grams,
-          cover_ref = COALESCE(excluded.cover_ref, artists.cover_ref),
-          updated_at = excluded.updated_at
-      `).bind(
-        artistId,
-        artistNorm,
-        artistDisplay,
-        artistNorm,
-        romanized,
-        grams,
-        payload.artistCoverRef ?? null,
-        now,
-        now,
-      ));
-    }
-
-    let albumId = payload.albumId ? String(payload.albumId).trim() : null;
-    if (!albumId && albumDisplay) {
-      const { title_norm: albumNorm, romanized_norm: romanized, search_grams: grams } =
-        buildTrackSearchFields({ title: albumDisplay });
-      const albumSourceKey = `${albumNorm}:${artistId || ''}`;
-      const albumHash = (await sha256Hex(`local:album:${albumSourceKey}`)).slice(0, 24);
-      albumId = `alb_loc_${albumHash}`;
-      statements.push(db.prepare(`
-        INSERT INTO albums (id, source, source_id, title, title_norm, romanized_norm, search_grams, artist_display, artist_id, year, cover_ref, metadata_json, created_at, updated_at)
-        VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)
-        ON CONFLICT(source, source_id) DO UPDATE SET
-          title = excluded.title,
-          title_norm = excluded.title_norm,
-          romanized_norm = excluded.romanized_norm,
-          search_grams = excluded.search_grams,
-          artist_display = CASE WHEN excluded.artist_display <> '' THEN excluded.artist_display ELSE albums.artist_display END,
-          artist_id = COALESCE(excluded.artist_id, albums.artist_id),
-          year = COALESCE(excluded.year, albums.year),
-          cover_ref = COALESCE(excluded.cover_ref, albums.cover_ref),
-          updated_at = excluded.updated_at
-      `).bind(
-        albumId,
-        albumSourceKey,
-        albumDisplay,
-        albumNorm,
-        romanized,
-        grams,
-        artistDisplay,
-        artistId,
-        Number.isInteger(payload.year) ? payload.year : null,
-        payload.coverRef ?? payload.cover_ref ?? null,
-        now,
-        now,
-      ));
-    }
+    const { artistId, artistDisplay, album, albumDisplay, contributors } =
+      await resolveCatalogCredits(db, statements, payload, now);
 
     const mediaType = payload.mediaType === 'video' ? 'video' : 'audio';
     const loudness = parseLoudnessPair(payload);
@@ -576,7 +540,7 @@ export class LocalSourceProvider {
         created_at, updated_at
       ) VALUES (
         ?, ?, 'local', ?, ?,
-        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ${album.sql},
         ?, ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?,
@@ -593,7 +557,7 @@ export class LocalSourceProvider {
       artistDisplay,
       albumDisplay,
       artistId,
-      albumId,
+      ...album.bindings,
       trackNumber,
       discNumber,
       durationSec,
@@ -614,6 +578,8 @@ export class LocalSourceProvider {
       now,
       now,
     ));
+
+    writeContributors(db, statements, trackId, contributors);
 
     if (loudness.provided && !loudness.clear) {
       statements.push(upsertTrackAudioPropertiesStatement(
@@ -670,64 +636,13 @@ export class LocalSourceProvider {
     if (!title) {
       throw new SourceError('INVALID_REQUEST', 'Track title cannot be empty', 400);
     }
-    const artistDisplay = patch.artist !== undefined
-      ? String(patch.artist ?? '').trim()
-      : (patch.artistDisplay !== undefined ? String(patch.artistDisplay ?? '').trim() : existing.artist_display);
-    const albumDisplay = patch.album !== undefined
-      ? String(patch.album ?? '').trim()
-      : (patch.albumDisplay !== undefined ? String(patch.albumDisplay ?? '').trim() : existing.album_display);
-
-    let artistId = patch.artistId !== undefined ? patch.artistId : existing.artist_id;
-    let albumId = patch.albumId !== undefined ? patch.albumId : existing.album_id;
     const statements = [db.prepare(`INSERT INTO audit_events (actor_account_id, action, target_type, target_id, created_at)
       VALUES (?, CASE WHEN EXISTS (SELECT 1 FROM tracks WHERE id = ? AND source = 'local' AND updated_at = ?)
         THEN 'catalog.track.update' END, 'track', ?, ?)`)
       .bind(ctx?.session?.account?.accountId ?? ctx?.accountId ?? null, id, existing.updated_at, id, now)];
-
-    if ((patch.artist !== undefined || patch.artistDisplay !== undefined) && patch.artistId === undefined) {
-      if (artistDisplay) {
-        const { title_norm: artistNorm, romanized_norm: romanized, search_grams: grams } =
-          buildTrackSearchFields({ title: artistDisplay });
-        const artistHash = (await sha256Hex(`local:artist:${artistNorm}`)).slice(0, 24);
-        artistId = `art_loc_${artistHash}`;
-        statements.push(db.prepare(`
-          INSERT INTO artists (id, source, source_id, name, name_norm, romanized_norm, search_grams, metadata_json, created_at, updated_at)
-          VALUES (?, 'local', ?, ?, ?, ?, ?, '{}', ?, ?)
-          ON CONFLICT(source, source_id) DO UPDATE SET
-            name = excluded.name,
-            name_norm = excluded.name_norm,
-            romanized_norm = excluded.romanized_norm,
-            search_grams = excluded.search_grams,
-            updated_at = excluded.updated_at
-        `).bind(artistId, artistNorm, artistDisplay, artistNorm, romanized, grams, now, now));
-      } else {
-        artistId = null;
-      }
-    }
-
-    if ((patch.album !== undefined || patch.albumDisplay !== undefined) && patch.albumId === undefined) {
-      if (albumDisplay) {
-        const { title_norm: albumNorm, romanized_norm: romanized, search_grams: grams } =
-          buildTrackSearchFields({ title: albumDisplay });
-        const albumSourceKey = `${albumNorm}:${artistId || ''}`;
-        const albumHash = (await sha256Hex(`local:album:${albumSourceKey}`)).slice(0, 24);
-        albumId = `alb_loc_${albumHash}`;
-        statements.push(db.prepare(`
-          INSERT INTO albums (id, source, source_id, title, title_norm, romanized_norm, search_grams, artist_display, artist_id, metadata_json, created_at, updated_at)
-          VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)
-          ON CONFLICT(source, source_id) DO UPDATE SET
-            title = excluded.title,
-            title_norm = excluded.title_norm,
-            romanized_norm = excluded.romanized_norm,
-            search_grams = excluded.search_grams,
-            artist_display = excluded.artist_display,
-            artist_id = COALESCE(excluded.artist_id, albums.artist_id),
-            updated_at = excluded.updated_at
-        `).bind(albumId, albumSourceKey, albumDisplay, albumNorm, romanized, grams, artistDisplay, artistId, now, now));
-      } else {
-        albumId = null;
-      }
-    }
+    const { artistId, artistDisplay, album, albumDisplay, contributors } =
+      await resolveCatalogCredits(db, statements, patch, now, existing);
+    writeContributors(db, statements, id, contributors, true);
 
     const ftsFields = buildTrackSearchFields({ title, artist: artistDisplay, album: albumDisplay });
     const mediaRef = patch.mediaRef !== undefined ? patch.mediaRef : existing.media_ref;
@@ -745,9 +660,9 @@ export class LocalSourceProvider {
     const capabilitiesJson = patch.capabilities !== undefined
       ? JSON.stringify(patch.capabilities)
       : existing.capabilities_json;
-    const metadataJson = patch.metadata !== undefined
-      ? JSON.stringify(patch.metadata)
-      : existing.metadata_json;
+    const metadata = patch.metadata !== undefined ? patch.metadata : JSON.parse(existing.metadata_json);
+    if (patch.language !== undefined && patch.language !== existing.language) metadata.languageSource = 'manual';
+    const metadataJson = JSON.stringify(metadata);
 
     if (loudness.provided && !loudness.clear) {
       statements.push(upsertTrackAudioPropertiesStatement(
@@ -770,7 +685,7 @@ export class LocalSourceProvider {
         artist_display = ?,
         album_display = ?,
         artist_id = ?,
-        album_id = ?,
+        album_id = ${album.sql},
         track_number = ?,
         disc_number = ?,
         duration_sec = ?,
@@ -799,7 +714,7 @@ export class LocalSourceProvider {
       artistDisplay,
       albumDisplay,
       artistId,
-      albumId,
+      ...album.bindings,
       patch.trackNumber !== undefined ? patch.trackNumber : existing.track_number,
       patch.discNumber !== undefined ? patch.discNumber : existing.disc_number,
       patch.duration !== undefined
@@ -843,42 +758,40 @@ export class LocalSourceProvider {
     return updateLocalTrackLoudness(ctx, id, payload);
   }
 
-  async deleteTrack(ctx, id, { hard = false, expectedUpdatedAt } = {}) {
+  async deleteTrack(ctx, id, { expectedUpdatedAt } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
     const existing = await db.prepare('SELECT id, updated_at FROM tracks WHERE id = ? AND source = \'local\'')
       .bind(id)
       .first();
-    if (!existing) {
-      return { deleted: false, softDeleted: false, id };
-    }
+    if (!existing) return { deleted: false, id };
     if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== existing.updated_at) {
       throw new SourceError('CONFLICT', 'The catalog track changed', 409);
     }
 
+    // Only the track row and its own dependent rows (credits, loudness,
+    // upload receipt, non-ready lyric lookup state) may go away. Anything a
+    // member can still reach through playlists, playback, resume, history or
+    // saved lyrics keeps the recording metadata in place. The media object is
+    // never deleted here, whether the row is removed or the delete is refused.
+    const bindings = [id, id, id, id, id, id, id];
+    const inUse = async () => Boolean((await db.prepare(`SELECT ${trackReference('?')} AS used`)
+      .bind(...bindings).first())?.used);
+    if (await inUse()) throw trackInUse();
+
     try {
-      const res = await db.prepare("DELETE FROM tracks WHERE id = ? AND source = 'local' AND updated_at = ?")
-        .bind(id, existing.updated_at).run();
-      if ((res?.meta?.changes ?? 0) > 0) {
-        return { deleted: true, softDeleted: false, id };
-      }
+      const res = await db.prepare(`DELETE FROM tracks WHERE id = ? AND source = 'local' AND updated_at = ?
+        AND NOT ${trackReference('tracks.id')}`).bind(id, existing.updated_at).run();
+      if ((res?.meta?.changes ?? 0) > 0) return { deleted: true, id };
+      // The row survived the atomic guard: either a reference was added after
+      // the read above, or the track changed/was removed. Report which one.
+      if (await inUse()) throw trackInUse();
     } catch (err) {
-      if (hard || !/FOREIGN KEY constraint failed/iu.test(err?.message || '')) {
-        throw err;
-      }
+      if (/FOREIGN KEY constraint failed/iu.test(err?.message || '')) throw trackInUse();
+      throw err;
     }
-
-    const now = new Date(Math.max(Date.now(), Date.parse(existing.updated_at) + 1)).toISOString();
-    const result = await db.prepare(`
-      UPDATE tracks
-      SET availability = 'deleted', updated_at = ?
-      WHERE id = ? AND source = 'local' AND updated_at = ?
-      RETURNING id
-    `).bind(now, id, existing.updated_at).first();
-    if (!result) throw new SourceError('CONFLICT', 'The catalog track changed', 409);
-
-    return { deleted: true, softDeleted: true, id };
+    throw new SourceError('CONFLICT', 'The catalog track changed', 409);
   }
 
   async streamMedia(ctx, trackRow, request) {

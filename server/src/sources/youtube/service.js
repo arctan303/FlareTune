@@ -3,6 +3,7 @@ import { DEFAULT_YOUTUBE_CONFIG } from './config.js';
 import { createYouTubeCache } from './cache.js';
 import { DEFAULT_AVAILABILITY, albumResult, item } from './normalize.js';
 import { createSessionManager } from './upstream.js';
+import { originalAudioLanguage } from './audioLanguage.js';
 import { createPlayer } from './player.js';
 import { streamResponse, imageResponse } from './media.js';
 import { pagedSearch, pagedArtist, SearchContinuationError } from './pagination.js';
@@ -60,6 +61,10 @@ export function createYouTubeService({
   };
 
   const result = {
+    async cachedAudioLanguage(id) {
+      return player.cachedAudioLanguage?.(id) ?? null;
+    },
+
     async projectSearchDisplayTitles(tracks, options = {}) {
       const resolver = createOriginalTitleResolver({
         ...(services.originalTitleFetch ? { fetchImpl: services.originalTitleFetch } : {}),
@@ -145,6 +150,7 @@ export function createYouTubeService({
           DEFAULT_AVAILABILITY,
         );
         if (!song?.title) return null;
+        song.language = originalAudioLanguage(info);
         return useSharedCache ? remember(song, hl, config.region) : song;
       })().finally(() => activeMetadata.delete(key));
 

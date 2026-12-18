@@ -1,6 +1,6 @@
 {
   "name": "flaretune",
-  "version": "1.0.1",
+  "version": "1.0.4",
   "description": "A self-hosted personal audio streaming application for Cloudflare Workers.",
   "private": true,
   "type": "module",
@@ -63,7 +63,7 @@
         "description": "FlareTune stores audio, artwork, and generated lyric artifacts in this private R2 bucket."
       },
       "SETUP_SECRET": {
-        "description": "Generate a high-entropy secret. It claims a new instance and encrypts saved AI keys, the optional Google Client Secret, opt-in Subsonic password copies and optional Xiaomi authorization. Rotating it requires re-entering AI/Google secrets, reconnecting Xiaomi and re-enabling Subsonic; it cannot reset an administrator."
+        "description": "Generate a high-entropy secret. It claims a new instance and encrypts saved AI keys, the optional Google Client Secret and opt-in Subsonic password copies. Rotating it requires re-entering AI/Google secrets and re-enabling Subsonic; it cannot reset an administrator."
       }
     }
   },
@@ -78,6 +78,7 @@
     "lucide-react": "^0.378.0",
     "marked": "^18.0.10",
     "music-metadata": "^11.16.0",
+    "opencc-js": "1.4.2",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "yaml": "2.9.0",

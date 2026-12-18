@@ -13,6 +13,8 @@ import FullscreenPlayerSurface from './components/FullscreenPlayerSurface.jsx';
 import { createRetryablePlayerImport } from './utils/retryablePlayerImport.js';
 import AddToPlaylistModal from './components/AddToPlaylistModal.jsx';
 import QuickSongEditDialog from './components/QuickSongEditDialog.jsx';
+import { publishSongUpdate } from './utils/quickSongEditPatch.js';
+import { useCatalogIdentitySync } from './hooks/useCatalogIdentitySync.js';
 import { usePlayerStore } from './store/usePlayerStore';
 import { useUIStore, showToast } from './store/useUIStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -28,15 +30,13 @@ import { accountPlaylistsStore, refreshAccountBrowsing } from './accountPlaylist
 import { personalLibraryStore } from './personalLibrary.js';
 import { createBrowseSync } from './services/accountBrowseSync.js';
 import { usePlayStatsStore } from './store/usePlayStatsStore.js';
+import { usePlayHistoryStore } from './store/usePlayHistoryStore.js';
 import { usePlaybackPresentation } from './hooks/usePlaybackPresentation.js';
-import { selectHasRenderableWallpaper, useWallpaperStore } from './store/useWallpaperStore.js';
 import { toShellAuthSession } from './instance/state.js';
 import { parsePathname, parseAppLocation, formatPath, syncBrowserHistory, ensureHistoryScrollEntry, restoreSidebarWorkspaceAfterRejectedBack, SUPPORTED_PAGES, isLyricsWorkspaceRoute } from './utils/navigation.js';
 import DrawerErrorBoundary from './components/drawers/DrawerErrorBoundary.jsx';
 import DrawerFallbackSurface from './components/drawers/DrawerFallbackSurface.jsx';
 import { musicOverviewNeedsBootstrap } from './utils/musicPageState.js';
-import { useNativeSpeakerHost } from './instance/speakerHost.js';
-import { mountSpeakerOutput } from '../../shared/extensions/web/xiaomi-speaker/client/useSpeakerOutput.js';
 import { createLoudnessController } from './utils/loudnessGain.js';
 import { useFavoriteSongAction } from './hooks/useFavoriteSongAction.js';
 import { canReferenceAccountSong } from './utils/musicSource.js';
@@ -63,14 +63,12 @@ const closeFullScreenPlayer = () => {
 const loadPlaylistDrawer = retryDynamicImport(() => import('./components/PlaylistDrawer.jsx'));
 const PlaylistDrawer = React.lazy(loadPlaylistDrawer);
 const AccountPlaylistDrawer = React.lazy(retryDynamicImport(() => import('./components/AccountPlaylistDrawer.jsx')));
-const BackgroundDrawer = React.lazy(retryDynamicImport(() => import('./components/BackgroundDrawer.jsx')));
 
 const OVERLAY_CLOSE_ORDER = [
     ['quickSongEditId', 'closeQuickSongEdit'],
     ['isAddToPlaylistOpen', 'closeAddToPlaylist'],
     ['isAccountPlaylistOpen', 'setIsAccountPlaylistOpen'],
     ['isPlaylistOpen', 'setIsPlaylistOpen'],
-    ['isBackgroundDrawerOpen', 'setIsBackgroundDrawerOpen'],
     ['isFullScreen', 'setIsFullScreen'],
 ];
 
@@ -123,7 +121,7 @@ export default function App({ validatedSession }) {
         setVolume: state.setVolume,
     })));
 
-    const { toastMessage, isDarkMode, setIsDarkMode, isFullScreen, setIsFullScreen, isPlaylistOpen, setIsPlaylistOpen, isBackgroundDrawerOpen, setIsBackgroundDrawerOpen, isAccountPlaylistOpen, isArtistDrawerOpen, setIsArtistDrawerOpen, activeArtistData, isAddToPlaylistOpen, quickSongEditId, isViewingAdmin, isViewingPlaylist, closeViewingPlaylist, visualMotionPhase } = useUIStore(useShallow((state) => ({
+    const { toastMessage, isDarkMode, setIsDarkMode, isFullScreen, setIsFullScreen, isPlaylistOpen, setIsPlaylistOpen, isAccountPlaylistOpen, isArtistDrawerOpen, setIsArtistDrawerOpen, activeArtistData, isAddToPlaylistOpen, quickSongEditId, isViewingAdmin, isViewingPlaylist, closeViewingPlaylist, visualMotionPhase } = useUIStore(useShallow((state) => ({
         toastMessage: state.toastMessage,
         isDarkMode: state.isDarkMode,
         setIsDarkMode: state.setIsDarkMode,
@@ -131,8 +129,6 @@ export default function App({ validatedSession }) {
         setIsFullScreen: state.setIsFullScreen,
         isPlaylistOpen: state.isPlaylistOpen,
         setIsPlaylistOpen: state.setIsPlaylistOpen,
-        isBackgroundDrawerOpen: state.isBackgroundDrawerOpen,
-        setIsBackgroundDrawerOpen: state.setIsBackgroundDrawerOpen,
         isAccountPlaylistOpen: state.isAccountPlaylistOpen,
         isArtistDrawerOpen: state.isArtistDrawerOpen,
         setIsArtistDrawerOpen: state.setIsArtistDrawerOpen,
@@ -155,12 +151,7 @@ export default function App({ validatedSession }) {
     } = useTheme(isDarkMode, setIsDarkMode);
 
     const coverAccent = useCoverAccent();
-    const hasWallpaper = useWallpaperStore(selectHasRenderableWallpaper);
-    const cardBlur = useWallpaperStore((s) => s.cardBlur);
-    const cardSaturate = useWallpaperStore((s) => s.cardSaturate);
-    const cardOpacity = useWallpaperStore((s) => s.cardOpacity);
     const hasOpenedPlaylistDrawer = useOpenedOnce(isPlaylistOpen);
-    const hasOpenedBackgroundDrawer = useOpenedOnce(isBackgroundDrawerOpen);
     const hasOpenedAccountPlaylistDrawer = useOpenedOnce(isAccountPlaylistOpen);
 
     useEffect(() => {
@@ -189,15 +180,11 @@ export default function App({ validatedSession }) {
     if (!loudnessControllerRef.current) {
         loudnessControllerRef.current = createLoudnessController();
     }
-    const speakerHost = useNativeSpeakerHost(audioRef);
-    useEffect(() => {
-        if (speakerHost?.isCurrent() && audioRef.current) return mountSpeakerOutput(speakerHost);
-    }, [speakerHost]);
     const playbackVolume = usePlaybackVolume({ volume, setVolume, audioRef });
-    const { outputEnabled: speakerOutputEnabled, outputError: speakerOutputError } = playbackVolume;
+    const { outputEnabled, outputError } = playbackVolume;
     useEffect(() => {
-        if (speakerOutputEnabled && speakerOutputError) showToast(t(speakerOutputError), 6000);
-    }, [speakerOutputEnabled, speakerOutputError]);
+        if (outputEnabled && outputError) showToast(t(outputError), 6000);
+    }, [outputEnabled, outputError]);
     const hasInitializedPlaylist = useRef(false);
     const initialRouteRef = useRef(null);
     if (!initialRouteRef.current && typeof window !== 'undefined') {
@@ -259,7 +246,6 @@ export default function App({ validatedSession }) {
         isLoading,
         loadError,
         retryMusicData,
-        patchMusicSong,
     } = useMusicData();
     const authInitialized = useUIStore((state) => Boolean(state.authSession.initialized));
     const authenticated = useUIStore((state) => Boolean(state.authSession.authenticated));
@@ -273,6 +259,8 @@ export default function App({ validatedSession }) {
         if (authInitialized && authenticated) setPlaybackSessionReady(true);
     }, [authInitialized, authenticated]);
 
+    useCatalogIdentitySync(authenticated ? accountId : null, csrfToken);
+
     const browseSyncRef = useRef(null);
     const initializingFallbackQueue = useRef(false);
     useLayoutEffect(() => {
@@ -285,6 +273,7 @@ export default function App({ validatedSession }) {
         usePlaybackCheckpointStore.getState().setSubject(subject);
         const playStats = usePlayStatsStore.getState();
         playStats.setSubject(subject);
+        usePlayHistoryStore.getState().setSubject(subject);
         if (!subject) return undefined;
         const generation = accountPlaylistsStore.getState().generation;
         let active = true;
@@ -292,9 +281,25 @@ export default function App({ validatedSession }) {
             && useUIStore.getState().authSession.authenticated
             && useUIStore.getState().authSession.user?.accountId === subject;
         const viewingPlaylistId = () => useUIStore.getState().viewingPlaylistData?.id;
+        const refreshHistory = options => {
+            if (!isCurrent()) return false;
+            const history = usePlayHistoryStore.getState();
+            // Rebuild on a newer device snapshot, while keeping the playing shelf stable.
+            const rebuild = () => options.revision > history.revision && !usePlayerStore.getState().isPlaying;
+            return history.refreshHistory({ ...options, rebuild });
+        };
+        const syncVisibleHistory = () => {
+            if (document.visibilityState !== 'hidden' && navigator.onLine !== false) {
+                void refreshHistory({ revision: usePlayStatsStore.getState().historyRevision });
+            }
+        };
+        const stopHistorySync = usePlayStatsStore.subscribe((state, previous) => {
+            if (state.ownerSubject === subject && state.historyRevision !== previous.historyRevision) syncVisibleHistory();
+        });
         const check = createBrowseSync({
             subject,
             isCurrent,
+            refreshHistory,
             refreshLibrary: async () => {
                 const library = personalLibraryStore.getState();
                 const refreshPersonal = library.subject === subject && library.status !== 'idle';
@@ -312,6 +317,7 @@ export default function App({ validatedSession }) {
         const checkWhileActive = () => {
             if (document.visibilityState === 'hidden' || navigator.onLine === false) return;
             void check();
+            syncVisibleHistory();
             if (isCurrent()) void usePlaybackCheckpointStore.getState().checkEntryCheckpoint();
         };
         const syncCheckpointOnHide = () => {
@@ -325,6 +331,7 @@ export default function App({ validatedSession }) {
         if (document.visibilityState !== 'hidden' && navigator.onLine !== false) {
             void usePlaybackCheckpointStore.getState().checkEntryCheckpoint();
         }
+        syncVisibleHistory();
         void check().finally(() => {
             if (isCurrent() && accountPlaylistsStore.getState().status !== 'error') {
                 void refreshAccountBrowsing({ reuse: true, playlistId: viewingPlaylistId() }).catch(() => {});
@@ -337,6 +344,7 @@ export default function App({ validatedSession }) {
         window.addEventListener('online', checkWhileActive);
         return () => {
             active = false;
+            stopHistorySync();
             browseSyncRef.current = null;
             document.removeEventListener('visibilitychange', checkWhileActive);
             document.removeEventListener('visibilitychange', syncCheckpointOnHide);
@@ -582,7 +590,6 @@ export default function App({ validatedSession }) {
         const ui = useUIStore.getState();
         if (ui.isFullScreen) closeFullScreenPlayer();
         if (ui.isPlaylistOpen) ui.setIsPlaylistOpen(false);
-        if (ui.isBackgroundDrawerOpen) ui.setIsBackgroundDrawerOpen(false);
         if (ui.isAccountPlaylistOpen) ui.setIsAccountPlaylistOpen(false);
         if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
         if (ui.isViewingPlaylist) ui.closeViewingPlaylist();
@@ -658,7 +665,7 @@ export default function App({ validatedSession }) {
     // === 返回键拦截：关闭当前覆盖层而非退出网页 ===
     const prevAnyOpen = useRef(false);
     const secondaryModalOpen = Boolean(quickSongEditId) || isPlaylistOpen
-        || isBackgroundDrawerOpen || isAccountPlaylistOpen || isAddToPlaylistOpen;
+        || isAccountPlaylistOpen || isAddToPlaylistOpen;
     const modalOpen = isFullScreen || secondaryModalOpen;
     const anyOpen = modalOpen || isViewingPlaylist || isViewingAdmin;
     const needsMusicBootstrap = musicOverviewNeedsBootstrap({ activePage, activeRoute, isViewingAdmin, isArtistDrawerOpen });
@@ -688,9 +695,9 @@ export default function App({ validatedSession }) {
         const audio = audioRef.current;
         const controller = loudnessControllerRef.current;
         if (!audio || !controller) return undefined;
-        controller.sync({ audio, song: currentSong, enabled: true, speakerOutputEnabled });
+        controller.sync({ audio, song: currentSong, enabled: !outputEnabled });
         const handlePlayResume = () => {
-            controller.sync({ audio, song: currentSong, enabled: true, speakerOutputEnabled });
+            controller.sync({ audio, song: currentSong, enabled: !outputEnabled });
             controller.resumeIfNeeded();
         };
         audio.addEventListener('play', handlePlayResume);
@@ -699,7 +706,7 @@ export default function App({ validatedSession }) {
             audio.removeEventListener('play', handlePlayResume);
             audio.removeEventListener('playing', handlePlayResume);
         };
-    }, [currentSong, speakerOutputEnabled]);
+    }, [currentSong, outputEnabled]);
     useEffect(() => () => loudnessControllerRef.current?.dispose(), []);
 
     usePlaybackPresentation(currentSong, isPlaying);
@@ -707,9 +714,6 @@ export default function App({ validatedSession }) {
     const rootStyle = {
         ...getShellThemeStyle(activeShellTheme, isDarkMode),
         '--cover-accent': coverAccent,
-        '--card-glass-blur': `${cardBlur}px`,
-        '--card-glass-saturate': `${cardSaturate}%`,
-        '--card-glass-opacity': `${cardOpacity}%`,
         overscrollBehavior: 'none',
     };
 
@@ -719,10 +723,8 @@ export default function App({ validatedSession }) {
             data-shell-theme="fluid"
             data-motion-phase={visualMotionPhase}
             data-motion-profile={motionProfile}
-            data-has-wallpaper={hasWallpaper ? 'true' : 'false'}
             style={rootStyle}
         >
-            {/* 网格点阵背景层 */}
             <ShellEnvironment />
 
             <div className="relative z-10 flex h-full flex-col">
@@ -782,11 +784,6 @@ export default function App({ validatedSession }) {
                    {hasOpenedPlaylistDrawer && <PlaylistDrawer motionProfile={motionProfile} />}
               </Suspense>
             </DrawerErrorBoundary>
-            <DrawerErrorBoundary title={t("背景设置")} isOpen={isBackgroundDrawerOpen} isFullScreen={isFullScreen} panelClassName="sm:w-[480px]" onClose={() => useUIStore.getState().setIsBackgroundDrawerOpen(false)}>
-              <Suspense fallback={<DrawerFallbackSurface title={t('背景设置')} isOpen={isBackgroundDrawerOpen} isFullScreen={isFullScreen} panelClassName="sm:w-[480px]" onClose={() => useUIStore.getState().setIsBackgroundDrawerOpen(false)} />}>
-                   {authenticated && hasOpenedBackgroundDrawer && <BackgroundDrawer />}
-              </Suspense>
-            </DrawerErrorBoundary>
              <DrawerErrorBoundary title={t("个人歌单")} isOpen={isAccountPlaylistOpen} isFullScreen={isFullScreen} panelClassName="sm:w-[440px]" onClose={() => useUIStore.getState().setIsAccountPlaylistOpen(false)}>
                <Suspense fallback={<DrawerFallbackSurface title={t('个人歌单')} isOpen={isAccountPlaylistOpen} isFullScreen={isFullScreen} panelClassName="sm:w-[440px]" onClose={() => useUIStore.getState().setIsAccountPlaylistOpen(false)} />}>
                     {authenticated && hasOpenedAccountPlaylistDrawer && <AccountPlaylistDrawer />}
@@ -794,20 +791,10 @@ export default function App({ validatedSession }) {
              </DrawerErrorBoundary>
             {authenticated && <AddToPlaylistModal />}
             {authenticated && quickSongEditId && <QuickSongEditDialog
-                songId={quickSongEditId}
+                key={accountId + ':' + quickSongEditId} songId={quickSongEditId}
                 onClose={() => useUIStore.getState().closeQuickSongEdit()}
                 onSaved={(song) => {
-                    const patch = { title: song.title, artist: song.artist, album: song.album, language: song.language, cover_url: song.cover_url };
-                    usePlayerStore.getState().patchSongMetadata(song.id, patch);
-                    patchMusicSong(song.id, patch);
-                    useUIStore.setState((state) => ({ playlistSongs: state.playlistSongs.map((item) => item.id === song.id ? { ...item, ...patch } : item) }));
-                    accountPlaylistsStore.setState((state) => ({
-                        details: Object.fromEntries(Object.entries(state.details).map(([id, detail]) => [id, {
-                            ...detail,
-                            songs: Array.isArray(detail.songs) ? detail.songs.map((item) => item.id === song.id ? { ...item, ...patch } : item) : detail.songs,
-                        }])),
-                    }));
-                    window.dispatchEvent(new CustomEvent('flaretune:catalog-song-updated', { detail: { id: song.id, ...patch } }));
+                    publishSongUpdate(song);
                     showToast(t("歌曲信息已更新"));
                 }}
             />}

@@ -210,6 +210,15 @@ test('account change invalidates pending status before it can open another maint
   assert.equal(s.scopes.slice(boundary).includes(null), false);
 });
 
+test('a failed background probe keeps the active player and private session scope', async t => {
+  const s = await gateSubject(t);
+  const before = s.scopes.length;
+  s.dispatch(AUTH_CHECK_FAILED);
+  await flushBackgroundAsync();
+  assert.equal(s.appSession().user.accountId, 'OLD-A');
+  assert.equal(s.scopes.length, before);
+});
+
 for (const authEvent of [AUTH_UPDATED, AUTH_INVALIDATED, AUTH_CHECK_FAILED]) {
   test(`${authEvent} finishes superseded foreground loading without accepting its late result`, async t => {
     const s = await gateSubject(t);

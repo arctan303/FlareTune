@@ -139,3 +139,48 @@ test('language browse routes expose the same track-language membership in all th
   assert.deepEqual(await inspect(await update({ action: 'remove', item: artistRef }), 200), removed);
   assert.deepEqual(await list(member), removed);
 });
+
+test('mixed catalog management reads one indexed page and keeps source edits local to the instance', { timeout: 30_000 }, async t => {
+  const worker = await runtime(t, undefined, { measureD1: true });
+  const call = client(worker);
+  const setup = await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 200);
+  await inspect(await call('/api/auth/setup', {
+    method: 'POST', body: { proof: setup.proof, username: 'owner', password: adminPassword },
+  }), 201);
+  const session = await signIn(call, 'owner', adminPassword);
+  const db = await worker.getD1Database('DB');
+  const id = 'trk_youtube_aBcDefGhijk';
+  const admin = '/api/admin/catalog/tracks';
+  const getPage = async path => {
+    const response = await call(path, { session });
+    const value = await inspect(response, 200);
+    const metrics = JSON.parse(response.headers.get('X-Test-D1'));
+    t.diagnostic(`${path} read ${metrics.read} rows in ${metrics.calls} calls`);
+    assert.ok(metrics.read < 500 && metrics.calls < 12, 'avoid a library scan for an ordinary page');
+    assert.equal(metrics.written, 0);
+    return value.tracks;
+  };
+  await db.prepare(`INSERT INTO tracks(id, source, source_id, title, created_at, updated_at)
+    WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 4096)
+    SELECT 'trk_loc_fixture' || n, 'local', 'fixture' || n, 'Saved', '2026', '2026' FROM numbers`).run();
+  await db.prepare(`INSERT INTO tracks(id, source, source_id, title, created_at, updated_at, source_verified_at, cataloged_at)
+    VALUES (?, 'youtube', 'aBcDefGhijk', 'Original', '2026', '2026', '2026', '2026-01-02')`).bind(id).run();
+  const page = await getPage(admin + '?source=all&limit=30');
+  assert.equal(page.length, 30);
+  assert.equal(page[0].id, id);
+  assert.equal(page[0].cataloged, true);
+  const song = admin + '/' + id;
+  const edited = await inspect(await call(song, { session, method: 'PUT',
+    body: { expectedUpdatedAt: page[0].updatedAt, title: 'Different', artist: 'Added', album: 'Edition' },
+  }), 200);
+  for (const path of [admin + '?source=all&q=Different', admin + '?source=youtube&q=Added',
+    '/api/tracks/search?type=tracks&q=Different']) {
+    assert.deepEqual((await getPage(path)).map(track => track.id), [id]);
+  }
+  const result = await inspect(await call(song, { session, method: 'DELETE',
+    body: { expectedUpdatedAt: edited.updatedAt, confirmDelete: true },
+  }), 200);
+  assert.equal(result.removed, true);
+  assert.deepEqual(await getPage(admin + '?source=youtube'), []);
+  assert.equal((await db.prepare('SELECT title FROM tracks WHERE id = ?').bind(id).first()).title, 'Original');
+});

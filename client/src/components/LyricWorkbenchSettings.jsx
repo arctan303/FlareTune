@@ -1,11 +1,12 @@
 import React from 'react';
+import { Pencil, Plus, Settings2 } from 'lucide-react';
 import { LYRIC_TRANSLATION_TARGETS, MAX_LYRIC_SOURCES } from '../../../shared/lyricSources.js';
 import { translationTargetLabel } from '../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js';
 import { formatNumber, t, useLocale } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
-import SettingsSection from './SettingsSection.jsx';
+import SettingsSection, { SettingsListLink } from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 import SelectControl from './SelectControl.jsx';
@@ -39,7 +40,7 @@ function LoadError({ retry }) {
   </div>;
 }
 
-export default function LyricWorkbenchSettings({ session, policyResource = null }) {
+export default function LyricWorkbenchSettings({ session, policyResource = null, onManageSources }) {
   const accountId = session.user.accountId;
   const options = { expectedAccountId: accountId, csrfToken: session.csrfToken };
   const hasSharedPolicy = Boolean(policyResource);
@@ -61,7 +62,6 @@ export default function LyricWorkbenchSettings({ session, policyResource = null 
   const close = () => { setError(''); setEditor(null); };
   const selection = value => value.aiProfileId === undefined
     ? plans?.find(plan => plan.isDefault)?.id ?? '' : value.aiProfileId ?? '';
-  const selected = data && plans?.find(plan => plan.id === selection(data.value));
   const editorPlan = editor && plans?.find(plan => plan.id === selection(editor.value));
 
   async function save(event) {
@@ -86,18 +86,16 @@ export default function LyricWorkbenchSettings({ session, policyResource = null 
   const change = patch => setEditor(current => ({ ...current, value: { ...current.value, ...patch } }));
 
   return <>
-    <SettingsSection title={t('歌词处理')} action={data && <SettingsButton onClick={() => {
+    <SettingsSection title={t('歌词处理')}
+      meta={data && ([
+        data.value.onlineEnabled && t('联网获取歌词'),
+        data.value.completionEnabled && t('歌词 AI'),
+      ].filter(Boolean).join(' · ') || t('已停用'))}
+      action={data && <SettingsButton variant="icon" title={t('配置')} aria-label={t('配置')} onClick={() => {
       setError(''); setEditor({ value: { ...data.value }, revision: data.revision });
-    }}>{t('配置')}</SettingsButton>}>
+    }}><Settings2 size={16} aria-hidden="true" /></SettingsButton>}>
       {!data && loading && <SettingsSkeleton compact rows={1} />}
       {loadError && <LoadError retry={reload} />}
-      {data && <dl className={selected?.kind === 'deepseek' ? 'grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4' : 'grid gap-3 text-sm sm:grid-cols-3'}>
-        <div><dt className="text-[var(--muted)]">{t('联网获取歌词')}</dt><dd>{t(data.value.onlineEnabled ? '已启用' : '已停用')}</dd></div>
-        <div><dt className="text-[var(--muted)]">{t('启用歌词 AI')}</dt><dd>{t(data.value.completionEnabled ? '已启用' : '已停用')}</dd></div>
-        {selected?.kind === 'deepseek' && <div><dt className="text-[var(--muted)]">{t('思考模式')}</dt><dd>{t(data.value.thinkingEnabled ? '已启用' : '已停用')}</dd></div>}
-        <div className="min-w-0 break-words"><dt className="text-[var(--muted)]">{t('AI 模型方案')}</dt>
-          <dd>{selected?.name || t(plans ? '未设置' : plansLoading ? '正在加载…' : '暂时无法验证')}</dd></div>
-      </dl>}
       {data && editor && <SettingsEditDialog title={t('歌词处理')} size="medium" busy={busy} onClose={close} message={error}>
         <form className="space-y-4" onSubmit={save}>
           <div className="settings-form-group">
@@ -131,11 +129,11 @@ export default function LyricWorkbenchSettings({ session, policyResource = null 
         </form>
       </SettingsEditDialog>}
     </SettingsSection>
-    <LyricSourcesSettings options={options} onlineEnabled={data?.value.onlineEnabled === true} />
+    <LyricSourcesSettings onManage={onManageSources} options={options} onlineEnabled={data?.value.onlineEnabled === true} />
   </>;
 }
 
-function LyricSourcesSettings({ options, onlineEnabled }) {
+export function LyricSourcesSettings({ options, onlineEnabled, onManage }) {
   const accountId = options.expectedAccountId;
   const load = React.useCallback(signal => instanceRequest(sourcePath, { expectedAccountId: accountId, signal }).then(result => result.setting), [accountId]);
   const { data, setData, loading, error: loadError, refresh } = useSettingsResource(load);
@@ -182,9 +180,12 @@ function LyricSourcesSettings({ options, onlineEnabled }) {
     }
   }
 
+  if (onManage) return <SettingsListLink title={t('歌词源')} onClick={onManage}
+    count={data ? formatNumber(sources.length + 1) : loadError ? t('暂时无法验证') : '…'} />;
+
   return <>
     <SettingsSection title={t('歌词源')} action={data &&
-      <SettingsButton disabled={atLimit} onClick={() => open(null)}>{t('添加源')}</SettingsButton>}>
+      <SettingsButton variant="icon" disabled={atLimit} title={t('添加源')} aria-label={t('添加源')} onClick={() => open(null)}><Plus size={18} aria-hidden="true" /></SettingsButton>}>
       {!data && loading && <SettingsSkeleton compact rows={1} />}
       {loadError && <LoadError retry={reload} />}
       {data && <>
@@ -195,7 +196,7 @@ function LyricSourcesSettings({ options, onlineEnabled }) {
             <div className="min-w-0 break-words">
               <p>{source.name}</p><p className="text-xs text-[var(--muted)]">{[t(source.enabled ? '已启用' : '已停用'), source.note].filter(Boolean).join(' · ')}</p>
             </div>
-            <SettingsButton aria-label={t('配置') + ' · ' + source.name} onClick={() => open(source)}>{t('配置')}</SettingsButton>
+            <SettingsButton variant="icon" title={t('配置')} aria-label={t('配置') + ' · ' + source.name} onClick={() => open(source)}><Pencil size={15} aria-hidden="true" /></SettingsButton>
           </li>)}
         </ul>
         {atLimit && <p className="text-xs text-[var(--muted)]">{t('最多添加 {count} 个歌词源。', { count: MAX_LYRIC_SOURCES })}</p>}

@@ -57,7 +57,9 @@ function createInstrumentedD1(t) {
       sqlite.exec('BEGIN');
       try {
         const results = [];
-        for (const stmt of statements) results.push(await stmt.run());
+        for (const stmt of statements) {
+          results.push(await (/^\s*(?:SELECT|WITH)\b/iu.test(stmt.sql) ? stmt.all() : stmt.run()));
+        }
         sqlite.exec('COMMIT');
         return results;
       } catch (err) {
@@ -134,7 +136,7 @@ function createR2Mock() {
   };
 }
 
-test('createTrackIdempotent supports clientRequestId retry, shared artists/albums, update, and soft/hard delete', async (t) => {
+test('createTrackIdempotent supports clientRequestId retry, shared artists/albums, update and reference-safe delete', async (t) => {
   const db = createInstrumentedD1(t);
   const local = new LocalSourceProvider();
   const bucket = createR2Mock();
@@ -222,12 +224,12 @@ test('createTrackIdempotent supports clientRequestId retry, shared artists/album
   assert.equal((await local.search(ctx, { query: '群青', type: 'tracks' })).tracks.length, 0);
   assert.equal((await local.search(ctx, { query: 'ハルジオン', type: 'tracks' })).tracks.length, 1);
 
-  // Unreferenced track hard deletes cleanly
+  // An unreferenced track deletes cleanly
   const hardDel = await local.deleteTrack(ctx, second.track.id);
-  assert.deepEqual(hardDel, { deleted: true, softDeleted: false, id: second.track.id });
+  assert.deepEqual(hardDel, { deleted: true, id: second.track.id });
   assert.equal(await local.getTrack(ctx, second.track.id), null);
 
-  // Referenced track in member_playlist_items triggers soft delete (availability = 'deleted')
+  // A playlist (including favorites) reference rejects deletion without changing the recording
   const now = new Date().toISOString();
   db.sqlite.prepare(`
     INSERT INTO accounts (account_id, username, display_name, role, status, created_at, updated_at)
@@ -242,11 +244,15 @@ test('createTrackIdempotent supports clientRequestId retry, shared artists/album
     VALUES ('pl_u1', ?, 1, ?)
   `).run(first.track.id, now);
 
-  const softDel = await local.deleteTrack(ctx, first.track.id);
-  assert.deepEqual(softDel, { deleted: true, softDeleted: true, id: first.track.id });
-  const softRow = await local.getTrack(ctx, first.track.id);
-  assert.equal(softRow.availability.status, 'deleted');
-  assert.equal((await local.search(ctx, { query: '夜に駆ける', type: 'tracks' })).tracks.length, 0);
+  const before = db.sqlite.prepare('SELECT * FROM tracks WHERE id = ?').get(first.track.id);
+  await assert.rejects(() => local.deleteTrack(ctx, first.track.id), { code: 'TRACK_IN_USE', status: 409 });
+  assert.deepEqual(db.sqlite.prepare('SELECT * FROM tracks WHERE id = ?').get(first.track.id), before);
+  assert.equal(before.availability, 'available');
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM member_playlist_items WHERE track_id = ?')
+    .get(first.track.id).n, 1);
+  assert.ok(await bucket.head('media/audio/0123456789abcdef.mp3'), 'media stays in storage');
+  assert.equal((await local.getTrack(ctx, first.track.id)).availability.status, 'available');
+  assert.equal((await local.search(ctx, { query: '夜に駆ける', type: 'tracks' })).tracks.length, 1);
 });
 
 test('artist and album searches page over all indexed matches including CJK and romaji', async (t) => {

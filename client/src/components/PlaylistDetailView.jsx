@@ -1,7 +1,6 @@
 import { t } from '../i18n/index.js';
 import React from 'react';
 import {
-    ArrowUpDown,
     CheckSquare,
     ChevronRight,
     Disc3,
@@ -13,12 +12,13 @@ import {
     Play,
     RefreshCw,
     Save,
+    Search,
     Shuffle,
     Trash2,
     X,
 } from 'lucide-react';
 import usePlaylistEditor from '../hooks/usePlaylistEditor.js';
-import LazyImage from './LazyImage';
+import { playlistSongView } from '../utils/playlistSongView.js';
 import PlaylistEditableTracks from './PlaylistEditableTracks.jsx';
 import PageBackButton from './PageBackButton.jsx';
 import PlaylistCover from './PlaylistCover';
@@ -34,7 +34,6 @@ import UserImageEditor from './UserImageEditor.jsx';
 import { accountPlaylistsStore } from '../accountPlaylists.js';
 import { localizeLibraryPlaylist } from '../constants/roamLanguages.js';
 import { enqueueWithFeedback, playShuffledWithFeedback } from '../services/playerActions.js';
-import { usePlayHistoryStore } from '../store/usePlayHistoryStore.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { showToast } from '../store/useUIStore.js';
 
@@ -108,53 +107,64 @@ export default function PlaylistDetailView({
 
     const [isDescriptionOpen, setIsDescriptionOpen] = React.useState(false);
     const [viewSort, setViewSort] = React.useState('default');
+    const [query, setQuery] = React.useState('');
+    const [searchOpen, setSearchOpen] = React.useState(false);
+    const [sourceFilter, setSourceFilter] = React.useState('');
+    const searchInputRef = React.useRef(null);
     const [isSelecting, setIsSelecting] = React.useState(false);
     const [selectedIds, setSelectedIds] = React.useState(() => new Set());
     const [isBatchRemoving, setIsBatchRemoving] = React.useState(false);
 
     React.useEffect(() => {
         setViewSort('default');
+        setSourceFilter('');
+        setQuery('');
+        setSearchOpen(false);
         setIsSelecting(false);
         setSelectedIds(new Set());
     }, [playlist?.id]);
+    React.useEffect(() => {
+        if (searchOpen) searchInputRef.current?.focus();
+    }, [searchOpen]);
 
-    const sortedSongs = React.useMemo(() => {
-        if (!Array.isArray(playlistSongs) || viewSort === 'default') return playlistSongs || [];
-        const copy = [...playlistSongs];
-        if (viewSort === 'title') {
-            copy.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
-        } else if (viewSort === 'artist') {
-            copy.sort((a, b) => String(a.artist || '').localeCompare(String(b.artist || '')));
-        } else if (viewSort === 'duration') {
-            copy.sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0));
-        } else if (viewSort === 'reverse') {
-            copy.reverse();
-        }
-        return copy;
-    }, [playlistSongs, viewSort]);
+    const { sources, visible: sortedSongs, playable } = React.useMemo(() => playlistSongView(playlistSongs ?? [], {
+        source: isPersonalPlaylist ? sourceFilter : '',
+        query: isPersonalPlaylist ? query : '',
+        sort: viewSort,
+    }), [playlistSongs, isPersonalPlaylist, sourceFilter, query, viewSort]);
 
-    const playbackCollectionKey = usePlayerStore((state) => state.playbackCollectionKey);
+    // A narrower view must not silently retain selected tracks outside the result.
+    React.useEffect(() => {
+        if (!isSelecting) return;
+        if (!sortedSongs.length) setIsSelecting(false);
+        setSelectedIds(prev => {
+            const next = new Set(sortedSongs.map(song => String(song.id)).filter(id => prev.has(id)));
+            return next.size === prev.size ? prev : next;
+        });
+    }, [isSelecting, sortedSongs]);
+
     const collectionKey = playlist?.id ? `playlist:${playlist.source || ''}:${playlist.id}` : null;
-    const isPlaylistActive = Boolean(collectionKey && currentSong && playbackCollectionKey === collectionKey
-        && sortedSongs.some((song) => String(song.id) === String(currentSong.id)));
+    const activeQueue = usePlayerStore(state => collectionKey && state.playbackCollectionKey === collectionKey
+        ? state.playlist : null);
+    const isPlaylistActive = React.useMemo(() => {
+        if (!activeQueue || !currentSong || activeQueue.length !== playable.length) return false;
+        const members = new Set(playable.map(song => song.id));
+        return members.has(currentSong.id) && activeQueue.every(song => members.has(song.id));
+    }, [activeQueue, currentSong, playable]);
     const isPlaylistPlaying = isPlaylistActive && isPlaying;
 
-    const recordPlaylistHistory = React.useCallback(() => {
-        if (!playlist?.id || isDailyRecommend) return;
-        usePlayHistoryStore.getState().recordCollectionPlay({
-            id: playlist.id,
-            kind: 'playlist',
-            source: playlist.source || (isPersonalPlaylist ? 'member' : 'system'),
+    const playbackOptions = {
+        collectionKey,
+        origin: isPersonalPlaylist && !isDailyRecommend && playlist?.id ? {
+            kind: 'playlist', id: String(playlist.id), source: 'member',
             title: playlist.kind === 'favorite' ? t('我的收藏') : playlist.name,
             coverUrl: ambientCoverUrl || playlist.customCoverUrl || '',
-            songCount: playlistSongs.length,
-        });
-    }, [ambientCoverUrl, isDailyRecommend, isPersonalPlaylist, playlist, playlistSongs.length]);
+        } : undefined,
+    };
 
     const handlePlayAll = () => {
-        if (!sortedSongs.length) return;
-        recordPlaylistHistory();
-        onPlaySong(sortedSongs[0], sortedSongs, { collectionKey });
+        if (!playable.length) return;
+        onPlaySong(playable[0], playable, playbackOptions);
     };
 
     const handlePrimaryPlay = () => {
@@ -166,9 +176,8 @@ export default function PlaylistDetailView({
     };
 
     const handleShuffle = (event) => {
-        if (!sortedSongs.length) return;
-        recordPlaylistHistory();
-        playShuffledWithFeedback(sortedSongs, event, { collectionKey });
+        if (!playable.length) return;
+        playShuffledWithFeedback(playable, event, playbackOptions);
     };
 
     const toggleSelectSong = (song) => {
@@ -192,10 +201,9 @@ export default function PlaylistDetailView({
         }
         setIsBatchRemoving(true);
         try {
-            const currentState = accountPlaylistsStore.getState();
-            const currentDetail = currentState.details[playlist.id] || currentState.playlists.find((p) => p.id === playlist.id);
-            const revision = currentDetail?.revision ?? playlist.revision ?? 1;
-            await currentState.removeSongs(playlist.id, targetSongs.map((s) => String(s.id)), revision);
+            await accountPlaylistsStore.getState().removeSongs(
+                playlist.id, targetSongs.map(song => String(song.id)), playlist.revision,
+            );
             showToast(isFav
                 ? t('已取消收藏 {p0} 首歌曲', { p0: targetSongs.length })
                 : t('已从歌单移出 {p0} 首歌曲', { p0: targetSongs.length }));
@@ -222,16 +230,11 @@ export default function PlaylistDetailView({
         draftSongs,
         isSaving,
         errorMsg,
-        dragState,
         handleStartEdit,
         handleCancelEdit,
         handleSaveAll,
         handleDeletePlaylist,
-        moveSong,
         removeSongFromDraft,
-        beginPointerDrag,
-        movePointerDrag,
-        finishPointerDrag,
     } = usePlaylistEditor({ playlist, playlistInfo, playlistSongs, onClose });
 
     const sortMenuItems = isLibraryCategory ? [
@@ -244,10 +247,20 @@ export default function PlaylistDetailView({
         onClick: () => setViewSort(opt.key),
     }));
 
+    const sourceMenuItems = isPersonalPlaylist && (sources.length > 1 || sourceFilter) ? [
+        { key: 'div-source', divider: true },
+        ...['', ...sources].map((key) => ({
+            key: `source-${key || 'all'}`,
+            label: !key ? t('全部来源') : key === 'local' ? t('本地曲库') : key === 'youtube' ? 'YouTube Music' : key.toUpperCase(),
+            checked: sourceFilter === key,
+            onClick: () => setSourceFilter(key),
+        })),
+    ] : [];
+
     const moreMenuItems = [
-        sortedSongs.length > 0 && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
-        sortedSongs.length > 0 && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
-        sortedSongs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(sortedSongs, e) },
+        playable.length > 0 && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
+        playable.length > 0 && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
+        playable.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(playable, e, playbackOptions) },
         isDailyRecommend && onRefreshDailyRecommend && {
             key: 'refresh',
             label: isRefreshingDailyRecommend ? t('刷新中…') : t('换一批'),
@@ -261,12 +274,14 @@ export default function PlaylistDetailView({
             icon: CheckSquare,
             onClick: () => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); },
         },
-        isPersonalPlaylist && {
+        isPersonalPlaylist && playlist?.kind === 'regular' && {
             key: 'edit',
-            label: playlist?.kind === 'favorite' ? t('调整顺序') : t('编辑歌单'),
+            label: t('编辑歌单'),
             icon: Pencil,
             onClick: () => { setIsSelecting(false); setSelectedIds(new Set()); handleStartEdit(); },
         },
+        ...(playlistSongs.length > 1 ? [{ key: 'div-sort', divider: true }, ...sortMenuItems] : []),
+        ...sourceMenuItems,
         isPersonalPlaylist && playlist?.kind === 'regular' && { key: 'div-danger', divider: true },
         isPersonalPlaylist && playlist?.kind === 'regular' && {
             key: 'delete',
@@ -282,17 +297,53 @@ export default function PlaylistDetailView({
             {!isViewingPlaylist && <PendingPlaylistDetail loadState={loadState} onClose={onClose} onRetry={onRetry} headingRef={headingRef} />}
             {isViewingPlaylist && (
                 <div className={`app-page playlist-detail detail-page-shell pb-24 w-full ${leaving ? 'playlist-detail-leave' : 'playlist-detail-enter'}`}>
-                        {/* 顶部导航栏：左返回，右排序 + 三点菜单 */}
+                        {/* 顶部导航栏：左返回，右最多 2 钮（搜索展开 + 三点菜单收纳排序与来源） */}
                         <div className="detail-page-topbar">
                             <PageBackButton onClick={onClose} />
                             {!isEditing && (
                                 <div className="detail-page-topbar__right">
-                                    {sortedSongs.length > 1 && (
-                                        <DetailMoreMenu
-                                            icon={ArrowUpDown}
-                                            label={t('排序方式')}
-                                            items={sortMenuItems}
-                                        />
+                                    {isPersonalPlaylist && playlistSongs.length > 0 && (
+                                        searchOpen ? (
+                                            <div className="search-bar-wrap flex h-10 w-56 sm:w-72 items-center gap-2 rounded-full pl-3.5 pr-1">
+                                                <Search size={15} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
+                                                <input
+                                                    ref={searchInputRef}
+                                                    type="text"
+                                                    inputMode="search"
+                                                    value={query}
+                                                    onChange={(event) => setQuery(event.target.value)}
+                                                    onKeyDown={(event) => {
+                                                        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                                                            event.stopPropagation();
+                                                            setQuery('');
+                                                            setSearchOpen(false);
+                                                        }
+                                                    }}
+                                                    autoComplete="off"
+                                                    placeholder={t('在歌单中搜索…')}
+                                                    aria-label={t('在歌单中搜索')}
+                                                    className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { setQuery(''); setSearchOpen(false); }}
+                                                    aria-label={t('关闭搜索')}
+                                                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
+                                                >
+                                                    <X size={15} aria-hidden="true" />
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => setSearchOpen(true)}
+                                                className="detail-more-trigger"
+                                                aria-label={t('在歌单中搜索')}
+                                                title={t('在歌单中搜索')}
+                                            >
+                                                <Search size={18} aria-hidden="true" />
+                                            </button>
+                                        )
                                     )}
                                     <DetailMoreMenu items={moreMenuItems} />
                                 </div>
@@ -401,7 +452,7 @@ export default function PlaylistDetailView({
                                                 onClick={handleSaveAll}
                                                 disabled={isSaving}
                                                 className="playlist-action-play primary-button"
-                                                aria-label={playlist.kind === 'favorite' ? t("保存收藏歌曲排序") : t("保存歌单修改")}
+                                                aria-label={t("保存歌单修改")}
                                             >
                                                 {isSaving ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Save size={15} aria-hidden="true" />}
                                                 <span>{t("保存")}</span>
@@ -420,7 +471,7 @@ export default function PlaylistDetailView({
                                                 </button>
                                             )}
                                         </div>
-                                    ) : sortedSongs.length > 0 ? (
+                                    ) : playable.length > 0 ? (
                                         <div className="detail-icon-actions mt-5 justify-center">
                                             <button
                                                 type="button"
@@ -447,6 +498,18 @@ export default function PlaylistDetailView({
 
                             {/* 右侧单列曲目列表 */}
                             <div className="detail-split-layout__main custom-scrollbar">
+                            {isPersonalPlaylist && !isEditing && sourceFilter && (
+                                <div className="mb-3 flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setSourceFilter('')}
+                                        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-raised)] border border-[var(--line)] px-3 py-1 text-xs font-medium text-[var(--ink)] hover:border-[var(--line-strong)] cursor-pointer"
+                                    >
+                                        <span>{sourceFilter === 'local' ? t('本地曲库') : sourceFilter === 'youtube' ? 'YouTube Music' : sourceFilter.toUpperCase()}</span>
+                                        <X size={13} aria-hidden="true" />
+                                    </button>
+                                </div>
+                            )}
                                 {isDailyRecommend && dailyRecommendationError && (
                                     <div className="app-inline-notice mb-4" role="alert">
                                         <span>{t(dailyRecommendationError)}</span>
@@ -457,18 +520,15 @@ export default function PlaylistDetailView({
                                     <div className="track-list track-list--detail relative">
                                         <PlaylistEditableTracks
                                             songs={draftSongs}
-                                            dragState={dragState}
-                                            onBeginDrag={beginPointerDrag}
-                                            onMoveDrag={movePointerDrag}
-                                            onFinishDrag={finishPointerDrag}
-                                            onMoveSong={moveSong}
-                                            onRemoveSong={playlist.kind === 'favorite' ? null : removeSongFromDraft}
+                                            disabled={isSaving}
+                                            onRemoveSong={removeSongFromDraft}
                                         />
                                     </div>
                                 ) : sortedSongs.length > 0 ? (
                                     <>
                                         {isSelecting && (
                                             <BatchSongBar
+                                                playbackOptions={playbackOptions}
                                                 songs={sortedSongs}
                                                 selectedIds={selectedIds}
                                                 onToggleSelectAll={() => setSelectedIds(new Set(sortedSongs.map((s) => String(s.id))))}
@@ -487,15 +547,12 @@ export default function PlaylistDetailView({
                                                 <TrackRow
                                                     key={song.id}
                                                     song={song}
-                                                    songs={sortedSongs}
+                                                    songs={playable}
                                                     index={index}
                                                     variant="detail"
                                                     currentSong={currentSong}
                                                     isPlaying={isPlaying}
-                                                    playSong={(selected, list) => {
-                                                        recordPlaylistHistory();
-                                                        onPlaySong(selected, list, { collectionKey });
-                                                    }}
+                                                    playSong={(selected, list) => onPlaySong(selected, list, playbackOptions)}
                                                     isLiked={isSongLiked(song)}
                                                     onToggleLiked={showFavoriteAction ? onToggleLiked : null}
                                                     onInsertNext={onInsertNext}
@@ -528,7 +585,9 @@ export default function PlaylistDetailView({
                                             </div>
                                         )}
                                     </>
-                                ) : isPersonalPlaylist ? (
+                            ) : isPersonalPlaylist && playlistSongs.length > 0 ? (
+                                <p className="py-10 text-center text-sm text-[var(--muted)]">{t("未找到匹配的歌曲")}</p>
+                            ) : isPersonalPlaylist ? (
                                     <section className="local-playlist-empty" aria-labelledby="playlist-empty-title">
                                         <span className="local-playlist-empty__mark" aria-hidden="true"><Disc3 size={24} /></span>
                                         <div className="local-playlist-empty__copy">

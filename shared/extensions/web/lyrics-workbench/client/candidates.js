@@ -141,6 +141,22 @@ export function getCandidateQualityTier(inspection) {
   return -1;
 }
 
+// Summaries arrive deduplicated in match order. Keep the inspection plan
+// independent of the live ranking of the cards.
+export function initialLyricInspections(candidates, batchSize) {
+  const counts = new Map();
+  const first = [], second = [], rest = [];
+  for (const candidate of candidates) {
+    const count = counts.get(candidate.source) || 0;
+    counts.set(candidate.source, count + 1);
+    if (!count) first.push(candidate);
+    else if (count === 1) second.push(candidate);
+    else rest.push(candidate);
+  }
+  const rounds = [...first, ...second];
+  return rounds.concat(rest.slice(0, Math.max(0, batchSize - rounds.length)));
+}
+
 export function sortLyricsCandidates(candidates, inspections = {}, { targetLanguage } = {}) {
   if (!Array.isArray(candidates)) return [];
   const candidateKey = (c) => `${c?.source || ''}:${c?.providerLyricId || ''}`;

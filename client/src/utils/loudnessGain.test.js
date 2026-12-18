@@ -37,7 +37,7 @@ test('isSameOriginAudioUrl distinguishes same-origin media from cross-origin str
   assert.equal(isSameOriginAudioUrl('', 'https://music.test'), false);
 });
 
-test('createLoudnessController attaches lazily, respects speaker mode, and degrades safely', () => {
+test('createLoudnessController attaches lazily, supports disabling normalization, and degrades safely', () => {
   let createdContexts = 0;
   let resumedCount = 0;
   let lastTargetGain = null;
@@ -95,33 +95,33 @@ test('createLoudnessController attaches lazily, respects speaker mode, and degra
   assert.equal(crossOrigin.attached, false);
   assert.equal(createdContexts, 0);
 
-  // Speaker output mode does not attach AudioContext
-  const speakerBeforeAttach = controller.sync({
+  // Disabled normalization does not attach AudioContext
+  const disabledBeforeAttach = controller.sync({
     audio,
     song: { audio_url: '/media/tracks/trk_loc_1', trackGainDb: -6, trackPeak: 0.9 },
-    speakerOutputEnabled: true,
+    enabled: false,
   });
-  assert.equal(speakerBeforeAttach.attached, false);
+  assert.equal(disabledBeforeAttach.attached, false);
   assert.equal(createdContexts, 0);
 
   // Same-origin track with loudness data attaches GainNode and applies gain
   const applied = controller.sync({
     audio,
     song: { audio_url: '/media/tracks/trk_loc_1', trackGainDb: -6, trackPeak: 0.9 },
-    speakerOutputEnabled: false,
+    enabled: true,
   });
   assert.equal(applied.attached, true);
   assert.equal(createdContexts, 1);
   assert.equal(resumedCount, 1);
   assert.ok(Math.abs(lastTargetGain - 10 ** (-6 / 20)) < 1e-6);
 
-  // Switching to Xiao AI speaker output resets gain to unity
-  const speakerAfterAttach = controller.sync({
+  // Disabling normalization resets gain to unity
+  const disabledAfterAttach = controller.sync({
     audio,
     song: { audio_url: '/media/tracks/trk_loc_1', trackGainDb: -6, trackPeak: 0.9 },
-    speakerOutputEnabled: true,
+    enabled: false,
   });
-  assert.equal(speakerAfterAttach.gain, 1);
+  assert.equal(disabledAfterAttach.gain, 1);
   assert.equal(lastTargetGain, 1);
 
   controller.dispose();

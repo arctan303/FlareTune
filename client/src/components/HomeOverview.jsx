@@ -17,7 +17,6 @@ import { usePlayHistoryStore, formatRelativeTime } from '../store/usePlayHistory
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { CatalogRefreshStatus } from './catalog/CatalogReadState.jsx';
 import { useUIStore } from '../store/useUIStore.js';
-import { loadRecentSearchEntities } from '../utils/searchHistory.js';
 import { playFromDiscovery } from '../services/playerActions.js';
 import editorialArtBg from '../assets/editorial-art-bg.jpg';
 
@@ -101,6 +100,7 @@ function HomeCardShelf({ children, title, label = title, className = '', viewpor
 export default function HomeOverview({
   active = true,
   playlists = [],
+  accountPlaylists = playlists,
   songsMap = {},
   favoritePlaylist,
   favoriteDetail,
@@ -132,8 +132,8 @@ export default function HomeOverview({
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const queue = usePlayerStore((s) => s.playlist);
   const history = usePlayHistoryStore((s) => s.history);
-  const artistHistory = usePlayHistoryStore((s) => s.artistHistory);
-  const collectionHistory = usePlayHistoryStore((s) => s.collectionHistory);
+  const continueBatch = usePlayHistoryStore((s) => s.continueBatch);
+  const playbackCollectionKey = usePlayerStore((s) => s.playbackCollectionKey);
   const accountId = useUIStore((s) => s.authSession?.user?.accountId || null);
   const isAuthenticated = useUIStore((s) => Boolean(s.authSession?.authenticated));
   const [libraryOverflow, setLibraryOverflow] = React.useState(false);
@@ -154,9 +154,9 @@ export default function HomeOverview({
     [favoritePlaylist, playlists],
   );
   const leadPlaylistSongs = React.useMemo(() => {
-    const rawList = favoriteDetail?.songs || likedSongs || [];
+    const rawList = favoritePlaylist ? (favoriteDetail?.songs || likedSongs || []) : [];
     return rawList.map(hydrateSong).filter(Boolean);
-  }, [favoriteDetail?.songs, likedSongs]);
+  }, [favoritePlaylist, favoriteDetail?.songs, likedSongs]);
 
   const leadPlaylistTitle = React.useMemo(() => {
     if (!leadPlaylist) return '我的收藏';
@@ -196,7 +196,9 @@ export default function HomeOverview({
     };
   }, [leadPlaylistCovers]);
 
-  const isLeadPlaylistActive = Boolean(currentSong && leadPlaylistSongs.some((s) => String(s.id) === String(currentSong?.id)));
+  const leadKey = leadPlaylist?.id ? 'playlist:member:' + leadPlaylist.id : null;
+  const isLeadPlaylistActive = Boolean(leadKey && playbackCollectionKey === leadKey && currentSong
+    && leadPlaylistSongs.some((s) => String(s.id) === String(currentSong.id)));
   const isLeadPlaylistPlaying = isLeadPlaylistActive && isPlaying;
 
   const handleLeadPlaylistPlay = (e) => {
@@ -207,7 +209,11 @@ export default function HomeOverview({
       return;
     }
     if (leadPlaylistSongs.length > 0) {
-      playSong(leadPlaylistSongs[0], leadPlaylistSongs);
+      playSong(leadPlaylistSongs[0], leadPlaylistSongs, {
+        collectionKey: leadKey,
+        origin: { kind: 'playlist', id: leadPlaylist.id, source: 'member', title: localizedLeadPlaylistTitle,
+          coverUrl: leadPlaylistCover },
+      });
     } else {
       openPlaylist(leadPlaylist);
     }
@@ -219,100 +225,30 @@ export default function HomeOverview({
     [randomSongs],
   );
 
-  // 继续收听混合格（对齐 Android：最多 27 项，交错穿插歌曲、最多 5 个歌单和 4 个歌手）
-  const continueItems = React.useMemo(() => {
-    const MAX_CONTINUE_ITEMS = 27;
-    const seenSongs = new Set();
-    const songCards = [];
-    const pushSong = (rawSong) => {
-      const song = hydrateSong(rawSong);
-      if (!isPlayableSong(song)) return false;
-      const key = `song:${song.id}`;
-      if (seenSongs.has(key)) return false;
-      seenSongs.add(key);
-      songCards.push({ kind: 'song', key, title: localizeUnknownTitle(song.title), cover: song.cover_url, song });
-      return true;
-    };
+  // The retained home page changes its mix on entry, not on every timeupdate
+  // or play receipt. Entry titles and availability may still be refreshed.
+  const playlistIds = JSON.stringify(accountPlaylists.filter(row => row.songCount > 0)
+    .map(row => String(row.id)).sort());
+  React.useEffect(() => {
+    if (active && isAuthenticated) usePlayHistoryStore.getState().refreshContinueListening(JSON.parse(playlistIds));
+  }, [active, accountId, isAuthenticated, playlistIds]);
 
-    const recentSearchSongs = loadRecentSearchEntities(accountId)
-      .filter((entity) => entity.type === 'song')
-      .map((entity) => entity.song || entity);
-
-    const songPools = [
-      history.slice(0, 8),
-      leadPlaylistSongs.slice(0, 6),
-      resolvedTopSongs.slice(0, 6),
-      recentSearchSongs.slice(0, 4),
-      history.slice(8),
-      resolvedTopSongs.slice(6),
-      leadPlaylistSongs.slice(6),
-      librarySongs.items,
-    ];
-    for (const pool of songPools) {
-      for (const song of (pool || [])) {
-        if (songCards.length >= MAX_CONTINUE_ITEMS) break;
-        pushSong(song);
-      }
-      if (songCards.length >= MAX_CONTINUE_ITEMS) break;
+  const continueItems = React.useMemo(() => continueBatch.flatMap(item => {
+    if (item.kind === 'song') {
+      const song = hydrateSong(history.find(row => row.id === item.song.id) || item.song);
+      return isPlayableSong(song)
+        ? [{ ...item, song, title: localizeUnknownTitle(song.title), cover: song.cover_url }] : [];
     }
-
-    // 补充近期打开的自定义歌单（最多 5 个）
-    const customPlaylists = (playlists || []).filter((pl) => pl.kind !== 'favorite');
-    const recentPlaylists = [
-      ...(collectionHistory || []).filter((item) => item.kind === 'playlist'),
-      ...customPlaylists,
-    ];
-    const seenPlaylists = new Set();
-    const playlistCards = [];
-    for (const pl of recentPlaylists) {
-      if (playlistCards.length >= 5) break;
-      const matched = customPlaylists.find((entry) => String(entry.id) === String(pl.id));
-      if (!matched) continue;
-      const key = `playlist:${matched.id}`;
-      if (seenPlaylists.has(key)) continue;
-      seenPlaylists.add(key);
-      playlistCards.push({
-        kind: 'playlist',
-        key,
-        title: matched.name || t('歌单'),
-        cover: getPlaylistCoverUrls(matched, songsMap)[0],
-        playlist: matched,
-      });
+    if (item.kind === 'artist') {
+      return [{ ...item, title: localizeUnknownArtist(item.artist.name), cover: item.artist.coverUrl }];
     }
-
-    // 补充近期访问歌手（最多 4 个）
-    const seenArtists = new Set();
-    const artistCards = [];
-    for (const artist of (artistHistory || [])) {
-      if (artistCards.length >= 4) break;
-      const key = `artist:${artist.id || artist.name}`;
-      if (seenArtists.has(key)) continue;
-      seenArtists.add(key);
-      artistCards.push({
-        kind: 'artist',
-        key,
-        title: localizeUnknownArtist(artist.name),
-        cover: artist.coverUrl || '/placeholder-album.svg',
-        artist,
-      });
-    }
-
-    // 按 Android 节奏穿插：2 首歌 -> 1 歌单 -> 1 首歌 -> 1 歌手
-    const items = [];
-    let s = 0;
-    let p = 0;
-    let a = 0;
-    while (items.length < MAX_CONTINUE_ITEMS && (s < songCards.length || p < playlistCards.length || a < artistCards.length)) {
-      for (let i = 0; i < 2; i += 1) {
-        if (items.length < MAX_CONTINUE_ITEMS && s < songCards.length) items.push(songCards[s++]);
-      }
-      if (items.length < MAX_CONTINUE_ITEMS && p < playlistCards.length) items.push(playlistCards[p++]);
-      if (items.length < MAX_CONTINUE_ITEMS && s < songCards.length) items.push(songCards[s++]);
-      if (items.length < MAX_CONTINUE_ITEMS && a < artistCards.length) items.push(artistCards[a++]);
-    }
-
-    return items;
-  }, [accountId, artistHistory, collectionHistory, history, leadPlaylistSongs, librarySongs.items, playlists, resolvedTopSongs, songsMap]);
+    const entry = item.playlist;
+    const matched = accountPlaylists.find(row => String(row.id) === String(entry.id) && row.songCount > 0);
+    if (!matched) return [];
+    const playlist = { ...matched, source: 'member' };
+    return [{ ...item, playlist, title: playlist.kind === 'favorite' ? t('我的收藏') : playlist.name,
+      cover: getPlaylistCoverUrls(playlist, songsMap)[0] || entry.coverUrl }];
+  }), [continueBatch, history, accountPlaylists, songsMap]);
 
   const continueSongs = React.useMemo(
     () => continueItems.filter((item) => item.kind === 'song').map((item) => item.song),

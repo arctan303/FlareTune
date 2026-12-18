@@ -41,16 +41,14 @@ test('playlist and other images use the same viewport-aware image component', ()
   assert.doesNotMatch(playlist, /loadGroup|useImageInView/);
 });
 
-test('grid and vertical drags share capture release and global pointer listeners', () => {
+test('vertical drags retain capture release and global listeners while song editing has no reorder gesture', () => {
   const lifecycle = read('./usePointerDragLifecycle.js');
-  const grid = read('./usePlaylistEditor.js');
+  const editor = read('./usePlaylistEditor.js');
   const vertical = read('./useVerticalReorderDrag.js');
-  assert.match(grid, /preparePointerDragSettle\(drag, event\)/);
+  assert.doesNotMatch(editor, /preparePointerDragSettle|usePointerDragWindowEvents|gridColumns/);
   assert.match(vertical, /preparePointerDragSettle\(drag, event\)/);
-  assert.match(grid, /usePointerDragWindowEvents\(\{/);
   assert.match(vertical, /usePointerDragWindowEvents\(\{/);
   assert.match(lifecycle, /releasePointerCapture/);
   assert.match(lifecycle, /addEventListener\('pointercancel'/);
-  assert.match(grid, /gridColumns/);
   assert.doesNotMatch(vertical, /gridColumns/);
 });

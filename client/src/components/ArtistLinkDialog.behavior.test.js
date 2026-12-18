@@ -87,3 +87,21 @@ test('an alias can unlink explicitly and revision conflicts require a fresh sear
   assert.deepEqual(changes, [true]);
   harness.unmount();
 });
+
+test('members may merge two same-source groups and select the retained primary', async () => {
+  const other = { ...local, id: 'art_loc_other' };
+  const writes = [];
+  const { harness, primary, find } = fixture(async (_path, options) => {
+    if (options.method !== 'PUT') return { artists: [local, other, youtube], revision: 4,
+      links: { [youtube.id]: other.id, art_loc_existing: local.id } };
+    writes.push(options.body);
+    return {};
+  });
+  await flushBackgroundAsync();
+  find(node => node.props.name === 'artist-link').props.onChange();
+  harness.render();
+  find(node => node.props.name === 'primary-artist' && !node.props.checked).props.onChange();
+  await primary().props.onClick();
+  assert.deepEqual(JSON.parse(JSON.stringify(writes)), [{ artistId: local.id, canonicalArtistId: other.id, expectedRevision: 4 }]);
+  harness.unmount();
+});

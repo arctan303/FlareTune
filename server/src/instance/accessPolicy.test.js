@@ -59,7 +59,7 @@ test('member and admin roles get distinct management access', () => {
 });
 
 test('plugin administration requires a normal admin while installed-plugin discovery allows normal members', () => {
-  for (const [path, method] of [['/api/admin/plugins', 'GET'], ['/api/admin/plugins/xiaomi-speaker', 'PUT']]) {
+  for (const [path, method] of [['/api/admin/plugins', 'GET'], ['/api/admin/plugins/youtube-music', 'PUT']]) {
     assert.equal(request(path, method, 'ready', admin).allowed, true);
     for (const session of [undefined, limited, member]) assert.equal(request(path, method, 'ready', session).allowed, false);
   }

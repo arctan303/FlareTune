@@ -16,9 +16,15 @@ const activeSession = `EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a 
     AND s.revoked_at IS NULL AND s.expires_at > ? AND s.mode = 'normal'
     AND a.status = 'active' AND c.must_change_password = 0)`;
 
-export async function readArtistLinks({ db }) {
-  const row = await db.prepare('SELECT value_json, revision FROM instance_settings WHERE key = ?').bind(key).first();
+export const artistLinksStatement = db =>
+  db.prepare('SELECT value_json, revision FROM instance_settings WHERE key = ?').bind(key);
+
+export function decodeArtistLinks(row) {
   return { revision: row?.revision ?? 0, links: row ? JSON.parse(row.value_json) : {} };
+}
+
+export async function readArtistLinks({ db }) {
+  return decodeArtistLinks(await artistLinksStatement(db).first());
 }
 
 export async function findArtistLinkCandidates(context, query) {
@@ -30,8 +36,9 @@ export async function findArtistLinkCandidates(context, query) {
   const romanized = romanizeKana(raw);
   const candidates = name ? context.db.prepare(`SELECT * FROM artists
     WHERE id = ? OR instr(name_norm, ?) > 0 OR (? <> '' AND instr(romanized_norm, ?) > 0)
+      OR id IN (SELECT entity_id FROM catalog_aliases WHERE kind = 'artist' AND instr(normalized, ?) > 0)
     ORDER BY (id = ?) DESC, (name_norm = ?) DESC, name_norm, id LIMIT ?`)
-    .bind(raw.trim(), name, romanized, romanized, raw.trim(), name, candidateLimit)
+    .bind(raw.trim(), name, romanized, romanized, name, raw.trim(), name, candidateLimit)
     : context.db.prepare('SELECT * FROM artists ORDER BY created_at DESC, id LIMIT ?').bind(candidateLimit);
   const [state, { results }] = await Promise.all([readArtistLinks(context), candidates.all()]);
   return { ...state, artists: results.map(row => {
@@ -49,17 +56,17 @@ async function nextArtistLinks(db, links, artistId, canonicalArtistId) {
 
   const primary = links[canonicalArtistId] ?? canonicalArtistId;
   if (artistId === primary) throw invalid();
-  if (links[artistId] && links[artistId] !== primary || Object.values(links).includes(artistId)) {
+  if (links[artistId] && links[artistId] !== primary) {
     throw new InstanceRequestError('ARTIST_ALREADY_LINKED', 409, 'Remove the current link before moving an artist');
   }
-  const group = Object.keys(links).filter(id => links[id] === primary && id !== artistId);
-  const ids = [artistId, primary, ...group];
+  // When a primary is merged, flatten both groups in this revision. A source
+  // can have more than one channel. Each original artist ID remains removable.
+  const children = Object.keys(links).filter(id => links[id] === artistId);
+  const ids = [artistId, primary, ...children];
   const { results } = await db.prepare(`SELECT id, source FROM artists
     WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all();
   if (results.length !== ids.length) throw missing();
-  if (new Set(results.map(row => row.source)).size !== results.length) {
-    throw new InstanceRequestError('ARTIST_SOURCE_ALREADY_LINKED', 409, 'This group already has an artist from that source');
-  }
+  for (const child of children) next[child] = primary;
   if (!links[artistId] && Object.keys(links).length >= maxLinks) {
     throw new InstanceRequestError('ARTIST_LINK_LIMIT_REACHED', 409, 'Artist link limit reached');
   }

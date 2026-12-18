@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
 import { formatPath, parsePathname } from '../utils/navigation.js';
+import { createSearchPageCache } from '../utils/searchPageCache.js';
 import { createLatestRequestGuard } from '../utils/expiringAsyncCache.js';
 
 const catalogChanged = 'flaretune:catalog-revision-changed';
@@ -33,7 +34,7 @@ function mainContent(available, { initialPlaylist = null, loadPlaylistPayload = 
     '../services/playlistPayloadLoader.js': { createMemberPlaylistInfo() {}, loadPlaylistPayload, invalidateLibraryPayloadCache() { cacheInvalidations++; } },
     '../services/accountBrowseSync.js': { CATALOG_REVISION_EVENT: catalogChanged },
     '../hooks/useRandomSongs': { useRandomSongs: () => ({ songs: [], isLoading: false, refresh() {} }) },
-    '../utils/searchPageCache.js': { createSearchPageCache: () => ({}) },
+    '../utils/searchPageCache.js': { createSearchPageCache },
     './PlaylistCover.jsx': { getPlaylistCoverUrls: () => [], PLAYLIST_COVER_FALLBACK: 'placeholder' },
     '../utils/navigation.js': { formatPath, returnToOriginRoute: fallback => returns.push(fallback), syncBrowserHistory: url => navigations.push(url) },
     '../hooks/useFavoriteSongAction.js': { useFavoriteSongAction: () => ({ favoritePlaylist: null, favoriteDetail: null, favoriteSongIds: new Set(), toggleFavorite() {} }) },

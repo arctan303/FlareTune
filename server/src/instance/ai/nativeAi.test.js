@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { BASELINE_STATEMENTS } from '../baseline.generated.js';
+import { readLyricPolicy } from '../lyrics/policy.js';
 import { readFreshLyricSettings, writeFreshLyricSettings } from '../freshSettings.js';
 import {
   createAiPlan, createAiProfile, createAiProvider, deleteAiPlan, deleteAiProfile, deleteAiProvider, hasLyricsAi, listAiPlans,
@@ -262,6 +263,27 @@ test('DeepSeek streams both lyric thinking modes and uses the lyric setting inst
     assert.equal(sent.thinking?.type, scenario.thinking, scenario.label);
     assert.equal(sent.stream, true, scenario.label);
   }
+});
+
+test('instance Chinese display policy validates, survives legacy saves and respects revisions', async t => {
+  const { admin } = fixture(t);
+  const value = { onlineEnabled: true, completionEnabled: true, targetLanguage: 'ja' };
+  const save = (patch, expectedRevision) => writeFreshLyricSettings(admin.db, admin.session,
+    { value: { ...value, ...patch }, expectedRevision });
+  assert.equal((await readFreshLyricSettings(admin.db)).value.chineseScript, 'original');
+  for (const chineseScript of [null, 'zh', true, ['simplified']]) {
+    await assert.rejects(() => save({ chineseScript }, 0), { code: 'INVALID_REQUEST' });
+  }
+  await save({ chineseScript: 'simplified' }, 0);
+  await assert.rejects(() => save({ chineseScript: 'traditional' }, 0), { code: 'CONFLICT' });
+  await save({}, 1);
+  assert.equal((await readLyricPolicy(admin.db)).chineseScript, 'simplified');
+  await save({ chineseScript: 'traditional' }, 2);
+  assert.equal((await readLyricPolicy(admin.db)).chineseScript, 'traditional');
+  await save({ chineseScript: 'original' }, 3);
+  const policy = await readLyricPolicy(admin.db);
+  assert.equal(policy.chineseScript, 'original');
+  assert.equal(policy.targetLanguage, 'ja');
 });
 
 test('the lyric thinking setting defaults to off and is preserved when older callers save settings', async t => {

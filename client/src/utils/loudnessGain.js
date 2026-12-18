@@ -104,8 +104,8 @@ export function createLoudnessController({
     }
   };
 
-  const sync = ({ audio, song, enabled = true, speakerOutputEnabled = false } = {}) => {
-    const bypass = Boolean(speakerOutputEnabled) || !enabled;
+  const sync = ({ audio, song, enabled = true } = {}) => {
+    const bypass = !enabled;
     const rawUrl = song?.audio_url || audio?.currentSrc || audio?.getAttribute?.('src') || audio?.src || '';
     const sameOrigin = isSameOriginAudioUrl(rawUrl, getOrigin());
     const targetGain = bypass || !sameOrigin ? 1 : computeNormalizationGain(song, { enabled });

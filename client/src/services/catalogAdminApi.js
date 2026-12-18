@@ -28,23 +28,47 @@ function editableTrack(track) {
   return { ...trackToSong(track), cover_url: track.coverUrl ?? '', version: track.updatedAt };
 }
 
-function catalogTrackPayload(value) {
-  const coverRef = value.cover_url
-    ? value.cover_url.replace(/^\/media\/covers\//u, 'cover/')
-    : null;
+function catalogTrackPayload(value, creating = false) {
+  // Unsent fields preserve the current recording, an explicit null removes its cover.
+  const includeCover = creating || value.cover_url !== undefined;
   return {
     title: value.title,
-    artist: value.artist,
-    album: value.album,
+    ...(value.artistCredits !== undefined ? { artistCredits: value.artistCredits }
+      : value.artistIds !== undefined ? { artistIds: value.artistIds } : { artist: value.artist }),
+    ...(value.albumId !== undefined ? { albumId: value.albumId } : { album: value.album }),
     duration: value.duration,
     language: value.language,
     ...(value.audio_url?.startsWith('audio/') ? { mediaRef: value.audio_url } : {}),
-    coverRef,
+    ...(includeCover ? { coverRef: value.cover_url?.replace(/^\/media\/covers?\//u, 'cover/') || null } : {}),
   };
 }
 
-export async function listCatalogSongs({ cursor, q = '', limit = 30, includeTotal = false } = {}, fetchImpl) {
+const entityPath = kind => {
+  if (kind !== 'artists' && kind !== 'albums') throw new TypeError('Invalid catalog resource');
+  return kind;
+};
+
+export function listCatalogEntities(kind, { q, source, limit = 40, offset = 0, signal } = {}, fetchImpl) {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (q?.trim()) params.set('q', q.trim());
+  if (source) params.set('source', source);
+  return catalog(entityPath(kind) + '?' + params, { signal }, fetchImpl);
+}
+
+export const getCatalogEntity = (kind, id, signal, fetchImpl) =>
+  catalog(entityPath(kind) + '/' + encodeURIComponent(id), { signal }, fetchImpl);
+
+export const createCatalogEntity = (kind, value, fetchImpl) =>
+  catalog(entityPath(kind), { method: 'POST', body: body(value) }, fetchImpl);
+
+export const updateCatalogEntity = (kind, item, changes, fetchImpl) =>
+  catalog(entityPath(kind) + '/' + encodeURIComponent(item.id), {
+    method: 'PATCH', body: body({ ...changes, expectedUpdatedAt: item.updatedAt }),
+  }, fetchImpl);
+
+export async function listCatalogSongs({ cursor, q = '', source, limit = 30, includeTotal = false } = {}, fetchImpl) {
   const params = new URLSearchParams({ limit: String(limit) });
+  if (source) params.set('source', source);
   if (q) params.set('q', q);
   if (cursor) params.set('cursor', cursor);
   if (includeTotal) params.set('includeTotal', '1');
@@ -56,11 +80,14 @@ export async function getCatalogSong(id, fetchImpl) {
   return { song: editableTrack(await catalog(`tracks/${encodeURIComponent(id)}`, {}, fetchImpl)) };
 }
 export const createCatalogSong = (value, fetchImpl) => catalog('tracks', {
-  method: 'POST', body: body({ ...catalogTrackPayload(value), clientRequestId: value.id }),
+  method: 'POST', body: body({ ...catalogTrackPayload(value, true), clientRequestId: value.id }),
 }, fetchImpl);
-export const updateCatalogSong = (id, value, fetchImpl) => catalog(`tracks/${encodeURIComponent(id)}`, {
-  method: 'PUT', body: body({ ...catalogTrackPayload(value), expectedUpdatedAt: value.expectedVersion }),
-}, fetchImpl);
+export async function updateCatalogSong(id, value, fetchImpl) {
+  const track = await catalog('tracks/' + encodeURIComponent(id), {
+    method: 'PUT', body: body({ ...catalogTrackPayload(value), expectedUpdatedAt: value.expectedVersion }),
+  }, fetchImpl);
+  return { song: editableTrack(track) };
+}
 export const deleteCatalogSong = (id, expectedVersion, fetchImpl) =>
   catalog(`tracks/${encodeURIComponent(id)}`, { method: 'DELETE', body: body({ expectedUpdatedAt: expectedVersion, confirmDelete: true }) }, fetchImpl);
 

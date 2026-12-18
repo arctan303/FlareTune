@@ -12,10 +12,13 @@ const SETTINGS_PATHS = Object.freeze({
   listening: '/settings/listening',
   personal: '/settings/personal',
   connections: '/settings/connections',
+  'admin-catalog': '/settings/admin/catalog',
+  'admin-services': '/settings/features/services',
+  'admin-lyric-sources': '/settings/features/services/lyrics',
+  'admin-ai-plans': '/settings/features/services/models',
   'admin-lyrics': '/settings/features/lyrics',
   'admin-ai': '/settings/features/ai',
   'admin-extensions': '/settings/features/sources',
-  'admin-catalog': '/settings/admin/catalog',
   'admin-add-song': '/settings/admin/catalog/new',
   'admin-accounts': '/settings/admin/accounts',
   'admin-system': '/settings/admin/system',
@@ -61,8 +64,14 @@ export function parsePathname(pathname = '') {
     return { type: 'page', page: 'stats', tab: 'songs' };
   }
 
+  if (firstSegment === 'catalog' && rest.length <= 1) {
+    return rest[0] === 'upload'
+      ? { type: 'page', page: 'settings', section: 'admin-add-song' }
+      : { type: 'page', page: 'settings', section: 'admin-catalog' };
+  }
+
   if (firstSegment === 'plugins') {
-    return { type: 'page', page: 'settings', section: 'admin-extensions' };
+    return { type: 'page', page: 'settings', section: 'admin-services' };
   }
 
   if (firstSegment === 'lyrics' && rest[0] && rest.length <= 2) {
@@ -75,6 +84,12 @@ export function parsePathname(pathname = '') {
     if (segments.length === 2 && segments[1] === 'admin') return { type: 'page', page: 'settings', section: 'admin-system' };
     if (segments.length === 3 && segments[1] === 'admin' && segments[2] === 'instance') {
       return { type: 'page', page: 'settings', section: 'admin-system' };
+    }
+    if (rest.join('/') === 'admin/catalog/new' || rest.join('/') === 'features/sources/upload') {
+      return { type: 'page', page: 'settings', section: 'admin-add-song' };
+    }
+    if (rest.join('/') === 'admin/catalog') {
+      return { type: 'page', page: 'settings', section: 'admin-catalog' };
     }
     if (rest[0] === 'plugins' || (rest[0] === 'admin' && rest[1] === 'plugins')) {
       return { type: 'page', page: 'settings', section: 'admin-extensions' };

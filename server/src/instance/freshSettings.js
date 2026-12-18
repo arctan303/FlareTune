@@ -1,6 +1,6 @@
 import { InstanceRequestError } from './freshAuth.js';
 import { isValidLyricTranslationTarget } from '../../../shared/lyricSources.js';
-import { isLyricAiProfileId, normalizeLyricPolicy } from './lyrics/policy.js';
+import { isChineseScript, isLyricAiProfileId, normalizeLyricPolicy } from './lyrics/policy.js';
 
 const settingKeys = new Set(['instance.name', 'cors.allowed_origins']);
 const invalid = message => new InstanceRequestError('INVALID_REQUEST', 400, message);
@@ -69,19 +69,21 @@ export async function readFreshLyricSettings(db) {
 }
 
 export async function writeFreshLyricSettings(db, session, { value, expectedRevision }) {
-  const { onlineEnabled, completionEnabled, targetLanguage, aiProfileId, thinkingEnabled } = value || {};
+  const { onlineEnabled, completionEnabled, targetLanguage, aiProfileId, thinkingEnabled, chineseScript } = value || {};
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || typeof onlineEnabled !== 'boolean'
     || typeof completionEnabled !== 'boolean' || !isValidLyricTranslationTarget(targetLanguage)
+    || (chineseScript !== undefined && !isChineseScript(chineseScript))
     || (thinkingEnabled !== undefined && typeof thinkingEnabled !== 'boolean')
     || (aiProfileId !== undefined && aiProfileId !== null && !isLyricAiProfileId(aiProfileId))) {
     throw invalid('Invalid lyric settings');
   }
   const current = await readFreshLyricSettings(db);
   const next = { ...current.value, onlineEnabled, completionEnabled, targetLanguage,
+    ...(chineseScript !== undefined && { chineseScript }),
     ...(thinkingEnabled !== undefined && { thinkingEnabled }),
     ...(aiProfileId !== undefined && { aiProfileId }) };
   const now = new Date().toISOString();
-  const { results } = await db.prepare(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
+  const write = db.prepare(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
     SELECT 'lyrics.ai', ?, 1, ?, ? WHERE COALESCE((SELECT revision FROM instance_settings WHERE key = 'lyrics.ai'), 0) = ?
       AND EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
         JOIN account_credentials c USING (account_id) WHERE s.token_hash = ? AND s.account_id = ?
@@ -92,7 +94,10 @@ export async function writeFreshLyricSettings(db, session, { value, expectedRevi
       updated_at = excluded.updated_at, updated_by = excluded.updated_by
     RETURNING revision`)
     .bind(JSON.stringify(next), now, session.account.accountId, expectedRevision, session.tokenHash, session.account.accountId, now,
-      next.aiProfileId ?? null, next.aiProfileId ?? null).all();
+      next.aiProfileId ?? null, next.aiProfileId ?? null);
+  // Invalidate catalog snapshots only after an accepted display change.
+  const { results } = next.chineseScript === current.value.chineseScript ? await write.all()
+    : (await db.batch([write, db.prepare('UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1 AND changes() = 1')]))[0];
   if (!results[0]) throw new InstanceRequestError('CONFLICT', 409, 'Lyric settings or administrator authority changed');
   return { value: next, revision: results[0].revision };
 }
