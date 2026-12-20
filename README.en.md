@@ -1,54 +1,84 @@
 <p align="center">
-  <img src="guide/images/flaretune-logo-rounded.svg" alt="FlareTune logo" width="96" height="96">
+  <img src="guide/images/flaretune-logo-rounded.svg" alt="FlareTune" width="88" height="88">
 </p>
 
 <h1 align="center">FlareTune</h1>
 
 <p align="center">
-  <strong>Stream your music library and external sources in one player.</strong>
+  <strong>Music, back in your hands.</strong><br>
+  Turn your own library and external sources into a personal streaming hub — native across Web and Android, serverless on Cloudflare.
 </p>
 
 <p align="center">
-  <strong><a href="#quick-start">Deploy your instance</a></strong> · <a href="guide/using-flaretune.en.md">User guide</a> · <a href="https://github.com/arctan303/FlareTune-Client/releases">Android download</a> · <a href="RELEASE-INTRO.en.md">Introducing 1.0.0</a>
+  <a href="https://flaretune.arcinks.com/en/"><strong>Website</strong></a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="https://flaretune.arcinks.com/en/docs/">Documentation</a> ·
+  <a href="https://github.com/arctan303/FlareTune-Client">Android Client</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/arctan303/FlareTune/releases"><img src="https://img.shields.io/github/v/release/arctan303/FlareTune?style=flat-square&color=111113" alt="Latest Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111113?style=flat-square" alt="MIT License"></a>
+  <a href="https://flaretune.arcinks.com/en/"><img src="https://img.shields.io/badge/runtime-Cloudflare%20Workers-f38020?style=flat-square" alt="Cloudflare Workers"></a>
+  <a href="https://github.com/arctan303/FlareTune-Client/releases"><img src="https://img.shields.io/badge/client-Android-3ddc84?style=flat-square" alt="Android Client"></a>
 </p>
 
 <p align="center">
   <a href="README.md">简体中文</a> · English · <a href="guide/quickstart.zh-Hant.md">繁體中文</a> · <a href="guide/quickstart.ja.md">日本語</a> · <a href="guide/quickstart.ko.md">한국어</a>
 </p>
 
-FlareTune is a personal music service on Cloudflare. The server and web player deploy together. D1 stores library metadata, and a private R2 bucket holds your uploaded audio and artwork.
+<br>
 
-## Multiple sources, one library
+<p align="center">
+  <a href="https://flaretune.arcinks.com/en/">
+    <img src="guide/images/readme-web-player-en.jpg" alt="FlareTune fullscreen player and synced lyrics" width="880">
+  </a>
+</p>
 
-```mermaid
-flowchart LR
-    files["Your music"] --> library["FlareTune library"]
-    sources["External sources"] --> library
-    library --> web["Web player"]
-    library --> android["Android client"]
-```
+<p align="center">
+  <a href="https://flaretune.arcinks.com/en/">
+    <img src="guide/images/readme-web-home-en.jpg" alt="FlareTune web library" width="880">
+  </a>
+</p>
 
-- **Search and organize.** Search your library and enabled external sources together. Mix tracks from different sources in a playlist and pin albums or artists. Saved entries and lyrics stay in your library when a source is temporarily unavailable.
-- **Listen on web and Android.** Favorites, mixed playlists, listening history and the latest queue follow your account across devices. Search within a playlist and filter songs by source. Android supports background playback, lock-screen controls, lyric caching and resuming after a network interruption.
-- **Follow synchronized lyrics.** Read line- or word-timed lyrics. Search and preview candidates in the lyrics workspace, adjust timing, or enable AI-assisted translation.
-- **Manage your instance.** Upload small batches in the browser with per-file retries, manage member accounts, and enable optional external sources for your instance. YouTube Music is available in the first release.
+<p align="center">
+  <sub>Explore interactive Web, Tablet, and Phone previews at <a href="https://flaretune.arcinks.com/en/">flaretune.arcinks.com/en</a></sub>
+</p>
 
-You can also connect [Google sign-in](guide/google-login.en.md) and [Subsonic clients](guide/subsonic.en.md). The web player offers five interface languages and light and dark themes.
+---
 
-## Quick start
+## Why FlareTune
+
+- **One catalog, every source.** Search your private R2 library alongside optional third-party sources (YouTube Music built in), mix them into the same playlists, and unify artists across sources.
+- **Native listening & queue handoff.** Web handles library management and lightweight playback; the official [Android client](https://github.com/arctan303/FlareTune-Client) delivers native Jetpack Compose listening, background controls, and seamless queue handoff from desktop to mobile.
+- **Word-by-word lyrics & workbench.** Fluid artwork atmosphere with line- and word-timed lyrics. Compare candidates, calibrate timing, and optionally connect your own AI model for on-demand translations.
+- **Serverless edge architecture.** Cloudflare Workers serves the API and Web player, D1 indexes your library, and private R2 stores audio and artwork—tuned carefully for Cloudflare Free allowances with zero VPS upkeep.
+- **Data ownership & open ecosystem.** Everything lives in your own Cloudflare account. Supports multi-user isolation, optional self-hosted [Google Sign-In](https://flaretune.arcinks.com/en/docs/google-login/), [Subsonic clients](https://flaretune.arcinks.com/en/docs/subsonic/), five interface languages, and light/dark themes.
+
+| Dimension | Traditional Self-Hosting | FlareTune |
+| --- | --- | --- |
+| **Runtime** | Rent a VPS, maintain Docker, TLS, and reverse proxies | Runs on Cloudflare Workers at the edge with zero server upkeep |
+| **Storage & Egress** | Limited by host bandwidth and disk upgrades | Private R2 with 10 GB free storage and zero egress fees |
+| **Music Sources** | Usually limited to local downloaded files | Private R2 library and third-party sources mixed in one queue |
+
+## Quick Start
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)
 
-1. Enable R2 in your Cloudflare account. Follow the [deployment guide](guide/deployment.en.md) to set up a Worker, an empty D1 database, a private R2 bucket, and the required YouTube Music bindings.
-2. Set a random `SETUP_SECRET` of at least 32 characters. Open your instance in the browser to initialize the database and create the first administrator.
-3. Open **Settings → Administration → Music library**. Choose **Upload songs** for local audio, or configure an external source in **Source settings** (under **Services & sources → Library sources**).
+Clicking the button automatically provisions and binds the Worker, an empty D1 database, and a private R2 bucket in your Cloudflare account:
 
-Use music you have the right to store and play. External services have their own terms, availability, and costs. See [Cloudflare allowances and costs](guide/deployment.en.md#free-allowances-and-costs).
+1. **Enable R2 & deploy**: Enable R2 in Cloudflare, click Deploy, and set a random `SETUP_SECRET` of at least 32 characters.
+2. **Claim admin**: Open your deployed URL (`*.workers.dev` or your custom domain) to initialize the database and create the first administrator.
+3. **Start listening**: Upload your audio in **Settings → Administration → Music library**, or enable external sources under **Services & sources → Library sources**, then connect via the [Android app](https://github.com/arctan303/FlareTune-Client/releases).
 
-## Documentation and contributions
+> See the full [Deployment Guide](https://flaretune.arcinks.com/en/docs/deployment/) and [Free Allowances & Costs](https://flaretune.arcinks.com/en/docs/deployment/#free-allowances-and-costs).
 
-[Administration](guide/administration.en.md) · [Lyric sources](guide/lyric-sources.en.md) · [Local development](guide/local-development.en.md) · [All docs](guide/README.en.md)
+## Ecosystem & Docs
 
-FlareTune grew out of the personal music player “乐境” and is maintained as an independent open-source project. See the [contribution guide](CONTRIBUTING.en.md) or report reproducible issues on [GitHub](https://github.com/arctan303/FlareTune/issues).
+- **Website & Docs**: [flaretune.arcinks.com/en](https://flaretune.arcinks.com/en/) · [All Docs](https://flaretune.arcinks.com/en/docs/) · [User Guide](https://flaretune.arcinks.com/en/docs/using-flaretune/) · [Administration](https://flaretune.arcinks.com/en/docs/administration/) · [Lyric Sources](https://flaretune.arcinks.com/en/docs/lyric-sources/) · [Local Development](https://flaretune.arcinks.com/en/docs/local-development/)
+- **Official Clients**: [FlareTune-Client (Android available)](https://github.com/arctan303/FlareTune-Client) · Windows planned · iOS open to community
+- **Contributing**: Read the [contribution guide](CONTRIBUTING.en.md) or open an issue on [GitHub](https://github.com/arctan303/FlareTune/issues).
 
-Original code and documentation use the [MIT license](LICENSE). The protocol's MD5 implementation retains [Apache-2.0](licenses/legacy-flaretune-Apache-2.0.txt). See [asset licensing](ASSETS.md) for third-party content and brand artwork.
+## License
+
+Original code and documentation are licensed under [MIT](LICENSE). The protocol's MD5 implementation retains [Apache-2.0](licenses/legacy-flaretune-Apache-2.0.txt). See [ASSETS.md](ASSETS.md) for third-party content and brand artwork.

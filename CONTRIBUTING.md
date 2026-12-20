@@ -8,11 +8,11 @@
 
 - 在自己的隔离实例中验证新空库部署、网页小批量上传、外部音源搜索/播放与断源恢复，反馈可复现的问题。
 - 在不同浏览器与设备上测试播放器、歌词工作台、跨来源歌单和无障碍体验。
-- 研究 [Subsonic／OpenSubsonic API](https://opensubsonic.netlify.app/docs/) 的基础接口，并用音流等客户端做互通测试；FlareTune 已提供该兼容接口，支持范围见[第三方客户端指南](guide/subsonic.md)。
+- 研究 [Subsonic／OpenSubsonic API](https://opensubsonic.netlify.app/docs/) 的基础接口，并用音流等客户端做互通测试；FlareTune 已提供该兼容接口，支持范围见[第三方客户端指南](https://flaretune.arcinks.com/docs/subsonic/)。
 - 校对五种语言的界面及公开文档，整理术语、翻译和遗漏；歌曲语言分类与界面国际化是两项不同工作。
 - 改进服务端性能（Cloudflare Workers/D1/R2 免费额度优化）、歌词匹配算法与中英文使用文档。
 
-参与代码开发可阅读[本地开发指南](guide/local-development.md)（Windows PowerShell 使用 `npm.cmd`）；验证新功能时建议先使用自己的隔离实例与少量可重建的样本。
+参与代码开发可阅读[本地开发指南](https://flaretune.arcinks.com/docs/local-development/)（Windows PowerShell 使用 `npm.cmd`）；验证新功能时建议先使用自己的隔离实例与少量可重建的样本。
 
 客户端接入与宿主后端开发请阅读[宿主 HTTP 接口文档](server/API.md)。Android 原生客户端源码位于 [FlareTune-Client](https://github.com/arctan303/FlareTune-Client)。
 
@@ -24,9 +24,9 @@
 
 `main` 保留已验收、面向使用者部署的版本；`dev` 汇集日常开发和开发 Worker 验证中的改动。功能分支从 `dev` 创建，经测试和 Pull Request 合入 `dev`；准备新版本时，再把通过验收的 `dev` 变更经 Pull Request 合入 `main`。提交前运行与你修改相关的测试与构建。
 
-Git 分支不会自动创建或绑定 Cloudflare D1/R2。开发 Worker 必须使用独立的开发资源与私有 Wrangler 配置；不要把个人资源 ID、初始化密钥或生产绑定提交到仓库。详见[本地开发指南](guide/local-development.md)。开发计划和验收记录保留在维护者的内部工作仓库，不属于公开用户文档。
+Git 分支不会自动创建或绑定 Cloudflare D1/R2。开发 Worker 必须使用独立的开发资源与私有 Wrangler 配置；不要把个人资源 ID、初始化密钥或生产绑定提交到仓库。详见[本地开发指南](https://flaretune.arcinks.com/docs/local-development/)。开发计划和验收记录保留在维护者的内部工作仓库，不属于公开用户文档。
 
-根目录 `/docs/` 是被 Git 忽略的内部工作资料。请勿强制添加该目录，也不要移除 `.gitignore` 中的排除规则；供使用者阅读的文档请写入 `guide/`。
+根目录 `/docs/` 是被 Git 忽略的内部工作资料。请勿强制添加该目录，也不要移除 `.gitignore` 中的排除规则；公开用户文档统一在 [FlareTune-WebSite](https://github.com/arctan303/FlareTune-WebSite) 维护。
 
 ## 界面翻译
 

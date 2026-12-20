@@ -1,6 +1,6 @@
 # FlareTune 1.0.0 Subsonic 兼容 API
 
-先在 Web 的「连接与设备」为自己的账号启用 Subsonic，再在客户端填写实例根 HTTPS 地址。兼容端点采用 `/rest/{method}` 或 `/rest/{method}.view`。详见 [Subsonic 使用指南](../../guide/subsonic.md)。
+先在 Web 的「连接与设备」为自己的账号启用 Subsonic，再在客户端填写实例根 HTTPS 地址。兼容端点采用 `/rest/{method}` 或 `/rest/{method}.view`。详见 [Subsonic 使用指南](https://flaretune.arcinks.com/docs/subsonic/)。
 
 ## 请求
 

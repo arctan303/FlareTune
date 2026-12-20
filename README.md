@@ -1,55 +1,84 @@
 <p align="center">
-  <img src="guide/images/flaretune-logo-rounded.svg" alt="FlareTune 图标" width="96" height="96">
+  <img src="guide/images/flaretune-logo-rounded.svg" alt="FlareTune" width="88" height="88">
 </p>
 
 <h1 align="center">FlareTune</h1>
 
 <p align="center">
-  <strong>把自己的曲库和外部音源放进同一个播放器。</strong><br>
-  Stream your music library and external sources in one player.
+  <strong>音乐，回到你手里。</strong><br>
+  把自己的曲库与外部音源，变成一座私人流媒体音乐站——Web 与 Android 原生体验，一键部署于 Cloudflare 边缘网络。
 </p>
 
 <p align="center">
-  <strong><a href="#快速部署">部署自己的实例</a></strong> · <a href="guide/using-flaretune.md">使用指南</a> · <a href="https://github.com/arctan303/FlareTune-Client/releases">Android 下载</a> · <a href="RELEASE-INTRO.md">1.0.0 首发介绍</a>
+  <a href="https://flaretune.arcinks.com/"><strong>访问官网</strong></a> ·
+  <a href="#快速部署">快速部署</a> ·
+  <a href="https://flaretune.arcinks.com/docs/">在线文档</a> ·
+  <a href="https://github.com/arctan303/FlareTune-Client">Android 客户端</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/arctan303/FlareTune/releases"><img src="https://img.shields.io/github/v/release/arctan303/FlareTune?style=flat-square&color=111113" alt="Latest Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111113?style=flat-square" alt="MIT License"></a>
+  <a href="https://flaretune.arcinks.com/"><img src="https://img.shields.io/badge/runtime-Cloudflare%20Workers-f38020?style=flat-square" alt="Cloudflare Workers"></a>
+  <a href="https://github.com/arctan303/FlareTune-Client/releases"><img src="https://img.shields.io/badge/client-Android-3ddc84?style=flat-square" alt="Android Client"></a>
 </p>
 
 <p align="center">
   简体中文 · <a href="README.en.md">English</a> · <a href="guide/quickstart.zh-Hant.md">繁體中文</a> · <a href="guide/quickstart.ja.md">日本語</a> · <a href="guide/quickstart.ko.md">한국어</a>
 </p>
 
-FlareTune 是运行在 Cloudflare 上的个人音乐服务。服务端和 Web 播放器一起部署，D1 保存曲库资料，私有 R2 存放你上传的音频和封面。
+<br>
 
-## 多音源，一个曲库
+<p align="center">
+  <a href="https://flaretune.arcinks.com/">
+    <img src="guide/images/readme-web-player-zh.jpg" alt="FlareTune 全屏播放与逐字歌词" width="880">
+  </a>
+</p>
 
-```mermaid
-flowchart LR
-    files["自己的音乐"] --> library["FlareTune 曲库"]
-    sources["外部音源"] --> library
-    library --> web["Web 播放器"]
-    library --> android["Android 客户端"]
-```
+<p align="center">
+  <a href="https://flaretune.arcinks.com/">
+    <img src="guide/images/readme-web-home-zh.jpg" alt="FlareTune 曲库主页" width="880">
+  </a>
+</p>
 
-- **搜索与整理。** 同时搜索本站曲库和已启用的外部音源，把不同来源的歌曲加入同一张歌单，也可以固定专辑和歌手。音源暂时断开时，已保存的条目和歌词会保留。
-- **Web 和 Android。** 同一实例账号同步收藏、混合歌单与收听历史，并在设备间接续最近的播放队列。可在歌单内按来源筛选和搜索歌曲。Android 支持后台播放、锁屏控制、歌词缓存和断网续播。
-- **同步歌词。** 支持逐行和逐字显示。歌词工作台可查词、预览候选、校准时间轴，并按需使用 AI 补译。
-- **实例管理。** 在 Web 小批量上传音乐并按文件重试，管理成员账号，按需为全站启用外部音源。首发支持 YouTube Music。
+<p align="center">
+  <sub>更多网页、平板与手机跨屏交互预览，请访问 <a href="https://flaretune.arcinks.com/">flaretune.arcinks.com</a></sub>
+</p>
 
-可选接入 [Google 登录](guide/google-login.md)和 [Subsonic 客户端](guide/subsonic.md)。Web 支持五种界面语言和浅色、深色主题。
+---
+
+## 为什么是 FlareTune
+
+- **多源曲库，合而为一。** 同时搜索私有 R2 曲库与管理员按需开启的第三方音源（首发内置 YouTube Music），混排进同一张歌单，并支持跨源歌手合并与写真补全。
+- **跨屏原生与续听接力。** Web 专注曲库管理与轻量听歌，官方 [Android 客户端](https://github.com/arctan303/FlareTune-Client) 专注深度听歌、后台播控与断网续播。同一账号在两端同步收藏、歌单、历史与播放队列——桌前暂停，出门续听。
+- **逐字歌词与歌词工作台。** 原生流体封面氛围与逐行/逐字同步。内置歌词工作台可检索多源候选、校准时间轴，并按需接入你自己的 AI 模型补全双语翻译。
+- **边缘无服务器架构。** Workers 承载服务端与 Web 播放器，D1 管理曲库索引，私有 R2 存放音频与封面，针对 Cloudflare 免费额度深度优化读取路径，无需维护 VPS 或容器。
+- **数据主权与开放生态。** 全部数据存于你自己的 Cloudflare 账号。支持多成员隔离、可选自建 [Google 登录](https://flaretune.arcinks.com/docs/google-login/) 与 [Subsonic 第三方客户端](https://flaretune.arcinks.com/docs/subsonic/)，提供五种界面语言与明暗主题。
+
+| 维度 | 传统自建音乐服务器 | FlareTune |
+| --- | --- | --- |
+| **运行与运维** | 租用 VPS，维护 Docker、证书与反向代理 | Cloudflare Workers 边缘运行，一键部署零运维 |
+| **存储与流量** | 受限于主机带宽与磁盘扩容 | 私有 R2 存储，免费额度含 10 GB 且免流出流量费 |
+| **曲库范围** | 通常仅限本地已下载音频 | 自有 R2 曲库与第三方音源统一搜索、混合歌单 |
 
 ## 快速部署
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune)
 
-1. 在 Cloudflare 开通 R2，按[部署指南](guide/deployment.md)准备 Worker、空 D1、私有 R2 与所需的 YouTube Music 资源绑定。
-2. 设置至少 32 个字符的随机 `SETUP_SECRET`。打开实例网址，在 Web 初始化数据库并创建第一个管理员。
-3. 打开「设置 → 站点管理 → 曲库管理」。点「上传歌曲」添加本地音频，或在「来源配置」中接入外部音源（位于「服务与来源 → 曲库来源」）。
+点击上方按钮后，Cloudflare 会按仓库配置自动为你创建并绑定 Worker、空 D1 数据库与私有 R2 存储桶：
 
-曲库存放你有权使用的音乐。外部服务的条款、可用性和费用因提供方而异。Cloudflare 用量见[免费额度与费用](guide/deployment.md#免费额度与费用)。
+1. **开启 R2 并一键部署**：确保 Cloudflare 账号已开通 R2，部署时设置一串至少 32 位的随机 `SETUP_SECRET`。
+2. **初始化管理员**：打开生成的站点地址（支持直接使用 `*.workers.dev` 或绑定自定义域名），验证密钥并创建第一位管理员。
+3. **开始听歌**：在「设置 → 站点管理 → 曲库管理」上传自有音乐，或在「服务与来源 → 曲库来源」按需启用外部音源，并使用 [Android 客户端](https://github.com/arctan303/FlareTune-Client/releases) 连接。
 
-## 文档与参与
+> 详细步骤与用量参考见 [部署指南](https://flaretune.arcinks.com/docs/deployment/) 与 [免费额度与费用](https://flaretune.arcinks.com/docs/deployment/#免费额度与费用)。
 
-[管理实例](guide/administration.md) · [配置歌词来源](guide/lyric-sources.md) · [本地开发](guide/local-development.md) · [文档索引](guide/README.md)
+## 生态与文档
 
-FlareTune 源自个人音乐播放器「乐境」，现作为独立开源项目维护。欢迎阅读[贡献指南](CONTRIBUTING.md)，或在 [GitHub Issues](https://github.com/arctan303/FlareTune/issues) 反馈可复现的问题。
+- **官网与在线文档**：[flaretune.arcinks.com](https://flaretune.arcinks.com/) · [文档总览](https://flaretune.arcinks.com/docs/) · [使用指南](https://flaretune.arcinks.com/docs/using-flaretune/) · [实例管理](https://flaretune.arcinks.com/docs/administration/) · [歌词来源](https://flaretune.arcinks.com/docs/lyric-sources/) · [本地开发](https://flaretune.arcinks.com/docs/local-development/)
+- **官方客户端**：[FlareTune-Client（Android 已发布）](https://github.com/arctan303/FlareTune-Client) · Windows 规划中 · iOS 欢迎社区参与
+- **参与贡献**：欢迎阅读 [贡献指南](CONTRIBUTING.md) 或通过 [Issues](https://github.com/arctan303/FlareTune/issues) 反馈问题。
 
-原创代码和文档采用 [MIT](LICENSE)。协议 MD5 实现保留 [Apache-2.0](licenses/legacy-flaretune-Apache-2.0.txt)，第三方内容和品牌素材见[素材许可](ASSETS.md)。
+## 许可协议
+
+原创代码和文档采用 [MIT](LICENSE) 协议。协议 MD5 实现保留 [Apache-2.0](licenses/legacy-flaretune-Apache-2.0.txt)，第三方内容与品牌素材见 [ASSETS.md](ASSETS.md)。
