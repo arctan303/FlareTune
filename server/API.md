@@ -27,7 +27,7 @@
 | `GET /api/account/playback-checkpoint?summary=1` | 单独读取 `data.checkpoint` 摘要，结构与 `sync-state.playbackCheckpoint` 一致，无曲目展开。 |
 | `GET / PATCH /api/account/listening-preferences` | `GET` 返回 `data.preferences`，含 `songClickAction`（`insert` 或 `replace`，默认 `insert`）与 `showLyricInterludes`（布尔值，默认 `true`）。每次 `PATCH` 更新一个已知字段，`data` 返回已保存的字段和值。会话按实例和登录账号校验。 |
 | [原生歌词](api/lyrics.md) | 读取、查词、选用候选、调时和补译 |
-| `/api/admin/catalog/tracks`、`/api/admin/extensions/youtube` | 管理员维护实例曲库及 YouTube Music。曲库列表可显式传 `includeTotal=1` 取得精确总数。Web 操作见[管理指南](../guide/administration.md)。 |
+| `/api/admin/catalog/tracks`、`/api/admin/extensions/youtube` | 管理员维护实例曲库及 YouTube Music。曲库列表可显式传 `includeTotal=1` 取得精确总数。Web 操作见[管理指南](https://flaretune.arcinks.com/docs/administration/)。 |
 | [Subsonic 接入](api/subsonic.md) | 兼容客户端的认证、媒体、歌单和歌词 |
 
 D1 达到账号日读行限制时，普通业务入口返回 HTTP 503、`D1_READ_QUOTA_EXCEEDED` 和距 UTC 日界的 `Retry-After` 秒数。客户端可沿用现有缓存和待传操作，并推迟自动探测。

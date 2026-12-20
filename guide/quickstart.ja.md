@@ -9,6 +9,6 @@ FlareTune は Cloudflare 上で動作する**パーソナル・ストリーミ�
 3. デプロイ先の URL を開き、シークレットを検証して最初の管理者アカウントを作成します。
 4. Web で「設定 → サイト管理 → ライブラリ管理」を開き、「曲をアップロード」から利用権のある楽曲を追加します。外部音源は「サービスと音源 → ライブラリの音源」で連携できます。
 
-R2 Standard には月間 10 GB-month の無料枠がありますが、アカウント全体の利用量やリクエスト数、オプション機能によっては料金が発生する場合があります。詳しくは[デプロイと料金（英語）](deployment.en.md)を参照してください。初回セットアップには空の D1 データベースを使用します。
+R2 Standard には月間 10 GB-month の無料枠がありますが、アカウント全体の利用量やリクエスト数、オプション機能によっては料金が発生する場合があります。詳しくは[デプロイと料金（英語）](https://flaretune.arcinks.com/en/docs/deployment/)を参照してください。初回セットアップには空の D1 データベースを使用します。
 
-詳細ガイド（英語）：[利用ガイド](using-flaretune.en.md) · [デプロイ](deployment.en.md) · [管理](administration.en.md) · [サードパーティクライアント](subsonic.en.md)
+詳細ガイド（英語）：[利用ガイド](https://flaretune.arcinks.com/en/docs/using-flaretune/) · [デプロイ](https://flaretune.arcinks.com/en/docs/deployment/) · [管理](https://flaretune.arcinks.com/en/docs/administration/) · [サードパーティクライアント](https://flaretune.arcinks.com/en/docs/subsonic/)
