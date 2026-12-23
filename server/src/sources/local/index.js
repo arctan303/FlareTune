@@ -184,26 +184,39 @@ export class LocalSourceProvider {
     }
 
     if (searchArtists) {
-      const from = `FROM artists_fts
+      const links = ctx.catalogArtistLinks;
+      const artistRows = `SELECT a.id, a.name_norm FROM artists_fts
         CROSS JOIN artists a ON a.rowid = artists_fts.rowid
         WHERE artists_fts MATCH ? AND a.source = 'local'
           ${exact ? 'AND a.id NOT IN (SELECT id FROM artist_matches)' : ''}`;
-      const args = [ftsQuery, safeLimit + 1, offset];
+      // Group custom names live in artist_groups_fts; surface one local member
+      // row per matched group so the existing link collapse turns it into a card.
+      const groupRows = links ? ` UNION SELECT a.id, a.name_norm
+        FROM artist_groups_fts
+        CROSS JOIN artist_groups g ON g.rowid = artist_groups_fts.rowid
+        CROSS JOIN artist_group_members m ON m.group_id = g.id
+        CROSS JOIN artists a ON a.id = m.artist_id
+        WHERE artist_groups_fts MATCH ? AND a.source = 'local'
+          ${exact ? 'AND a.id NOT IN (SELECT id FROM artist_matches)' : ''}` : '';
       // Collapse local hits before LIMIT. A run of aliases no longer creates
       // empty pages. The outer cursor still handles later external channels.
-      const links = ctx.catalogArtistLinks;
       queries.artists = links ? db.prepare(`
         ${exact ? exact + ',' : 'WITH'} ranked AS (
-          SELECT a.id, a.name_norm, ROW_NUMBER() OVER (
-            PARTITION BY COALESCE(json_extract(?, '$."' || a.id || '"'), a.id)
-            ORDER BY a.name_norm, a.id) AS ordinal
-          ${from})
+          SELECT id, name_norm, ROW_NUMBER() OVER (
+            PARTITION BY COALESCE(json_extract(?, '$."' || id || '"'), id)
+            ORDER BY name_norm, id) AS ordinal
+          FROM (${artistRows}${groupRows}))
         SELECT a.*, ${artistCardCover('a')}
         FROM (SELECT id FROM ranked WHERE ordinal = 1 ORDER BY name_norm, id LIMIT ? OFFSET ?) hits
         CROSS JOIN artists a ON a.id = hits.id
-        ORDER BY a.name_norm, a.id`).bind(...bindings, JSON.stringify(links), ...args)
-        : db.prepare(`${exact} SELECT a.*, ${artistCardCover('a')} ${from}
-          ORDER BY a.name_norm ASC, a.id ASC LIMIT ? OFFSET ?`).bind(...bindings, ...args);
+        ORDER BY a.name_norm, a.id`).bind(...bindings, JSON.stringify(links),
+          ftsQuery, ...(groupRows ? [ftsQuery] : []), safeLimit + 1, offset)
+        : db.prepare(`${exact} SELECT a.*, ${artistCardCover('a')}
+          FROM artists_fts
+          CROSS JOIN artists a ON a.rowid = artists_fts.rowid
+          WHERE artists_fts MATCH ? AND a.source = 'local'
+            ${exact ? 'AND a.id NOT IN (SELECT id FROM artist_matches)' : ''}
+          ORDER BY a.name_norm ASC, a.id ASC LIMIT ? OFFSET ?`).bind(...bindings, ftsQuery, safeLimit + 1, offset);
     }
 
     if (searchAlbums) {

@@ -10,11 +10,12 @@ import pluginOverview from './pluginOverview.js';
 import systemUpdate from './systemUpdate.js';
 import desktopListening from './desktopListening.js';
 import catalogIdentity from './catalogIdentity.js';
+import artistGroups from './artistGroups.js';
 
 // Chinese source copy is the stable key until every screen has migrated.
 // Feature catalogs share the same Chinese source keys and translation rules.
 export default Object.freeze({
-  ...catalogIdentity,
+  ...catalogIdentity, ...artistGroups,
   "中文简繁转换": "Chinese script",
   "保持原文": "Keep original",
   "统一简体": "Simplified Chinese",

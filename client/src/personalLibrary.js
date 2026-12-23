@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { instanceRequest } from './instance/api.js';
-import { canonicalArtist, parseEntitySource } from './utils/musicSource.js';
+import { isGroupArtistId, parseEntitySource } from './utils/musicSource.js';
 
 const initial = { subject: null, data: null, status: 'idle' };
 const libraryPath = 'account/library';
@@ -12,10 +12,12 @@ export const libraryItemKey = ({ kind, source, id }) => JSON.stringify([kind, so
 export const libraryReference = ({ kind, source, id }) => ({ kind, source, id });
 
 export function libraryEntityReference(kind, item) {
-  const entity = kind === 'artist' ? canonicalArtist(item) : item;
-  const id = entity?.id;
+  const id = item?.id;
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(id)) return null;
-  return { kind, source: parseEntitySource(entity) || 'local', id };
+  // Pins keep the exact reference: a group pin opens all sources, a member pin
+  // keeps its own source so it can open the group filtered to that source.
+  if (kind === 'artist' && isGroupArtistId(id)) return { kind, source: null, id };
+  return { kind, source: parseEntitySource(item) || 'local', id };
 }
 
 export function libraryShelfEntries(data, playlists) {

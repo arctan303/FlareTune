@@ -70,11 +70,27 @@ test('a staged upgrade can be retried around an old client play without replacin
     'member_source_authorizations', 'member_playlist_bindings', 'member_playlist_jobs')`).all(), []);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   // 0011 removes the unreferenced lyrics-only snapshot while keeping its
-  // independent lyric row; all other member/source data is unchanged.
+  // independent lyric row; 0012 adds only the group revision row and keeps the
+  // legacy catalog.artistLinks JSON intact as a lossless snapshot.
   const expectedSeed = before.slice(0, -1).map((rows, index) => index === 3 ? rows.filter(row => row.id !== 's') : rows);
-  assert.deepEqual(afterSeed.slice(0, -1), expectedSeed);
+  const seeded = afterSeed.slice(0, -1).map((rows, index) => index === 8
+    ? rows.filter(row => row.key !== 'catalog.artistGroups') : rows);
+  assert.deepEqual(seeded, expectedSeed);
+  const groupRevision = afterSeed[8].find(row => row.key === 'catalog.artistGroups');
+  assert.deepEqual({ ...groupRevision }, {
+    key: 'catalog.artistGroups', value_json: '{}', revision: 1, updated_at: '1', updated_by: null,
+  });
+  assert.ok(afterSeed[8].some(row => row.key === 'catalog.artistLinks'
+    && row.value_json === '{"art_youtube_2":"art_local_1"}'));
   assert.ok(db.prepare("SELECT 1 AS kept FROM lyric_records WHERE track_id = 's'").get()?.kept);
-  assert.equal(afterSeed.at(-1)[0].revision, before.at(-1)[0].revision + 1);
+  const migratedGroups = db.prepare('SELECT id, name, metadata_json FROM artist_groups').all();
+  assert.equal(migratedGroups.length, 1);
+  assert.match(migratedGroups[0].id, /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
+  assert.equal(migratedGroups[0].name, '周杰伦');
+  assert.deepEqual(db.prepare('SELECT artist_id, position FROM artist_group_members ORDER BY position').all()
+    .map(row => [row.artist_id, row.position]), [['art_local_1', 0], ['art_youtube_2', 1]]);
+  // One kugou extension seed plus the migrated group and its two member rows.
+  assert.equal(afterSeed.at(-1)[0].revision, before.at(-1)[0].revision + 4);
   const schema = connection => connection.prepare(`SELECT type,name,sql FROM sqlite_schema
     WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name`).all();
   assert.deepEqual(schema(db), schema(fresh));

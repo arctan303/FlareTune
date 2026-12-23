@@ -6,7 +6,7 @@ import { resolveUnavailableStates } from './sourceContext.js';
 // A merge or a split changes the set of identities a visible card represents.
 export const historyRevisionSql = `COALESCE((SELECT total_count FROM member_play_receipt_counts WHERE account_id = ?), 0)
   + COALESCE((SELECT clears FROM member_history_state WHERE account_id = ?), 0)
-  + COALESCE((SELECT revision FROM instance_settings WHERE key = 'catalog.artistLinks'), 0)`;
+  + COALESCE((SELECT revision FROM instance_settings WHERE key = 'catalog.artistGroups'), 0)`;
 
 const invalid = () => new InstanceRequestError('INVALID_REQUEST', 400, 'Invalid playback event request');
 const activeSession = `EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
@@ -56,7 +56,8 @@ export async function recordPlaybackEvents(db, session, body, now = Date.now()) 
       CASE WHEN row.allowed THEN row.origin_id END FROM (
         SELECT event.*, CASE event.origin_kind
           WHEN 'playlist' THEN EXISTS (SELECT 1 FROM member_playlists p WHERE p.id = event.origin_id AND p.account_id = ?)
-          WHEN 'artist' THEN EXISTS (SELECT 1 FROM artists a WHERE a.id = event.origin_id)
+          WHEN 'artist' THEN (EXISTS (SELECT 1 FROM artists a WHERE a.id = event.origin_id)
+            OR EXISTS (SELECT 1 FROM artist_groups g WHERE g.id = event.origin_id))
           WHEN 'album' THEN (EXISTS (SELECT 1 FROM albums a WHERE a.id = event.origin_id)
             OR (t.source <> 'local' AND COALESCE(json_extract(t.metadata_json, '$.providerAlbumId'), json_extract(t.metadata_json, '$.youtubeAlbumId')) = event.origin_id))
           ELSE 0 END AS allowed

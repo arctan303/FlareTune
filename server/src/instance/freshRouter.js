@@ -22,7 +22,11 @@ import { readLyricSourceSettings, testLyricSourceSettings, writeLyricSourceSetti
 import { handleListeningHistory } from './freshHistory.js';
 import { readPlaybackEvents, recordPlaybackEvents } from './freshPlayEvents.js';
 import { readArtistCatalog, withLinkedArtistCards } from './freshArtistCatalog.js';
-import { findArtistLinkCandidates, readArtistLinks, updateArtistLink } from './freshArtistLinks.js';
+import {
+  addArtistGroupMember, createArtistGroup, dissolveArtistGroup, findArtistLinkCandidates,
+  removeArtistGroupMember, updateArtistGroup, updateArtistLink, uploadArtistGroupCover,
+} from './freshArtistLinks.js';
+import { readArtistLinksState } from './artistGroups.js';
 import { isD1ReadQuotaError, isTransientD1Error, retryAfterDailyD1Reset } from './freshD1Errors.js';
 import { readFreshSyncState } from './freshSyncState.js';
 import { deletePlaybackCheckpoint, readPlaybackCheckpoint, readPlaybackCheckpointSummary, writePlaybackCheckpoint } from './freshPlaybackCheckpoint.js';
@@ -147,10 +151,10 @@ async function handleCatalog(request, url, context) {
     }
     const query = url.searchParams.get('q') ?? '';
     if (query.length > 250 || (cursor?.length ?? 0) > 8192) return failure('INVALID_REQUEST', 400, 'Invalid search parameters');
-    const { data, links, cards } = await searchCatalog(context, registry, {
+    const { data, links, groups, cards } = await searchCatalog(context, registry, {
       ...options, query, type, source: url.searchParams.get('source'), language,
     });
-    return catalog(data, { links, cards });
+    return catalog(data, { links, groups, cards });
   }
   if (request.method === 'GET' && path === '/api/tracks') {
     if (url.searchParams.get('counts') === 'language') {
@@ -282,10 +286,12 @@ async function handleCatalog(request, url, context) {
       }
       return result;
     };
-    const result = type === 'artists' ? await readArtistCatalog(context, id, options, { registry, visit, loadRequested })
+    const artistOptions = type === 'artists'
+      ? { ...options, source: readSourceFilter(url, registry) } : options;
+    const result = type === 'artists' ? await readArtistCatalog(context, id, artistOptions, { registry, visit, loadRequested })
       : await loadRequested(options);
     if (result?.id !== id) return failure('NOT_FOUND', 404, 'Catalog item not found');
-    return catalog(await withAssignedRecordings(context, result, options));
+    return catalog(await withAssignedRecordings(context, result, artistOptions));
   }
   return null;
 }
@@ -672,9 +678,31 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
     if (method === 'GET' && path === '/api/artists/resolve') {
       return success(await resolveArtistPhotoIdentity(context, url.searchParams));
     }
+    if (path === '/api/artist-groups' && method === 'POST') {
+      return success(await createArtistGroup(context, await readBoundedJson(request, 32 * 1024)), 201);
+    }
+    const artistGroup = /^\/api\/artist-groups\/(art_grp_[0-9a-f-]{36})(?:\/(members|cover)(?:\/([A-Za-z0-9_-]+))?)?$/u.exec(path);
+    if (artistGroup) {
+      const [, groupId, action, artistId] = artistGroup;
+      if (!action && method === 'PATCH') {
+        return success(await updateArtistGroup(context, groupId, await readBoundedJson(request, 32 * 1024)));
+      }
+      if (!action && method === 'DELETE') {
+        return success(await dissolveArtistGroup(context, groupId, await readBoundedJson(request, 8 * 1024)));
+      }
+      if (action === 'members' && !artistId && method === 'POST') {
+        return success(await addArtistGroupMember(context, groupId, await readBoundedJson(request, 8 * 1024)), 201);
+      }
+      if (action === 'members' && artistId && method === 'DELETE') {
+        return success(await removeArtistGroupMember(context, groupId, artistId, await readBoundedJson(request, 8 * 1024)));
+      }
+      if (action === 'cover' && !artistId && method === 'PUT') {
+        return success(await uploadArtistGroupCover(context, groupId, request, url));
+      }
+    }
     if (path === '/api/artists/links') {
       if (method === 'GET' && url.searchParams.size === 1 && url.searchParams.get('includeCandidates') === '0') {
-        return success(await readArtistLinks(context));
+        return success(await readArtistLinksState(context.db));
       }
       if (method === 'GET') return success(await findArtistLinkCandidates(context, url.searchParams));
       if (method === 'PUT') return success(await updateArtistLink(context, await readBoundedJson(request)));

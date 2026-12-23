@@ -7,6 +7,8 @@ import { showToast } from '../store/useUIStore.js';
 import { handlePlayerMenuKeyDown } from '../utils/playerMenuKeyboard.js';
 import ArtistLinkDialog from './ArtistLinkDialog.jsx';
 import ArtistPhotoSettings from './ArtistPhotoSettings.jsx';
+import ArtistGroupDialog from './ArtistGroupDialog.jsx';
+import { isGroupArtistId } from '../utils/musicSource.js';
 import { CatalogEntityDialog } from './CatalogEntityDialog.jsx';
 import FloatingTrackMenu from './catalog/FloatingTrackMenu.jsx';
 
@@ -18,7 +20,10 @@ export default function ArtistPhotoMenu({
   libraryRef = null,
   canManagePhotos = true,
   onArtistLinksSaved,
+  onGroupSaved,
+  onGroupDissolved,
   linkArtist = artist,
+  group = null,
   artistAliases = [],
   extraItems = [],
 }) {
@@ -26,6 +31,7 @@ export default function ArtistPhotoMenu({
   const [manualOpen, setManualOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
   const [identityOpen, setIdentityOpen] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const trigger = useRef(null);
   const request = useRef(null);
@@ -99,10 +105,12 @@ export default function ArtistPhotoMenu({
   const visibleExtras = Array.isArray(extraItems) ? extraItems.filter(Boolean) : [];
   const isAdmin = session?.user?.role === 'admin' && !session?.mustChangePassword;
   const editArtistId = linkArtist?.canonicalArtistId || linkArtist?.id;
+  const isGroup = isGroupArtistId(linkArtist?.id) || Boolean(group);
   const hasPhotoItems = Boolean(canManagePhotos && artist?.id && accountId);
   const hasArtistLinks = Boolean(onArtistLinksSaved && linkArtist?.id && accountId);
-  const hasEditDisplayName = Boolean(isAdmin && onArtistLinksSaved && editArtistId && accountId);
-  if (!visibleExtras.length && !hasPhotoItems && !hasLibraryItem && !hasArtistLinks && !hasEditDisplayName) return null;
+  const hasGroupManage = Boolean(onArtistLinksSaved && isGroup && accountId);
+  const hasEditDisplayName = Boolean(isAdmin && onArtistLinksSaved && editArtistId && accountId && !isGroup);
+  if (!visibleExtras.length && !hasPhotoItems && !hasLibraryItem && !hasArtistLinks && !hasEditDisplayName && !hasGroupManage) return null;
 
   return <>
     <button ref={trigger} type="button" title={label} aria-label={label} aria-haspopup="menu"
@@ -142,6 +150,8 @@ export default function ArtistPhotoMenu({
         {t(visibleExtras.length ? '手动替换写真' : '手动替换')}</button>}
       {hasArtistLinks && <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setLinksOpen(true); }}>
         {t('合并同一歌手')}</button>}
+      {hasGroupManage && <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setGroupOpen(true); }}>
+        {t('管理总歌手')}</button>}
       {hasEditDisplayName && <button type="button" role="menuitem" className="track-row__menu-item" onClick={() => { closeMenu(); setIdentityOpen(true); }}>
         {t('修改歌手展示名')}</button>}
     </FloatingTrackMenu>}
@@ -158,6 +168,13 @@ export default function ArtistPhotoMenu({
         setIdentityOpen(false);
         onArtistLinksSaved();
         showToast(t('歌手展示名已更新。'));
+      }} />}
+    {groupOpen && hasGroupManage && <ArtistGroupDialog groupId={linkArtist?.id} group={group} session={session}
+      onClose={() => setGroupOpen(false)}
+      onSaved={updated => onGroupSaved?.(updated)}
+      onDissolved={members => {
+        setGroupOpen(false);
+        onGroupDissolved?.(members);
       }} />}
   </>;
 }

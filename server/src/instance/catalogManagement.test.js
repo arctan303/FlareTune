@@ -316,13 +316,15 @@ test('live releases honor manual years and album artists, including clearing, re
 
 test('the primary and old artist links show the same admitted works and warnings when YouTube is disabled', async t => {
   const { member, track } = await fixture(t);
-  await member('artists/links', 'PUT', {
+  const linked = await member('artists/links', 'PUT', {
     artistId: originalArtist, canonicalArtistId: track.artistId, expectedRevision: 0,
   });
+  const groupId = linked.links[originalArtist];
+  assert.match(groupId, /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
   for (const key of [track.artistId, originalArtist]) {
     const page = await member('artists/' + key);
     assert.equal(page.id, key);
-    assert.equal(page.canonicalArtistId, track.artistId);
+    assert.equal(page.canonicalArtistId, groupId);
     assert.deepEqual(ids(page).sort(), [id, track.id].sort());
     assert.deepEqual(page.albums.map(a => a.id).sort(), [originalAlbum, track.albumId].sort());
     assert.deepEqual(page.sourceWarnings, [{ source: 'youtube', code: 'SOURCE_DISABLED' }]);
@@ -487,4 +489,19 @@ test('local track deletion is refused while playlists, playback, history, checkp
   assert.deepEqual(await admin(song, 'DELETE', { expectedUpdatedAt: externalBefore.updatedAt, confirmDelete: true }),
     { id, removed: true });
   assert.equal(db.sqlite.prepare('SELECT cataloged_at FROM tracks WHERE id = ?').get(id).cataloged_at, null);
+});
+
+test('group artist detail filters assigned recordings by the requested source', async t => {
+  const { member, track } = await fixture(t);
+  const created = await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [track.artistId, originalArtist], name: '混合总歌手',
+  }, 201);
+  const groupId = created.group.id;
+  const localOnly = await member(`artists/${groupId}?source=local`);
+  assert.deepEqual(ids(localOnly), [track.id]);
+  const youtubeOnly = await member(`artists/${groupId}?source=youtube`);
+  assert.ok(!ids(youtubeOnly).includes(track.id));
+  assert.ok(ids(youtubeOnly).includes(id));
+  const all = await member(`artists/${groupId}`);
+  assert.deepEqual(new Set(ids(all)), new Set([track.id, id]));
 });

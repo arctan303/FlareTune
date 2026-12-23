@@ -20,6 +20,7 @@ function createMenu(instanceRequest, { libraryState = {}, libraryRef = null, pho
       '../store/useUIStore.js': { showToast: value => toasts.push(value) },
       '../utils/playerMenuKeyboard.js': { handlePlayerMenuKeyDown() {} },
       './ArtistPhotoSettings.jsx': 'manual-editor', './ArtistLinkDialog.jsx': 'artist-link-dialog',
+      './ArtistGroupDialog.jsx': 'artist-group-dialog',
       './CatalogEntityDialog.jsx': { CatalogEntityDialog: 'catalog-entity-dialog' },
       './catalog/FloatingTrackMenu.jsx': 'floating-menu',
     }, globals: { AbortController }, nodes: { button: { focus() {} } },

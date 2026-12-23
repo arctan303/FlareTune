@@ -117,7 +117,9 @@ test('partial artist queries carry one canonical hit across pages and do not los
   }), 'GET', undefined, status);
   for (const source of [null, 'local']) {
     const first = await get(null, source);
-    assert.equal(first.artists[0].canonicalArtistId, main.id);
+    const groupId = first.artists[0].canonicalArtistId;
+    assert.match(groupId, /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
+    if (!source) assert.equal(first.artists[0].id, groupId);
     assert.ok(first.nextCursor);
     const next = await get(first.nextCursor, source);
     assert.deepEqual(next.artists.map(a => a.id), [unrelated.id]);
@@ -127,6 +129,27 @@ test('partial artist queries carry one canonical hit across pages and do not los
   await join(others[0].id, null, others.length);
   await get(old.nextCursor, null, 409);
   assert.equal((await get(null)).artists[0].id, others[0].id);
+});
+
+test('renamed artist group custom names are searchable by prefix and substring', async t => {
+  const { admin, member } = await freshApi(t);
+  const a = await admin(people, 'POST', { name: 'Alpha Member' }, 201);
+  const b = await admin(people, 'POST', { name: 'Beta Member' }, 201);
+  const created = await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [a.id, b.id], name: '原始组合名',
+  }, 201);
+  const groupId = created.group.id;
+  const renamed = await member(`artist-groups/${groupId}`, 'PATCH', {
+    expectedRevision: 1, name: 'Phoenix 星尘乐队',
+  });
+  assert.equal(renamed.revision, 2);
+  const search = async q => (await member('tracks/search?' + new URLSearchParams({ q, type: 'artists' }))).artists;
+  const prefix = await search('Pho');
+  assert.ok(prefix.some(artist => artist.id === groupId && artist.name === 'Phoenix 星尘乐队'), JSON.stringify(prefix));
+  const substring = await search('乐队');
+  assert.ok(substring.some(artist => artist.id === groupId && artist.name === 'Phoenix 星尘乐队'), JSON.stringify(substring));
+  const old = await search('原始组合名');
+  assert.ok(!old.some(artist => artist.id === groupId), 'renamed group should not match the old name');
 });
 
 test('exact matches page by kind without an identity cut-off or duplicates from FTS', async t => {
@@ -201,7 +224,8 @@ test('alias search pages are read-only, group pins are reversible per account an
   await merge(c.id, a.id, 1);
   const old = await member('artists/' + b.id);
   assert.equal(old.id, b.id);
-  assert.equal(old.canonicalArtistId, a.id);
+  const groupId = old.canonicalArtistId;
+  assert.match(groupId, /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
   assert.equal(old.name, a.name);
   assert.equal(old.tracks.length, 9);
   const initialWrites = db.sqlite.prepare('SELECT total_changes() AS n').get().n;
@@ -219,21 +243,24 @@ test('alias search pages are read-only, group pins are reversible per account an
       cursor = result.nextCursor;
       assert.ok(++pages <= 8);
     } while (cursor);
-    assert.deepEqual(found, [a.id], q);
+    assert.deepEqual(found, [groupId], q);
     assert.deepEqual(tracks.sort(), [...expected].sort(), q);
   }
   assert.equal(db.sqlite.prepare('SELECT total_changes() AS n').get().n, initialWrites);
   const pins = async user => (await user('account/library')).items.filter(i => i.kind === 'artist').map(i => i.id);
-  assert.deepEqual(await pins(admin), [a.id, d.id]);
-  assert.deepEqual(await pins(member), [a.id]);
+  // Member pins stay distinct from each other and from a group pin.
+  assert.deepEqual(await pins(admin), [b.id, d.id, c.id]);
+  assert.deepEqual(await pins(member), [c.id, a.id]);
   const current = await admin('account/library');
-  assert.equal((await pin(admin, a)).revision, current.revision);
-  await admin('account/library', 'PUT', { expectedRevision: current.revision,
-    items: [...current.items].reverse().map(({ kind, id }) => ({ kind, id })) });
-  await pin(member, b, 'remove');
+  const withAnchor = await pin(admin, a);
+  assert.equal(withAnchor.revision, current.revision + 1);
+  await admin('account/library', 'PUT', { expectedRevision: withAnchor.revision,
+    items: [...withAnchor.items].reverse().map(({ kind, id }) => ({ kind, id })) });
+  await pin(member, c, 'remove');
+  await pin(member, a, 'remove');
   await merge(b.id, null, 2);
   await merge(c.id, null, 3);
-  assert.deepEqual(await pins(admin), [d.id, b.id, c.id]);
+  assert.deepEqual(await pins(admin), [a.id, c.id, d.id, b.id]);
   assert.deepEqual(await pins(member), []);
   assert.equal((await member('tracks/' + expected[1])).artistId, b.id);
 });

@@ -27,7 +27,10 @@ export async function withAssignedRecordings(context, data, options) {
   const artist = data.id.startsWith('art_');
   if ((!artist && !data.id.startsWith('alb_')) || options.cursor || options.limit === '1') return data;
   const { db } = context;
-  const identities = data.artistAliases?.length ? data.artistAliases : [data];
+  const allIdentities = data.artistAliases?.length ? data.artistAliases : [data];
+  const identities = options.source
+    ? allIdentities.filter(identity => identity.source === options.source) : allIdentities;
+  if (!identities.length) return data;
   const remote = identities.some(a => a.source && a.source !== 'local');
   const offline = Boolean(data.sourceWarnings?.some(w => w.source && w.source !== 'local'));
   const ids = JSON.stringify(identities.map(a => a.id));

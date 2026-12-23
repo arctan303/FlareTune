@@ -29,6 +29,7 @@ import ArtistDetailView from './ArtistDetailView.jsx';
 import AlbumDetailView from './AlbumDetailView.jsx';
 import CatalogBrowserView from './CatalogBrowserView.jsx';
 import { formatPath, returnToOriginRoute, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
+import { openPinnedEntry } from '../utils/pinnedNavigation.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import { insertNextWithFeedback } from '../services/playerActions.js';
 import { usePlayStatsStore } from '../store/usePlayStatsStore.js';
@@ -492,11 +493,10 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                 accountError={accountError}
                 onRetryAccount={retryAccountPlaylists}
                 onOpen={openPlaylist}
-                onOpenPinned={item => {
-                    const { kind, id, source } = item.libraryRef;
-                    if (kind === 'album') syncBrowserHistory(formatPath({ type: 'album', id }));
-                    else useUIStore.getState().openArtistDrawer({ id, source, name: item.title, coverUrl: item.coverUrl });
-                }}
+                onOpenPinned={item => openPinnedEntry(item, {
+                    openArtistDrawer: artist => useUIStore.getState().openArtistDrawer(artist),
+                    syncBrowserHistory,
+                })}
                 onBack={() => onNavigate('home')}
                 onManageShelf={() => setIsAccountPlaylistOpen(true)}
                 isAuthenticated

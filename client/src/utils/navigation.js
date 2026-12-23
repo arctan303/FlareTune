@@ -132,8 +132,9 @@ export function parsePathname(pathname = '') {
 
     const rawName = nameSegments.join('/');
     const name = decodeSegment(rawName);
-    const source = isUnifiedArtistId(name) || /^yt:artist:/u.test(name) ? parseEntitySource(name) : null;
-    return { type: 'artist', name, view, ...(source ? { id: name, source } : {}) };
+    const unified = isUnifiedArtistId(name) || /^yt:artist:/u.test(name);
+    const source = unified ? parseEntitySource(name) : null;
+    return { type: 'artist', name, view, ...(unified ? { id: name, ...(source ? { source } : {}) } : {}) };
   }
 
   // 2. 歌单路由: /playlist/:id

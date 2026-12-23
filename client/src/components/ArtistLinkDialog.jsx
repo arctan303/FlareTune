@@ -40,6 +40,7 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
     setWorking('search');
     try {
       const params = new URLSearchParams({ q: name.trim() });
+      if (name.trim()) params.set('online', '1');
       const data = await instanceRequest(`${path}?${params}`, { expectedAccountId: accountId, signal });
       if (signal.aborted) return;
       setResult(data);
@@ -76,9 +77,18 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
 
   const links = result?.links ?? {};
   const primaryId = links[artist.id] ?? artist.id;
-  const members = new Map([artist, ...aliases, ...(result?.artists ?? [])].map(item => [item.id, item]));
-  const linkedIds = Object.keys(links).filter(id => links[id] === primaryId);
-  const choices = (result?.artists ?? []).filter(item => item.id !== artist.id && item.id !== primaryId && !links[item.id]);
+  const group = result?.groups?.[primaryId] || (result?.groups?.[artist.id] ?? null);
+  const members = new Map([
+    artist, ...aliases, ...(group?.members ?? []), ...(result?.artists ?? []),
+  ].map(item => [item.id, item]));
+  const primary = group
+    ? { id: group.id, name: group.name, source: null, coverUrl: group.coverUrl ?? null }
+    : members.get(primaryId) || artist;
+  const linkedIds = group
+    ? (group.members.length > 1 ? group.members.map(item => item.id) : [])
+    : Object.keys(links).filter(id => links[id] === primaryId);
+  const choices = (result?.artists ?? []).filter(item =>
+    item.id !== artist.id && item.id !== primaryId && !linkedIds.includes(item.id) && !links[item.id]);
   const choiceKey = item => `${String(item?.name || '').toLowerCase()}\u0000${item?.source || ''}`;
   const choiceCounts = new Map();
   for (const item of choices) choiceCounts.set(choiceKey(item), (choiceCounts.get(choiceKey(item)) || 0) + 1);
@@ -91,13 +101,17 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
     setWorking('save');
     setMessage('');
     try {
+      const body = detachId
+        ? { artistId: detachId, canonicalArtistId: null, expectedRevision: result.revision }
+        : group
+          ? { artistId: selected.id, canonicalArtistId: group.id, expectedRevision: result.revision }
+          : {
+            artistId: keepSelected ? primaryId : selected.id,
+            canonicalArtistId: keepSelected ? selected.id : primaryId,
+            expectedRevision: result.revision,
+          };
       await instanceRequest(path, {
-        method: 'PUT', signal, expectedAccountId: accountId, csrfToken: session.csrfToken,
-        body: {
-          artistId: detachId || (keepSelected ? primaryId : selected.id),
-          canonicalArtistId: detachId ? null : keepSelected ? selected.id : primaryId,
-          expectedRevision: result.revision,
-        },
+        method: 'PUT', signal, expectedAccountId: accountId, csrfToken: session.csrfToken, body,
       });
       if (!signal.aborted) onSaved(Boolean(detachId));
     } catch (error) {
@@ -144,15 +158,17 @@ export default function ArtistLinkDialog({ artist, aliases, session, onClose, on
           </div>
         </label>)}
       </fieldset>}
-      {selected && <fieldset disabled={disabled} className="space-y-2 text-sm">
-        <legend className="font-semibold">{t('保留为主歌手')}</legend>
-        {[members.get(primaryId) || artist, selected].map((candidate, index) =>
-          <label key={candidate.id} className="flex cursor-pointer items-center gap-3">
-            <input type="radio" name="primary-artist" checked={keepSelected === Boolean(index)}
-              onChange={() => setKeepSelected(Boolean(index))} />
-            <ArtistIdentity artist={candidate} />
-          </label>)}
-      </fieldset>}
+      {selected && (group
+        ? <p className="text-xs text-[var(--muted)]">{t('选中的歌手将加入当前总歌手。')}</p>
+        : <fieldset disabled={disabled} className="space-y-2 text-sm">
+          <legend className="font-semibold">{t('保留为主歌手')}</legend>
+          {[primary, selected].map((candidate, index) =>
+            <label key={candidate.id} className="flex cursor-pointer items-center gap-3">
+              <input type="radio" name="primary-artist" checked={keepSelected === Boolean(index)}
+                onChange={() => setKeepSelected(Boolean(index))} />
+              <ArtistIdentity artist={candidate} />
+            </label>)}
+        </fieldset>)}
       {linkedIds.length > 0 && <fieldset disabled={disabled} aria-label={t('已合并的来源')} className="space-y-2">
         <legend className="text-sm">{t('已合并的来源')}</legend>
         {linkedIds.map(id => <div key={id} className="flex items-center justify-between gap-2">

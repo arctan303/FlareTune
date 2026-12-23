@@ -1,7 +1,7 @@
 import { buildTrackSearchFields, normalizeSearchText } from '../sources/normalize.js';
 import { formatUnifiedAlbum, formatUnifiedArtist } from '../sources/registry.js';
 import { InstanceRequestError, liveAdmin as live } from './freshAuth.js';
-import { readArtistLinks } from './freshArtistLinks.js';
+import { readArtistLinksState } from './artistGroups.js';
 import { readBoundedJson } from './httpSecurity.js';
 import { resolveRegistry } from './sourceContext.js';
 
@@ -62,7 +62,7 @@ async function list(context, table, spec, url, id) {
     db.prepare(`SELECT e.*${identityField} FROM ${table} e
       ${filter.length ? 'WHERE ' + filter.join(' AND ') : ''}
       ORDER BY e.${spec.norm}, e.source, e.id LIMIT ? OFFSET ?`).bind(...args, size + 1, offset).all(),
-    table === 'artists' ? readArtistLinks(context) : { links: {} },
+    table === 'artists' ? readArtistLinksState(db) : { links: {} },
   ]);
   const entries = results.slice(0, size).map(row => present(row, spec, links));
   if (id && !entries.length) throw missing();

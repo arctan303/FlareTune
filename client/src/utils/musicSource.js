@@ -4,6 +4,7 @@ import { t } from '../i18n/index.js';
 const LOCAL_SOURCES = new Set(['local', 'r2']);
 const UNIFIED_ID_SOURCE_PATTERN = /^(?:trk|art|alb)_([a-z0-9-]+)_/u;
 const UNIFIED_ARTIST_ID_PATTERN = /^art_[a-z0-9-]+_[\w-]+$/u;
+const GROUP_ARTIST_ID_PATTERN = /^art_grp_/u;
 const LEGACY_YOUTUBE_ID_PATTERN = /^yt:/u;
 const VALID_SOURCE_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u;
 
@@ -25,6 +26,11 @@ export function isUnifiedArtistId(id) {
   return UNIFIED_ARTIST_ID_PATTERN.test(String(id ?? ''));
 }
 
+// Aggregated "总歌手" containers are source-less; the trailing id is not a source prefix.
+export function isGroupArtistId(id) {
+  return GROUP_ARTIST_ID_PATTERN.test(String(id ?? ''));
+}
+
 export function parseEntitySource(value) {
   if (value && typeof value === 'object' && typeof value.source === 'string') {
     const trimmed = value.source.trim();
@@ -33,6 +39,7 @@ export function parseEntitySource(value) {
   const raw = value && typeof value === 'object' ? value.id : value;
   const id = raw == null ? '' : String(raw).trim();
   if (!id) return null;
+  if (isGroupArtistId(id)) return null;
   if (LEGACY_YOUTUBE_ID_PATTERN.test(id)) return 'youtube';
   const match = id.match(UNIFIED_ID_SOURCE_PATTERN);
   if (match) return match[1] === 'loc' ? 'local' : match[1];
@@ -105,7 +112,9 @@ export function canonicalArtist(artist) {
   const primary = artist.artistAliases?.find(item => item.id === id);
   return {
     ...artist, id,
-    source: artist.canonicalSource || primary?.source || parseEntitySource(id) || 'local',
+    source: isGroupArtistId(id)
+      ? null
+      : (artist.canonicalSource || primary?.source || parseEntitySource(id) || 'local'),
     sourceId: primary?.sourceId,
   };
 }
@@ -120,10 +129,11 @@ export function artistFromSong(song, name = song?.artist || '') {
   const match = canonicalArtist(song?.artists?.find(artist => artist.name === name) || song?.artists?.[0]);
   const rawId = match?.id || song?.artistId;
   // An external recording can have a local primary artist, and vice versa.
-  const rawIdSource = rawId ? parseEntitySource(rawId) : null;
+  const grouped = isGroupArtistId(rawId);
+  const rawIdSource = rawId && !grouped ? parseEntitySource(rawId) : null;
   const unified = isUnifiedArtistId(rawId);
   const legacyYt = /^yt:artist:/u.test(rawId ?? '');
-  const source = rawIdSource || match?.source || parseEntitySource(song) || undefined;
+  const source = grouped ? undefined : (rawIdSource || match?.source || parseEntitySource(song) || undefined);
   const id = unified || legacyYt ? rawId : rawId && source === 'youtube' ? 'yt:artist:' + rawId : undefined;
   return { name: match?.name || name, coverUrl: song?.cover_url,
     ...(id ? { id } : {}), ...(source ? { source } : {}) };

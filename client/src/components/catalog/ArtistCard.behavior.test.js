@@ -30,3 +30,18 @@ test('ArtistCard shows the short source label even for merged artist cards', () 
   assert.equal(text(harness.render({ artist: merged, showSource: false })).includes('YT'), false);
   harness.unmount();
 });
+
+test('ArtistCard summarizes every source of a group artist', () => {
+  const harness = fixture();
+  const group = {
+    id: 'art_grp_123e4567-e89b-42d3-a456-426614174000', source: null,
+    sources: ['local', 'kugou'], name: '周杰伦', songCount: 3, merged: true,
+  };
+  assert.equal(text(harness.render({ artist: group })).includes('本地 · KG · 3 首歌曲'), true);
+  assert.equal(text(harness.render({ artist: { ...group, sources: ['kugou'] } })).includes('KG · 3 首歌曲'), true);
+  const hidden = text(harness.render({ artist: group, showSource: false }));
+  assert.equal(hidden.includes('KG'), false);
+  assert.equal(hidden.includes('本地'), false);
+  assert.equal(hidden.includes('3 首歌曲'), true);
+  harness.unmount();
+});

@@ -97,9 +97,10 @@ export async function readAlbum(id, signal) {
   return album;
 }
 
-export async function readArtist(id, { cursor, limit = 50, signal, visit = false } = {}) {
+export async function readArtist(id, { cursor, limit = 50, source, signal, visit = false } = {}) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
+  if (source && source !== 'all') params.set('source', source);
   const canonicalId = id.replace(/^yt:artist:(?=UC[\w-]+$)/u, 'art_youtube_');
   if (visit && !cursor && isUnifiedArtistId(canonicalId) && canonicalId.length <= 160) {
     params.set('visit', '1');

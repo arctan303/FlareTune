@@ -3,7 +3,7 @@ import { readBoundedJson } from './httpSecurity.js';
 import { InstanceRequestError } from './freshAuth.js';
 import { accountPlaylistIndexStatement, playlistSummary } from './freshLibrary.js';
 import { registerVisitedExternalArtist } from './freshVisitedArtists.js';
-import { readArtistLinks } from './freshArtistLinks.js';
+import { GROUP_REVISION_KEY, isGroupArtistId, readArtistGroup, readArtistLinksState } from './artistGroups.js';
 import { projectCatalog } from './catalogProjection.js';
 import { resolveRegistry } from './sourceContext.js';
 
@@ -27,6 +27,10 @@ function readReference(value, allowPlaylist, registry) {
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/u.test(id)) throw invalid();
   if (kind === 'playlist' && allowPlaylist && (value.source === undefined || value.source === 'local')) return playlistRef(id);
   if (kind !== 'album' && kind !== 'artist') throw invalid();
+  if (kind === 'artist' && isGroupArtistId(id)) {
+    if (value.source !== undefined && value.source !== null) throw invalid();
+    return { kind, id, source: null };
+  }
   const resolved = registry.resolveById(id, kind);
   if (!resolved) {
     const matchingExternalPrefix = registry.externalProviders().some(
@@ -55,49 +59,54 @@ function projectLayout(stored, playlists) {
   return [...items, ...current.values()];
 }
 
-async function readLayout({ db, accountId }) {
+async function readLayout({ db, accountId }, state) {
   const [{ results }, { results: playlists }] = await db.batch([
     db.prepare(`SELECT sort_order, metadata_json, created_at FROM member_library_refs
       WHERE account_id = ? AND ${layout}`).bind(accountId),
     accountPlaylistIndexStatement(db, accountId),
   ]);
   const row = results[0];
+  const items = projectLayout(row ? JSON.parse(row.metadata_json) : [], playlists);
   return { revision: row?.sort_order ?? 0, updatedAt: row ? Date.parse(row.created_at) : 0,
-    items: projectLayout(row ? JSON.parse(row.metadata_json) : [], playlists) };
+    items: state ? items.filter(item => !(item.kind === 'artist' && isGroupArtistId(item.id)
+      && !state.groups[item.id])) : items };
 }
 
-const groupKey = (item, links) => item.kind === 'artist' ? 'artist:' + (links[item.id] ?? item.id) : key(item);
-
-function grouped(items, links) {
-  const groups = new Map();
-  for (const item of items) {
-    const id = groupKey(item, links);
-    if (!groups.has(id)) groups.set(id, []);
-    groups.get(id).push(item);
-  }
-  return groups;
-}
-
-// Only collapse for display. Pins are stored by original source identity so
-// members can independently reorder, unpin or later split the same group.
-async function visibleLibrary(db, data, links) {
-  const visible = [...grouped(data.items, links).values()].map(([item]) =>
-    item.kind === 'artist' && links[item.id] ? { ...item, id: links[item.id] } : item);
+// Pins are stored by their exact reference: a group pin (art_grp_*) opens the
+// all-source group page, while a member pin opens the group filtered to that
+// member's source. Members therefore stay independently reorderable, unpinnable
+// and survive a later split.
+async function visibleLibrary(db, data, state) {
+  const { links, groups } = state;
+  const visible = data.items.map(item => {
+    if (item.kind !== 'artist') return item;
+    const groupId = links[item.id] ?? (isGroupArtistId(item.id) ? item.id : null);
+    if (!groupId || !groups[groupId]) return item;
+    return { ...item, canonicalArtistId: groupId, merged: true };
+  });
   const { albums, artists } = await projectCatalog(db, {
     albums: visible.filter(item => item.kind === 'album'),
     artists: visible.filter(item => item.kind === 'artist'),
-  }, { links, pins: true });
+  }, { links, groups, pins: true });
   const entities = new Map([...artists, ...albums].map(item => [key(item), item]));
   const items = visible.map(item => {
     const row = entities.get(key(item));
     if (!row) return item;
     return { ...item, source: row.source, title: row.name ?? row.title,
-      subtitle: row.artist ?? item.subtitle, coverUrl: libraryCoverUrl(row.coverUrl) };
+      subtitle: row.artist ?? item.subtitle, coverUrl: libraryCoverUrl(row.coverUrl),
+      ...(row.canonicalArtistId && row.canonicalArtistId !== item.id && { canonicalArtistId: row.canonicalArtistId }),
+      ...(row.merged && { merged: true }) };
   });
   return { ...data, items };
 }
 
 async function resolvePin(context, ref, registry, signal) {
+  if (ref.kind === 'artist' && isGroupArtistId(ref.id)) {
+    const group = await readArtistGroup(context.db, ref.id);
+    if (!group) throw new InstanceRequestError('LIBRARY_ITEM_NOT_FOUND', 404, 'Album or artist not found');
+    return { item: { ...ref, title: group.name.slice(0, 500), subtitle: null,
+      coverUrl: libraryCoverUrl(group.coverUrl), addedAt: Date.now() }, epoch: null, sourceVersion: null, sourceId: null, localTable: null };
+  }
   const album = ref.kind === 'album';
   let entity;
   let epoch = null;
@@ -147,7 +156,7 @@ async function storeLayout({ db, accountId, session }, current, items, pin, link
       (account_id, ref_type, ref_id, sort_order, metadata_json, created_at)
     SELECT ?, 'layout', 'personal', ?, ?, ?
     WHERE COALESCE((SELECT sort_order FROM member_library_refs WHERE account_id = ? AND ${layout}), 0) = ?
-      AND COALESCE((SELECT revision FROM instance_settings WHERE key = 'catalog.artistLinks'), 0) = ?
+      AND COALESCE((SELECT revision FROM instance_settings WHERE key = '${GROUP_REVISION_KEY}'), 0) = ?
       AND EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
         JOIN account_credentials c USING (account_id) WHERE s.token_hash = ? AND s.account_id = ?
           AND s.revoked_at IS NULL AND s.expires_at > ? AND s.mode = 'normal'
@@ -190,10 +199,11 @@ export async function handleFreshPersonalLibrary(request, url, context, registry
   const registry = typeof registryOrYoutube?.resolveById === 'function'
     ? registryOrYoutube
     : resolveRegistry(registryOrYoutube ? { ...context, youtube: registryOrYoutube } : context);
-  const { links, revision: linkRevision } = await readArtistLinks(context);
-  const respond = async data => success(shelfOnly ? shelfProjection(data) : await visibleLibrary(context.db, data, links));
-  if (request.method === 'GET') return respond(await readLayout(context));
-  if (request.method !== 'PUT') throw new InstanceRequestError('METHOD_NOT_ALLOWED', 405, 'Use GET or PUT');
+  const state = await readArtistLinksState(context.db);
+  const { links, revision: linkRevision } = state;
+  const respond = async data => success(shelfOnly ? shelfProjection(data) : await visibleLibrary(context.db, data, state));
+  if (request.method === 'GET') return respond(await readLayout(context, state));
+  if (request.method !== 'GET' && request.method !== 'PUT') throw new InstanceRequestError('METHOD_NOT_ALLOWED', 405, 'Use GET or PUT');
   const body = await readBoundedJson(request, 64 * 1024);
   if (Object.keys(body).length !== 2) throw invalid();
   if (!shelfOnly && Object.hasOwn(body, 'action')) {
@@ -202,14 +212,14 @@ export async function handleFreshPersonalLibrary(request, url, context, registry
     const add = body.action === 'add';
     let pin;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const current = await readLayout(context);
-      const present = current.items.some(item => groupKey(item, links) === groupKey(ref, links));
+      const current = await readLayout(context, state);
+      const present = current.items.some(item => key(item) === key(ref));
       if (present === add) return respond(current);
       if (add && current.items.filter(item => !isPlaylist(item)).length >= maxPins) {
         throw new InstanceRequestError('LIBRARY_LIMIT_REACHED', 409, 'Personal library pin limit reached');
       }
       if (add) pin ??= await resolvePin(context, ref, registry, request.signal);
-      const items = add ? [...current.items, pin.item] : current.items.filter(item => groupKey(item, links) !== groupKey(ref, links));
+      const items = add ? [...current.items, pin.item] : current.items.filter(item => key(item) !== key(ref));
       const saved = await storeLayout(context, current, items, pin, linkRevision);
       if (saved) return respond(saved);
       if (pin?.epoch && pin?.sourceId) {
@@ -227,17 +237,17 @@ export async function handleFreshPersonalLibrary(request, url, context, registry
     if (item?.kind !== 'member' || Object.keys(item).length !== 2) throw invalid();
     return readReference(playlistRef(item.id), true, registry);
   });
-  const current = await readLayout(context);
+  const current = await readLayout(context, state);
   if (current.revision !== body.expectedRevision) throw conflict();
   let items;
   if (shelfOnly) items = reorder(requested, current.items, true);
   else {
-    const groups = grouped(current.items, links);
-    const wanted = requested.map(item => groupKey(item, links));
+    const byKey = new Map(current.items.map(item => [key(item), item]));
+    const wanted = requested.map(key);
     if (new Set(wanted).size !== wanted.length) throw invalid();
-    if (wanted.length !== groups.size || wanted.some(id => !groups.has(id))) throw conflict();
-    if (wanted.every((id, i) => id === [...groups.keys()][i])) return respond(current);
-    items = wanted.flatMap(id => groups.get(id));
+    if (wanted.length !== byKey.size || wanted.some(id => !byKey.has(id))) throw conflict();
+    if (wanted.every((id, i) => id === key(current.items[i]))) return respond(current);
+    items = wanted.map(id => byKey.get(id));
   }
   if (items.every((item, index) => item === current.items[index])) return respond(current);
   const saved = await storeLayout(context, current, items, null, linkRevision);

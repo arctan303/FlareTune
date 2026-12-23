@@ -14,6 +14,11 @@ export default function ArtistCard({ artist, onOpen, showSource = true }) {
       : t('歌手');
 
   const { containerRef, photoUrl } = useArtistCardPhoto(artist);
+  const sourceText = showSource
+    ? (Array.isArray(artist.sources) && artist.sources.length > 0
+      ? artist.sources.map(shortSourceLabel).filter(Boolean).join(' · ')
+      : shortSourceLabel(artist.source))
+    : '';
   const thumbnail = artist.thumbnailUrl && resolveCoverUrl(artist.thumbnailUrl);
   const artwork = photoUrl || artist.photoUrl || artist.coverUrl;
   const artworkSrc = artwork && resolveCoverUrl(artwork);
@@ -47,7 +52,7 @@ export default function ArtistCard({ artist, onOpen, showSource = true }) {
           {artist.name}
         </span>
         <span className="mt-0.5 text-[12px] text-[var(--muted)] truncate">
-          {[showSource ? shortSourceLabel(artist.source) : '', subtitle].filter(Boolean).join(' · ')}
+          {[sourceText, subtitle].filter(Boolean).join(' · ')}
         </span>
       </div>
     </button>

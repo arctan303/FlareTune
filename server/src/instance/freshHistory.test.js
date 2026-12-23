@@ -117,13 +117,15 @@ test('legacy plays do not imply manual choice, merged history resolves aliases a
   await removeOld(staleView);
   const merged = await member(history);
   assert.equal(merged.revision, staleView.revision + 1);
+  const groupId = merged.artists[0].id;
+  assert.match(groupId, /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
   assert.equal((await member('account/sync-state')).historyRevision, merged.revision);
   await link(null, 1);
   await removeOld(merged);
   assert.equal((await member(history)).artists.length, 2);
   await link(track.artistId, 2);
   const combined = await member(history);
-  assert.deepEqual(combined.artists.map(a => [a.id, a.manualCount, a.lastEventId]), [[track.artistId, 2, 'b']]);
+  assert.deepEqual(combined.artists.map(a => [a.id, a.manualCount, a.lastEventId]), [[groupId, 2, 'b']]);
   await drop(member, combined.revision, 'artist', [track.artistId]);
   await link(null, 3);
   await report(member, entering(other, 'stale', 1500));

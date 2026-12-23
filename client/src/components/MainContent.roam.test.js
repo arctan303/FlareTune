@@ -37,6 +37,7 @@ function mainContent(available, { initialPlaylist = null, loadPlaylistPayload = 
     '../utils/searchPageCache.js': { createSearchPageCache },
     './PlaylistCover.jsx': { getPlaylistCoverUrls: () => [], PLAYLIST_COVER_FALLBACK: 'placeholder' },
     '../utils/navigation.js': { formatPath, returnToOriginRoute: fallback => returns.push(fallback), syncBrowserHistory: url => navigations.push(url) },
+    '../utils/pinnedNavigation.js': { openPinnedEntry() {} },
     '../hooks/useFavoriteSongAction.js': { useFavoriteSongAction: () => ({ favoritePlaylist: null, favoriteDetail: null, favoriteSongIds: new Set(), toggleFavorite() {} }) },
     '../services/playerActions.js': { insertNextWithFeedback() {} },
     '../store/usePlayStatsStore.js': { usePlayStatsStore: select => select({ listeningPreview: [] }) },

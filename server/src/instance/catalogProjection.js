@@ -2,7 +2,7 @@ import { formatCoverUrl, formatUnifiedAlbum, formatUnifiedArtist } from '../sour
 import { chineseScriptSql } from './lyrics/policy.js';
 import { convertChinese, hasChineseHint } from '../services/chineseScript.js';
 import { readSourceRows } from '../sources/catalogRows.js';
-import { artistLinksStatement, decodeArtistLinks } from './freshArtistLinks.js';
+import { artistGroupRowsStatement, buildArtistGroupState, groupProfile } from './artistGroups.js';
 
 const unique = values => [...new Set(values.filter(Boolean))];
 const byIds = (db, projection, ids) => ids.length && db.prepare(
@@ -18,7 +18,7 @@ const albumCards = 'SELECT id, source, title, artist_id, artist_display, year, c
 
 // Resolve one response at a time. Raw credits remain available for the
 // workbench and identity edits. Never use a display string as a foreign key.
-export async function projectCatalog(db, data, { links: knownLinks, cards, admin = false, pins = false, archivedTracks, chineseScript } = {}) {
+export async function projectCatalog(db, data, { links: knownLinks, groups: knownGroups, cards, admin = false, pins = false, archivedTracks, chineseScript } = {}) {
   if (!data) return data;
   const singleTrack = data.id?.startsWith('trk_');
   const tracks = singleTrack ? [data] : data.tracks ?? [];
@@ -35,12 +35,13 @@ export async function projectCatalog(db, data, { links: knownLinks, cards, admin
   const showArtists = artists.length || artistEntries.length;
   const pageIds = unique([...recordings.map(t => t.albumId), ...albums.map(a => a.id), ...albumEntries.map(a => a.id)])
     .filter(id => !cards?.albums.has(id));
+  const needsGroups = knownLinks === undefined || (!knownGroups && Object.keys(knownLinks ?? {}).length > 0);
   // Search already has the visible cards. Resolve any other visible release
   // IDs with the credits. Only the stored YouTube rows can reveal more IDs.
-  const { script, state, credits = [], storedTracks = archivedTracks ?? [], pageAlbums = [] } = await readSourceRows(db, {
+  const { script, groups: groupRows = [], credits = [], storedTracks = archivedTracks ?? [], pageAlbums = [] } = await readSourceRows(db, {
     script: !admin && chineseScript === undefined && db.prepare(`SELECT ${chineseScriptSql} AS mode`),
     pageAlbums: cards && byIds(db, showAlbums ? albumCards : albumTitles, pageIds),
-    state: !knownLinks && artistLinksStatement(db),
+    groups: needsGroups && artistGroupRowsStatement(db),
     credits: trackIds.length && db.prepare(`SELECT track_id, artist_id FROM track_contributors
       WHERE track_id IN (SELECT value FROM json_each(?)) ORDER BY track_id, position`)
       .bind(JSON.stringify(trackIds)),
@@ -57,7 +58,9 @@ export async function projectCatalog(db, data, { links: knownLinks, cards, admin
       FROM json_each(?) requested CROSS JOIN tracks t ON t.id = requested.value
       WHERE t.source <> 'local' AND t.source_verified_at IS NOT NULL`).bind(JSON.stringify(remoteIds)),
   });
-  const links = knownLinks ?? decodeArtistLinks(state[0]).links;
+  const groupState = needsGroups ? buildArtistGroupState(groupRows) : null;
+  const links = knownLinks ?? groupState.links;
+  const groupMap = knownGroups ?? groupState?.groups ?? {};
   const linkedOwners = new Set(Object.values(links));
   const canonical = id => links[id] ?? id;
   const existing = new Map(storedTracks.map(t => [t.id, t]));
@@ -85,15 +88,21 @@ export async function projectCatalog(db, data, { links: knownLinks, cards, admin
   });
   const people = new Map(cards?.artists);
   for (const row of profiles) people.set(row.id, showArtists ? formatUnifiedArtist(row) : row);
+  for (const id of unique([...artistIds, ...artistIds.map(canonical)])) {
+    const group = groupMap[id];
+    if (group) people.set(id, groupProfile(group));
+  }
   const albumMap = new Map(cards?.albums);
   for (const row of [...pageAlbums, ...releases, ...titles]) albumMap.set(row.id, showAlbums ? formatUnifiedAlbum(row) : row);
   function person(a) {
     const id = canonical(a.id);
     const saved = people.get(id);
-    return saved ? { ...a, name: saved.name, canonicalArtistId: id, canonicalSource: saved.source,
+    if (!saved) return a;
+    const source = a.source ?? saved.source;
+    return { ...a, name: saved.name, canonicalArtistId: id, canonicalSource: saved.source ?? null,
       ...(linkedOwners.has(id) ? { merged: true } : {}),
-      ...(pins ? { source: saved.source, coverUrl: saved.coverUrl ?? (saved.source === 'local' ? null : a.coverUrl) }
-        : saved.coverUrl && { coverUrl: saved.coverUrl }) } : a;
+      ...(pins ? { source, coverUrl: saved.coverUrl ?? (saved.source === 'local' ? null : a.coverUrl) }
+        : saved.coverUrl && { coverUrl: saved.coverUrl }) };
   }
   function release(a) {
     const saved = albumMap.get(a.id);

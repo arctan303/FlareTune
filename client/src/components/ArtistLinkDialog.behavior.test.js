@@ -50,7 +50,7 @@ test('search, see a different-language artist sample, and submit only after conf
   assert.equal(previews[0].options.visit, undefined);
   assert.equal(requests.length, 2);
   await primary().props.onClick();
-  assert.equal(requests[1].path, 'artists/links?q=Jay');
+  assert.equal(requests[1].path, 'artists/links?q=Jay&online=1');
   assert.equal(requests[2].options.method, 'PUT');
   assert.equal(requests[2].options.expectedAccountId, 'member');
   assert.equal(requests[2].options.csrfToken, 'csrf');
@@ -103,5 +103,28 @@ test('members may merge two same-source groups and select the retained primary',
   find(node => node.props.name === 'primary-artist' && !node.props.checked).props.onChange();
   await primary().props.onClick();
   assert.deepEqual(JSON.parse(JSON.stringify(writes)), [{ artistId: local.id, canonicalArtistId: other.id, expectedRevision: 4 }]);
+  harness.unmount();
+});
+
+test('a group member adds a candidate to the existing group instead of choosing a new primary', async () => {
+  const GROUP_ID = 'art_grp_123e4567-e89b-42d3-a456-426614174000';
+  const kugou = { id: 'art_kugou_9', source: 'kugou', name: '周杰伦' };
+  const writes = [];
+  const { harness, primary, find } = fixture(async (_path, options) => {
+    if (options.method !== 'PUT') return { revision: 9, artists: [local, kugou, youtube],
+      links: { [local.id]: GROUP_ID, [kugou.id]: GROUP_ID },
+      groups: { [GROUP_ID]: { id: GROUP_ID, name: '周杰伦（合并）', members: [local, kugou], coverUrl: null } } };
+    writes.push(options.body);
+    return {};
+  });
+  await flushBackgroundAsync();
+  const radios = () => descendants(harness.render()).filter(node => node.props?.name === 'artist-link');
+  assert.deepEqual(radios().map(node => node.props.value), [youtube.id]);
+  radios()[0].props.onChange();
+  harness.render();
+  assert.ok(find(node => node.type === 'p' && node.props.children.includes('选中的歌手将加入当前总歌手。')));
+  assert.equal(find(node => node.props?.name === 'primary-artist'), undefined);
+  await primary().props.onClick();
+  assert.deepEqual(JSON.parse(JSON.stringify(writes)), [{ artistId: youtube.id, canonicalArtistId: GROUP_ID, expectedRevision: 9 }]);
   harness.unmount();
 });
