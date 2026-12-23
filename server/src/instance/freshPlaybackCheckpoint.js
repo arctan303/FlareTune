@@ -1,9 +1,9 @@
 import { projectCatalog } from './catalogProjection.js';
 import { formatUnifiedTrack } from '../sources/registry.js';
-import { unavailableYouTubeTrackState, YOUTUBE_EXTENSION_ID } from '../sources/youtube/extension-store.js';
 import { InstanceRequestError, liveNormalSession } from './freshAuth.js';
-import { resolveUncachedYouTubeTracks, unresolvedYouTubeTrackIds } from './freshTrackResolution.js';
-import { withStoredYouTubeArtwork } from './freshVisitedArtists.js';
+import { resolveUncachedExternalTracks, unresolvedExternalTrackIds } from './freshTrackResolution.js';
+import { withStoredExternalArtwork } from './freshVisitedArtists.js';
+import { hasInjectedExternalSource, resolveRegistry } from './sourceContext.js';
 
 export const MAX_CHECKPOINT_QUEUE_TRACKS = 50;
 export const MAX_CHECKPOINT_POSITION_SEC = 86_400;
@@ -160,34 +160,51 @@ async function resolveCheckpointTracks(db, ids, sourceContext) {
       AND (t.source = 'local' OR t.source_verified_at IS NOT NULL)`)
     .bind(...ids).all();
 
-  const remoteIds = unresolvedYouTubeTrackIds(ids, new Set(results.map(row => row.id)));
-  const hasYouTube = remoteIds.length > 0 || results.some(row => row.source === YOUTUBE_EXTENSION_ID);
-  let youtubeState;
-  if (hasYouTube && sourceContext) {
-    try {
-      youtubeState = await unavailableYouTubeTrackState(sourceContext);
-    } catch {
-      youtubeState = { status: 'temporarily_unavailable', reason: 'YouTube Music is temporarily unavailable' };
-    }
+  const registry = resolveRegistry(sourceContext);
+  const remoteIds = unresolvedExternalTrackIds(ids, new Set(results.map(row => row.id)), registry);
+  const externalSources = new Set(results.filter(row => row.source !== 'local').map(row => row.source));
+  for (const id of remoteIds) {
+    const match = registry.resolveById(id, 'track');
+    if (match?.provider?.isExternal) externalSources.add(match.provider.id);
+  }
+  const unavailableMap = new Map();
+  if (externalSources.size && sourceContext) {
+    await Promise.all([...externalSources].map(async sourceId => {
+      const provider = registry.get(sourceId);
+      if (!provider?.isExternal) return;
+      try {
+        const states = await registry.resolveUnavailableStates(sourceContext, [sourceId]);
+        if (states.has(sourceId)) unavailableMap.set(sourceId, states.get(sourceId));
+      } catch {
+        unavailableMap.set(sourceId, {
+          status: 'temporarily_unavailable',
+          reason: `${provider.displayName || sourceId} is temporarily unavailable`,
+        });
+      }
+    }));
   }
 
   const formatted = results.map(row => formatUnifiedTrack(
     row,
     row.source === 'local'
       ? undefined
-      : (row.source === YOUTUBE_EXTENSION_ID && youtubeState) || {
+      : unavailableMap.get(row.source) || {
         enabled: row.extension_enabled === 1,
         status: row.extension_status,
       },
   ));
 
   let resolved = new Map(formatted.map(track => [track.id, track]));
-  if (remoteIds.length && sourceContext?.youtube && !youtubeState) {
-    await resolveUncachedYouTubeTracks(sourceContext, remoteIds, resolved, { signal: sourceContext.signal });
+  const resolvableRemoteIds = remoteIds.filter(id => {
+    const match = registry.resolveById(id, 'track');
+    return match?.provider?.isExternal && !unavailableMap.has(match.provider.id);
+  });
+  if (resolvableRemoteIds.length && hasInjectedExternalSource(sourceContext)) {
+    await resolveUncachedExternalTracks(sourceContext, resolvableRemoteIds, resolved, { signal: sourceContext.signal });
   }
-  if ([...resolved.values()].some(track => track.source === YOUTUBE_EXTENSION_ID)) {
+  if ([...resolved.values()].some(track => track.source && track.source !== 'local')) {
     try {
-      const enriched = await withStoredYouTubeArtwork(db, { tracks: [...resolved.values()] });
+      const enriched = await withStoredExternalArtwork(db, { tracks: [...resolved.values()] });
       if (Array.isArray(enriched?.tracks)) resolved = new Map(enriched.tracks.map(track => [track.id, track]));
     } catch {
       // Keep resolved tracks if optional artwork lookup fails.

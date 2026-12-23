@@ -1,7 +1,7 @@
 import SelectControl from './SelectControl.jsx';
 import { t } from '../i18n/index.js';
 import React from 'react';
-import { ALL_LANGUAGES } from '../constants/language.js';
+import { EXTENDED_LANGUAGES, PRIMARY_LANGUAGES } from '../constants/language.js';
 import { resolveCoverUrl } from '../utils.js';
 import { isLocalCatalogSong } from '../utils/musicSource.js';
 import { getCatalogSong, updateCatalogSong, uploadCatalogMedia } from '../services/catalogAdminApi.js';
@@ -25,6 +25,8 @@ export default function QuickSongEditDialog({ songId, onClose, onSaved, manageme
   const [error, setError] = React.useState('');
   const [pickerView, setPickerView] = React.useState(null);
   const local = isLocalCatalogSong(song);
+  const editable = local || song?.cataloged === true;
+  const albumArtistId = draft?.creditedArtists?.find(item => item.id)?.id || '';
   const editableDuration = management && local;
   const resetCover = draft?.cover_url === null;
   const currentCover = previewUrl || (!resetCover && song?.cover_url && resolveCoverUrl(song.cover_url));
@@ -90,7 +92,7 @@ export default function QuickSongEditDialog({ songId, onClose, onSaved, manageme
   };
 
   const handlePickerSelect = (item) => {
-    if (!local || !pickerView) return;
+    if (!editable || !pickerView) return;
     if (pickerView.kind === 'albums') {
       setDraft(previous => ({ ...previous, release: item }));
     } else {
@@ -116,11 +118,12 @@ export default function QuickSongEditDialog({ songId, onClose, onSaved, manageme
       onBack={pickerView ? () => setPickerView(null) : null}
       closeOnBackdrop={!pickerView}
     >
-      {pickerView && local && draft ? (
+      {pickerView && editable && draft ? (
         <CatalogEntityList
-          key={`${pickerView.kind}:${pickerView.index ?? 'album'}`}
+          key={`${pickerView.kind}:${pickerView.index ?? 'album'}:${pickerView.kind === 'albums' ? albumArtistId : ''}`}
           kind={pickerView.kind}
-          fixedSource="local"
+          artistId={pickerView.kind === 'albums' ? albumArtistId : ''}
+          allowAllAlbums={pickerView.kind === 'albums'}
           initialQuery={pickerView.q || ''}
           excluded={pickerView.kind === 'artists' ? (draft.creditedArtists || []).map(item => item.id) : []}
           liveSearch
@@ -173,7 +176,12 @@ export default function QuickSongEditDialog({ songId, onClose, onSaved, manageme
                 <SelectControl aria-label={t('歌曲语言')} value={draft.language} disabled={saving}
                   onChange={event => setDraft(old => ({ ...old, language: event.target.value }))} className="settings-field">
                   <option value="">{t('未设置')}</option>
-                  {ALL_LANGUAGES.map(({ code, label }) => <option key={code} value={code}>{t(label)}</option>)}
+                  <optgroup label={t('常用语种')}>
+                    {PRIMARY_LANGUAGES.map(({ code, label }) => <option key={code} value={code}>{t(label)}</option>)}
+                  </optgroup>
+                  <optgroup label={t('其他语种')}>
+                    {EXTENDED_LANGUAGES.map(({ code, label }) => <option key={code} value={code}>{t(label)}</option>)}
+                  </optgroup>
                 </SelectControl>
               </div>
             </div>

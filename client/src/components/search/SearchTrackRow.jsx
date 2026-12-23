@@ -1,5 +1,5 @@
 import { trackSourceLabel } from '../../utils/catalogIdentity.js';
-import { isYouTubeEntity, canReferenceAccountSong } from '../../utils/musicSource.js';
+import { artistFromSong, canReferenceAccountSong, isExternalEntity } from '../../utils/musicSource.js';
 import { formatDuration } from '../../utils.js';
 import { t } from '../../i18n/index.js';
 import React, { useRef, useState, useEffect } from 'react';
@@ -7,8 +7,6 @@ import { MoreVertical, Check } from 'lucide-react';
 import LazyImage from '../LazyImage';
 import SongActionsMenu from '../catalog/SongActionsMenu.jsx';
 import { HighlightText } from './HighlightText';
-import { getLanguageShortLabel } from '../../constants/language';
-import { resolveSongLanguage } from '../../utils/songType';
 
 const LazyItem = ({ children, height = 72, navIndex }) => {
   const [isVisible, setIsVisible] = useState(false);
@@ -30,6 +28,31 @@ const LazyItem = ({ children, height = 72, navIndex }) => {
   return <div ref={ref} data-search-nav-index={navIndex} style={{ minHeight: height }}>{isVisible ? children : null}</div>;
 };
 
+function resolveArtistTargets(song) {
+  const artists = Array.isArray(song?.artists)
+    ? song.artists.filter((entry) => entry && typeof entry.name === 'string' && entry.name.trim())
+    : [];
+  if (artists.length > 0) {
+    return artists.map((entry, index) => {
+      // Resolve each credited position independently so identical stage names
+      // with different provider artist IDs still navigate to the right artist.
+      const single = {
+        ...song,
+        artists: [entry],
+        artistId: entry.id || (artists.length === 1 ? song.artistId : null),
+      };
+      return {
+        key: `${index}:${entry.id || entry.name}`,
+        name: entry.name,
+        artist: artistFromSong(single, entry.name),
+      };
+    });
+  }
+  const raw = typeof song?.artist === 'string' ? song.artist.trim() : '';
+  if (!raw) return [];
+  return [{ key: `0:${raw}`, name: raw, artist: artistFromSong(song, raw) }];
+}
+
 export function SearchTrackRow({
   song,
   songs,
@@ -44,6 +67,7 @@ export function SearchTrackRow({
   isMenuOpen,
   isBulkSelecting,
   isBulkSelected,
+  showSource = true,
   onPlay,
   onToggleLiked,
   onAnimationEnd,
@@ -53,13 +77,15 @@ export function SearchTrackRow({
   onToggleMenu,
   onCloseMenu,
   onFilterArtist,
+  onOpenArtist,
+  onOpenAlbum,
 }) {
   const selecting = isBulkSelecting && canReferenceAccountSong(song);
   const isCurrent = currentSong?.id === song.id;
-  const songLang = resolveSongLanguage(song);
-  const source = trackSourceLabel(song);
+  const source = showSource ? trackSourceLabel(song) : '';
   const artistLabel = song.artist || t('歌手未设置');
-  const displayTitle = isYouTubeEntity(song) && typeof song.displayTitle === 'string' && song.displayTitle.trim()
+  const artistTargets = resolveArtistTargets(song);
+  const displayTitle = isExternalEntity(song) && typeof song.displayTitle === 'string' && song.displayTitle.trim()
     ? song.displayTitle : song.title;
   const moreButtonRef = useRef(null);
 
@@ -95,41 +121,48 @@ export function SearchTrackRow({
             <h4 className="track-row__title truncate text-sm font-semibold">
               <HighlightText text={displayTitle} query={query} />
             </h4>
-            {(() => {
-              if (isYouTubeEntity(song) && !song.language) return null;
-              const label = getLanguageShortLabel(songLang);
-              let badgeClass = 'search-type-badge search-type-badge--other';
-              if (songLang === 'zh') badgeClass = 'search-type-badge search-type-badge--native';
-              else if (songLang === 'instrumental') badgeClass = 'search-type-badge search-type-badge--pure';
-              else if (songLang === 'en') badgeClass = 'search-type-badge search-type-badge--en';
-              else if (songLang === 'ja') badgeClass = 'search-type-badge search-type-badge--ja';
-              else if (songLang === 'ko') badgeClass = 'search-type-badge search-type-badge--ko';
-              else if (songLang) badgeClass = 'search-type-badge search-type-badge--foreign';
-
-              return (
-                <span className={badgeClass}>
-                  {label}
-                </span>
-              );
-            })()}
           </div>
           <p className="track-row__meta mt-1 truncate text-xs">
-            {song.artist ? <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onFilterArtist(song.artist);
-              }}
-              className="hover:text-[var(--accent-strong)] hover:underline transition-colors font-normal"
-              title={t("按歌手 {p0} 筛选", { p0: song.artist })}
-            >
-              <HighlightText text={song.artist} query={query} />
-            </button> : <span>{artistLabel}</span>}
+            {artistTargets.length > 0 ? artistTargets.map((target, index) => (
+              <span key={target.key}>
+                {index > 0 ? ' / ' : null}
+                {selecting ? (
+                  <span className="relative z-10">
+                    <HighlightText text={target.name} query={query} />
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onOpenArtist) onOpenArtist(target.artist);
+                      else onFilterArtist?.(target.name);
+                    }}
+                    className="relative z-10 cursor-pointer hover:text-[var(--accent-strong)] hover:underline transition-colors font-normal"
+                    title={t("查看歌手")}
+                  >
+                    <HighlightText text={target.name} query={query} />
+                  </button>
+                )}
+              </span>
+            )) : <span>{artistLabel}</span>}
             {source && <span> · {source}</span>}
             {song.album ? (
               <span>
                 {' · '}
-                <HighlightText text={song.album} query={query} />
+                {song.albumId && onOpenAlbum && !selecting ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenAlbum(song.albumId);
+                    }}
+                    className="relative z-10 cursor-pointer hover:text-[var(--accent-strong)] hover:underline transition-colors font-normal"
+                    title={t("查看专辑")}
+                  >
+                    <HighlightText text={song.album} query={query} />
+                  </button>
+                ) : <span className="relative z-10"><HighlightText text={song.album} query={query} /></span>}
               </span>
             ) : null}
           </p>

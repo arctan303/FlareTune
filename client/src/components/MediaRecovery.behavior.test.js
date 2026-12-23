@@ -13,7 +13,7 @@ test('album background failure retains readable tracks and offers local retry wi
     modules: {
       '../hooks/useMusicSourcesRevision.js': { useMusicSourcesRevision: () => 0 },
       '../services/musicSources.js': { getMusicSourcesRevision: () => 0 },
-      '../utils/musicSource.js': { artistFromSong: () => null, isYouTubeEntity: () => false },
+      '../utils/musicSource.js': { artistFromSong: () => null, isYouTubeEntity: () => false, isExternalEntity: () => false },
       '../i18n/index.js': { t: value => value }, 'lucide-react': { CheckSquare: 'icon', FolderPlus: 'icon', ListPlus: 'icon', Pause: 'icon', Play: 'play', Shuffle: 'icon', UserRound: 'icon' },
       '../services/catalogRead.js': { peekCachedAlbum: id => id === 'one' ? album : null,
         readAlbum: id => new Promise((resolve, reject) => requests.push({ id, resolve, reject })) },

@@ -102,11 +102,14 @@ export function nativeLyricCandidateScore(document, { song, targetLanguage, refe
   const delta = durationDelta(document);
   const knownDelta = Number.isFinite(delta) ? delta : null;
   const quality = documentQuality(document);
-  const exact = document?.source === 'youtube' && song?.source === 'youtube'
+  const isExternalSong = Boolean(song?.source && song.source !== 'local');
+  const exact = isExternalSong && document?.source === song.source
     && document.providerMeta?.providerLyricId === song.id;
+  const nativeSourceMismatch = (document?.source === 'youtube' && !exact)
+    || (isExternalSong && document?.source === song.source && !exact);
   const versionEvidence = !quality ? 'insufficient'
     : !reliableAutomaticMetadata(document.providerMeta, WORKBENCH_LYRIC_MAX_DURATION_SECONDS)
-      || (document.source === 'youtube' && !exact) ? 'mismatch'
+      || nativeSourceMismatch ? 'mismatch'
       : exact ? 'exact' : recordingAlignment(document, reference, song)
         ?? (delta <= AUTOMATIC_LYRIC_CLOSE_DURATION_SECONDS ? 'close' : Number.isFinite(delta) ? 'distant' : 'unknown');
   const version = VERSION_POINTS[versionEvidence];

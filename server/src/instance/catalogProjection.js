@@ -28,7 +28,7 @@ export async function projectCatalog(db, data, { links: knownLinks, cards, admin
   const entries = (data.sections ?? []).flatMap(section => section.items ?? []);
   const recordings = [...tracks, ...entries.filter(item => item.id?.startsWith('trk_'))];
   const trackIds = unique(recordings.map(track => track.id));
-  const remoteIds = unique(recordings.filter(t => t.source === 'youtube').map(t => t.id));
+  const remoteIds = unique(recordings.filter(t => t.source && t.source !== 'local').map(t => t.id));
   const albumEntries = entries.filter(a => a.id?.startsWith('alb_'));
   const artistEntries = entries.filter(a => a.id?.startsWith('art_'));
   const showAlbums = albums.length || albumEntries.length;
@@ -47,15 +47,15 @@ export async function projectCatalog(db, data, { links: knownLinks, cards, admin
     // Probe the requested primary keys first. Filtering by source before the
     // ID list otherwise scans every YouTube row, even for a single detail.
     storedTracks: !archivedTracks && remoteIds.length && db.prepare(`SELECT t.id, cataloged_at, artist_id, COALESCE(album_id,
-      json_extract(metadata_json, '$.youtubeAlbumId')) AS album_id, language,
+      json_extract(metadata_json, '$.providerAlbumId'), json_extract(metadata_json, '$.youtubeAlbumId')) AS album_id, language,
       json_extract(metadata_json, '$.languageSource') AS language_source,
       CASE WHEN json_type(metadata_json, '$.catalogOriginal.title') IS NOT NULL THEN title END AS custom_title,
       CASE WHEN json_type(metadata_json, '$.catalogOriginal.artist') IS NOT NULL THEN artist_display END AS custom_artist,
       CASE WHEN json_type(metadata_json, '$.catalogOriginal.album') IS NOT NULL THEN album_display END AS custom_album,
       CASE WHEN json_type(metadata_json, '$.catalogOriginal.cover') IS NOT NULL THEN cover_ref END AS custom_cover,
-      json_extract(metadata_json, '$.youtubeArtistLine') AS original_credits
+      COALESCE(json_extract(metadata_json, '$.providerArtistLine'), json_extract(metadata_json, '$.youtubeArtistLine')) AS original_credits
       FROM json_each(?) requested CROSS JOIN tracks t ON t.id = requested.value
-      WHERE t.source = 'youtube' AND t.source_verified_at IS NOT NULL`).bind(JSON.stringify(remoteIds)),
+      WHERE t.source <> 'local' AND t.source_verified_at IS NOT NULL`).bind(JSON.stringify(remoteIds)),
   });
   const links = knownLinks ?? decodeArtistLinks(state[0]).links;
   const linkedOwners = new Set(Object.values(links));
@@ -112,7 +112,7 @@ export async function projectCatalog(db, data, { links: knownLinks, cards, admin
     const row = existing.get(t.id);
     // A live provider result can still contain the old title, cover or full
     // credit line. An explicit empty assignment is different from no edit.
-    if (t.source === 'youtube') t = { ...t, cataloged: row?.cataloged_at != null,
+    if (t.source && t.source !== 'local') t = { ...t, cataloged: row?.cataloged_at != null,
       ...(row?.custom_title != null && { title: row.custom_title, ...(t.displayTitle && { displayTitle: row.custom_title }) }),
       ...(row?.custom_artist != null && { artist: row.custom_artist, artistId: row.artist_id, artists: [] }),
       ...(row?.custom_album != null && { album: row.custom_album, albumId: row.album_id }),

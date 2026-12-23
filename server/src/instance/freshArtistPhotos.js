@@ -3,7 +3,7 @@ import { createValidatedMediaStream } from '../routes/localCatalogMedia.js';
 import { mediaPrefix } from '../services/adminMusicMedia.js';
 import { normalizeSearchText } from '../sources/normalize.js';
 import { formatCoverUrl } from '../sources/registry.js';
-import { ARTIST_ID_PREFIX } from '../sources/youtube/core.js';
+import { resolveRegistry } from './sourceContext.js';
 import { parseArtistNames } from '../utils/artistParser.js';
 import { ARTIST_PHOTO_ARTIST_ID, ARTIST_PHOTO_REF, artistPhotoPath } from '../utils/artistPhotoPath.js';
 import { artistPhotoDimensions } from '../utils/artistPhotoDimensions.js';
@@ -310,10 +310,12 @@ export async function readArtistPhotos(context, query) {
   const name = query.get('name');
   const id = query.get('id');
   if (query.size !== 1 || (!id && !safeName(name))) throw invalid();
-  if (id?.startsWith(ARTIST_ID_PREFIX)) {
-    const row = await context.db.prepare(`SELECT name, cover_ref FROM artists WHERE id = ? AND source = 'youtube'`).bind(id).first();
+  const resolved = id ? resolveRegistry(context).resolveById(id, 'artist') : null;
+  if (resolved?.provider?.isExternal) {
+    const sourceId = resolved.provider.id;
+    const row = await context.db.prepare('SELECT name, cover_ref FROM artists WHERE id = ? AND source = ?').bind(id, sourceId).first();
     const url = formatCoverUrl(row?.cover_ref) || '';
-    const photos = url ? [{ id, url, artistName: row.name, source: 'youtube', isRealArtist: true }] : [];
+    const photos = url ? [{ id, url, artistName: row.name, source: sourceId, isRealArtist: true }] : [];
     return { artist: row?.name || '', artistNames: row ? [row.name] : [], primary: url, photos,
       meta: { artistsCount: Number(Boolean(row)), totalPhotos: photos.length } };
   }

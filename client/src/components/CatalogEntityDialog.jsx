@@ -14,8 +14,9 @@ function titleFor(kind, create) {
   return create ? t('新建本地专辑') : t('编辑专辑');
 }
 
-function EntityForm({ kind, item, initialName, fromPicker, onClose, onSaved, reload }) {
-  const [draft, setDraft] = React.useState(() => identityDraft(item, initialName));
+function EntityForm({ kind, item, initialName, fromPicker, artistId = '', artistName = '', onClose, onSaved, reload }) {
+  const [draft, setDraft] = React.useState(() => identityDraft(
+    item || (kind === 'albums' && artistId ? { artistId, artist: artistName || artistId } : null), initialName));
   const [picking, setPicking] = React.useState(false);
   const [failure, setFailure] = React.useState(null);
   const [saving, setSaving] = React.useState(false);
@@ -119,12 +120,14 @@ export function CatalogEntityDialog(props) {
   return props.id ? <EntityDetails {...props} /> : <EntityForm {...props} />;
 }
 
-export function CatalogPicker({ kind, initialQuery, excluded, onSelect, onClose, source = '' }) {
+export function CatalogPicker({ kind, initialQuery, excluded, onSelect, onClose, source = '', artistId = '', artistName = '', allowAllAlbums = false }) {
   const [creating, setCreating] = React.useState(null);
   if (creating !== null) return <EntityForm kind={kind} initialName={creating} fromPicker
+    artistId={kind === 'albums' ? artistId : ''} artistName={artistName}
     onClose={() => setCreating(null)} onSaved={onSelect} />;
   return <SettingsEditDialog title={kind === 'artists' ? t('选择歌手') : t('选择专辑')} onClose={onClose}>
     <CatalogEntityList kind={kind} fixedSource={source} initialQuery={initialQuery} excluded={excluded}
+      artistId={kind === 'albums' ? artistId : ''} allowAllAlbums={allowAllAlbums}
       onCreate={!source || source === 'local' ? setCreating : null} onSelect={onSelect} />
   </SettingsEditDialog>;
 }

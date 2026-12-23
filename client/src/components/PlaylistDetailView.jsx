@@ -18,6 +18,8 @@ import {
     X,
 } from 'lucide-react';
 import usePlaylistEditor from '../hooks/usePlaylistEditor.js';
+import { sourceLabel } from '../utils/catalogIdentity.js';
+import { listHasMixedSources } from '../utils/musicSource.js';
 import { playlistSongView } from '../utils/playlistSongView.js';
 import PlaylistEditableTracks from './PlaylistEditableTracks.jsx';
 import PageBackButton from './PageBackButton.jsx';
@@ -251,7 +253,7 @@ export default function PlaylistDetailView({
         { key: 'div-source', divider: true },
         ...['', ...sources].map((key) => ({
             key: `source-${key || 'all'}`,
-            label: !key ? t('全部来源') : key === 'local' ? t('本地曲库') : key === 'youtube' ? 'YouTube Music' : key.toUpperCase(),
+            label: !key ? t('全部来源') : sourceLabel(key),
             checked: sourceFilter === key,
             onClick: () => setSourceFilter(key),
         })),
@@ -505,7 +507,7 @@ export default function PlaylistDetailView({
                                         onClick={() => setSourceFilter('')}
                                         className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-raised)] border border-[var(--line)] px-3 py-1 text-xs font-medium text-[var(--ink)] hover:border-[var(--line-strong)] cursor-pointer"
                                     >
-                                        <span>{sourceFilter === 'local' ? t('本地曲库') : sourceFilter === 'youtube' ? 'YouTube Music' : sourceFilter.toUpperCase()}</span>
+                                        <span>{sourceLabel(sourceFilter)}</span>
                                         <X size={13} aria-hidden="true" />
                                     </button>
                                 </div>
@@ -548,6 +550,7 @@ export default function PlaylistDetailView({
                                                     key={song.id}
                                                     song={song}
                                                     songs={playable}
+                                                    showTrackSource={listHasMixedSources(sortedSongs)}
                                                     index={index}
                                                     variant="detail"
                                                     currentSong={currentSong}

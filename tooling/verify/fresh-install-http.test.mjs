@@ -659,6 +659,10 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   for (const path of ['/api/tracks', '/api/tracks/random']) {
     assert.ok(!(await readSharedCatalog(path, admin)).includes(publicTrackId));
   }
+  const admitted = await inspect(await call('/api/tracks/admit', { method: 'POST', session: member, body: {
+    trackId: publicTrackId,
+  } }), 200);
+  assert.deepEqual(admitted.admitted, [publicTrackId]);
   const admission = await inspect(await call('/api/account/play-events', { method: 'POST', session: member, body: {
     events: [{ eventId: 'admit-shared-fixture', trackId: publicTrackId, playedAt: Date.now() }],
   } }), 200);

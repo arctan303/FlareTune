@@ -106,3 +106,17 @@ test('a failed refresh shows retry without contradictory empty text or a broken 
   assert.deepEqual(view.calls.at(-1), ['play', 'ok', ['ok']]);
   view.unmount();
 });
+
+test('history track rows show source labels only when the list mixes sources', () => {
+  const mixed = historyView({ history: [
+    { id: 'trk_youtube_abc12345678', source: 'youtube', title: 'YT', artist: 'A', audio_url: '/yt' },
+    { id: 'trk_loc_1', source: 'local', title: 'Local', artist: 'B', audio_url: '/loc' },
+  ] });
+  assert.equal(mixed.all('track')[0].showTrackSource, true);
+  mixed.unmount();
+  const single = historyView({ history: [
+    { id: 'trk_loc_1', source: 'local', title: 'Local', artist: 'B', audio_url: '/loc' },
+  ] });
+  assert.equal(single.all('track')[0].showTrackSource, false);
+  single.unmount();
+});

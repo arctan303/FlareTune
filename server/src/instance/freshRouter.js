@@ -5,16 +5,12 @@ import { verifyCsrfToken } from '../auth/local/crypto.js';
 import { consumeAuthAttempt } from '../auth/local/rateLimit.js';
 import { offlineDeviceSession } from '../auth/local/offlineDevice.js';
 import { handleLocalCatalogMediaRoute } from '../routes/localCatalogMedia.js';
-import { createLocalSourceProvider } from '../sources/local/index.js';
 import { streamLocalMedia } from '../sources/local/mediaStream.js';
 import { MAX_LYRIC_ARTIFACT_BYTES } from '../services/lyricArtifactStore.js';
 import { deferredJsonTaskResponse } from '../services/jsonTaskResponse.js';
-import { SourceRegistry, SourceError, formatUnifiedTrack } from '../sources/registry.js';
-import { youtubeSourceProvider, YouTubeError } from '../sources/youtube/index.js';
-import { ALBUM_ID_PREFIX, ARTIST_ID_PREFIX, TRACK_ID_PREFIX } from '../sources/youtube/core.js';
-import { unavailableYouTubeTrackState } from '../sources/youtube/extension-store.js';
-import { disconnectConnection, getYouTubeExtensionStatus, importConnection, pollDeviceOAuth,
-  setYouTubeEnabled, startDeviceOAuth, updateYouTubeConfig } from '../sources/youtube/admin.js';
+import { SourceError, formatUnifiedTrack } from '../sources/registry.js';
+import { YouTubeError } from '../sources/youtube/index.js';
+import { defaultSourceRegistry, localSourceProvider } from './sourceContext.js';
 import { createAccountPlaylist, readAccountPlaylist, readAccountPlaylists, updateAccountPlaylist } from './freshLibrary.js';
 import { handleFreshPersonalLibrary } from './freshPersonalLibrary.js';
 import { applyTrackLyricCandidate, inspectTrackLyricCandidates, listTrackLyricCandidates, previewTrackLyrics, readLyricWorkspace,
@@ -25,19 +21,19 @@ import { createAiProfile, createAiProvider, deleteAiProfile, deleteAiProvider,
 import { readLyricSourceSettings, testLyricSourceSettings, writeLyricSourceSettings } from './lyrics/settings.js';
 import { handleListeningHistory } from './freshHistory.js';
 import { readPlaybackEvents, recordPlaybackEvents } from './freshPlayEvents.js';
-import { archivePlayedYouTubeAlbums } from './freshPlayedAlbums.js';
 import { readArtistCatalog, withLinkedArtistCards } from './freshArtistCatalog.js';
 import { findArtistLinkCandidates, readArtistLinks, updateArtistLink } from './freshArtistLinks.js';
 import { isD1ReadQuotaError, isTransientD1Error, retryAfterDailyD1Reset } from './freshD1Errors.js';
 import { readFreshSyncState } from './freshSyncState.js';
 import { deletePlaybackCheckpoint, readPlaybackCheckpoint, readPlaybackCheckpointSummary, writePlaybackCheckpoint } from './freshPlaybackCheckpoint.js';
-import { resolveUncachedYouTubeTracks, unresolvedYouTubeTrackIds } from './freshTrackResolution.js';
+import { resolveUncachedExternalTracks, unresolvedExternalTrackIds } from './freshTrackResolution.js';
 import { searchCatalog } from './catalogSearch.js';
 import { projectCatalog } from './catalogProjection.js';
 import { readStoredDetail, withAssignedRecordings } from './catalogDetails.js';
 import { handleArchiveAdmin } from './catalogArchiveAdmin.js';
 import { handleCatalogIdentity } from './catalogIdentityAdmin.js';
-import { registerVisitedYouTubeArtist, withStoredYouTubeArtwork } from './freshVisitedArtists.js';
+import { admitExternalTracks } from './externalTrackRegistration.js';
+import { withStoredExternalArtwork } from './freshVisitedArtists.js';
 import { acquireVisitedArtistPhoto, chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotos, readArtistPhotoWorkspace,
   resolveArtistPhotoIdentity, selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto } from './freshArtistPhotos.js';
 import { handleFreshGoogle, isPublicFreshGoogleRoute } from './freshGoogle.js';
@@ -51,9 +47,6 @@ import {
   renewFreshSession, revokeFreshSession, updateFreshAccount,
 } from './freshAuth.js';
 
-const local = createLocalSourceProvider();
-const youtube = youtubeSourceProvider;
-const registry = new SourceRegistry().register(local).register(youtube);
 const mediaFilename = /^[0-9a-f]{16}\.[a-z0-9]+$/u;
 const apiResponseHeaders = {
   'Cache-Control': 'private, no-store',
@@ -69,10 +62,13 @@ function respond(body, status, extraHeaders) {
 const success = (data, status = 200, headers) => respond({ ok: true, data }, status, headers);
 const failure = (error, status, message, headers) => respond({ ok: false, error, message }, status, headers);
 
-function scheduleCatalogWrite({ executionContext }, promise) {
-  const work = promise.catch(error => console.warn('Catalog registration deferred', error?.code || error?.name));
-  if (executionContext?.waitUntil) executionContext.waitUntil(work);
-  return work;
+function readSourceFilter(url, registry) {
+  const raw = url.searchParams.get('source');
+  if (raw === null || raw === '' || raw === 'all') return null;
+  if (!registry.validSourceIds().includes(raw)) {
+    throw new InstanceRequestError('INVALID_REQUEST', 400, 'Invalid source');
+  }
+  return raw;
 }
 
 async function sessionPayload(db, session) {
@@ -112,9 +108,11 @@ async function handleMedia(request, path, context) {
   if (!['GET', 'HEAD'].includes(request.method)) {
     return failure('INVALID_REQUEST', 405, 'Use GET or HEAD', { Allow: 'GET, HEAD' });
   }
+  const local = context.registry.get('local') ?? localSourceProvider;
   const id = /^\/media\/tracks\/([A-Za-z0-9_-]+)$/u.exec(path)?.[1];
   if (id) {
-    if (id.startsWith(TRACK_ID_PREFIX)) return youtube.streamMedia(context, id, request);
+    const resolved = context.registry.resolveById(id, 'track');
+    if (resolved?.provider?.isExternal) return resolved.provider.streamMedia(context, id, request);
     const row = await local.getTrackRow(context, id);
     if (!row || row.id !== id || row.availability !== 'available') return failure('NOT_FOUND', 404, 'Track not found');
     return local.streamMedia(context, row, request);
@@ -122,7 +120,10 @@ async function handleMedia(request, path, context) {
   const cover = /^\/media\/covers\/([^/]+)$/u.exec(path)?.[1];
   const artistPhoto = /^\/media\/artist-photos\/([A-Za-z0-9_-]+)\/([A-Za-z0-9.-]+)$/u.exec(path);
   if (artistPhoto) return serveArtistPhoto(context, request, artistPhoto[1], artistPhoto[2]);
-  if (cover === 'youtube') return youtube.proxyCoverImage(context, request);
+  const coverProvider = cover ? context.registry.get(cover) : null;
+  if (coverProvider?.isExternal && typeof coverProvider.proxyCoverImage === 'function') {
+    return coverProvider.proxyCoverImage(context, request);
+  }
   if (cover && mediaFilename.test(cover)) {
     return streamLocalMedia(context, { media_ref: `cover/${cover}` }, request);
   }
@@ -131,8 +132,10 @@ async function handleMedia(request, path, context) {
 
 async function handleCatalog(request, url, context) {
   const path = url.pathname;
+  const { registry } = context;
+  const local = registry.get('local') ?? localSourceProvider;
   const catalog = async (data, options) =>
-    success(await projectCatalog(context.db, await withStoredYouTubeArtwork(context.db, data), options));
+    success(await projectCatalog(context.db, await withStoredExternalArtwork(context.db, data), options));
   const limit = url.searchParams.get('limit');
   const cursor = url.searchParams.get('cursor');
   const language = url.searchParams.get('language');
@@ -158,27 +161,32 @@ async function handleCatalog(request, url, context) {
       return success(Object.fromEntries(results.flatMap(row => row.track_language
         ? [[row.track_language, row.size]] : includeUntagged ? [['untagged', row.size]] : [])));
     }
-    const result = await local.listTracks(context, { ...options, language, sort: url.searchParams.get('sort'), includeExternal: true });
-    if (result.tracks.some(track => track.source === youtube.id)) {
-      const state = await unavailableYouTubeTrackState(context);
-      if (state) result.tracks = result.tracks.map(track => track.source === youtube.id && track.availability.status === 'available'
-        ? { ...track, availability: state } : track);
+    const result = await local.listTracks(context, { ...options, language, source: readSourceFilter(url, registry),
+      sort: url.searchParams.get('sort'), includeExternal: true });
+    const externalSources = [...new Set(result.tracks.filter(track => track.source !== 'local').map(track => track.source))];
+    if (externalSources.length) {
+      const unavailable = await registry.resolveUnavailableStates(context, externalSources);
+      if (unavailable.size) {
+        result.tracks = result.tracks.map(track => unavailable.has(track.source) && track.availability.status === 'available'
+          ? { ...track, availability: unavailable.get(track.source) } : track);
+      }
     }
     return catalog(result);
   }
   if (request.method === 'GET' && path === '/api/tracks/random') {
     const excludeIds = (url.searchParams.get('exclude') ?? '').split(',').slice(0, 100);
     const tracks = await local.sampleRandom(context, { limit, excludeIds,
-      externalSources: await unavailableYouTubeTrackState(context) ? [] : [youtube.id] });
+      externalSources: await registry.readyExternalSources(context) });
     return catalog({ tracks });
   }
   if (request.method === 'GET' && path === '/api/artists') {
-    const list = await local.listArtists(context, { ...options, language, includeExternal: true });
-    return catalog(await withLinkedArtistCards(context, list, language && language !== 'all' ? null : 'local'));
+    const source = readSourceFilter(url, registry);
+    const list = await local.listArtists(context, { ...options, language, source, includeExternal: true });
+    return catalog(await withLinkedArtistCards(context, list, source));
   }
   if (request.method === 'GET' && path === '/api/albums') {
-    return catalog(await local.listAlbums(context, { ...options, language, includeExternal: true,
-      artistId: url.searchParams.get('artist') }));
+    return catalog(await local.listAlbums(context, { ...options, language, source: readSourceFilter(url, registry),
+      includeExternal: true, artistId: url.searchParams.get('artist') }));
   }
   if (request.method === 'POST' && path === '/api/tracks/resolve') {
     const { trackIds } = await readBoundedJson(request, 60 * 1024);
@@ -198,19 +206,36 @@ async function handleCatalog(request, url, context) {
         enabled: row.extension_enabled === 1, status: row.extension_status,
       }));
     }
-    const remoteIds = unresolvedYouTubeTrackIds(ids, rows);
+    const remoteIds = unresolvedExternalTrackIds(ids, rows, registry);
     const sourceWarnings = [];
-    const youtubeRows = [...rows.values()].filter(track => track.source === youtube.id && track.availability.status === 'available');
-    if (remoteIds.length || youtubeRows.length) {
-      const state = await youtube.getStatus(context);
-      if (state.enabled && state.status === 'ready' && !state.connected) {
-        for (const track of youtubeRows) rows.set(track.id, {
-          ...track, availability: { status: 'temporarily_unavailable', reason: 'YouTube Music is not connected' },
-        });
+    const remoteBySource = new Map();
+    for (const id of remoteIds) {
+      const match = registry.resolveById(id, 'track');
+      if (!match?.provider?.isExternal) continue;
+      const list = remoteBySource.get(match.provider.id) ?? [];
+      list.push(id);
+      remoteBySource.set(match.provider.id, list);
+    }
+    const externalRowSources = new Set(
+      [...rows.values()].filter(track => track.source !== 'local' && track.availability.status === 'available').map(t => t.source),
+    );
+    const involvedSources = new Set([...remoteBySource.keys(), ...externalRowSources]);
+    for (const sourceId of involvedSources) {
+      const provider = registry.get(sourceId);
+      if (!provider?.isExternal) continue;
+      const state = await provider.getStatus(context);
+      if (state.enabled && state.status === 'ready' && state.connected === false) {
+        const reason = `${provider.displayName || sourceId} is not connected`;
+        for (const track of rows.values()) {
+          if (track.source === sourceId && track.availability.status === 'available') {
+            rows.set(track.id, { ...track, availability: { status: 'temporarily_unavailable', reason } });
+          }
+        }
       }
-      if (remoteIds.length && state.enabled && state.status === 'ready') {
-        if (await resolveUncachedYouTubeTracks(context, remoteIds, rows, options)) {
-          sourceWarnings.push({ source: youtube.id, code: 'unavailable', reason: 'YOUTUBE_RESOLVE_PARTIAL' });
+      const sourceRemoteIds = remoteBySource.get(sourceId) ?? [];
+      if (sourceRemoteIds.length && state.enabled && state.status === 'ready' && state.connected !== false) {
+        if (await resolveUncachedExternalTracks(context, sourceRemoteIds, rows, options)) {
+          sourceWarnings.push({ source: sourceId, code: 'unavailable', reason: `${sourceId.toUpperCase()}_RESOLVE_PARTIAL` });
         }
       }
     }
@@ -220,30 +245,40 @@ async function handleCatalog(request, url, context) {
   const resource = /^\/api\/(tracks|artists|albums)\/([A-Za-z0-9_-]+)$/u.exec(path);
   if (request.method === 'GET' && resource) {
     const [, type, id] = resource;
-    const prefix = { tracks: TRACK_ID_PREFIX, artists: ARTIST_ID_PREFIX, albums: ALBUM_ID_PREFIX }[type];
-    const provider = id.startsWith(prefix) ? youtube : local;
+    const resolved = registry.resolveById(id, type);
+    const provider = resolved?.provider ?? local;
     const read = { tracks: provider.getTrack, artists: provider.getArtist, albums: provider.getAlbum }[type];
+    if (typeof read !== 'function' && (!provider.isExternal || type === 'tracks')) {
+      return failure('NOT_FOUND', 404, 'Catalog item not found');
+    }
     const visit = type === 'artists' && !cursor && url.searchParams.get('visit') === '1'
       && request.headers.get(AUTH_REQUEST_HEADER) === AUTH_REQUEST_VALUE
       && (request.headers.get('Sec-Fetch-Site') === 'same-origin'
         || isTrustedMutationRequest(request, context.cors ? [context.cors] : []));
     const loadRequested = async page => {
-      const state = visit && provider === youtube ? await youtube.getStatus(context) : null;
+      if (typeof read !== 'function') {
+        if (page.cursor) return null;
+        try {
+          return await readStoredDetail(context, type, id, new SourceError('STORED_ONLY', 'Catalog item not found', 404));
+        } catch (error) {
+          if (error?.status === 404) return null;
+          throw error;
+        }
+      }
       let result;
       try {
         result = await read.call(provider, context, id, page);
       } catch (error) {
-        if (provider !== youtube || page.cursor || !(error instanceof YouTubeError) || error.status !== 503) throw error;
+        const isTransient = typeof provider.isTransientUpstreamError === 'function'
+          ? provider.isTransientUpstreamError(error)
+          : error?.status === 503;
+        if (!provider.isExternal || page.cursor || !isTransient) throw error;
         return readStoredDetail(context, type, id, error);
       }
       if (result?.id !== id) return null;
-      if (visit && provider === local) {
+      if (visit && !provider.isExternal) {
         const photo = await acquireVisitedArtistPhoto(context, id, page.signal);
         if (photo) return { ...result, coverUrl: photo.url };
-      }
-      if (state?.status === 'ready' && state.enabled) {
-        const work = scheduleCatalogWrite(context, registerVisitedYouTubeArtist(context, result, state.epoch));
-        if (!context.executionContext?.waitUntil) await work;
       }
       return result;
     };
@@ -255,29 +290,10 @@ async function handleCatalog(request, url, context) {
   return null;
 }
 
-async function handleYouTubeAdmin(request, path, context) {
-  const prefix = '/api/admin/extensions/youtube';
-  const action = path.slice(prefix.length);
-  if (action === '' && request.method === 'GET') return success(await getYouTubeExtensionStatus(context));
-  const route = {
-    '/state': ['PUT', body => setYouTubeEnabled(context, body.enabled, body)],
-    '/config': ['PUT', body => updateYouTubeConfig(context, body.config, body)],
-    '/oauth/start': ['POST', body => startDeviceOAuth(context, body)],
-    '/oauth/poll': ['POST', body => pollDeviceOAuth(context, body)],
-    '/oauth/import': ['POST', body => importConnection(context, body)],
-    '/connection': ['DELETE', body => disconnectConnection(context, body)],
-  }[action];
-  if (!route || route[0] !== request.method) return null;
-  const body = await readBoundedJson(request, 24 * 1024);
-  if (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1) {
-    return failure('INVALID_REQUEST', 400, 'Invalid extension revision');
-  }
-  return success(await route[1](body));
-}
-
 async function handleAdmin(request, url, context, session) {
   const { pathname: path } = url;
-  const { db, env } = context;
+  const { db, env, registry } = context;
+  const local = registry.get('local') ?? localSourceProvider;
   if (path === '/api/admin/google') return handleFreshGoogle(request, context, success);
   if (path === '/api/admin/lyrics/settings') {
     if (request.method === 'GET') return success(await readFreshLyricSettings(db));
@@ -293,8 +309,12 @@ async function handleAdmin(request, url, context, session) {
   if (path === '/api/admin/extensions' && request.method === 'GET') {
     return success({ extensions: await registry.listExtensionStates(db) });
   }
-  if (path === '/api/admin/extensions/youtube' || path.startsWith('/api/admin/extensions/youtube/')) {
-    return handleYouTubeAdmin(request, path, context);
+  const extAdmin = /^\/api\/admin\/extensions\/([a-z0-9_-]+)(\/.*)?$/u.exec(path);
+  if (extAdmin) {
+    const provider = registry.get(extAdmin[1]);
+    if (provider?.handleAdminRoute) {
+      return provider.handleAdminRoute(request, extAdmin[2] || '', context, { success, failure, readBoundedJson });
+    }
   }
   const aiProviderModelList = /^\/api\/admin\/ai\/providers\/([A-Za-z0-9_-]+)\/models$/u.exec(path)?.[1];
   if (aiProviderModelList && request.method === 'POST') {
@@ -412,7 +432,7 @@ async function handleAccountPlaylists(request, path, context) {
   const accountId = session.account.accountId;
   const send = async (data, status) => success(data.playlist
     ? { ...data, playlist: await projectCatalog(db, data.playlist) } : data, status);
-  const options = { sourceContext: { ...context, signal: request.signal, youtube } };
+  const options = { sourceContext: { ...context, signal: request.signal } };
   if (path === '/api/account/playlists') {
     if (method === 'GET') return send(await readAccountPlaylists(db, accountId));
     if (method === 'POST') {
@@ -429,12 +449,12 @@ async function handleAccountPlaylists(request, path, context) {
   return mode ? send(await updateAccountPlaylist(db, session, id, mode, await readBoundedJson(request, 150_000), options)) : null;
 }
 
-export async function routeFreshRequest(request, env, executionContext) {
+export async function routeFreshRequest(request, env, executionContext, options = {}) {
   const url = new URL(request.url);
   if (!/^\/(?:api|auth|media|rest)(?:\/|$)/u.test(url.pathname)) return null;
   const origin = request.headers.get('Origin');
   const cors = origin && origin !== url.origin && await allowsFreshOrigin(env.DB, origin) ? origin : null;
-  const response = await routeInstanceRequest(request, env, executionContext, url, cors);
+  const response = await routeInstanceRequest(request, env, executionContext, url, cors, options.registry ?? defaultSourceRegistry);
   if (!cors) return response;
   const headers = new Headers(response.headers);
   headers.set('Access-Control-Allow-Origin', cors);
@@ -443,7 +463,7 @@ export async function routeFreshRequest(request, env, executionContext) {
   return new Response(response.body, { status: response.status, headers });
 }
 
-async function routeInstanceRequest(request, env, executionContext, url, cors) {
+async function routeInstanceRequest(request, env, executionContext, url, cors, registry) {
   const path = url.pathname;
   const db = env.DB;
   try {
@@ -525,7 +545,8 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
       return success({}, 200, { 'Set-Cookie': clearSessionCookie() });
     }
     if (session.mode !== 'normal') return failure('FORBIDDEN', 403, 'Change the temporary password first');
-    const context = { db, env, executionContext, session, cors, accountId: session.account.accountId, youtube, signal: request.signal };
+    const youtube = registry.get('youtube');
+    const context = { db, env, executionContext, session, cors, accountId: session.account.accountId, registry, youtube, signal: request.signal };
     if (method === 'GET' && path === '/api/account/sync-state') {
       return success(await readFreshSyncState(db, context.accountId, {
         includeHistory: true,
@@ -565,7 +586,7 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
       if (method === 'PUT') return success(await writeFreshSubsonicSettings(db, session, await readBoundedJson(request), env, request));
     }
     if (path === '/api/account/library' || path === '/api/account/playlist-shelf') {
-      return await handleFreshPersonalLibrary(request, url, context, youtube, success);
+      return await handleFreshPersonalLibrary(request, url, context, registry, success);
     }
     if (path.startsWith('/api/account/playlists')) {
       return await handleAccountPlaylists(request, path, context) ?? failure('NOT_FOUND', 404, 'Unknown playlist endpoint');
@@ -576,16 +597,71 @@ async function routeInstanceRequest(request, env, executionContext, url, cors) {
         await readPlaybackEvents(db, context.accountId, url.searchParams, Date.now(), context)));
       if (method === 'POST') {
         const input = await readBoundedJson(request, 32 * 1024);
-        let background;
-        const receipt = await recordPlaybackEvents(db, session, input, Date.now(), {
-          sourceContext: { ...context, signal: request.signal, youtube },
-          onNewPlayedTracks: ids => {
-            background = scheduleCatalogWrite(context, archivePlayedYouTubeAlbums({ ...context, youtube }, ids));
-          },
-        });
-        if (!context.executionContext?.waitUntil && background) await background;
+        const receipt = await recordPlaybackEvents(db, session, input, Date.now());
         return success(receipt);
       }
+    }
+    if (method === 'POST' && path === '/api/tracks/admit') {
+      const body = await readBoundedJson(request, 8 * 1024);
+      if (!body || typeof body !== 'object' || Array.isArray(body)
+        || Object.keys(body).some(key => key !== 'trackId')
+        || typeof body.trackId !== 'string' || !/^trk_[A-Za-z0-9_-]{1,256}$/u.test(body.trackId)) {
+        return failure('INVALID_REQUEST', 400, 'Invalid track ID');
+      }
+      const trackId = body.trackId;
+      const match = registry.resolveById(trackId, 'track');
+      if (!match) return failure('INVALID_REQUEST', 400, 'Invalid track ID');
+      if (!match.provider?.isExternal) {
+        // A local-looking ID must exist before the endpoint answers as a no-op.
+        const localRow = await db.prepare("SELECT 1 AS found FROM tracks WHERE id = ? AND source = 'local'")
+          .bind(trackId).first();
+        if (!localRow?.found) return failure('TRACK_NOT_FOUND', 404, 'Track not found');
+        return success({ trackIds: [trackId], admitted: [], alreadyAdmitted: [trackId] });
+      }
+      const time = new Date().toISOString();
+      const activeSession = `EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
+        JOIN account_credentials c USING (account_id) WHERE s.token_hash = ? AND s.account_id = ?
+        AND s.mode = 'normal' AND s.revoked_at IS NULL AND s.expires_at > ?
+        AND a.status = 'active' AND c.must_change_password = 0)`;
+      return success(await admitExternalTracks(context, [trackId], {
+        requireAll: true,
+        operation: { predicate: activeSession, bindings: [session.tokenHash, context.accountId, time] },
+      }));
+    }
+    if (method === 'GET' && path === '/api/sources') {
+      const extStates = await registry.listExtensionStates(db, { kind: 'source' });
+      const extMap = new Map(extStates.map(ext => [ext.id, ext]));
+      const providers = registry.list();
+      const ordered = [
+        ...providers.filter(p => p.id === 'local'),
+        ...providers.filter(p => p.id !== 'local'),
+      ];
+      const sources = (await Promise.all(ordered.map(async (provider) => {
+        const ext = extMap.get(provider.id);
+        if (!provider.alwaysEnabled && !(ext?.enabled && ext.status !== 'disabled')) return null;
+        let status = provider.alwaysEnabled ? 'ready' : ext.status;
+        let connected = Boolean(provider.alwaysEnabled);
+        if (typeof provider.getStatus === 'function') {
+          try {
+            const realState = await provider.getStatus(context);
+            if (realState && typeof realState === 'object') {
+              if (typeof realState.status === 'string' && realState.status) status = realState.status;
+              if (realState.connected !== undefined) connected = Boolean(realState.connected);
+              else if (provider.alwaysEnabled) connected = true;
+            }
+          } catch {
+            // Fall back to the extension row when live status cannot be read.
+          }
+        }
+        return {
+          id: provider.id,
+          displayName: provider.displayName || provider.id,
+          isExternal: Boolean(provider.isExternal),
+          status,
+          connected,
+        };
+      }))).filter(Boolean);
+      return success({ sources });
     }
     if (method === 'GET' && path === '/api/lyrics/sources') {
       return success(await readTrackLyricsSources(context, url.searchParams.get('trackId')));

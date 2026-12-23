@@ -5,6 +5,7 @@ import { readArtist } from '../services/catalogRead.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { isPageVisible, usePageVisibility } from './usePageVisibility.js';
 import { createArtistImagePreloader, ExpiringLruMap } from '../utils/artistPhotoResources.js';
+import { isExternalEntity } from '../utils/musicSource.js';
 
 export const ARTIST_PHOTO_ROTATE_INTERVAL = 16000; // 16 秒平滑轮播下一张写真
 export const ARTIST_PHOTO_CACHE = new ExpiringLruMap({ maxEntries: 64, ttlMs: 30 * 60 * 1000 });
@@ -180,7 +181,8 @@ export function useArtistPhotos({
         let isCancelled = false;
         const isCurrent = () => !isCancelled && requestGenerationRef.current === generation && isPageVisible();
         const cancel = () => { isCancelled = true; };
-        if (!canLoadPhotos || !artistName.trim() || (artistSource === 'youtube' && !artistId)) {
+        const isExternalArtist = isExternalEntity({ id: artistId, source: artistSource });
+        if (!canLoadPhotos || !artistName.trim() || (isExternalArtist && !artistId)) {
             setArtistPhotos([]);
             clearPhotoTransition();
             shownPhotoRef.current = null;
@@ -216,7 +218,7 @@ export function useArtistPhotos({
         setIsPhotoLoading(true);
 
         const apiBase = getArtistPhotoApiBase();
-        const lookup = artistSource === 'youtube'
+        const lookup = isExternalArtist
             ? readArtist(artistId, { limit: 1 }).then(artist => artist.coverUrl ? [{ url: artist.coverUrl }] : [])
             : (artistId
                 ? authenticatedFetch(`${apiBase}/api/artist-photo?id=${encodeURIComponent(artistId)}`, { credentials: 'include' })

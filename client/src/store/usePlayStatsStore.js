@@ -1,4 +1,5 @@
 import { canReferenceAccountSong, songSourceMetadata } from '../utils/musicSource.js';
+import { stripAudioQuality } from '../../../shared/audioQuality.js';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { createResilientStorage } from '../utils/browserStorage.js';
@@ -136,7 +137,7 @@ function cleanSongMeta(songId, song, playedAt = Date.now()) {
     artist: song?.artist || '未知艺术家',
     album: song?.album || '',
     cover_url: song?.cover_url || '',
-    audio_url: song?.audio_url || '',
+    audio_url: stripAudioQuality(song?.audio_url || ''),
     duration: Number(song?.duration) || 0,
     last_played_at: Number(song?.last_played_at) || playedAt,
     language: song?.language || null,

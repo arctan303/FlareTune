@@ -5,6 +5,7 @@
 
 import { approvePluginNavigation } from '../plugins/leaveGuard.js';
 import { compiledPluginManifests } from '../../../shared/plugins/catalog.js';
+import { isUnifiedArtistId, isValidSourceId, parseEntitySource } from './musicSource.js';
 export const SUPPORTED_PAGES = ['home', 'discover', 'history', 'stats', 'search', 'library', 'settings', 'lyrics'];
 export const DEFAULT_PAGE = 'home';
 const SETTINGS_PATHS = Object.freeze({
@@ -131,7 +132,7 @@ export function parsePathname(pathname = '') {
 
     const rawName = nameSegments.join('/');
     const name = decodeSegment(rawName);
-    const source = /^(?:yt:artist:|art_youtube_)/u.test(name) ? 'youtube' : name.startsWith('art_loc_') ? 'local' : null;
+    const source = isUnifiedArtistId(name) || /^yt:artist:/u.test(name) ? parseEntitySource(name) : null;
     return { type: 'artist', name, view, ...(source ? { id: name, source } : {}) };
   }
 
@@ -175,16 +176,26 @@ export function parseAppLocation(location = {}) {
       tab: params.get('tab') === 'artists' ? 'artists' : 'songs',
     };
   }
-  if (route.type === 'artist' && !route.id) {
-    const source = params.get('source');
-    return ['local', 'youtube'].includes(source) ? { ...route, source } : route;
+  if (route.type === 'artist') {
+    const source = !route.id ? params.get('source') : null;
+    const filter = params.get('filter');
+    const validSource = isValidSourceId(source) ? source : null;
+    const validFilter = isValidSourceId(filter) && filter !== 'all' ? filter : null;
+    if (!validSource && !validFilter) return route;
+    return {
+      ...route,
+      ...(validSource ? { source: validSource } : {}),
+      ...(validFilter ? { sourceFilter: validFilter } : {}),
+    };
   }
   if (route.type !== 'page' || route.page !== 'search') return route;
+  const searchSource = params.get('source');
   return {
     ...route,
     query: (params.get('q') || '').trim(),
     view: RESULT_TYPES.has(params.get('type')) ? params.get('type') : 'overview',
     language: EXPLORE_LANGUAGES.has(params.get('lang')) ? params.get('lang') : 'all',
+    ...(isValidSourceId(searchSource) && searchSource !== 'all' ? { source: searchSource } : {}),
   };
 }
 
@@ -239,11 +250,15 @@ export function formatPath(route) {
   }
 
   if (route.type === 'artist' && route.name) {
-    const hasArtistId = /^(?:yt:artist:|art_(?:youtube|loc)_)/u.test(route.id ?? '');
+    const hasArtistId = isUnifiedArtistId(route.id) || /^yt:artist:/u.test(route.id ?? '');
     const encoded = encodeURIComponent(hasArtistId ? route.id : route.name);
     const view = ['songs', 'albums'].includes(route.view) ? `/${route.view}` : '';
-    const source = !hasArtistId && ['local', 'youtube'].includes(route.source) ? `?source=${route.source}` : '';
-    return `/artist/${encoded}${view}${source}`;
+    const params = new URLSearchParams();
+    if (!hasArtistId && isValidSourceId(route.source)) params.set('source', route.source);
+    if (route.sourceFilter && route.sourceFilter !== 'all' && isValidSourceId(route.sourceFilter)) {
+      params.set('filter', route.sourceFilter);
+    }
+    return `/artist/${encoded}${view}${params.size ? `?${params.toString()}` : ''}`;
   }
 
   if (route.type === 'playlist' && route.id) {
@@ -263,6 +278,7 @@ export function formatPath(route) {
     if (route.query?.trim()) params.set('q', route.query.trim());
     if (route.query?.trim() && RESULT_TYPES.has(route.view)) params.set('type', route.view);
     if (route.language && route.language !== 'all' && EXPLORE_LANGUAGES.has(route.language)) params.set('lang', route.language);
+    if (route.source && route.source !== 'all' && isValidSourceId(route.source)) params.set('source', route.source);
     return `/search${params.size ? `?${params.toString()}` : ''}`;
   }
 

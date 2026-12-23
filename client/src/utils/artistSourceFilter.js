@@ -1,14 +1,12 @@
-import { isYouTubeEntity } from './musicSource.js';
+import { parseEntitySource } from './musicSource.js';
 
 export function songSourceOf(song) {
-  if (song?.source) return song.source;
-  return isYouTubeEntity(song) ? 'youtube' : 'local';
+  return parseEntitySource(song) || 'local';
 }
 
 export function albumSourceOf(album, albumTrackSources = null) {
-  if (album?.source) return album.source;
-  if (isYouTubeEntity(album)) return 'youtube';
-  if (String(album?.id || '').startsWith('alb_loc_')) return 'local';
+  const parsed = parseEntitySource(album);
+  if (parsed) return parsed;
   const inferred = albumTrackSources?.get(album?.id);
   return inferred || 'local';
 }

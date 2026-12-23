@@ -10,6 +10,8 @@
 - `0006_retire_xiaomi_output.sql` 在旧的米家投放入口和写入停用后执行，移除该输出配置和加密绑定专表。先确认目标环境和影响范围。保留通用账号、曲库、收听记录和接力，恢复旧投放能力需要重新绑定。
 - `0007_catalog_identities.sql` 增加合唱署名、别名索引、同名默认选择和外源登记触发器。保留已有歌曲、歌手和专辑 ID。
 - `0008_listening_history.sql` 将已有歌曲统计回填到账号历史，新增收听入口、清理边界、修订及后续事件触发器。保留原回执和累计统计，不猜旧入口。
+- `0009_multisource_triggers.sql` 幂等重建外源曲目入库的 4 个已知专辑与歌手登记触发器，泛化至任意非 `local` 外部音源，同时兼容存量 `youtubeAlbumId` / `youtubeArtists` 与通用 `providerAlbumId` / `providerArtists` 字段，不修改表结构或存量数据。
+- `0010_kugou_source_extension.sql` 幂等插入原生酷狗音乐外部音源扩展行（`id='kugou', kind='source', enabled=0, epoch='0', status='disabled', config_json='{"preferredQuality":"flac"}'`），不修改表结构或存量数据。
 
 ## 从已使用 0005 的实例升级
 

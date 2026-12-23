@@ -1,4 +1,5 @@
 import { trackSourceLabel } from '../utils/catalogIdentity.js';
+import { listHasMixedSources } from '../utils/musicSource.js';
 import { localizeUnknownArtist, t } from '../i18n/index.js';
 import React from 'react';
 import { Trash2 } from 'lucide-react';
@@ -13,6 +14,7 @@ export default function PlaylistEditableTracks({ songs, onRemoveSong, disabled }
         );
     }
 
+    const showSource = listHasMixedSources(songs);
     return songs.map((song, index) => (
         <div key={song.id} className="track-row group relative flex items-center gap-3 sm:gap-4">
             <span className="track-row__number shrink-0 font-mono text-xs text-[var(--faint)]" aria-hidden="true">
@@ -29,7 +31,7 @@ export default function PlaylistEditableTracks({ songs, onRemoveSong, disabled }
                 <h4 className="track-row__title truncate text-sm font-semibold text-[var(--ink)]">{song.title}</h4>
                 <div className="track-row__meta flex items-center truncate text-xs text-[var(--muted)] mt-0.5">
                     <span className="truncate max-w-[50%]">{song.artist}</span>
-                    {trackSourceLabel(song) && <span className="ml-2 shrink-0">{trackSourceLabel(song)}</span>}
+                    {showSource && trackSourceLabel(song) && <span className="ml-2 shrink-0">{trackSourceLabel(song)}</span>}
                     {song.album && (
                         <>
                             <span className="mx-1.5 opacity-40 text-[9px]">•</span>

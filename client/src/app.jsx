@@ -417,6 +417,7 @@ export default function App({ validatedSession }) {
                 id: activeArtistData.id,
                 source: activeArtistData.source,
                 view: activeArtistData.view || 'overview',
+                ...(activeArtistData.sourceFilter ? { sourceFilter: activeArtistData.sourceFilter } : {}),
             });
             syncBrowserHistory(targetUrl);
         } else if (!isArtistDrawerOpen && !isViewingPlaylist && !useUIStore.getState().isArtistDrawerOpen) {
@@ -425,7 +426,7 @@ export default function App({ validatedSession }) {
                 syncBrowserHistory(`/${activePage}`);
             }
         }
-    }, [isArtistDrawerOpen, activeArtistData?.name, activeArtistData?.id, activeArtistData?.source, activeArtistData?.view, activePage, isViewingPlaylist]);
+    }, [isArtistDrawerOpen, activeArtistData?.name, activeArtistData?.id, activeArtistData?.source, activeArtistData?.view, activeArtistData?.sourceFilter, activePage, isViewingPlaylist]);
 
     // 当前 URL 是内容页的唯一来源；替换搜索词不增加历史条目。
     useEffect(() => {
@@ -480,7 +481,7 @@ export default function App({ validatedSession }) {
                     : !currentData?.id && currentData?.source === route.source && currentData?.name?.toLowerCase() === route.name.toLowerCase();
                 ui.openArtistDrawer(
                     isSameArtist
-                        ? { ...currentData, view: route.view || 'overview' }
+                        ? { ...currentData, view: route.view || 'overview', sourceFilter: route.sourceFilter }
                         : { ...route, view: route.view || 'overview' }
                 );
             } else if (route.type === 'page') {

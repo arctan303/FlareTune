@@ -68,10 +68,10 @@ test('members receive only enabled IDs; anonymous access and settings writes are
     assert.deepEqual(f.sqlite.prepare("SELECT value_json,revision FROM instance_settings WHERE key='lyrics.sources'").get(), before);
   }
 });
-test('old stored assets remain canonical and use neutral UI labels', () => {
+test('old stored assets remain canonical and use expected UI labels', () => {
   for (const source of ['kugou','netease']) {
     const asset=makeReadyArtifact(); asset.original.source=source; if(asset.translation) asset.translation.source=source;
     const validated=validateLyricArtifact(asset); assert.equal(validated.valid,true); assert.equal(validated.artifact.original.source,source);
-    assert.match(lyricSourceLabel(source),/自定义/);
+    assert.equal(lyricSourceLabel(source), source === 'kugou' ? '酷狗音乐' : '自定义逐行源');
   }
 });

@@ -66,3 +66,16 @@ test('external tracks keep artist and album read-only and only emit safe fields 
   });
   assert.equal(songAssignmentDraft({ ...song, albumId: 'alb_loc_1', albumSource: 'local' }).release.source, 'local');
 });
+
+test('cataloged external tracks can reassign artists and albums through the shared edit patch', () => {
+  const sourceArtist = { id: 'art_youtube_A', source: 'youtube', name: 'Singer' };
+  const song = { id: 'trk_youtube_1', source: 'youtube', cataloged: true, title: 'Song', artist: 'Alias',
+    albumId: 'alb_youtube_B', albumSource: 'youtube', album: 'Release', language: 'zh',
+    creditedArtists: [sourceArtist], duration: 212, cover_url: 'https://example.org/original.jpg' };
+  const draft = songAssignmentDraft(song);
+  assert.deepEqual(createQuickSongPatch(song, { ...draft, title: ' New ', creditedArtists: [{ id: 'art_loc_1', name: 'Local' }],
+    release: { id: 'alb_loc_1', title: 'Local', source: 'local' }, language: 'ja' }), {
+    title: 'New', artistIds: ['art_loc_1'], albumId: 'alb_loc_1', language: 'ja',
+  });
+  assert.deepEqual(createQuickSongPatch(song, { ...draft, release: null }), { albumId: null });
+});

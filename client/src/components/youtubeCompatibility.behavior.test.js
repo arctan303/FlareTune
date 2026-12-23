@@ -232,3 +232,33 @@ test('an old source artist URL is replaced in place and reuses the first respons
     { kind: 'artist', source: 'local', id: primary.id });
   fixture.unmount();
 });
+
+test('merged artist initializes and preserves sourceFilter across canonical redirect while honoring manual switching', async () => {
+  const fixture = artistFixture();
+  const primary = { id: 'art_loc_jay', name: '周杰伦', source: 'local' };
+  const kugouAlias = { id: 'art_kugou_99', name: '周杰伦', source: 'kugou' };
+  const localSong = { id: 'trk_loc_1', source: 'local', title: 'Local Song', artist: '周杰伦' };
+  const kugouSong = { id: 'trk_kugou_1', source: 'kugou', title: 'KuGou Song', artist: '周杰伦' };
+
+  fixture.render({ artist: { ...kugouAlias, sourceFilter: 'kugou' } });
+  fixture.requests[0].resolve({
+    ...kugouAlias, name: primary.name, canonicalArtistId: primary.id, canonicalSource: 'local',
+    artistAliases: [primary, kugouAlias], songs: [localSong, kugouSong], albums: [], hasMore: false, total: 2,
+  });
+  await flushBackgroundAsync();
+
+  assert.deepEqual(fixture.navigations, [{ ...primary, view: 'overview', sourceFilter: 'kugou' }]);
+  assert.deepEqual(fixture.replacements, [{ route: { type: 'artist', ...primary, view: 'overview', sourceFilter: 'kugou' }, options: { replace: true } }]);
+
+  let page = fixture.render({ artist: fixture.navigations[0] });
+  const filterButton = nodes(page).find(node => node.type === 'source-filter');
+  assert.equal(filterButton.props.value, 'kugou');
+  assert.deepEqual(nodes(page).filter(node => node.type === 'track').map(node => node.props.song.id), ['trk_kugou_1']);
+
+  // User manually switches to 'all' inside artist view -> stays 'all'
+  filterButton.props.onChange('all');
+  page = fixture.render();
+  assert.equal(nodes(page).find(node => node.type === 'source-filter').props.value, 'all');
+  assert.deepEqual(nodes(page).filter(node => node.type === 'track').map(node => node.props.song.id), ['trk_loc_1', 'trk_kugou_1']);
+  fixture.unmount();
+});

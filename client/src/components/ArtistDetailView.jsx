@@ -2,7 +2,7 @@ import { useMusicSourcesRevision } from '../hooks/useMusicSourcesRevision.js';
 import { getMusicSourcesRevision } from '../services/musicSources.js';
 import { sourceLabel } from '../utils/catalogIdentity.js';
 import { collectArtistSources, filterArtistCatalogBySource } from '../utils/artistSourceFilter.js';
-import { artistIdentity, canonicalArtist, isYouTubeEntity } from '../utils/musicSource.js';
+import { artistIdentity, canonicalArtist, isExternalEntity } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { CheckSquare, FolderPlus, Play, Pause, ListPlus, Shuffle } from 'lucide-react';
@@ -53,7 +53,9 @@ export default function ArtistDetailView({
   const [albumVisibleCount, setAlbumVisibleCount] = useState(0);
   const [isSelecting, setIsSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
-  const [selectedSource, setSelectedSource] = useState('all');
+  const [selectedSource, setSelectedSource] = useState(() => artist?.sourceFilter || 'all');
+  const latestSourceFilter = useRef(selectedSource);
+  latestSourceFilter.current = selectedSource;
   const session = useUIStore(state => state.authSession);
   const playbackCollectionKey = usePlayerStore(state => state.playbackCollectionKey);
   const [identifiedArtist, setIdentifiedArtist] = useState(null);
@@ -75,19 +77,22 @@ export default function ArtistDetailView({
   }, [artist?.id, artist?.name, currentSubView]);
 
   useEffect(() => {
-    setSelectedSource('all');
-  }, [artist?.id, artist?.name]);
+    setSelectedSource(artist?.sourceFilter || 'all');
+  }, [artist?.id, artist?.name, artist?.sourceFilter]);
 
   const navigateSubView = (targetView) => {
+    const activeFilter = selectedSource && selectedSource !== 'all' ? selectedSource : undefined;
+    const filterPatch = activeFilter ? { sourceFilter: activeFilter } : {};
+    const { sourceFilter: _ignored, ...baseArtist } = artist || {};
     if (targetView === 'overview') {
-      const overviewUrl = formatPath({ type: 'artist', name: routeName, id: artistId, source: artistSource, view: 'overview' });
+      const overviewUrl = formatPath({ type: 'artist', name: routeName, id: artistId, source: artistSource, view: 'overview', ...filterPatch });
       if (returnToParentRoute(overviewUrl) === 'replace') {
-        useUIStore.getState().openArtistDrawer({ ...artist, id: artistId, source: artistSource, view: 'overview' });
+        useUIStore.getState().openArtistDrawer({ ...baseArtist, id: artistId, source: artistSource, view: 'overview', ...filterPatch });
       }
       return;
     }
-    syncBrowserHistory(formatPath({ type: 'artist', name: routeName, id: artistId, source: artistSource, view: targetView }));
-    useUIStore.getState().openArtistDrawer({ ...artist, id: artistId, source: artistSource, view: targetView });
+    syncBrowserHistory(formatPath({ type: 'artist', name: routeName, id: artistId, source: artistSource, view: targetView, ...filterPatch }));
+    useUIStore.getState().openArtistDrawer({ ...baseArtist, id: artistId, source: artistSource, view: targetView, ...filterPatch });
   };
 
   // 监听祖先滚动容器的滚动进度，实现 Apple Music 视差虚化与元素蜕变
@@ -105,10 +110,10 @@ export default function ArtistDetailView({
   const sourceRevision = useMusicSourcesRevision();
   const artistKey = artistId || artistIdentity(artist);
   const collectionKey = `artist:${artistKey}`;
-  const isYouTubeArtist = isYouTubeEntity({ id: artistId, source: artistSource });
+  const isExternalArtist = isExternalEntity({ id: artistId, source: artistSource });
   const [remoteArtist, setRemoteArtist] = useState(null);
   const matchesRoute = remoteArtist?.key === artistKey || remoteArtist?.data?.id === artistKey;
-  const profile = matchesRoute && (!isYouTubeArtist || remoteArtist.revision === sourceRevision) ? remoteArtist.data : null;
+  const profile = matchesRoute && (!isExternalArtist || remoteArtist.revision === sourceRevision) ? remoteArtist.data : null;
   const artistAliases = profile?.artistAliases || [];
   const hasArtistLinks = artistAliases.length > 1;
   const primaryArtist = artistAliases.find(alias => alias.id === profile?.canonicalArtistId);
@@ -119,7 +124,7 @@ export default function ArtistDetailView({
   ]).filter(name => name && name !== profile?.name))];
   const photoArtistId = hasArtistLinks
     ? (primaryArtist?.source === 'local' ? primaryArtist.id : null)
-    : (isYouTubeArtist ? null : artistId);
+    : (isExternalArtist ? null : artistId);
   const artistName = profile?.name || identified?.name || (routeName && routeName !== artistId ? routeName : t('歌手'));
   const fallbackCover = profile?.photoUrl || profile?.coverUrl || identified?.coverUrl || artist?.coverUrl || '';
   const [artistPhoto, setArtistPhoto] = useState(null);
@@ -137,8 +142,8 @@ export default function ArtistDetailView({
   const retryArtist = () => setRetryVersion(value => value + 1);
   const [artistPage, setArtistPage] = useState({ hasMore: false, total: 0, loadingMore: false });
   const localAlbumResults = useCatalogPage('albums', { artist: artistId || '',
-    limit: currentSubView === 'albums' ? 50 : 10, enabled: !isYouTubeArtist && !hasArtistLinks && Boolean(artistId), recoverable: true });
-  const albumResults = !artistId || isYouTubeArtist || hasArtistLinks
+    limit: currentSubView === 'albums' ? 50 : 10, enabled: !isExternalArtist && !hasArtistLinks && Boolean(artistId), recoverable: true });
+  const albumResults = !artistId || isExternalArtist || hasArtistLinks
     ? { items: profile?.albums || [], status: songsStatus, hasMore: false, total: profile?.albums?.length ?? 0, retry: retryArtist }
     : localAlbumResults;
 
@@ -152,8 +157,9 @@ export default function ArtistDetailView({
       if (controller.signal.aborted || sourceRevision !== getMusicSourcesRevision()) return;
       if (!resolved) { setSongsStatus('error'); return; }
       setIdentifiedArtist({ routeName, routeSource, artist: resolved });
-      useUIStore.getState().openArtistDrawer({ ...artist, ...resolved, view: currentSubView });
-      syncBrowserHistory(formatPath({ type: 'artist', ...resolved, view: currentSubView }), { replace: true });
+      const filterPatch = artist?.sourceFilter && artist.sourceFilter !== 'all' ? { sourceFilter: artist.sourceFilter } : {};
+      useUIStore.getState().openArtistDrawer({ ...artist, ...resolved, view: currentSubView, ...filterPatch });
+      syncBrowserHistory(formatPath({ type: 'artist', ...resolved, view: currentSubView, ...filterPatch }), { replace: true });
     }).catch(() => { if (!controller.signal.aborted) setSongsStatus('error'); });
     return () => controller.abort();
   }, [artistId, routeName, routeSource, sourceRevision, currentSubView, retryVersion]);
@@ -163,7 +169,7 @@ export default function ArtistDetailView({
     const id = artistId;
     if (!id) return;
     const controller = new AbortController();
-    const owner = `${artistKey}:${isYouTubeArtist ? sourceRevision : 0}`;
+    const owner = `${artistKey}:${isExternalArtist ? sourceRevision : 0}`;
     // The old URL already returned the complete primary profile. Reuse it once
     // on replaceState, including its cursor, without registering a second visit.
     const loaded = forwarded.current;
@@ -179,11 +185,20 @@ export default function ArtistDetailView({
     setSongsStatus('loading');
     readArtist(id, { signal: controller.signal, visit: true })
       .then((data) => {
-        if (controller.signal.aborted || (generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
+        if (controller.signal.aborted || (generation !== artistGenerationRef.current || (isExternalArtist && sourceRevision !== getMusicSourcesRevision()))) return;
         const primary = canonicalArtist(data);
         setRemoteArtist({ key: artistKey, data: primary, revision: sourceRevision });
         if (primary.canonicalArtistId && primary.id !== id) {
-          const route = { id: primary.id, name: primary.name, source: primary.source, view: latestView.current };
+          const preservedFilter = latestSourceFilter.current && latestSourceFilter.current !== 'all'
+            ? latestSourceFilter.current
+            : (artist?.sourceFilter && artist.sourceFilter !== 'all' ? artist.sourceFilter : undefined);
+          const route = {
+            id: primary.id,
+            name: primary.name,
+            source: primary.source,
+            view: latestView.current,
+            ...(preservedFilter ? { sourceFilter: preservedFilter } : {}),
+          };
           forwarded.current = { id: route.id, revision: sourceRevision, retry: retryVersion };
           useUIStore.getState().openArtistDrawer(route);
           syncBrowserHistory(formatPath({ type: 'artist', ...route }), { replace: true });
@@ -193,9 +208,9 @@ export default function ArtistDetailView({
           sourceWarnings: data.sourceWarnings, loadingMore: false });
         setSongsStatus('ready');
       })
-      .catch((error) => { if (error.name !== 'AbortError' && !controller.signal.aborted && generation === artistGenerationRef.current && (!isYouTubeArtist || sourceRevision === getMusicSourcesRevision())) { console.warn('获取歌手歌曲失败:', error); setSongsStatus('error'); } });
+      .catch((error) => { if (error.name !== 'AbortError' && !controller.signal.aborted && generation === artistGenerationRef.current && (!isExternalArtist || sourceRevision === getMusicSourcesRevision())) { console.warn('获取歌手歌曲失败:', error); setSongsStatus('error'); } });
     return () => controller.abort();
-  }, [artistKey, isYouTubeArtist ? sourceRevision : 0, retryVersion]);
+  }, [artistKey, isExternalArtist ? sourceRevision : 0, retryVersion]);
 
   const loadMoreArtistSongs = async () => {
     if (!artistPage.hasMore || artistPage.loadingMore) return;
@@ -203,19 +218,19 @@ export default function ArtistDetailView({
     setArtistPage((previous) => ({ ...previous, loadingMore: true, error: false }));
     try {
       const data = await readArtist(profile?.canonicalArtistId || artistId, { cursor: artistPage.nextCursor });
-      if ((generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
+      if ((generation !== artistGenerationRef.current || (isExternalArtist && sourceRevision !== getMusicSourcesRevision()))) return;
       setFetchedSongs((previous) => [...previous, ...data.songs]);
       setArtistPage(previous => ({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total,
         sourceWarnings: [...(previous.sourceWarnings || []), ...(data.sourceWarnings || [])], loadingMore: false }));
     } catch {
-      if ((generation !== artistGenerationRef.current || (isYouTubeArtist && sourceRevision !== getMusicSourcesRevision()))) return;
+      if ((generation !== artistGenerationRef.current || (isExternalArtist && sourceRevision !== getMusicSourcesRevision()))) return;
       setArtistPage((previous) => ({ ...previous, loadingMore: false, error: true }));
     }
   };
 
   // 解析并格式化歌曲列表
   const songs = useMemo(() => {
-    if (isYouTubeArtist && !profile) return [];
+    if (isExternalArtist && !profile) return [];
     if (profile && fetchedSongs.length > 0) {
       return fetchedSongs.map((s) => hydrateSong(s));
     }
@@ -223,7 +238,7 @@ export default function ArtistDetailView({
       return artist.songs.map((s) => hydrateSong(s));
     }
     return [];
-  }, [artist?.songs, fetchedSongs, isYouTubeArtist, profile]);
+  }, [artist?.songs, fetchedSongs, isExternalArtist, profile]);
 
   const albums = albumResults.items;
   const availableSources = useMemo(
@@ -232,6 +247,7 @@ export default function ArtistDetailView({
   );
   const activeSourceFilter = availableSources.length >= 2 && availableSources.includes(selectedSource)
     ? selectedSource : 'all';
+  const showSourceLabels = availableSources.length >= 2 && activeSourceFilter === 'all';
   const { songs: filteredSongs, albums: filteredAlbums } = useMemo(
     () => filterArtistCatalogBySource({ songs, albums, source: activeSourceFilter }),
     [songs, albums, activeSourceFilter],
@@ -485,7 +501,7 @@ export default function ArtistDetailView({
                   key={song.id}
                   song={song}
                   preferAlbum
-                  showTrackSource={hasArtistLinks && activeSourceFilter === 'all'}
+                  showTrackSource={showSourceLabels}
                   songs={filteredSongs}
                   currentSong={currentSong}
                   isPlaying={isPlaying}
@@ -543,7 +559,7 @@ export default function ArtistDetailView({
           {sourceWarning}
           {!artistId && songsStatus === 'error' ? songFailure : (!partialSources || filteredAlbums.length > 0) && <CatalogReadState resource={filteredAlbumResults} type="albums" emptyLabel={t('该歌手暂无收录专辑')}>
             <>
-              <AlbumPreviewGrid albums={filteredAlbums} maxRows={Infinity} onOpen={openAlbum} />
+              <AlbumPreviewGrid albums={filteredAlbums} maxRows={Infinity} onOpen={openAlbum} showSource={showSourceLabels} />
               {filteredAlbumResults.hasMore && <button type="button" className="secondary-button mt-6 px-4 py-2" onClick={albumResults.loadMore} disabled={albumResults.loadingMore || albumResults.refreshing}>{albumResults.loadingMore ? t("加载中…") : t("加载更多")}</button>}
             </>
           </CatalogReadState>}
@@ -692,11 +708,18 @@ export default function ArtistDetailView({
             {artistName}
           </h1>
 
-          {profile && (sources.length > 0 || otherNames.length > 0) && <p
-            className="-mt-3 mb-5 max-w-full truncate text-sm font-medium text-white/85 drop-shadow-md"
-            title={[...sources, ...otherNames].join(' · ')}>
-            {[...sources, ...otherNames].join(' · ')}
-          </p>}
+          {profile && (sources.length > 0 || otherNames.length > 0) && (
+            <div className="-mt-3 mb-5 flex max-w-full flex-col items-center gap-1 text-sm font-medium text-white/85 drop-shadow-md">
+              {sources.length > 0 && (
+                <p className="max-w-full truncate" title={sources.join(' · ')}>{sources.join(' · ')}</p>
+              )}
+              {otherNames.length > 0 && (
+                <p className="max-w-full truncate" title={t('别名：{p0}', { p0: otherNames.join(' / ') })}>
+                  {t('别名：{p0}', { p0: otherNames.join(' / ') })}
+                </p>
+              )}
+            </div>
+          )}
           {/* 仅保留高频双圆钮：大播放 + 小随机，其余收进右上角三点菜单 */}
           <div className="flex items-center gap-3.5">
             <button
@@ -750,7 +773,7 @@ export default function ArtistDetailView({
                   key={song.id}
                   song={song}
                   preferAlbum
-                  showTrackSource={hasArtistLinks && activeSourceFilter === 'all'}
+                  showTrackSource={showSourceLabels}
                   songs={filteredSongs}
                   currentSong={currentSong}
                   isPlaying={isPlaying}
@@ -787,7 +810,7 @@ export default function ArtistDetailView({
             </div>
 
             <CatalogReadState resource={filteredAlbumResults} type="albums" overview>
-              <AlbumPreviewGrid albums={visibleAlbums} onOpen={openAlbum} onVisibleCountChange={setAlbumVisibleCount} />
+              <AlbumPreviewGrid albums={visibleAlbums} onOpen={openAlbum} onVisibleCountChange={setAlbumVisibleCount} showSource={showSourceLabels} />
             </CatalogReadState>
           </section>
         )}

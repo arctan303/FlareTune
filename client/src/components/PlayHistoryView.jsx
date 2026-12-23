@@ -8,6 +8,7 @@ import { showToast, useUIStore } from '../store/useUIStore.js';
 import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
 import { playFromDiscovery } from '../services/playerActions.js';
 import { hydrateSong, isPlayableSong } from '../utils.js';
+import { listHasMixedSources } from '../utils/musicSource.js';
 import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
 import PageBackButton from './PageBackButton.jsx';
@@ -92,6 +93,10 @@ export default function PlayHistoryView({
     [history],
   );
 
+  const historyHasMixedSources = React.useMemo(
+    () => listHasMixedSources(hydratedSongs),
+    [hydratedSongs],
+  );
   const playableSongs = React.useMemo(() => hydratedSongs.filter(isPlayableSong), [hydratedSongs]);
   const showEmpty = !loading && !failed;
   const tabCounts = {
@@ -263,6 +268,7 @@ export default function PlayHistoryView({
                   key={song.id}
                   song={song}
                   songs={hydratedSongs}
+                  showTrackSource={historyHasMixedSources}
                   showPlayCount={false}
                   currentSong={currentSong}
                   isPlaying={isPlaying}

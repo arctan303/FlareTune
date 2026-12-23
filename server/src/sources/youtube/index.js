@@ -1,11 +1,15 @@
+import { handleYouTubeAdminRoute } from './admin.js';
 import { createYouTubeCache } from './cache.js';
 import { DEFAULT_YOUTUBE_CONFIG } from './config.js';
 import {
+  ALBUM_ID_PREFIX,
+  ARTIST_ID_PREFIX,
   TRACK_ID_PREFIX,
   YOUTUBE_SOURCE_ID,
   YouTubeError,
   extractBrowseId,
   extractVideoId,
+  imageTarget,
   publicError,
   raceWithSignal,
   resolveCtx,
@@ -16,15 +20,18 @@ import {
   availabilityOfState,
   markAuthExpired,
   readExtensionState,
+  unavailableYouTubeTrackState,
 } from './extension-store.js';
 import { resolveYouTubeLyrics } from './lyric-source.js';
-import { streamThroughRuntime } from './media.js';
+import { imageResponse, streamOptions, streamThroughRuntime } from './media.js';
 import {
+  COVER_IMAGE_SIZE,
   DEFAULT_AVAILABILITY,
   YOUTUBE_TRACK_CAPABILITIES,
   toUnifiedTrackDTO,
 } from './normalize.js';
 import { SearchContinuationError } from './pagination.js';
+import { assertPublicVideo } from './public-visibility.js';
 import { createYouTubeService } from './service.js';
 
 export {
@@ -40,6 +47,7 @@ export {
 export {
   disconnectConnection,
   getYouTubeExtensionStatus,
+  handleYouTubeAdminRoute,
   importConnection,
   pollDeviceOAuth,
   safeDeviceDisplay,
@@ -119,6 +127,28 @@ async function assertMetadataEpochCurrent(ctx, state) {
   }
 }
 
+const ARTWORK_PROXY_ORIGIN = 'https://youtube-image.internal';
+const COVER_PROXY_PREFIX = '/media/covers/youtube';
+const YOUTUBE_ID_PREFIXES = Object.freeze({
+  track: TRACK_ID_PREFIX,
+  artist: ARTIST_ID_PREFIX,
+  album: ALBUM_ID_PREFIX,
+});
+
+function parseArtworkCoverUrl(value) {
+  if (typeof value !== 'string' || !value.startsWith(COVER_PROXY_PREFIX + '?') || value.length > 4096) return null;
+  const url = new URL(value, ARTWORK_PROXY_ORIGIN);
+  const targets = url.searchParams.getAll('url');
+  const sizes = url.searchParams.getAll('size');
+  if (url.hash || targets.length !== 1 || url.searchParams.size !== 1 + sizes.length
+    || sizes.length > 1 || (sizes.length && sizes[0] !== String(COVER_IMAGE_SIZE))) return null;
+  try {
+    return { url, target: imageTarget(targets[0]) };
+  } catch {
+    return null;
+  }
+}
+
 export function createYouTubeSourceProvider(factoryOptions = {}) {
   const createService = factoryOptions.createService || createYouTubeService;
 
@@ -144,8 +174,64 @@ export function createYouTubeSourceProvider(factoryOptions = {}) {
 
   return Object.freeze({
     id: YOUTUBE_SOURCE_ID,
+    displayName: 'YouTube Music',
+    isExternal: true,
     alwaysEnabled: false,
     manageArchivedTracks: true,
+    idPrefixes: YOUTUBE_ID_PREFIXES,
+    coverProxyPrefix: COVER_PROXY_PREFIX,
+
+    parseId(id, kind = 'track') {
+      if (typeof id !== 'string') return null;
+      try {
+        if (kind === 'track') {
+          if (!id.startsWith(TRACK_ID_PREFIX)) return null;
+          return extractVideoId(id);
+        }
+        if (kind === 'artist') {
+          if (!id.startsWith(ARTIST_ID_PREFIX)) return null;
+          return extractBrowseId(id, 'artist');
+        }
+        if (kind === 'album') {
+          if (!id.startsWith(ALBUM_ID_PREFIX)) return null;
+          return extractBrowseId(id, 'album');
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+
+    async verifyTrackForRegistration(ctx, sourceId, signal) {
+      const { services } = resolveCtx(ctx);
+      const verify = ctx?.assertPublicVideo ?? services.assertPublicVideo ?? assertPublicVideo;
+      return verify(sourceId, signal);
+    },
+
+    async assertReadyForRegistration(ctx) {
+      return assertExtensionReady(ctx, { requireCredentials: true });
+    },
+
+    async getUnavailableTrackState(ctx) {
+      return unavailableYouTubeTrackState(ctx);
+    },
+
+    async fetchArtworkResponse(ctx, coverUrl, { signal, fetcher } = {}) {
+      const cover = parseArtworkCoverUrl(coverUrl);
+      if (!cover) return null;
+      const { services } = resolveCtx(ctx);
+      const fetchImpl = fetcher ?? services.fetchImage;
+      const request = new Request(cover.url, { signal });
+      return imageResponse(request, cover.target, fetchImpl);
+    },
+
+    isTransientUpstreamError(error) {
+      return error instanceof YouTubeError && (error.status === 503 || error.status === 502);
+    },
+
+    handleAdminRoute(request, actionPath, ctx, helpers) {
+      return handleYouTubeAdminRoute(request, actionPath, ctx, helpers);
+    },
 
     async getStatus(ctx) {
       const { env } = resolveCtx(ctx);
@@ -167,10 +253,20 @@ export function createYouTubeSourceProvider(factoryOptions = {}) {
       };
     },
 
-    async search(ctx, { query, type = 'all', limit = 20, cursor = null, signal } = {}) {
+    async search(ctx, { query, type = 'all', language = '', limit = 20, cursor = null, signal } = {}) {
       signal?.throwIfAborted?.();
       const state = await readMetadataState(ctx);
       const filter = mapSearchType(type);
+      const normalizedLanguage = typeof language === 'string' ? language.trim() : '';
+      if (normalizedLanguage && normalizedLanguage !== 'all') {
+        return {
+          tracks: [],
+          artists: [],
+          albums: [],
+          nextCursor: null,
+          warning: { code: 'language_filter' },
+        };
+      }
       const offset = parseCursor(cursor);
       const pageLimit = parseLimit(limit);
       const service = buildService(ctx, state);
@@ -340,6 +436,9 @@ export function createYouTubeSourceProvider(factoryOptions = {}) {
       }
       request.signal?.throwIfAborted?.();
       const videoId = extractVideoId(trackRowOrRef);
+      // Validate the quality/codec query before reading source state so a
+      // disabled or disconnected source still returns 400 with zero D1 reads.
+      streamOptions(request);
       const state = await assertExtensionReady(ctx, { requireCredentials: true });
       if (expectedEpoch !== undefined && state.epoch !== expectedEpoch) {
         throw new YouTubeError('CONFLICT', 409, 'YouTube Music extension epoch changed during request');

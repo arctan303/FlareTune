@@ -3,6 +3,8 @@ import React from 'react';
 import { EXPLORE_PRESETS } from '../constants/explore.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { useUIStore } from '../store/useUIStore.js';
+import { useEnabledSearchSources } from './search/SearchSourceFilterBar.jsx';
+import SearchSourceFilterBar from './search/SearchSourceFilterBar.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import TrackRow from './TrackRow.jsx';
 import ArtistCard from './catalog/ArtistCard.jsx';
@@ -27,10 +29,18 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
   const [songScrollOverflow, setSongScrollOverflow] = React.useState(false);
   const language = route.language;
   const view = route.view || 'overview';
+  const authSession = useUIStore((state) => state.authSession);
+  const { sources: enabledSources } = useEnabledSearchSources(
+    Boolean(authSession?.authenticated), authSession?.user?.accountId || '');
+  const showSource = enabledSources.length >= 2;
+  const [sourceFilter, setSourceFilter] = React.useState('all');
+  const activeSourceParam = sourceFilter === 'all' ? '' : sourceFilter;
+  // A picked single source makes the per-item badges redundant.
+  const showSourceLabels = showSource && sourceFilter === 'all';
   const selected = TYPES.some((type) => type.key === view) ? view : 'overview';
-  const songs = useCatalogPage('songs', { language, limit: 20, enabled: selected === 'overview' || selected === 'songs' });
-  const artists = useCatalogPage('artists', { language, limit: selected === 'artists' ? 20 : 7, enabled: selected === 'overview' || selected === 'artists' });
-  const albums = useCatalogPage('albums', { language, limit: selected === 'albums' ? 20 : 10, enabled: selected === 'overview' || selected === 'albums' });
+  const songs = useCatalogPage('songs', { language, source: activeSourceParam, limit: 20, enabled: selected === 'overview' || selected === 'songs' });
+  const artists = useCatalogPage('artists', { language, source: activeSourceParam, limit: selected === 'artists' ? 20 : 7, enabled: selected === 'overview' || selected === 'artists' });
+  const albums = useCatalogPage('albums', { language, source: activeSourceParam, limit: selected === 'albums' ? 20 : 10, enabled: selected === 'overview' || selected === 'albums' });
   const datasets = { songs, artists, albums };
   const navigate = (target) => {
     const url = formatPath({ type: 'explore', language, view: target });
@@ -48,15 +58,16 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
       currentSong={currentSong} isPlaying={isPlaying} playSong={onPlaySong} isLiked={isSongLiked(song)}
       onToggleLiked={onToggleLiked} onInsertNext={onInsertNext} onAddToPlaylist={onAddToPlaylist} />)}</div>;
     if (type === 'artists') return selected === 'overview'
-      ? <ArtistPreviewRow artists={items} onOpen={openArtist} onVisibleCountChange={setArtistVisibleCount} />
-      : <div className="artist-full-grid">{items.map((artist) => <ArtistCard key={artist.id || artist.name} artist={artist} onOpen={openArtist} />)}</div>;
-    if (selected === 'overview') return <AlbumPreviewGrid albums={items} onOpen={openAlbum}
+      ? <ArtistPreviewRow artists={items} onOpen={openArtist} showSource={showSourceLabels} onVisibleCountChange={setArtistVisibleCount} />
+      : <div className="artist-full-grid">{items.map((artist) => <ArtistCard key={artist.id || artist.name} artist={artist} showSource={showSourceLabels} onOpen={openArtist} />)}</div>;
+    if (selected === 'overview') return <AlbumPreviewGrid albums={items} onOpen={openAlbum} showSource={showSourceLabels}
       onVisibleCountChange={setAlbumVisibleCount} />;
-    return <AlbumPreviewGrid albums={items} maxRows={Infinity} onOpen={openAlbum} />;
+    return <AlbumPreviewGrid albums={items} maxRows={Infinity} onOpen={openAlbum} showSource={showSourceLabels} />;
   };
   return <div className="app-page catalog-browser-page pb-24">
     <PageBackButton onClick={selected === 'overview' ? onBack : () => navigate('overview')} className="mb-5" />
     <h1 className="text-3xl sm:text-4xl font-bold mb-8 text-[var(--ink)]">{selected === 'overview' ? label : t(TYPES.find((type) => type.key === selected).label)}</h1>
+    <SearchSourceFilterBar sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} />
     <div className="space-y-12">{TYPES.filter((type) => selected === 'overview' || type.key === selected).map(({ key, label: title }) => {
       const data = datasets[key];
       const previewLimit = key === 'songs' ? 20 : key === 'albums' ? 10 : 6;

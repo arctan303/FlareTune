@@ -63,14 +63,6 @@ const recordingScope = includeExternal => includeExternal
   ? "(t.source = 'local' OR (t.cataloged_at IS NOT NULL AND t.source_verified_at IS NOT NULL))"
   : "t.source = 'local'";
 
-function browseEntitySource(table, relation, language, filter, params, scope) {
-  if (!browseLanguages.includes(language)) return table;
-  // An empty bucket has no matching entity, so avoid scanning the parent list.
-  params.push(...filter.bindings);
-  return `(SELECT 1 FROM tracks t WHERE ${scope} AND t.availability = 'available'
-    AND t.${relation} IS NOT NULL AND ${filter.sql} LIMIT 1) AS matching_language CROSS JOIN ${table}`;
-}
-
 const usableThumbnail = column => `NULLIF(NULLIF(TRIM(${column}), ''), '/placeholder-album.svg')`;
 const thumbnailRef = `COALESCE(${usableThumbnail('t.cover_ref')}, ${usableThumbnail('l.cover_ref')})`;
 const artistCardCover = alias => `(SELECT ${thumbnailRef}
@@ -323,18 +315,27 @@ export class LocalSourceProvider {
 
   async listTracks(ctx, {
     limit = 50, cursor = null, artistId = null, albumId = null, includeUnavailable = false, language = null, sort = 'desc',
-    includeExternal = false, includeTotal = false, missingLoudness = false,
+    includeExternal = false, source = null, includeTotal = false, missingLoudness = false,
   } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
     const safeLimit = clampLimit(limit, 50);
     const decoded = decodeCursor(cursor);
-    const where = [includeExternal ? `(${catalogMembership})` : "source = 'local'"];
+    const where = [];
     const params = [];
     const direction = sort === 'asc' ? 'ASC' : 'DESC';
     const comparison = sort === 'asc' ? '>' : '<';
     const sortColumn = sort === 'recently_added' ? `(${catalogAddedAt})` : 'created_at';
+    if (!includeExternal) {
+      where.push("source = 'local'");
+    } else if (source && source !== 'all') {
+      if (source === 'local') where.push("source = 'local'");
+      else {
+        where.push("(source = ? AND cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL)");
+        params.push(source);
+      }
+    } else where.push(`(${catalogMembership})`);
 
     if (!includeUnavailable) {
       where.push('availability = \'available\'');
@@ -385,18 +386,21 @@ export class LocalSourceProvider {
     };
   }
 
-  async listArtists(ctx, { limit = 50, cursor = null, language = null, includeExternal = false } = {}) {
+  async listArtists(ctx, { limit = 50, cursor = null, language = null, includeExternal = false, source = null } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
     const safeLimit = clampLimit(limit, 50);
     const decoded = decodeCursor(cursor);
     const params = [];
-
     const filter = browseLanguageFilter(language, 't.language');
     const scope = recordingScope(includeExternal);
-    const where = includeExternal && filter.sql ? [] : ["source = 'local'"];
-    const source = browseEntitySource('artists', 'artist_id', language, filter, params, scope);
+    const where = [];
+    if (!includeExternal) where.push("source = 'local'");
+    else if (source && source !== 'all') {
+      where.push('source = ?');
+      params.push(source);
+    }
     if (filter.sql) {
       where.push(`(EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = artists.id
         AND ${scope} AND t.availability = 'available' AND ${filter.sql})
@@ -411,8 +415,8 @@ export class LocalSourceProvider {
     }
 
     const { results = [] } = await db.prepare(`
-      SELECT artists.*, ${artistCardCover('artists')} FROM ${source}
-      WHERE ${where.join(' AND ')}
+      SELECT artists.*, ${artistCardCover('artists')} FROM artists
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
       ORDER BY name_norm ASC, id ASC
       LIMIT ?
     `).bind(...params, safeLimit + 1).all();
@@ -426,7 +430,7 @@ export class LocalSourceProvider {
     };
   }
 
-  async listAlbums(ctx, { limit = 50, cursor = null, artistId = null, language = null, includeExternal = false } = {}) {
+  async listAlbums(ctx, { limit = 50, cursor = null, artistId = null, language = null, includeExternal = false, source = null } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
@@ -435,9 +439,12 @@ export class LocalSourceProvider {
     const params = [];
     const filter = browseLanguageFilter(language, 't.language');
     const scope = recordingScope(includeExternal);
-    const where = includeExternal && filter.sql ? [] : ["source = 'local'"];
-    const source = browseEntitySource('albums', 'album_id', language, filter, params, scope);
-
+    const where = [];
+    if (!includeExternal) where.push("source = 'local'");
+    else if (source && source !== 'all') {
+      where.push('source = ?');
+      params.push(source);
+    }
     if (artistId) {
       where.push('artist_id = ?');
       params.push(artistId);
@@ -454,8 +461,8 @@ export class LocalSourceProvider {
     }
 
     const { results = [] } = await db.prepare(`
-      SELECT albums.* FROM ${source}
-      WHERE ${where.join(' AND ')}
+      SELECT albums.* FROM albums
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
       ORDER BY title_norm ASC, id ASC
       LIMIT ?
     `).bind(...params, safeLimit + 1).all();
@@ -781,9 +788,14 @@ export class LocalSourceProvider {
     if (await inUse()) throw trackInUse();
 
     try {
-      const res = await db.prepare(`DELETE FROM tracks WHERE id = ? AND source = 'local' AND updated_at = ?
-        AND NOT ${trackReference('tracks.id')}`).bind(id, existing.updated_at).run();
-      if ((res?.meta?.changes ?? 0) > 0) return { deleted: true, id };
+      const results = await db.batch([
+        db.prepare(`DELETE FROM lyric_records WHERE track_id = ?
+          AND EXISTS (SELECT 1 FROM tracks WHERE id = ? AND source = 'local' AND updated_at = ?
+            AND NOT ${trackReference('tracks.id')})`).bind(id, id, existing.updated_at),
+        db.prepare(`DELETE FROM tracks WHERE id = ? AND source = 'local' AND updated_at = ?
+          AND NOT ${trackReference('tracks.id')} RETURNING id`).bind(id, existing.updated_at),
+      ]);
+      if (results[1]?.results?.[0]) return { deleted: true, id };
       // The row survived the atomic guard: either a reference was added after
       // the read above, or the track changed/was removed. Report which one.
       if (await inUse()) throw trackInUse();

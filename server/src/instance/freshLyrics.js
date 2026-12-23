@@ -118,9 +118,15 @@ function projectLyrics(artifact, version, { timeline = false, playback, mode = p
 function workspaceData(record, artifact, version, aiCompletionEnabled = false) {
   artifact = standardizeStoredYoutube(artifact);
   const { id, title, artist, album, duration, language } = record;
+  const provenance = artifact?.provenance ?? {};
+  const song = {
+    id, title: title || provenance.matchedTitle || '', artist: artist || provenance.matchedArtist || '',
+    album: album || '', duration: duration ?? (Number.isFinite(provenance.matchedDuration) ? provenance.matchedDuration : null),
+    language: language ?? null,
+  };
   const projected = artifact ? projectLyrics(artifact, version, { timeline: true }) : null;
   return { ...version, status: artifact ? 'ready' : isInstrumental(record) ? 'instrumental' : 'missing',
-    song: { id, title, artist, album, duration, language }, aiCompletionEnabled,
+    song, aiCompletionEnabled,
     // Internal retry tokens and review ownership are not editing data.
     asset: artifact ? { ...artifact, aiCompletion: null } : null,
     lyrics: projected ? { ...projected, tlyric: projected.translation?.lines?.join('\n') || '' } : null };
@@ -149,7 +155,7 @@ export async function readTrackLyrics(context, trackId, { signal } = {}) {
 }
 
 export async function readLyricWorkspace(context, trackId) {
-  const record = await readLyricTrack(context, trackId);
+  const record = await readLyricTrack(context, trackId, { requireMetadata: true });
   return workspaceData(record, await readPublishedLyric(context.env, record), lyricRevision(record), await canTranslate(context));
 }
 
@@ -171,7 +177,7 @@ async function replacementBase(context, trackId, body, { fields = [], signal } =
   if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !allowed.includes(key))) {
     throw invalid();
   }
-  const record = await readLyricTrack(context, trackId, { signal });
+  const record = await readLyricTrack(context, trackId, { signal, requireMetadata: true });
   assertAudio(record);
   assertExpected(record, body);
   const policy = await readLyricPolicy(context.db);
@@ -263,7 +269,7 @@ async function checkedBackup(record, value) {
 }
 
 export async function previewTrackLyrics(context, trackId, body) {
-  const record = await readLyricTrack(context, trackId);
+  const record = await readLyricTrack(context, trackId, { requireMetadata: true });
   assertAudio(record);
   const version = lyricRevision(record);
   if (Object.keys(body).length !== 1) throw invalid();

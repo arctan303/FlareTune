@@ -282,10 +282,66 @@ function withPerSourceBudget(promiseFactory, timeoutMs, parentSignal) {
   ]).finally(cleanup);
 }
 
+const ENTITY_KIND_MAP = Object.freeze({
+  track: 'track',
+  tracks: 'track',
+  artist: 'artist',
+  artists: 'artist',
+  album: 'album',
+  albums: 'album',
+});
+
+function defaultIdPrefixes(id) {
+  const short = id === 'local' ? 'loc' : id;
+  return Object.freeze({
+    track: `trk_${short}_`,
+    artist: `art_${short}_`,
+    album: `alb_${short}_`,
+  });
+}
+
+function normalizeProviderMeta(provider) {
+  const defaults = defaultIdPrefixes(provider.id);
+  const idPrefixes = Object.freeze({
+    track: provider.idPrefixes?.track ?? defaults.track,
+    artist: provider.idPrefixes?.artist ?? defaults.artist,
+    album: provider.idPrefixes?.album ?? defaults.album,
+  });
+  const isExternal = provider.isExternal !== undefined
+    ? Boolean(provider.isExternal)
+    : !provider.alwaysEnabled;
+  const displayName = typeof provider.displayName === 'string' && provider.displayName.trim()
+    ? provider.displayName.trim()
+    : provider.id;
+
+  if (Object.isExtensible(provider)) {
+    if (provider.isExternal === undefined) provider.isExternal = isExternal;
+    if (provider.displayName === undefined) provider.displayName = displayName;
+    if (provider.idPrefixes === undefined) provider.idPrefixes = idPrefixes;
+  }
+
+  return Object.freeze({ isExternal, displayName, idPrefixes });
+}
+
+function matchProviderId(provider, meta, id, kind) {
+  if (typeof provider.parseId === 'function') {
+    const sourceId = provider.parseId(id, kind);
+    return typeof sourceId === 'string' && sourceId.length > 0 ? { provider, sourceId } : null;
+  }
+  const prefix = meta?.idPrefixes?.[kind];
+  if (prefix && id.startsWith(prefix)) {
+    const sourceId = id.slice(prefix.length);
+    if (sourceId.length > 0) return { provider, sourceId };
+  }
+  return null;
+}
+
 export class SourceRegistry {
   constructor() {
     /** @type {Map<string, any>} */
     this.providers = new Map();
+    /** @type {Map<string, { isExternal: boolean, displayName: string, idPrefixes: { track: string, artist: string, album: string } }>} */
+    this.providerMeta = new Map();
   }
 
   register(provider) {
@@ -297,7 +353,9 @@ export class SourceRegistry {
         throw new TypeError(`SourceProvider '${provider.id}' must implement ${fn}()`);
       }
     }
+    const meta = normalizeProviderMeta(provider);
     this.providers.set(provider.id, provider);
+    this.providerMeta.set(provider.id, meta);
     return this;
   }
 
@@ -311,6 +369,83 @@ export class SourceRegistry {
 
   list() {
     return Array.from(this.providers.values());
+  }
+
+  externalProviders() {
+    return this.list().filter((provider) => Boolean(this.providerMeta.get(provider.id)?.isExternal));
+  }
+
+  validSourceIds() {
+    return Array.from(this.providers.keys());
+  }
+
+  resolveById(id, kind = 'track') {
+    if (typeof id !== 'string' || !id) return null;
+    const normalizedKind = ENTITY_KIND_MAP[kind];
+    if (!normalizedKind) return null;
+
+    const builtIn = [];
+    for (const provider of this.providers.values()) {
+      const meta = this.providerMeta.get(provider.id);
+      if (!meta?.isExternal) {
+        builtIn.push([provider, meta]);
+        continue;
+      }
+      const matched = matchProviderId(provider, meta, id, normalizedKind);
+      if (matched) return matched;
+    }
+
+    for (const [provider, meta] of builtIn) {
+      const matched = matchProviderId(provider, meta, id, normalizedKind);
+      if (matched) return matched;
+    }
+
+    return null;
+  }
+
+  isColdExternalTrackId(id) {
+    const resolved = this.resolveById(id, 'track');
+    return Boolean(resolved && this.providerMeta.get(resolved.provider.id)?.isExternal);
+  }
+
+  async resolveUnavailableStates(ctx, sources) {
+    const requested = new Set(sources ?? []);
+    const targets = [];
+    for (const sourceId of requested) {
+      const provider = this.get(sourceId);
+      if (!provider || !this.providerMeta.get(sourceId)?.isExternal) continue;
+      targets.push(provider);
+    }
+
+    const entries = await Promise.all(
+      targets.map(async (provider) => {
+        if (typeof provider.getUnavailableTrackState === 'function') {
+          const state = await provider.getUnavailableTrackState(ctx);
+          return state && state.status !== 'available' ? [provider.id, state] : null;
+        }
+        const status = await provider.getStatus(ctx);
+        const resolved = resolveTrackAvailability({ availability: 'available' }, status);
+        return resolved.status !== 'available' ? [provider.id, resolved] : null;
+      }),
+    );
+
+    const result = new Map();
+    for (const entry of entries) {
+      if (entry) result.set(entry[0], entry[1]);
+    }
+    return result;
+  }
+
+  async readyExternalSources(ctx) {
+    const externals = this.externalProviders();
+    const statuses = await Promise.all(
+      externals.map(async (provider) => {
+        const state = await provider.getStatus(ctx);
+        const ready = Boolean(state?.enabled) && state?.status === 'ready' && state?.connected !== false;
+        return ready ? provider.id : null;
+      }),
+    );
+    return statuses.filter(Boolean);
   }
 
   async getExtensionState(db, id) {
@@ -509,7 +644,9 @@ export class SourceRegistry {
 
     const selected = pending.slice(0, limit);
     const nextPages = pending.slice(limit).map(({ provider, cursor }) => [provider.id, cursor]);
-    const perSourceLimit = Math.floor(limit / selected.length);
+    // A single selected source keeps the full page budget; fan-out only
+    // splits the budget fairly when multiple providers are queried together.
+    const perSourceLimit = Math.max(1, Math.floor(limit / selected.length));
     const remainder = limit % selected.length;
 
     const settled = await Promise.all(

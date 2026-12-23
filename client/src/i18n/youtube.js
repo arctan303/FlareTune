@@ -59,6 +59,7 @@ export default Object.freeze({
   "智能": "Smart",
   "地区代码": "Region code",
   "获取 YouTube 歌词": "Fetch YouTube lyrics",
+  "获取酷狗歌词": "Fetch KuGou lyrics",
   "获取 YouTube 歌词译文": "Fetch YouTube lyrics translations",
   "歌词译文语言": "Lyrics translation language",
   "仅导入歌词原文": "Import original lyrics only",
@@ -88,6 +89,9 @@ export default Object.freeze({
   "YouTube Music 暂时不可用。": "YouTube Music is temporarily unavailable.",
   "YouTube Music 搜索结果不完整，可以稍后继续加载。": "YouTube Music search results are incomplete. You can load more later.",
   "YouTube Music 请求过于频繁，请稍后重试。": "Too many YouTube Music requests. Try again later.",
+  "{p0} 授权需要更新，请联系管理员重新连接。": "{p0} authorization needs renewal. Ask an administrator to reconnect it.",
+  "{p0} 已停用。": "{p0} is disabled.",
+  "{p0} 搜索超时，请稍后重试。": "{p0} search timed out. Try again later.",
   "YouTube Music 歌曲暂不支持收藏或加入歌单。": "YouTube Music tracks cannot be added to favorites or playlists yet.",
   "插件默认不安装；安装与卸载作用于整个站点。连接权限和数据范围见插件说明。": "Plugins are not installed by default. Installation affects the entire site. See each plugin’s description for connection permissions and data scope.",
   "安装作用于整个站点。请核对插件说明中的连接权限和数据范围；必需依赖需先安装。": "Installation affects the entire site. Review the plugin’s connection permissions and data scope. Install required dependencies first."

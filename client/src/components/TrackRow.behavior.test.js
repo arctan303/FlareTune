@@ -26,15 +26,17 @@ test('artist song rows display the album in compact and detail layouts', () => {
   for (const variant of ['featured', 'detail']) {
     const value = text(metadata(row.render({ song, variant, preferAlbum: true, index: 0 })));
     assert.match(value, /周杰伦.*葉惠美/u);
-    assert.doesNotMatch(value, /YouTube Music/u);
+    assert.doesNotMatch(value, /YouTube Music|\bYT\b/u);
     assert.equal(text(metadata(row.render({ song: { ...song, album: '' }, variant, preferAlbum: true, index: 0 }))), '周杰伦');
   }
   row.unmount();
 });
 
-test('mixed-source preview rows keep the source label', () => {
+test('mixed-source preview rows show short source labels for external providers', () => {
   const row = trackRow();
-  assert.equal(text(metadata(row.render({ song }))), '周杰伦 · YouTube Music');
+  assert.equal(text(metadata(row.render({ song }))), '周杰伦 · YT');
+  assert.equal(text(metadata(row.render({ song: { ...song, id: 'trk_kugou_1234', source: 'kugou' } }))), '周杰伦 · KG');
+  assert.equal(text(metadata(row.render({ song: { ...song, id: 'trk_loc_1234', source: 'local' } }))), '周杰伦 · 本地');
   row.unmount();
 });
 
@@ -54,5 +56,17 @@ test('unavailable songs explain the reason and remain selectable without startin
   select.props.onClick();
   assert.deepEqual(selected, [song.id]);
   assert.deepEqual(played, []);
+  row.unmount();
+});
+
+test('track rows show sources only for mixed lists unless explicitly forced', () => {
+  const row = trackRow();
+  const local = { ...song, id: 'trk_loc_1234', source: 'local' };
+  assert.match(text(metadata(row.render({ song, songs: [song, local] }))), /· YT/u);
+  assert.doesNotMatch(text(metadata(row.render({ song, songs: [song] }))), /\bYT\b/u);
+  assert.match(text(metadata(row.render({ song, songs: [song], showTrackSource: true }))), /· YT/u);
+  assert.doesNotMatch(text(metadata(row.render({ song, songs: [song, local], showTrackSource: false }))), /\bYT\b/u);
+  assert.doesNotMatch(text(metadata(row.render({ song, songs: [] }))), /\bYT\b/u,
+    'an empty playable queue must not fall back to showing a source label');
   row.unmount();
 });

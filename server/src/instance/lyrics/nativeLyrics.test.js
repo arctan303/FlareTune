@@ -186,8 +186,7 @@ test('cold external lyrics resolve and save per recording for every member witho
   assert.equal(catalogState(id), undefined);
   const playback = await readTrackLyrics(listener, id);
   assert.equal(playback.lines[0].text, 'Cold playback lyrics');
-  assert.equal(catalogState(id).cataloged_at, null);
-  assert.ok(catalogState(id).source_verified_at);
+  assert.equal(catalogState(id), undefined);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM member_play_events').get().count, 0);
   assert.equal((await readLyricWorkspace(other, id)).etag, playback.etag);
   assert.equal((await readTrackLyrics(other, id)).etag, playback.etag);
@@ -197,7 +196,7 @@ test('cold external lyrics resolve and save per recording for every member witho
   assert.equal(workspace.status, 'missing');
   assert.equal(workspace.song.title, 'Fixture recording');
   assert.equal(workspace.song.artist, 'Fixture artist');
-  assert.equal(catalogState(workbenchId).cataloged_at, null);
+  assert.equal(catalogState(workbenchId), undefined);
   assert.equal(files.size, 1);
   const saved = await saveTrackLyrics(other, workbenchId, {
     expectedRevision: workspace.revision, recordingVersion: workspace.recordingVersion, etag: workspace.etag,
@@ -205,8 +204,14 @@ test('cold external lyrics resolve and save per recording for every member witho
   });
   assert.equal((await readTrackLyrics(listener, workbenchId)).lines[0].text, 'Saved before catalog admission');
   assert.equal((await readLyricWorkspace(listener, workbenchId)).etag, saved.etag);
-  assert.equal(catalogState(workbenchId).cataloged_at, null);
-  sqlite.prepare("UPDATE tracks SET availability = 'deleted' WHERE id = ?").run(workbenchId);
+  assert.equal(catalogState(workbenchId), undefined);
+  sqlite.prepare("UPDATE extensions SET enabled = 0, status = 'disabled', epoch = NULL WHERE id = 'youtube'").run();
+  assert.equal((await readTrackLyrics(listener, workbenchId)).lines[0].text, 'Saved before catalog admission');
+  assert.equal((await readLyricWorkspace(other, workbenchId)).etag, saved.etag);
+  sqlite.prepare("UPDATE extensions SET enabled = 1, status = 'ready', epoch = 'cold-lyrics' WHERE id = 'youtube'").run();
+  sqlite.prepare(`INSERT INTO tracks(id, source, source_id, title, created_at, updated_at, cataloged_at, source_verified_at, availability)
+    VALUES (?, 'youtube', ?, 'Removed recording', ?, ?, ?, ?, 'deleted')`)
+    .run(workbenchId, workbenchVideo, stamp, stamp, stamp, stamp);
   await assert.rejects(readLyricWorkspace(other, workbenchId), { code: 'TRACK_NOT_FOUND' });
   await assert.rejects(readLyricWorkspace(other, privateId), { status: 404 });
   assert.equal(catalogState(privateId), undefined);
@@ -214,9 +219,63 @@ test('cold external lyrics resolve and save per recording for every member witho
     VALUES (?, 'youtube', ?, 'Unverified import', ?, ?, ?)`).run(privateId, privateVideo, stamp, stamp, stamp);
   await assert.rejects(readLyricWorkspace(other, privateId), { status: 404 });
   assert.equal(catalogState(privateId).source_verified_at, null);
-  assert.deepEqual(verification, [videoId, workbenchVideo, privateVideo, privateVideo]);
-  assert.deepEqual(metadata, [id, workbenchId]);
+  // The Workbench read re-resolves cold metadata even behind a ready lyric,
+  // so the first recording is verified once per member context.
+  // The Workbench read re-resolves cold metadata even behind a ready lyric,
+  // so each cold read verifies its recording once per member context.
+  assert.deepEqual(verification,
+    [videoId, videoId, workbenchVideo, workbenchVideo, workbenchVideo, privateVideo, privateVideo]);
+  assert.deepEqual(metadata, [id, id, workbenchId, workbenchId, workbenchId]);
   assert.equal(files.size, 2);
+});
+
+test('an automatic negative cache cannot hide a disabled source or seed cold writes', async t => {
+  const { sqlite, first, second } = fixture(t);
+  const videoId = 'N4t1v3C4ch3';
+  const id = `trk_youtube_${videoId}`;
+  const connection = await sealExtensionSecrets(first.env, { binding: { connectedAt: stamp,
+    credentials: { clientId: 'fixture-client-id', clientSecret: 'fixture-client-secret', refreshToken: 'fixture-refresh-token' } } });
+  sqlite.prepare(`UPDATE extensions SET enabled=1, epoch='negative-cache', status='ready', secrets_enc=?, secrets_iv=?
+    WHERE id='youtube'`).run(connection.secretsEnc, connection.secretsIv);
+  sqlite.prepare(`UPDATE instance_settings SET value_json = '{"onlineEnabled":true}' WHERE key = 'lyrics.ai'`).run();
+  const source = {
+    async assertPublicVideo() {},
+    youtube: { async getTrack(_context, requestedId) {
+      return { id: requestedId, source: 'youtube', sourceId: videoId, recordingVersion: 'negative-fixture-version',
+        title: 'Negative fixture', artist: 'Fixture artist', duration: 40, mediaType: 'audio',
+        availability: { status: 'available' } };
+    } },
+  };
+  const ctx = { ...first, ...source, executionContext: { waitUntil() {} },
+    services: { async lookupLyrics() { return null; } } };
+  const missing = await readTrackLyrics(ctx, id);
+  assert.equal(missing.status, 'not_found');
+  const cached = sqlite.prepare('SELECT status, source, retry_after FROM lyric_records WHERE track_id = ?').get(id);
+  assert.equal(cached.status, 'not_found');
+  assert.equal(cached.source, null);
+  assert.ok(cached.retry_after);
+
+  // A disabled source must surface instead of quietly returning empty data.
+  sqlite.prepare("UPDATE extensions SET enabled=0, status='disabled', epoch=NULL WHERE id='youtube'").run();
+  await assert.rejects(readTrackLyrics(ctx, id), { code: 'SOURCE_DISABLED' });
+  await assert.rejects(readLyricWorkspace(ctx, id), { code: 'SOURCE_DISABLED' });
+  await assert.rejects(listTrackLyricCandidates(ctx, id, { source: 'all' }), { code: 'SOURCE_DISABLED' });
+
+  // Without an injected source, a negative cache alone never unlocks a write.
+  await assert.rejects(saveTrackLyrics({ ...second }, id, {
+    expectedRevision: 1, recordingVersion: 'negative-fixture-version', etag: null,
+    lines: [{ time: 1, text: 'Manual save over a negative cache' }],
+  }), { code: 'LYRIC_RESULT_CHANGED' });
+
+  // A live source epoch keeps automatic replays and manual saves working.
+  sqlite.prepare("UPDATE extensions SET enabled=1, status='ready', epoch='negative-cache' WHERE id='youtube'").run();
+  const replay = await readTrackLyrics({ ...ctx, ...second }, id);
+  assert.equal(replay.status, 'not_found');
+  const manual = await saveTrackLyrics(ctx, id, {
+    expectedRevision: 1, recordingVersion: 'negative-fixture-version', etag: null,
+    lines: [{ time: 1, text: 'Manual save over a live source' }],
+  });
+  assert.equal(manual.status, 'ready');
 });
 
 test('concurrent cold playback and Workbench share source verification after one reader cancels', { timeout: 5000 }, async t => {
@@ -264,9 +323,7 @@ test('concurrent cold playback and Workbench share source verification after one
   assert.equal(surviving.status, 'fulfilled');
   assert.equal(surviving.value.song.id, id);
   assert.equal(surviving.value.revision, 0);
-  const row = sqlite.prepare('SELECT cataloged_at, source_verified_at FROM tracks WHERE id = ?').get(id);
-  assert.equal(row.cataloged_at, null);
-  assert.ok(row.source_verified_at);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM tracks WHERE id = ?').get(id).count, 0);
 });
 
 test('inspected external candidates expose recording evidence from the loaded document without writing lyrics', async t => {

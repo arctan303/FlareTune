@@ -68,6 +68,9 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
   assert.doesNotMatch(source, /POPULAR_TAGS/);
   assert.match(source, /handleRemoveRecentQuery/);
   assert.match(recentCard, /search-tag-chip/);
+  assert.match(source, /<RecentSearchCard[\s\S]{0,220}showSource=\{showSearchSource\}/);
+  assert.equal((source.match(/<AlbumPreviewGrid[\s\S]{0,220}showSource=\{showSearchSource\}/gu) || []).length, 2);
+  assert.match(source, /<CollectionCard[\s\S]{0,160}showSource=\{showSearchSource\}/);
 
   // Global shortcuts
   assert.match(keyboard, /Ctrl\+K \/ Cmd\+K/);
@@ -76,10 +79,8 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
 
   // Styles & Layout stability
   assert.match(css, /scrollbar-gutter:\s*stable/);
-  assert.match(css, /\.search-type-badge--en/);
-  assert.match(css, /\.search-type-badge--ja/);
-  assert.match(css, /\.search-type-badge--ko/);
-  assert.match(css, /\.search-type-badge--other/);
+  assert.doesNotMatch(row, /search-type-badge/);
+  assert.doesNotMatch(css, /\.search-type-badge/);
   assert.match(css, /\.search-highlight/);
   assert.match(css, /\.track-row\.is-active-nav/);
 });

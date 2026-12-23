@@ -215,7 +215,9 @@ test('the mixed library uses each track’s source for editing and deletion and 
   assert.equal(f.calls[0].source, 'all');
   const byLabel = name => nodes(f.renderCatalog()).find(node => node.props['aria-label'] === name);
   const byType = type => nodes(f.renderCatalog()).find(node => node.type === type);
-  assert.ok(text(f.renderCatalog()).includes('YouTube Music'));
+  const metaLines = nodes(f.renderCatalog()).filter(node => node.type === 'p').map(text);
+  assert.ok(metaLines.some(line => line.includes('YT')));
+  assert.ok(!metaLines.some(line => line.includes('YouTube Music')));
   byLabel('编辑歌曲信息 · YT').props.onClick();
   assert.equal(byType('editor').props.songId, yt.id);
   byType('editor').props.onClose();

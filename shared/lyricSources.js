@@ -1,9 +1,15 @@
 export const LYRIC_SOURCE_LABELS = Object.freeze({
-  lrclib: 'LRCLIB', custom_krc: '自定义逐字源', custom_lrc: '自定义逐行源', manual: '手动整理', youtube: 'YouTube Music',
+  lrclib: 'LRCLIB', custom_krc: '自定义逐字源', custom_lrc: '自定义逐行源', manual: '手动整理', youtube: 'YouTube Music', kugou: '酷狗音乐',
 });
 // Stored asset IDs from earlier versions are read-only compatibility aliases.
 export const LEGACY_LYRIC_SOURCES = Object.freeze({ kugou: 'custom_krc', netease: 'custom_lrc' });
-export const lyricSourceLabel = source => LYRIC_SOURCE_LABELS[LEGACY_LYRIC_SOURCES[source] || source] || '某歌词源';
+export const lyricSourceLabel = (source, extraLabels = null) => {
+  if (extraLabels) {
+    const custom = extraLabels instanceof Map ? extraLabels.get(source) : extraLabels[source];
+    if (typeof custom === 'string' && custom.trim()) return custom.trim();
+  }
+  return LYRIC_SOURCE_LABELS[source] || LYRIC_SOURCE_LABELS[LEGACY_LYRIC_SOURCES[source]] || '某歌词源';
+};
 export const storedLyricTranslationLanguage = translation => translation?.language
   || (['custom_krc', 'custom_lrc', 'kugou', 'netease', 'ai'].includes(translation?.source) ? 'zh' : null);
 // The existing zh target means simplified Chinese; zh-Hant is separate.

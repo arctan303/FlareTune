@@ -22,6 +22,8 @@ test('returning to search restores expanded results, with bounded lifetime and c
   cache.set(key, page);
   assert.equal(cache.get(searchPageKey('artist', 'all')), page);
   assert.equal(cache.get(searchPageKey('artist', 'ja')), undefined);
+  assert.equal(cache.get(searchPageKey('artist', 'all', 'kugou')), undefined);
+  assert.notEqual(searchPageKey('artist', 'all', 'youtube'), searchPageKey('artist', 'all', 'kugou'));
   cache.set('b', page);
   cache.get(key);
   cache.set('c', page);

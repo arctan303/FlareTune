@@ -1,4 +1,4 @@
-import { sourceLabel } from '../../utils/catalogIdentity.js';
+import { shortSourceLabel } from '../../utils/catalogIdentity.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
 import { User } from 'lucide-react';
@@ -6,7 +6,7 @@ import LazyImage from '../LazyImage.jsx';
 import { resolveCoverUrl } from '../../utils.js';
 import { useArtistCardPhoto } from '../../hooks/useArtistCardPhoto.js';
 
-export default function ArtistCard({ artist, onOpen }) {
+export default function ArtistCard({ artist, onOpen, showSource = true }) {
   const subtitle = artist.songCount != null
     ? t("{p0} 首歌曲", { p0: artist.songCount })
     : artist.songs?.length
@@ -47,7 +47,7 @@ export default function ArtistCard({ artist, onOpen }) {
           {artist.name}
         </span>
         <span className="mt-0.5 text-[12px] text-[var(--muted)] truncate">
-          {[artist.merged ? '' : sourceLabel(artist.source), subtitle].filter(Boolean).join(' · ')}
+          {[showSource ? shortSourceLabel(artist.source) : '', subtitle].filter(Boolean).join(' · ')}
         </span>
       </div>
     </button>

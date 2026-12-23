@@ -3,6 +3,8 @@ import { CheckSquare, Play, Search, X } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { useUIStore } from '../store/useUIStore.js';
+import { useEnabledSearchSources } from './search/SearchSourceFilterBar.jsx';
+import SearchSourceFilterBar from './search/SearchSourceFilterBar.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
 import TrackRow from './TrackRow.jsx';
@@ -39,6 +41,19 @@ export default function DiscoverView({
 }) {
   const language = route?.language || 'all';
   const view = ['songs', 'artists', 'albums'].includes(route?.view) ? route.view : 'overview';
+  const authSession = useUIStore((state) => state.authSession);
+  const { sources: enabledSources } = useEnabledSearchSources(
+    Boolean(authSession?.authenticated), authSession?.user?.accountId || '');
+  const showSource = enabledSources.length >= 2;
+
+  const [sourceFilter, setSourceFilter] = React.useState('all');
+  // Browsing and search share one source filter: a single picked source hides
+  // the per-item badges that would only repeat the same label.
+  const activeSourceParam = sourceFilter === 'all' ? '' : sourceFilter;
+  const showSourceLabels = showSource && sourceFilter === 'all';
+  const sourceFilterBar = () => (
+    <SearchSourceFilterBar sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} />
+  );
 
   const [songSort, setSongSort] = React.useState('desc');
   const [artistFilter, setArtistFilter] = React.useState('');
@@ -55,18 +70,21 @@ export default function DiscoverView({
 
   const artists = useCatalogPage('artists', {
     language,
+    source: activeSourceParam,
     allowAll: true,
     limit: view === 'artists' ? 40 : 12,
     enabled: view === 'overview' || view === 'artists',
   });
   const albums = useCatalogPage('albums', {
     language,
+    source: activeSourceParam,
     allowAll: true,
     limit: view === 'albums' ? 24 : 12,
     enabled: view === 'overview' || view === 'albums',
   });
   const songs = useCatalogPage('songs', {
     language,
+    source: activeSourceParam,
     allowAll: true,
     sort: view === 'songs' ? songSort : '',
     limit: view === 'songs' ? 30 : 16,
@@ -177,6 +195,7 @@ export default function DiscoverView({
             </button>
           </div>
         </div>
+        {sourceFilterBar()}
 
         {isSelecting && (
           <BatchSongBar
@@ -263,6 +282,7 @@ export default function DiscoverView({
           </div>
         </header>
         <div className="mb-6">{languagePillBar()}</div>
+        {sourceFilterBar()}
         {artists.status === 'ready' && <CatalogRefreshStatus resource={artists} type="artists" />}
         {artists.status === 'loading' ? (
           <CatalogSkeleton type="artists" overview={false} />
@@ -277,7 +297,7 @@ export default function DiscoverView({
           <>
             <div className="artist-full-grid">
               {filteredArtists.map((artist) => (
-                <ArtistCard key={artist.id || artist.name} artist={artist} onOpen={openArtist} />
+                <ArtistCard key={artist.id || artist.name} artist={artist} showSource={showSourceLabels} onOpen={openArtist} />
               ))}
             </div>
             {artists.hasMore && !artistFilter.trim() && (
@@ -306,6 +326,7 @@ export default function DiscoverView({
           <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{t('全部专辑')}</h1>
         </header>
         <div className="mb-6">{languagePillBar()}</div>
+        {sourceFilterBar()}
         {albums.status === 'ready' && <CatalogRefreshStatus resource={albums} type="albums" />}
         {albums.status === 'loading' ? (
           <CatalogSkeleton type="albums" overview={false} />
@@ -318,7 +339,7 @@ export default function DiscoverView({
           <p className="text-sm text-[var(--muted)]">{t('暂无{p0}', { p0: t('专辑') })}</p>
         ) : (
           <>
-            <AlbumPreviewGrid albums={albums.items} maxRows={Infinity} onOpen={openAlbum} />
+            <AlbumPreviewGrid albums={albums.items} maxRows={Infinity} onOpen={openAlbum} showSource={showSourceLabels} />
             {albums.hasMore && (
               <div className="mt-6">
                 <button
@@ -343,6 +364,7 @@ export default function DiscoverView({
         <h1>{t('发现')}</h1>
       </header>
       <div className="mb-8">{languagePillBar()}</div>
+      {sourceFilterBar()}
 
       <div className="space-y-11">
         {/* 1. 歌手信息流 */}
@@ -368,7 +390,7 @@ export default function DiscoverView({
               <button type="button" className="app-section-link" onClick={artists.retry}>{t('重试')}</button>
             </div>
           ) : artists.items.length > 0 ? (
-            <ArtistPreviewRow artists={artists.items} onOpen={openArtist} onVisibleCountChange={setArtistVisibleCount} />
+            <ArtistPreviewRow artists={artists.items} onOpen={openArtist} showSource={showSourceLabels} onVisibleCountChange={setArtistVisibleCount} />
           ) : (
             <p className="text-sm text-[var(--muted)]">{t('暂无{p0}', { p0: t('歌手') })}</p>
           )}
@@ -397,7 +419,7 @@ export default function DiscoverView({
               <button type="button" className="app-section-link" onClick={albums.retry}>{t('重试')}</button>
             </div>
           ) : albums.items.length > 0 ? (
-            <AlbumPreviewGrid albums={albums.items} onOpen={openAlbum} onVisibleCountChange={setAlbumVisibleCount} />
+            <AlbumPreviewGrid albums={albums.items} onOpen={openAlbum} onVisibleCountChange={setAlbumVisibleCount} showSource={showSourceLabels} />
           ) : (
             <p className="text-sm text-[var(--muted)]">{t('暂无{p0}', { p0: t('专辑') })}</p>
           )}

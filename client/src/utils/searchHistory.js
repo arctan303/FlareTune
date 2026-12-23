@@ -1,6 +1,6 @@
-import { artistIdentity, isYouTubeEntity } from './musicSource.js';
-const sameArtist = (left, right) => isYouTubeEntity(left) || isYouTubeEntity(right)
-  ? isYouTubeEntity(left) && isYouTubeEntity(right) && artistIdentity(left) === artistIdentity(right)
+import { artistIdentity, isExternalEntity, parseEntitySource } from './musicSource.js';
+const sameArtist = (left, right) => isExternalEntity(left) || isExternalEntity(right)
+  ? parseEntitySource(left) === parseEntitySource(right) && artistIdentity(left) === artistIdentity(right)
   : artistIdentity(left).trim().toLowerCase() === artistIdentity(right).trim().toLowerCase();
 
 export const RECENT_SEARCHES_KEY = 'arc_recent_searches';

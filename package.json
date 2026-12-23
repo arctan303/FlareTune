@@ -11,6 +11,7 @@
     "dev": "vite --config client/vite.config.js",
     "dev:cloud": "node tooling/dev/start-cloud-client.mjs",
     "dev:worker": "wrangler dev --config server/wrangler.local.toml --port 8789 --ip 127.0.0.1 --persist-to worker/.wrangler/state",
+    "release:bundle-worker": "node tooling/release/bundle-worker.mjs",
     "ingest:build": "vite build --config tooling/batch-ingest/vite.config.js",
     "ingest": "node --experimental-sqlite tooling/ingest-agent/cli.mjs start",
     "ingest:configure": "node tooling/ingest-agent/cli.mjs configure",

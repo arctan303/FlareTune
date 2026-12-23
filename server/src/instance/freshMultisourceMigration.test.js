@@ -56,13 +56,25 @@ test('a staged upgrade can be retried around an old client play without replacin
     DELETE FROM member_history WHERE account_id = 'one';
   `);
   for (const n of [6, 6, 7, 8]) db.exec(sql.get(n));
-  for (const n of [...sql.keys()].filter(n => n > 8).sort((a, b) => a - b)) db.exec(sql.get(n));
+  const afterCore = stable();
+  assert.deepEqual(afterCore, before);
+  const later = [...sql.keys()].filter(n => n > 8).sort((a, b) => a - b);
+  for (const n of later) db.exec(sql.get(n));
+  const afterSeed = stable();
+  // Seeding new source extension rows (e.g. 0010 kugou) increments catalog_sync once; re-running must be idempotent.
+  for (const n of later) db.exec(sql.get(n));
+  assert.deepEqual(stable(), afterSeed);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM member_history').get().n, 1);
   assert.equal(db.prepare('SELECT SUM(play_count) n FROM member_track_plays').get().n, 3);
   assert.deepEqual(db.prepare(`SELECT name FROM sqlite_schema WHERE name IN ('member_source_connections',
     'member_source_authorizations', 'member_playlist_bindings', 'member_playlist_jobs')`).all(), []);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
-  assert.deepEqual(stable(), before);
+  // 0011 removes the unreferenced lyrics-only snapshot while keeping its
+  // independent lyric row; all other member/source data is unchanged.
+  const expectedSeed = before.slice(0, -1).map((rows, index) => index === 3 ? rows.filter(row => row.id !== 's') : rows);
+  assert.deepEqual(afterSeed.slice(0, -1), expectedSeed);
+  assert.ok(db.prepare("SELECT 1 AS kept FROM lyric_records WHERE track_id = 's'").get()?.kept);
+  assert.equal(afterSeed.at(-1)[0].revision, before.at(-1)[0].revision + 1);
   const schema = connection => connection.prepare(`SELECT type,name,sql FROM sqlite_schema
     WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name`).all();
   assert.deepEqual(schema(db), schema(fresh));

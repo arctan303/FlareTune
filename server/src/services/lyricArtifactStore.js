@@ -220,7 +220,7 @@ function normalizeTranslation(value, original, textHash) {
   if (value === null) return null;
   assertExactFields(value, TRANSLATION_FIELDS,
     ['source', 'originalTextHash', 'lines', 'updatedAt'], 'translation');
-  if (!isCustomLyricSourceId(value.source) && !['ai', 'manual', 'youtube', ...Object.keys(LEGACY_LYRIC_SOURCES)].includes(value.source)
+  if (!isCustomLyricSourceId(value.source) && !['ai', 'manual', 'youtube', 'kugou', ...Object.keys(LEGACY_LYRIC_SOURCES)].includes(value.source)
     && !/^plugin:[a-z][a-z0-9-]{0,79}$/u.test(value.source || '')) {
     validationError('invalid translation.source');
   }

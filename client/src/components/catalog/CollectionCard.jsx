@@ -1,4 +1,4 @@
-import { sourceLabel } from '../../utils/catalogIdentity.js';
+import { shortSourceLabel } from '../../utils/catalogIdentity.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
 import { User } from 'lucide-react';
@@ -6,7 +6,7 @@ import LazyImage from '../LazyImage.jsx';
 import PlaylistCover from '../PlaylistCover.jsx';
 import { resolveCoverUrl } from '../../utils.js';
 
-export default function CollectionCard({ kind, item, songsMap, onOpen, onPrefetch, isOpening = false }) {
+export default function CollectionCard({ kind, item, songsMap, onOpen, onPrefetch, isOpening = false, showSource = true }) {
   const isPlaylist = kind === 'playlist';
   const { title, meta, label } = collectionCardCopy(kind, item);
   return (
@@ -20,7 +20,7 @@ export default function CollectionCard({ kind, item, songsMap, onOpen, onPrefetc
         <CollectionCardCover kind={kind} item={item} songsMap={songsMap} />
       </div>
       <h3 className="record-card__title truncate text-sm font-semibold">{title}</h3>
-      <p className="record-card__meta mt-1 truncate text-xs">{[!isPlaylist && sourceLabel(item.source), meta].filter(Boolean).join(' · ')}</p>
+      <p className="record-card__meta mt-1 truncate text-xs">{[showSource && !isPlaylist && shortSourceLabel(item.source), meta].filter(Boolean).join(' · ')}</p>
       {isOpening && <span className="record-card__opening" role="status">{t("正在打开")}</span>}
     </button>
   );

@@ -2,15 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
 import { readArtist } from '../services/catalogRead.js';
+import { sourceLabel } from '../utils/catalogIdentity.js';
 import PrivateCoverImage from './PrivateCoverImage.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 
 const path = 'artists/links';
-const sourceName = source => source === 'local' ? t('本地曲库') : source === 'youtube' ? 'YouTube Music' : source;
 
 function ArtistIdentity({ artist, disambiguate = false }) {
-  const detail = [sourceName(artist.source), disambiguate && artist.id ? `#${artist.id.slice(-8)}` : ''].filter(Boolean).join(' · ');
+  const detail = [sourceLabel(artist.source), disambiguate && artist.id ? `#${artist.id.slice(-8)}` : ''].filter(Boolean).join(' · ');
   return <div className="flex min-w-0 items-center gap-3">
     <PrivateCoverImage alt="" src={artist.coverUrl} className="h-10 w-10 shrink-0 rounded-full object-cover" />
     <div className="min-w-0 break-words">

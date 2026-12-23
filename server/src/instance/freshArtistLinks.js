@@ -1,6 +1,8 @@
 import { normalizeSearchText, romanizeKana } from '../sources/normalize.js';
 import { formatUnifiedArtist } from '../sources/registry.js';
 import { InstanceRequestError } from './freshAuth.js';
+import { registerVisitedExternalArtist } from './freshVisitedArtists.js';
+import { resolveRegistry } from './sourceContext.js';
 
 const key = 'catalog.artistLinks';
 const maxLinks = 2_048;
@@ -47,6 +49,39 @@ export async function findArtistLinkCandidates(context, query) {
   }) };
 }
 
+// Merging an unadmitted external artist could not work when browse pages are
+// read-only. Materialize only that one artist row when the user explicitly
+// links it; no songs or albums are imported.
+async function ensureLinkArtist(context, artistId) {
+  const { db } = context;
+  const found = await db.prepare('SELECT 1 AS found FROM artists WHERE id = ?').bind(artistId).first();
+  if (found?.found) return;
+  const match = resolveRegistry(context).resolveById(artistId, 'artist');
+  const provider = match?.provider;
+  if (!provider?.isExternal) throw missing();
+  let state;
+  try { state = await provider.getStatus(context); } catch { throw missing(); }
+  if (!state?.enabled || state.status !== 'ready' || !state.epoch || state.connected === false) throw missing();
+  const signal = context.signal
+    ? AbortSignal.any([context.signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000);
+  let profile;
+  try {
+    profile = await provider.getArtist(context, artistId, { limit: 1, signal });
+  } catch (error) {
+    if (error?.status >= 500 || error?.status === 401 || error?.status === 403) {
+      throw new InstanceRequestError('SOURCE_UNAVAILABLE', 503, 'Artist source is unavailable');
+    }
+    throw missing();
+  }
+  if (!profile || profile.id !== artistId || (profile.source && profile.source !== provider.id)) throw missing();
+  await registerVisitedExternalArtist(context, {
+    ...profile, id: artistId, source: provider.id,
+    sourceId: profile.sourceId ?? match.sourceId, coverUrl: profile.coverUrl ?? null,
+  }, state.epoch);
+  const saved = await db.prepare('SELECT 1 AS found FROM artists WHERE id = ?').bind(artistId).first();
+  if (!saved?.found) throw missing();
+}
+
 async function nextArtistLinks(db, links, artistId, canonicalArtistId) {
   const next = { ...links };
   if (canonicalArtistId === null) {
@@ -85,6 +120,15 @@ export async function updateArtistLink(context, body) {
   if (!accountId || !tokenHash) throw unauthorized();
   const current = await readArtistLinks(context);
   if (expectedRevision !== current.revision) throw conflict();
+  if (canonicalArtistId !== null) {
+    const primary = current.links[canonicalArtistId] ?? canonicalArtistId;
+    if (artistId === primary) throw invalid();
+    if (current.links[artistId] && current.links[artistId] !== primary) {
+      throw new InstanceRequestError('ARTIST_ALREADY_LINKED', 409, 'Remove the current link before moving an artist');
+    }
+  }
+  if (canonicalArtistId !== null) await ensureLinkArtist(context, canonicalArtistId);
+  await ensureLinkArtist(context, artistId);
   const { next, required } = await nextArtistLinks(db, current.links, artistId, canonicalArtistId);
   const now = new Date().toISOString();
   const active = [tokenHash, accountId, now];

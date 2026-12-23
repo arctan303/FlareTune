@@ -1,8 +1,8 @@
 import { isPlayableSong } from '../utils.js';
-import { isYouTubeEntity } from './musicSource.js';
+import { parseEntitySource } from './musicSource.js';
 
 export function playlistSongSource(song) {
-  return song.source?.trim() || (isYouTubeEntity(song) ? 'youtube' : 'local');
+  return parseEntitySource(song) || 'local';
 }
 
 const normalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();

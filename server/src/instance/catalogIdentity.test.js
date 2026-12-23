@@ -39,8 +39,10 @@ test('catalog editing keeps identity, ordered collaborators, explicit edition, c
   const duet = await add({ title: '合唱', artistIds: [c.id, a.id], albumArtistId: a.id, album: '七里香', year: 2004 });
   const second = await add({ title: '另一版', artist: '周杰伦', album: '七里香', year: 2024 });
   assert.equal(first.albumId, duet.albumId);
-  assert.notEqual(first.albumId, second.albumId);
-  assert.equal((await add({ title: '年份不明', artist: '周杰伦', album: '七里香' })).albumId, null);
+  assert.equal(first.albumId, second.albumId);
+  assert.equal((await add({ title: '年份不明', artist: '周杰伦', album: '七里香' })).albumId, first.albumId);
+  const manual = await admin(albums, 'POST', { title: '七里香 别版', artistId: a.id, year: 2024 }, 201);
+  assert.notEqual(manual.id, first.albumId);
   const release = await admin(albums + '/' + first.albumId);
   await pin(member, release);
   await admin(albums + '/' + first.albumId, 'PATCH', { expectedUpdatedAt: release.updatedAt, displayName: '七里香 2004' });
@@ -56,10 +58,10 @@ test('catalog editing keeps identity, ordered collaborators, explicit edition, c
   assert.equal((await member('artists/' + a.id)).tracks.some(track => track.id === duet.id), false);
   await admin(songs + duet.id, 'PUT', { expectedUpdatedAt: before.updatedAt, artistIds: [a.id] }, 409);
   await admin(songs + duet.id, 'PUT', { expectedUpdatedAt: after.updatedAt, artistIds: [c.id, c.id] }, 400);
-  const edited = await admin(songs + first.id, 'PUT', { expectedUpdatedAt: first.updatedAt, albumId: second.albumId });
+  const edited = await admin(songs + first.id, 'PUT', { expectedUpdatedAt: first.updatedAt, albumId: manual.id });
   assert.equal(edited.coverUrl, first.coverUrl);
   assert.equal(edited.title, '七里香');
-  assert.equal(edited.albumId, second.albumId);
+  assert.equal(edited.albumId, manual.id);
   const cleared = await admin(songs + first.id, 'PUT', { expectedUpdatedAt: edited.updatedAt, albumId: null });
   assert.equal(cleared.albumId, null);
   assert.equal(cleared.album, '');
@@ -72,29 +74,30 @@ test('catalog editing keeps identity, ordered collaborators, explicit edition, c
   assert.deepEqual(db.sqlite.prepare('PRAGMA foreign_key_check').all(), []);
 });
 
-test('edition matching survives unknown years, later corrections, same-year duplicates and concurrent imports', async t => {
+test('local albums classify deterministically by title and album artist across years and collaborators', async t => {
   const { db, admin } = await freshApi(t);
   const provider = new LocalSourceProvider();
-  const add = async (title, year) => (await provider.createTrackIdempotent({ db },
-    { title, artist: 'Person', album: 'Edition', year })).track;
-  const unknown = await add('Old tags');
-  const a = await add('Early', 1999);
-  const b = await add('Later', 2024);
-  assert.equal(new Set([unknown.albumId, a.albumId, b.albumId]).size, 3);
-  assert.equal((await add('Same edition', 1999)).albumId, a.albumId);
-  assert.equal((await add('No evidence')).albumId, null);
-  const info = await admin(albums + '/' + a.albumId);
-  await admin(albums + '/' + a.albumId, 'PATCH', { expectedUpdatedAt: info.updatedAt, year: 2000 });
-  const [first, second] = await Promise.all([add('Original A', 1999), add('Original B', 1999)]);
+  const add = async payload => (await provider.createTrackIdempotent({ db }, payload)).track;
+  const person = await admin(people, 'POST', { name: 'Person' }, 201);
+  const guest = await admin(people, 'POST', { name: 'Guest' }, 201);
+  const unknown = await add({ title: 'Old tags', artist: 'Person', album: 'Edition' });
+  const first = await add({ title: 'Early', artist: 'Person', album: 'Edition', year: 1999 });
+  const later = await add({ title: 'Later', artist: 'Person', album: 'Edition', year: 2024 });
+  const duet = await add({ title: 'Duet', artistIds: [guest.id, person.id], albumArtistId: person.id, album: 'Edition' });
   assert.ok(first.albumId);
-  assert.notEqual(first.albumId, a.albumId);
-  assert.equal(first.albumId, second.albumId);
-  assert.equal((await add('Corrected year', 2000)).albumId, a.albumId);
-  assert.equal((await admin(songs + a.id)).albumId, a.albumId);
-  const changed = await provider.updateTrack({ db }, unknown.id, { year: 1999 });
-  assert.equal(changed.albumId, first.albumId);
-  await admin(albums, 'POST', { title: 'Edition', artistId: a.artistId, year: 1999 }, 201);
-  assert.equal((await add('Two possible editions', 1999)).albumId, null);
+  assert.equal(unknown.albumId, first.albumId);
+  assert.equal(later.albumId, first.albumId);
+  assert.equal(duet.albumId, first.albumId);
+  assert.equal(new Set([unknown.albumId, first.albumId, later.albumId, duet.albumId]).size, 1);
+  const otherArtist = await add({ title: 'Another release', artist: 'Someone Else', album: 'Edition' });
+  assert.ok(otherArtist.albumId);
+  assert.notEqual(otherArtist.albumId, first.albumId);
+  const otherAlbumArtist = await add({ title: 'Split billing', artist: 'Person', albumArtistId: guest.id, album: 'Edition' });
+  assert.ok(otherAlbumArtist.albumId);
+  assert.notEqual(otherAlbumArtist.albumId, first.albumId);
+  const manual = await admin(albums, 'POST', { title: 'Edition', artistId: person.id, year: 1999 }, 201);
+  assert.notEqual(manual.id, first.albumId);
+  assert.equal((await add({ title: 'After manual entry', artist: 'Person', album: 'Edition' })).albumId, first.albumId);
   assert.deepEqual(db.sqlite.prepare('PRAGMA foreign_key_check').all(), []);
 });
 
@@ -369,7 +372,15 @@ test('only unambiguous original audio languages can label a track', () => {
   const audio = language => ({ has_audio: true, is_original: true, language });
   const parse = (...formats) => originalAudioLanguage({ streaming_data: { adaptive_formats: formats } });
   assert.equal(parse(audio('zh-Hant'), audio('zh-CN'), { ...audio('en'), is_dubbed: true }), 'zh');
+  assert.equal(parse(audio('cmn-Hans')), 'zh');
+  assert.equal(parse(audio('yue-HK')), 'yue');
+  assert.equal(parse(audio('ar-EG'), audio('ar')), 'other');
+  assert.equal(parse(audio('hi-IN')), 'other');
+  assert.equal(parse(audio('ar'), audio('hi')), null);
   assert.equal(parse(audio('ko'), audio('es')), null);
   assert.equal(parse({ ...audio('fr'), has_text: true }, { ...audio('ja'), is_secondary: true }), null);
   assert.equal(parse(audio('und')), null);
+  assert.equal(parse(audio('zxx')), null);
+  assert.equal(parse(audio('mul')), null);
+  assert.equal(parse(audio('qaa')), null);
 });

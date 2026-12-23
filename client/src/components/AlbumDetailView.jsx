@@ -1,7 +1,7 @@
 import { useMusicSourcesRevision } from '../hooks/useMusicSourcesRevision.js';
 import { getMusicSourcesRevision } from '../services/musicSources.js';
 import { sourceLabel } from '../utils/catalogIdentity.js';
-import { artistFromSong, isYouTubeEntity } from '../utils/musicSource.js';
+import { artistFromSong, isExternalEntity } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React from 'react';
 import { CheckSquare, FolderPlus, ListPlus, Pause, Play, Shuffle, UserRound } from 'lucide-react';
@@ -24,7 +24,8 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
   const session = useUIStore(state => state.authSession);
   const playbackCollectionKey = usePlayerStore(state => state.playbackCollectionKey);
   const sourceRevision = useMusicSourcesRevision();
-  const albumRevision = isYouTubeEntity(id) ? sourceRevision : 0;
+  const isExternalAlbum = isExternalEntity(id);
+  const albumRevision = isExternalAlbum ? sourceRevision : 0;
   const cachedAlbum = peekCachedAlbum(id);
   const [retry, setRetry] = React.useState(0);
   const [isSelecting, setIsSelecting] = React.useState(false);
@@ -44,8 +45,8 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
       return { id, sourceRevision: albumRevision, status: available ? 'ready' : 'loading', album: available, refreshing: Boolean(available), reveal: false };
     });
     readAlbum(id, controller.signal)
-      .then((album) => { if (!controller.signal.aborted && (!isYouTubeEntity(id) || albumRevision === getMusicSourcesRevision())) setState({ id, sourceRevision: albumRevision, status: 'ready', album, reveal: !cached }); })
-      .catch((error) => { if (!controller.signal.aborted && error.name !== 'AbortError' && (!isYouTubeEntity(id) || albumRevision === getMusicSourcesRevision())) setState(previous => ({
+      .then((album) => { if (!controller.signal.aborted && (!isExternalAlbum || albumRevision === getMusicSourcesRevision())) setState({ id, sourceRevision: albumRevision, status: 'ready', album, reveal: !cached }); })
+      .catch((error) => { if (!controller.signal.aborted && error.name !== 'AbortError' && (!isExternalAlbum || albumRevision === getMusicSourcesRevision())) setState(previous => ({
         ...previous, id, sourceRevision: albumRevision, status: previous.album ? 'ready' : 'error', refreshing: false, error: true, reveal: false,
       })); });
     return () => controller.abort();
@@ -177,6 +178,12 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
     >
       {current.refreshing && <p role="status" className="mb-4 text-sm text-[var(--muted)]">{t('刷新中…')}</p>}
       {current.error && <div className="app-inline-notice mb-4" role="alert"><span>{t("专辑暂时无法打开。")}</span><SettingsButton onClick={() => setRetry(value => value + 1)}>{t('重试')}</SettingsButton></div>}
+      {album.sourceWarnings?.length > 0 && (
+        <div role="status" className="app-inline-notice mb-4">
+          <span>{t('部分音源暂不可用。')}</span>
+          <button type="button" className="app-section-link" onClick={() => setRetry(value => value + 1)}>{t('重试')}</button>
+        </div>
+      )}
       {isSelecting && (
         <BatchSongBar
           playbackOptions={playbackOptions}
@@ -198,6 +205,7 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
               index={index}
               variant="detail"
               hideAlbum
+              showTrackSource={false}
               currentSong={currentSong}
               isPlaying={isPlaying}
               playSong={playAlbumSong}

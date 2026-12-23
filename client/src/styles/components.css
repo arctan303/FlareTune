@@ -44,6 +44,8 @@
 .select-control__option[data-active="true"] { background: var(--hover-tint); }
 .select-control__option[aria-disabled="true"] { opacity: .4; cursor: default; }
 .select-control__option > svg { flex-shrink: 0; }
+.select-control__group-label { padding: 7px 11px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; user-select: none; }
+.select-control__group-label:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--soft-line); padding-top: 9px; }
 
 .language-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .language-choice { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 15px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); background: var(--surface); font-size: 13.5px; cursor: pointer; transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease; }
@@ -277,62 +279,6 @@ input.settings-switch:focus-visible { outline: 2px solid var(--accent); outline-
 .artist-card:focus-visible .artist-card__avatar {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
-}
-
-.search-type-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  line-height: 1.4;
-  flex-shrink: 0;
-  user-select: none;
-}
-
-.search-type-badge--pure {
-  background: color-mix(in srgb, var(--surface) 90%, var(--muted) 10%);
-  border: 1px solid var(--line);
-  color: var(--muted);
-}
-
-.search-type-badge--foreign {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-  color: var(--accent-strong);
-}
-
-.search-type-badge--native {
-  background: color-mix(in srgb, var(--line) 40%, transparent);
-  border: 1px solid var(--soft-line);
-  color: var(--faint);
-}
-
-.search-type-badge--en {
-  background: color-mix(in srgb, #0284c7 12%, transparent);
-  border: 1px solid color-mix(in srgb, #0284c7 26%, transparent);
-  color: #0284c7;
-}
-
-.search-type-badge--ja {
-  background: color-mix(in srgb, #e11d48 12%, transparent);
-  border: 1px solid color-mix(in srgb, #e11d48 26%, transparent);
-  color: #e11d48;
-}
-
-.search-type-badge--ko {
-  background: color-mix(in srgb, #7c3aed 12%, transparent);
-  border: 1px solid color-mix(in srgb, #7c3aed 26%, transparent);
-  color: #7c3aed;
-}
-
-.search-type-badge--other {
-  background: color-mix(in srgb, #059669 12%, transparent);
-  border: 1px solid color-mix(in srgb, #059669 26%, transparent);
-  color: #059669;
 }
 
 .search-action-btn {

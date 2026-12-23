@@ -46,6 +46,10 @@ test('ArtistDetailView provides full-width hero, photos, playback actions, and t
   assert.match(artist, /<SectionHeading id="artist-tracks-title"/);
   assert.match(artist, /<SectionHeading id="artist-albums-title"/);
   assert.match(artist, /onOverflowChange=\{setSongScrollOverflow\}/);
+  assert.doesNotMatch(artist, /sources\.join\(' · '\)}{sources\.length > 0 && otherNames\.length > 0/);
+  assert.match(artist, /className="max-w-full truncate" title=\{sources\.join\(' · '\)\}/);
+  assert.match(artist, /className="max-w-full truncate" title=\{t\('别名：\{p0\}', \{ p0: otherNames\.join\(' \/ '\) \}\)\}/);
+  assert.match(artist, /<AlbumPreviewGrid[^>]*showSource=\{showSourceLabels\}/);
 });
 
 test('App.jsx does not treat isArtistDrawerOpen as secondaryModalOpen to prevent app-workspace inert lockup', () => {

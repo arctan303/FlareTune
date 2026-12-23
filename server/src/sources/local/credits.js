@@ -126,32 +126,41 @@ export async function resolveCatalogCredits(db, statements, payload, now, previo
     albumId = id;
     if (albumText === undefined || !id) albumDisplay = selected?.title ?? '';
   } else if (!previous || albumDisplay !== previous.album_display || payload.albumArtistId !== undefined
-    || payload.albumArtist !== undefined || payload.year !== undefined) {
+    || payload.albumArtist !== undefined) {
     albumId = null;
     const year = payload.year ?? null;
     if (year !== null && (!Number.isInteger(year) || year < 1000 || year > 9999)) throw invalid('Invalid album year');
     const fields = buildTrackSearchFields({ title: albumDisplay });
     const norm = fields.title_norm;
     if (norm) {
+      // A blank or absent album artist falls back to the primary performer so
+      // a whitespace tag cannot orphan the album outside its artist.
+      const albumArtistName = text(payload.albumArtist);
       const owner = payload.albumArtistId !== undefined
         ? payload.albumArtistId === null ? null : (await existingArtists(db, [payload.albumArtistId]))[0]
-        : payload.albumArtist !== undefined ? (await resolveArtistLine(text(payload.albumArtist)))[0] ?? null
+        : albumArtistName ? (await resolveArtistLine(albumArtistName))[0] ?? null
           : artistId ? { id: artistId, name: firstName } : null;
       if (owner) {
-        // The name and year describe this edition today. They can change
-        // without freeing the source ID of an existing release. Resolve the
-        // unique match inside the same write batch, after concurrent edits.
-        const id = 'alb_loc_' + crypto.randomUUID().replaceAll('-', '');
-        const candidates = `SELECT id FROM albums WHERE title_norm = ? AND source = 'local'
-          AND artist_id = ? AND (? IS NULL OR year = ?) LIMIT 2`;
-        const bindings = [norm, owner.id, year, year];
-        statements.push(db.prepare(`INSERT INTO albums (id, source, source_id, title, title_norm, romanized_norm,
-          search_grams, artist_display, artist_id, year, cover_ref, metadata_json, created_at, updated_at)
-          SELECT ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?
-          WHERE NOT EXISTS (${candidates})`)
-          .bind(id, 'release:' + id, albumDisplay, norm, fields.romanized_norm, fields.search_grams, owner.name,
-            owner.id, year, payload.coverRef ?? payload.cover_ref ?? null, now, now, ...bindings));
-        albumMatch = { sql: `(SELECT MIN(id) FROM (${candidates}) HAVING COUNT(*) = 1)`, bindings };
+        // Local albums are classified deterministically by normalized album
+        // title and album artist (primary artist when no album artist is set).
+        // Release year moves between editions of the same release without
+        // splitting it; an explicit manual entry keeps its own random ID.
+        const { results: sameOwner = [] } = await db.prepare(`SELECT id FROM albums
+          WHERE source = 'local' AND title_norm = ? AND artist_id = ?`).bind(norm, owner.id).all();
+        if (sameOwner.length === 1) {
+          // Reuse the one existing local album instead of splitting a second
+          // same-named release (e.g. a manual entry followed by auto upload).
+          albumMatch = { sql: '?', bindings: [sameOwner[0].id] };
+        } else {
+          const id = 'alb_loc_' + (await sha256Hex(`local:album:${norm}:${owner.id}`)).slice(0, 24);
+          statements.push(db.prepare(`INSERT INTO albums (id, source, source_id, title, title_norm, romanized_norm,
+            search_grams, artist_display, artist_id, year, cover_ref, metadata_json, created_at, updated_at)
+            VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)
+            ON CONFLICT(id) DO NOTHING`)
+            .bind(id, 'release:' + id, albumDisplay, norm, fields.romanized_norm, fields.search_grams, owner.name,
+              owner.id, year, payload.coverRef ?? payload.cover_ref ?? null, now, now));
+          albumMatch = { sql: '?', bindings: [id] };
+        }
       }
     }
   }

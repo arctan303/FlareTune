@@ -16,19 +16,19 @@ const songs = [
   { ...song, id: 'other', source: 'kg', album: 'Live' },
 ];
 
-function detail(kind = 'regular', mutations = {}) {
+function detail(kind = 'regular', mutations = {}, catalogSongs = songs) {
   const calls = [], origins = [];
   const capture = (options, ...args) => {
     origins.push(options?.origin && [options.origin.kind, options.origin.id, options.origin.title]);
     calls.push(args);
   };
   const props = {
-    isViewingPlaylist: true, isPersonalPlaylist: true, playlistInfo: {}, playlistSongs: songs,
-    playlist: { id: 'p', name: 'My mix', kind, source: 'member', revision: 7, songCount: songs.length },
-    currentSong: songs[1], isPlaying: true, isSongLiked: s => s.id === 'local',
+    isViewingPlaylist: true, isPersonalPlaylist: true, playlistInfo: {}, playlistSongs: catalogSongs,
+    playlist: { id: 'p', name: 'My mix', kind, source: 'member', revision: 7, songCount: catalogSongs.length },
+    currentSong: catalogSongs[1], isPlaying: true, isSongLiked: s => s.id === 'local',
     onPlaySong: (track, list, options) => capture(options, 'play', track.id, ids(list)),
   };
-  const player = { playbackCollectionKey: 'playlist:member:p', playlist: songs.filter(isPlayableSong),
+  const player = { playbackCollectionKey: 'playlist:member:p', playlist: catalogSongs.filter(isPlayableSong),
     togglePlay: () => calls.push(['toggle']) };
   const store = {
     removeSongs: async (id, tracks, rev) => calls.push(['delete', id, [...tracks], rev]),
@@ -172,4 +172,24 @@ test('the playlist top-bar search clears and closes with Escape while composing,
   assert.equal(item('source-local').checked, false);
   assert.deepEqual(all('track').map(row => row.song.id), ['trk_youtube_legacy', 'missing', 'remote']);
   unmount();
+});
+
+test('playlist detail row source labels follow mixed visible sources instead of only playable rows', () => {
+  const base = { title: '夜曲', artist: '周杰伦', album: 'November', audio_url: '/a', duration: 200 };
+  const mixed = detail('regular', {}, [
+    { ...base, id: 'local-a', source: 'local' },
+    { ...base, id: 'remote-unavailable', source: 'youtube', audio_url: '' },
+  ]);
+  const mixedRows = mixed.all('track');
+  assert.equal(mixedRows.length, 2);
+  assert.ok(mixedRows.every(row => row.showTrackSource === true), 'mixed visible list keeps source labels even when only local rows play');
+  mixed.unmount();
+  const single = detail('regular', {}, [
+    { ...base, id: 'local-a', source: 'local' },
+    { ...base, id: 'local-b', source: 'local' },
+  ]);
+  const singleRows = single.all('track');
+  assert.ok(singleRows.length > 0);
+  assert.ok(singleRows.every(row => row.showTrackSource === false), 'single-source playlist hides source labels');
+  single.unmount();
 });

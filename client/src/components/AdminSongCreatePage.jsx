@@ -4,7 +4,7 @@ import { t } from '../i18n/index.js';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Disc, UploadCloud, X } from 'lucide-react';
-import { ALL_LANGUAGES, getLanguageLabel } from '../constants/language.js';
+import { EXTENDED_LANGUAGES, PRIMARY_LANGUAGES, getLanguageLabel } from '../constants/language.js';
 import { saveSingleSong } from '../utils/singleSongIngest.js';
 import { compareSongIdentity, duplicateReviewSignature, findCatalogDuplicates, findQueueDuplicates } from '../utils/songDuplicateCheck.js';
 import { suggestSongLanguage } from '../utils/songLanguageSuggestion.js';
@@ -26,6 +26,7 @@ const MAX_WORKER_UPLOAD_BYTES = 100_000_000;
 const MAX_BROWSER_QUEUE = 20;
 const emptyDraft = () => ({
   id: 'song_' + crypto.randomUUID(), title: '', artist: '', album: '', duration: '', language: '',
+  albumArtist: '', year: '',
 });
 const inputClass = 'w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]';
 const fileKey = (file) => [file.name, file.size, file.lastModified].join(':');
@@ -231,6 +232,8 @@ export default function AdminSongCreatePage({ onBack }) {
           title: common.title?.trim() || current.draft.title,
           artist: common.artist?.trim() || common.artists?.join('、') || '',
           album: common.album?.trim() || '',
+          albumArtist: common.albumartist?.trim() || '',
+          year: Number.isInteger(common.year) ? String(common.year) : '',
           duration: Number.isFinite(metadata.format?.duration)
             ? String(Math.round(metadata.format.duration)) : '',
           language: languageGuess.code,
@@ -583,7 +586,12 @@ export default function AdminSongCreatePage({ onBack }) {
             onChange={event => setPreviewLanguage(event.target.value)}
             className={inputClass + ' w-auto'}>
             <option value="all">{t("全部语言")}</option>
-            {ALL_LANGUAGES.map((item) => <option key={item.code} value={item.code}>{t(item.label)}</option>)}
+            <optgroup label={t("常用语种")}>
+              {PRIMARY_LANGUAGES.map((item) => <option key={item.code} value={item.code}>{t(item.label)}</option>)}
+            </optgroup>
+            <optgroup label={t("其他语种")}>
+              {EXTENDED_LANGUAGES.map((item) => <option key={item.code} value={item.code}>{t(item.label)}</option>)}
+            </optgroup>
           </SelectControl>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
@@ -762,7 +770,12 @@ export default function AdminSongCreatePage({ onBack }) {
               <label className="text-sm font-medium">{t("歌曲语言")}<SelectControl aria-label={t("歌曲语言")} className={inputClass + ' mt-1.5'} value={editing.draft.language}
                   onChange={(event) => setField('language', event.target.value)}>
                   <option value="">{t("未设置")}</option>
-                  {ALL_LANGUAGES.map(({ code, label }) => <option key={code} value={code}>{t(label)}</option>)}
+                  <optgroup label={t("常用语种")}>
+                    {PRIMARY_LANGUAGES.map(({ code, label }) => <option key={code} value={code}>{t(label)}</option>)}
+                  </optgroup>
+                  <optgroup label={t("其他语种")}>
+                    {EXTENDED_LANGUAGES.map(({ code, label }) => <option key={code} value={code}>{t(label)}</option>)}
+                  </optgroup>
                 </SelectControl>
                 <span className="mt-1 block text-xs text-[var(--muted)]">
                   {editing.languageEdited ? t("已人工修改")

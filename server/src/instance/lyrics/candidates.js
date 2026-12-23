@@ -6,17 +6,31 @@ import { completeTargetTranslation, nativeLyricCandidateScore, preferredAutomati
 import { lyricSourceBudgets } from '../../services/lyricRequestBudget.js';
 import { lyricSourceLoaderForDb } from '../../services/lyricSourcesConfig.js';
 import { LyricSourceError } from '../../services/lyricSourceError.js';
-import { youtubeSourceProvider } from '../../sources/youtube/index.js';
 import { InstanceRequestError } from '../freshAuth.js';
+import { resolveRegistry } from '../sourceContext.js';
 import { readLyricPolicy } from './policy.js';
 import { assertAudio, readLyricTrack } from './storage.js';
 
 const badQuery = () => new InstanceRequestError('INVALID_LYRIC_CANDIDATES', 400, 'Invalid lyric candidate search');
 const sourceFailure = () => new InstanceRequestError('LYRIC_SOURCE_UNAVAILABLE', 503, 'Lyric sources are temporarily unavailable');
-const youtube = 'youtube';
-const isWorkbenchCandidateSource = source => source === youtube || isLyricSourceId(source);
 const summaryLimit = 60;
 const summariesPerSource = 3;
+
+function resolveNativeProvider(context, sourceId) {
+  if (!sourceId || sourceId === 'local') return null;
+  if (sourceId === 'youtube' && context?.services?.youtubeLyricProvider) {
+    return context.services.youtubeLyricProvider;
+  }
+  if (context?.services?.lyricProviders?.[sourceId]) {
+    return context.services.lyricProviders[sourceId];
+  }
+  const provider = resolveRegistry(context).get(sourceId);
+  return provider?.isExternal && typeof provider.prepareTrackLyrics === 'function' ? provider : null;
+}
+
+function isWorkbenchCandidateSource(context, source) {
+  return isLyricSourceId(source) || Boolean(resolveNativeProvider(context, source));
+}
 
 // Input is already deduplicated and ranked. Preserve that order so clients
 // can schedule the first two rounds separately from the scored preview list.
@@ -45,8 +59,8 @@ async function lookupPolicy(context) {
 }
 
 async function prepareNative(context, track) {
-  if (track.source !== youtube) return null;
-  const provider = context.services?.youtubeLyricProvider ?? youtubeSourceProvider;
+  const provider = resolveNativeProvider(context, track?.source);
+  if (!provider) return null;
   return provider.prepareTrackLyrics(context, track);
 }
 
@@ -58,7 +72,7 @@ async function loadNative(prepared, targetLanguage, signal, budget) {
 }
 
 function nativeSummary(track) {
-  return { source: youtube, providerLyricId: track.id, versionMatch: 'exact', versionMismatch: false,
+  return { source: track.source, providerLyricId: track.id, versionMatch: 'exact', versionMismatch: false,
     matchedTitle: track.title, matchedArtist: track.artist, matchedAlbum: track.album,
     matchedDuration: track.duration, durationDelta: 0, score: 100 };
 }
@@ -82,21 +96,25 @@ export async function readTrackLyricsSources(context, trackId = null) {
   if (trackId === null) return { sources: loader.enabledSources, details: loader.sourceDetails };
   const track = await readLyricTrack(context, trackId);
   const policy = await readLyricPolicy(context.db);
-  const native = policy.onlineEnabled && track.media_type === 'audio' && await prepareNative(context, track);
-  return { sources: native ? [...loader.enabledSources, youtube] : loader.enabledSources,
-    details: native ? [...loader.sourceDetails, { id: youtube, name: 'YouTube Music' }] : loader.sourceDetails,
+  const provider = resolveNativeProvider(context, track.source);
+  const native = policy.onlineEnabled && track.media_type === 'audio' && provider && await provider.prepareTrackLyrics(context, track);
+  const nativeId = track.source;
+  const nativeName = provider?.displayName || resolveRegistry(context).get(nativeId)?.displayName || nativeId;
+  return { sources: native ? [...loader.enabledSources, nativeId] : loader.enabledSources,
+    details: native ? [...loader.sourceDetails, { id: nativeId, name: nativeName }] : loader.sourceDetails,
     targetLanguage: policy.targetLanguage };
 }
 
 export async function listTrackLyricCandidates(context, trackId, { title, artist, source = 'all', signal } = {}) {
-  const track = await readLyricTrack(context, trackId, { signal });
+  const track = await readLyricTrack(context, trackId, { signal, requireMetadata: true });
   assertAudio(track);
   const target = searchSong(track, title, artist);
   source ||= 'all';
-  if (source !== 'all' && !isWorkbenchCandidateSource(source)) throw badQuery();
+  if (source !== 'all' && !isWorkbenchCandidateSource(context, source)) throw badQuery();
   await lookupPolicy(context);
-  const native = ['all', youtube].includes(source) && await prepareNative(context, track);
-  if (source === youtube) return { candidates: native ? [nativeSummary(track)] : [], warnings: [], truncated: false };
+  const isNativeQuery = source !== 'all' && Boolean(resolveNativeProvider(context, source));
+  const native = (source === 'all' || source === track.source) && await prepareNative(context, track);
+  if (isNativeQuery) return { candidates: source === track.source && native ? [nativeSummary(track)] : [], warnings: [], truncated: false };
   const loader = await sourceLoader(context);
   if (source !== 'all' && !loader.enabledSources.includes(source)) throw badQuery();
   const timeout = AbortSignal.timeout(12_000);
@@ -120,11 +138,20 @@ function trackCandidateLookup(context, track, policy, signal) {
   const prepare = () => (preparedNative ??= prepareNative(context, track));
   const load = () => (nativeDocument ??= loadNative(prepare(), policy.targetLanguage, signal, 3_000));
   async function createProviderSnapshot(source, song, options) {
-    if (source !== youtube) return (await (loader ??= sourceLoader(context))).createCandidateInspectionSnapshot(source, song, options);
+    const nativeProvider = resolveNativeProvider(context, source);
+    if (!nativeProvider) return (await (loader ??= sourceLoader(context))).createCandidateInspectionSnapshot(source, song, options);
+    if (source !== track.source) {
+      return { providerLyricIds: [], async loadDocument() {
+        throw new LyricSourceError('unavailable', source, 'lyrics', `No ${nativeProvider.displayName || source} lyrics are available for this track`);
+      } };
+    }
     const native = await prepare();
     return { providerLyricIds: native ? [track.id] : [], async loadDocument() {
       const document = await load();
-      if (!document) throw new LyricSourceError('unavailable', youtube, 'lyrics', 'No YouTube Music lyrics are available for this track');
+      if (!document) {
+        const label = nativeProvider.displayName || resolveRegistry(context).get(source)?.displayName || source;
+        throw new LyricSourceError('unavailable', source, 'lyrics', `No ${label} lyrics are available for this track`);
+      }
       return document;
     } };
   }
@@ -135,7 +162,7 @@ async function inspectFromSources(context, target, candidates, { signal, createP
   try {
     return await inspectLyricCandidates(target, candidates, {
       signal, executionContext: context.executionContext, createProviderSnapshot, projectDetails,
-      isCandidateSource: isWorkbenchCandidateSource,
+      isCandidateSource: source => isWorkbenchCandidateSource(context, source),
       // Reserve room for the host envelope around the bounded response.
       maxResponseBytes: LYRIC_CANDIDATE_INSPECTION_LIMITS.maxResponseBytes - 640,
     });
@@ -147,18 +174,19 @@ async function inspectFromSources(context, target, candidates, { signal, createP
 }
 
 export async function inspectTrackLyricCandidates(context, trackId, body, { signal } = {}) {
-  const track = await readLyricTrack(context, trackId, { signal });
+  const track = await readLyricTrack(context, trackId, { signal, requireMetadata: true });
   assertAudio(track);
   const target = searchSong(track, body.searchTitle, body.searchArtist);
   const changedSearch = target.title !== track.title?.trim() || target.artist !== track.artist?.trim();
   if (Object.keys(body).some(key => !['candidates', 'searchTitle', 'searchArtist'].includes(key))) throw badQuery();
   const policy = await lookupPolicy(context);
   const { createProviderSnapshot, loadNativeDocument } = trackCandidateLookup(context, track, policy, signal);
+  const trackHasNative = Boolean(resolveNativeProvider(context, track.source));
   const { items: results, truncated } = await inspectFromSources(context, target, body.candidates, {
     signal, createProviderSnapshot,
     async projectDetails(document) {
-      const rankingUsesSearch = changedSearch && document.source !== youtube;
-      const reference = track.source === youtube && document.source !== youtube && !rankingUsesSearch
+      const rankingUsesSearch = changedSearch && document.source !== track.source;
+      const reference = trackHasNative && document.source !== track.source && !rankingUsesSearch
         && document.syncMode !== 'none' ? await loadNativeDocument().catch(() => null) : null;
       const ranking = nativeLyricCandidateScore(document, { song: track, targetLanguage: policy.targetLanguage, reference });
       const targetTranslationAvailable = ranking.eligible ? ranking.translation > 0

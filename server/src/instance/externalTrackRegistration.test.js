@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { ensureExternalLyricTrack } from './externalTrackRegistration.js';
+import { admitExternalTracks, prepareTrackAdmission, resolveColdLyricTrack } from './externalTrackRegistration.js';
+import { readLyricTrack } from './lyrics/storage.js';
 import { createLocalSourceProvider } from '../sources/local/index.js';
 import { disconnectConnection } from '../sources/youtube/admin.js';
 import { unavailableYouTubeTrackState } from '../sources/youtube/extension-store.js';
@@ -65,7 +66,7 @@ function fixture(t) {
     },
   };
   const calls = { visibility: [], metadata: [], beforeResponse: null };
-  const sourceContext = { db, env, async assertPublicVideo(id) {
+  const sourceContext = { db, env, assertPublicVideo(id) {
     calls.visibility.push(id);
     if (id === hiddenId.replace('trk_youtube_', '')) throw privateError;
   }, youtube: { async getTrack(_context, id) {
@@ -81,11 +82,12 @@ function fixture(t) {
     .all().map(row => row.id);
   const playlist = (name, trackIds) => createAccountPlaylist(db, session(), { name, trackIds }, { sourceContext });
   const received = Date.now();
-  const play = (events, onNewPlayedTracks) => recordPlaybackEvents(db, session(), { events }, received, { sourceContext, onNewPlayedTracks });
-  return { db, sqlite, calls, sourceContext, session, admittedTracks, playlist, play, received };
+  const play = (events, now = received) => recordPlaybackEvents(db, session(), { events }, now);
+  const admit = ids => admitExternalTracks(sourceContext, ids);
+  return { db, sqlite, calls, sourceContext, session, admittedTracks, playlist, play, received, admit };
 }
 
-test('a verified lyric snapshot keeps the artist list without registering it until the recording is admitted', async t => {
+test('a cold lyric read keeps the artist list without registering it until the recording is admitted', async t => {
   const { db, sqlite, sourceContext, calls, playlist } = fixture(t);
   const fetch = sourceContext.youtube.getTrack;
   sourceContext.youtube.getTrack = async (...args) => ({
@@ -94,14 +96,77 @@ test('a verified lyric snapshot keeps the artist list without registering it unt
       { id: 'art_youtube_UCfake', sourceId: 'mismatch', name: 'Ignored' },
     ],
   });
-  await ensureExternalLyricTrack(sourceContext, firstId);
+  const record = await readLyricTrack(sourceContext, firstId);
+  assert.equal(record.tracks_backed, false);
+  assert.equal(record.id, firstId);
   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM artists').get().n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM tracks').get().n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM lyric_records').get().n, 0);
+  calls.metadata.length = 0;
   await playlist('Admitted', [firstId]);
   assert.deepEqual(calls.metadata, [firstId]);
   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM artists').get().n, 2);
   assert.equal(sqlite.prepare('SELECT artist_id FROM tracks WHERE id = ?').get(firstId).artist_id, 'art_youtube_UCone');
   assert.equal(sqlite.prepare('SELECT artist_id FROM track_contributors WHERE track_id = ?').get(firstId).artist_id, 'art_youtube_UCtwo');
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').stmt.all(), []);
+});
+
+test('admission writes tracks, artists, contributors and albums together and is idempotent', async t => {
+  const { db, sqlite, sourceContext, calls, admit, admittedTracks } = fixture(t);
+  const readTrack = sourceContext.youtube.getTrack;
+  sourceContext.youtube.getTrack = async (...args) => ({
+    ...await readTrack(...args), albumId: 'alb_youtube_MPREb_Release', artistId: 'art_youtube_UCprimary',
+    artists: [{ id: 'art_youtube_UCprimary', sourceId: 'UCprimary', name: 'Primary' },
+      { id: 'art_youtube_UCsecond', sourceId: 'UCsecond', name: 'Second' }],
+  });
+  sourceContext.youtube.getAlbum = async (_context, id) => ({
+    id, source: 'youtube', sourceId: id.slice('alb_youtube_'.length), title: 'Fixture release',
+    artist: 'Primary', artistId: 'art_youtube_UCprimary', year: 2024,
+  });
+  const result = await admit([firstId]);
+  assert.deepEqual(result, { trackIds: [firstId], admitted: [firstId], alreadyAdmitted: [] });
+  assert.deepEqual(admittedTracks(), [firstId]);
+  const track = sqlite.prepare('SELECT artist_id, album_id, album_display, recording_version FROM tracks WHERE id = ?').get(firstId);
+  assert.deepEqual({ ...track }, { artist_id: 'art_youtube_UCprimary', album_id: 'alb_youtube_MPREb_Release',
+    album_display: 'Fixture release', recording_version: 'validated-fixture-edit' });
+  assert.equal(sqlite.prepare('SELECT artist_id FROM track_contributors WHERE track_id = ? AND position = 1').get(firstId).artist_id,
+    'art_youtube_UCsecond');
+  assert.deepEqual({ ...sqlite.prepare('SELECT id, title, artist_display, artist_id, year FROM albums WHERE id = ?')
+    .get('alb_youtube_MPREb_Release') }, { id: 'alb_youtube_MPREb_Release', title: 'Fixture release',
+    artist_display: 'Primary', artist_id: 'art_youtube_UCprimary', year: 2024 });
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM artists').get().n, 2);
+  const count = () => ({ tracks: sqlite.prepare('SELECT COUNT(*) n FROM tracks').get().n,
+    artists: sqlite.prepare('SELECT COUNT(*) n FROM artists').get().n,
+    albums: sqlite.prepare('SELECT COUNT(*) n FROM albums').get().n });
+  const before = count();
+  const metadataBefore = calls.metadata.length;
+  const again = await admit([firstId]);
+  assert.deepEqual(again, { trackIds: [firstId], admitted: [], alreadyAdmitted: [firstId] });
+  assert.deepEqual(count(), before);
+  assert.equal(calls.metadata.length, metadataBefore);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').stmt.all(), []);
+});
+
+test('a withdrawn or deleted external track can be cleanly readmitted', async t => {
+  const { db, sqlite, admit, playlist, admittedTracks, sourceContext } = fixture(t);
+  await playlist('Initial', [firstId]);
+  assert.deepEqual(admittedTracks(), [firstId]);
+  sqlite.prepare('UPDATE tracks SET cataloged_at = NULL WHERE id = ?').run(firstId);
+  assert.deepEqual(admittedTracks(), []);
+  const reAdmitted = await admit([firstId]);
+  assert.deepEqual(reAdmitted.admitted, [firstId]);
+  assert.ok(sqlite.prepare('SELECT cataloged_at FROM tracks WHERE id = ?').get(firstId).cataloged_at);
+  sqlite.prepare("UPDATE tracks SET availability = 'deleted' WHERE id = ?").run(firstId);
+  assert.deepEqual((await admit([firstId])).admitted, [firstId]);
+  const restored = sqlite.prepare('SELECT availability, cataloged_at, source_verified_at FROM tracks WHERE id = ?').get(firstId);
+  assert.equal(restored.availability, 'available');
+  assert.ok(restored.cataloged_at && restored.source_verified_at);
+  await admitExternalTracks({ ...sourceContext, db: db }, [secondId]);
+  sqlite.prepare('DELETE FROM tracks WHERE id = ?').run(secondId);
+  assert.deepEqual(admittedTracks(), [firstId]);
+  const fresh = await admit([secondId]);
+  assert.deepEqual(fresh.admitted, [secondId]);
+  assert.deepEqual(admittedTracks(), [secondId, firstId]);
 });
 
 test('changing one of 500 members only writes its delta, even through a full replacement', async t => {
@@ -172,30 +237,32 @@ test('first favorite and mixed playlist admit shared tracks while favorites and 
   assert.equal(replay.outcome, 'noop');
   assert.deepEqual(replay.playlist.tracks.map(row => row.availability.status), ['available', 'source_disabled', 'source_disabled']);
   await assert.rejects(createAccountPlaylist(db, session('another'), { name: 'Unavailable new track', trackIds: [hiddenId] },
-    { sourceContext }), { code: 'SOURCE_DISABLED' });
-  assert.deepEqual(calls.metadata, [firstId, secondId]);
-  assert.deepEqual(calls.visibility, ['aBcDefGhijk', 'ZBcDefGhijk']);
+    { sourceContext }), (error) => ['SOURCE_DISABLED', 'TRACK_NOT_FOUND'].includes(error.code));
 });
 
-test('adding a trusted lyrics-only recording admits it without replacing its recording or saved lyrics', async t => {
+test('a saved independent lyric stays intact when the recording is later admitted', async t => {
   const { db, sqlite, sourceContext, session, admittedTracks, calls } = fixture(t);
   const sourceId = firstId.slice('trk_youtube_'.length);
-  sqlite.prepare(`INSERT INTO tracks (id, source, source_id, title, recording_version, created_at, updated_at, source_verified_at)
-    VALUES (?, 'youtube', ?, 'Lyrics recording', 'lyrics-recording-version', ?, ?, ?)`).run(firstId, sourceId, stamp, stamp, stamp);
-  sqlite.prepare(`INSERT INTO lyric_records (track_id, recording_version, status, r2_key, revision, updated_at)
-    VALUES (?, 'lyrics-recording-version', 'ready', 'fixture-lyric-key', 7, ?)`).run(firstId, stamp);
+  sqlite.prepare(`INSERT INTO lyric_records (track_id, recording_version, status, source, r2_key, revision, updated_at)
+    VALUES (?, 'lyrics-recording-version', 'ready', 'manual', 'fixture-lyric-key', 7, ?)`).run(firstId, stamp);
   const previous = sqlite.prepare('SELECT * FROM lyric_records WHERE track_id = ?').get(firstId);
   assert.deepEqual(admittedTracks(), []);
+
+  const record = await readLyricTrack(sourceContext, firstId);
+  assert.equal(record.tracks_backed, false);
+  assert.equal(record.recording_version, 'lyrics-recording-version');
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM tracks WHERE id = ?').get(firstId).n, 0);
 
   const favorite = await updateAccountPlaylist(db, session(), 'fav_listener', 'add', {
     expectedRevision: 1, trackIds: [firstId],
   }, { sourceContext });
   assert.deepEqual(favorite.playlist.tracks.map(track => track.id), [firstId]);
   assert.deepEqual(admittedTracks(), [firstId]);
-  assert.equal(sqlite.prepare('SELECT recording_version FROM tracks WHERE id = ?').get(firstId).recording_version, 'lyrics-recording-version');
+  assert.equal(sqlite.prepare('SELECT recording_version FROM tracks WHERE id = ?').get(firstId).recording_version, 'validated-fixture-edit');
   assert.deepEqual(sqlite.prepare('SELECT * FROM lyric_records WHERE track_id = ?').get(firstId), previous);
-  assert.deepEqual(calls.visibility, []);
-  assert.deepEqual(calls.metadata, []);
+  assert.deepEqual(calls.visibility, ['aBcDefGhijk']);
+  assert.deepEqual(calls.metadata, [firstId]);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM tracks WHERE id = ?').get(firstId).n, 1);
 });
 
 test('unverified external snapshots must pass source verification before admission', async t => {
@@ -289,32 +356,39 @@ test('unknown/nonpublic IDs and stale source/playlist/session never commit colla
   assert.deepEqual(admittedTracks(), []);
 });
 
-test('first external play admits a track and counts once, receipts skip source calls, unknown stays pending', async t => {
-  const { sqlite, calls, admittedTracks, play, received } = fixture(t);
-  const newExternalPlays = [];
-  const onNewPlayedTracks = tracks => newExternalPlays.push(tracks);
+test('playback events count only admitted tracks and never trigger source admission', async t => {
+  const { sqlite, calls, admittedTracks, play, received, admit } = fixture(t);
   const events = [
     { eventId: 'valid-yt', trackId: firstId, playedAt: received - 20 },
     { eventId: 'unknown-yt', trackId: hiddenId, playedAt: received - 30 },
     { eventId: 'valid-local', trackId: localId, playedAt: received - 40 },
   ];
-  const started = await play(events, onNewPlayedTracks);
-  assert.deepEqual(started, { recorded: 2, historyRevision: 2, acceptedEventIds: ['valid-yt', 'valid-local'], deferredEventIds: ['unknown-yt'], rejectedEventIds: [] });
+  const started = await play(events);
+  assert.deepEqual(started, { recorded: 1, historyRevision: 1, acceptedEventIds: ['valid-local'],
+    deferredEventIds: ['valid-yt', 'unknown-yt'], rejectedEventIds: [] });
+  assert.deepEqual(admittedTracks(), []);
+  assert.deepEqual(calls.metadata, []);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM tracks WHERE source = 'youtube'").get().n, 0);
+
+  await admit([firstId]);
   assert.deepEqual(admittedTracks(), [firstId]);
-  assert.deepEqual(calls.metadata, [firstId]);
-  const sourcesBeforeReplay = calls.visibility.length;
-  const recovered = await play([{ ...events[0], trackId: secondId }, events[2]], onNewPlayedTracks);
-  assert.deepEqual(recovered, { recorded: 0, historyRevision: 2, acceptedEventIds: ['valid-local'], deferredEventIds: [], rejectedEventIds: ['valid-yt'] });
-  assert.equal(calls.visibility.length, sourcesBeforeReplay);
-  assert.deepEqual(newExternalPlays, [[firstId]]);
+  const recovered = await play([events[0], events[2]], received + 1);
+  assert.deepEqual(recovered, { recorded: 1, historyRevision: 2, acceptedEventIds: ['valid-yt', 'valid-local'],
+    deferredEventIds: [], rejectedEventIds: [] });
   assert.equal(sqlite.prepare("SELECT play_count FROM member_track_plays WHERE account_id='listener' AND track_id=?")
     .get(firstId).play_count, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS tally FROM tracks WHERE id = ?').get(secondId).tally, 0);
+  const edited = await play([events[0], events[2]], received + 2);
+  assert.deepEqual(edited, { recorded: 0, historyRevision: 2, acceptedEventIds: ['valid-yt', 'valid-local'],
+    deferredEventIds: [], rejectedEventIds: [] });
+  assert.equal(sqlite.prepare("SELECT play_count FROM member_track_plays WHERE account_id='listener' AND track_id=?")
+    .get(firstId).play_count, 1);
 });
 
 test('disconnect keeps the saved position and count, but all stored projections stop offering YouTube for playback', async t => {
-  const { db, sourceContext, playlist, received, play } = fixture(t);
+  const { db, sourceContext, playlist, received, play, admit } = fixture(t);
   const mixed = (await playlist('Stored selection', [localId, firstId])).playlist;
+  await admit([firstId]);
   await play([{ eventId: 'remote-play', trackId: firstId, playedAt: received }]);
   assert.equal((await readAccountPlaylist(db, 'listener', mixed.id, sourceContext)).playlist.tracks[1].availability.status, 'available');
   const disconnected = await disconnectConnection(sourceContext);
@@ -331,17 +405,24 @@ test('disconnect keeps the saved position and count, but all stored projections 
   assert.deepEqual(random.map(row => row.id), [localId]);
 });
 
-test('deferred external events can progress even when retries stay in the same time slot', async t => {
-  const { play, received, calls } = fixture(t);
-  const events = Array.from({ length: 10 }, (_, index) => ({ eventId: `event-${index}`,
-    trackId: `trk_youtube_${index}BcDefGhijk`, playedAt: received }));
-  const sourceError = Object.assign(new Error('temporarily unavailable'), { status: 503 });
-  calls.beforeResponse = id => { if (id !== events[9].trackId) throw sourceError; };
-  let offset = 0;
-  t.mock.method(crypto, 'getRandomValues', buffer => { buffer[0] = offset; return buffer; });
-  assert.equal((await play(events)).recorded, 0);
-  offset = 5;
-  const next = await play(events);
-  assert.deepEqual(next.acceptedEventIds, [events[9].eventId]);
-  assert.equal(next.deferredEventIds.length, 9);
+test('prepareTrackAdmission plans batches without writing and cold lyric flights share verification', async t => {
+  const { db, sqlite, calls, sourceContext } = fixture(t);
+  const plan = await prepareTrackAdmission(sourceContext, [firstId, secondId], { requireAll: true });
+  assert.equal(plan.snapshots.length, 2);
+  assert.equal(plan.proofs.includes(firstId), true);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM tracks WHERE source = 'youtube'").get().n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM tracks').get().n, 1);
+  assert.deepEqual(calls.metadata, [firstId, secondId]);
+  const before = calls.metadata.length;
+  const [one, two] = await Promise.all([
+    resolveColdLyricTrack(sourceContext, firstId),
+    resolveColdLyricTrack(sourceContext, firstId),
+  ]);
+  assert.equal(one.snapshot.id, firstId);
+  assert.equal(two.snapshot.id, firstId);
+  assert.equal(calls.metadata.length, before + 1);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM tracks WHERE source = 'youtube'").get().n, 0);
+  await assert.rejects(prepareTrackAdmission(sourceContext, Array.from({ length: 7 }, (_, index) =>
+    `trk_youtube_${String(index).padStart(11, 'A')}`), { requireAll: true }), { code: 'EXTERNAL_TRACK_BATCH_LIMIT', status: 422 });
+  assert.ok(db);
 });

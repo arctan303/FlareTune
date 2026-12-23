@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Disc, User, X } from 'lucide-react';
 import LazyImage from '../LazyImage';
 import { t } from '../../i18n/index.js';
-import { isYouTubeEntity } from '../../utils/musicSource.js';
+import { isExternalEntity, parseEntitySource } from '../../utils/musicSource.js';
+import { shortSourceLabel } from '../../utils/catalogIdentity.js';
 import { authenticatedFetch } from '../../services/authenticatedFetch.js';
 import {
   getArtistPhotoApiBase,
@@ -10,11 +11,11 @@ import {
   preloadAndDecodeImage,
 } from '../../hooks/useArtistPhotos.js';
 
-export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRemove }) {
+export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRemove, showSource = true }) {
   const [photoUrl, setPhotoUrl] = useState(null);
 
   useEffect(() => {
-    if (item.type !== 'artist' || !item.name || isYouTubeEntity(item)) return;
+    if (item.type !== 'artist' || !item.name || isExternalEntity(item)) return;
     const trimmed = item.name.trim();
     if (ARTIST_PHOTO_CACHE.has(trimmed)) {
       const cached = ARTIST_PHOTO_CACHE.get(trimmed);
@@ -43,6 +44,10 @@ export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRem
   }, [item.type, item.name]);
 
   const displayAvatar = photoUrl || item.coverUrl;
+  const sourceText = showSource ? shortSourceLabel(parseEntitySource(item)) : '';
+  const detailText = item.type === 'artist'
+    ? [t('歌手'), sourceText].filter(Boolean).join(' · ')
+    : [t('歌曲 · {p0}', { p0: (item.artist || t('未知歌手')) }), sourceText].filter(Boolean).join(' · ');
 
   const handleClick = () => {
     if (item.type === 'artist') {
@@ -95,7 +100,7 @@ export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRem
           {item.type === 'artist' ? item.name : item.title}
         </h4>
         <p className="text-xs text-[var(--muted)] truncate mt-0.5">
-          {item.type === 'artist' ? t("歌手") : t("歌曲 · {p0}", { p0: (item.artist || t("未知歌手")) })}
+          {detailText}
         </p>
       </div>
 

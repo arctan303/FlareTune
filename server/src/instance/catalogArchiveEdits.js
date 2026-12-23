@@ -3,7 +3,7 @@ import { resolveCatalogCredits, writeContributors } from '../sources/local/credi
 import { isValidSongLanguage } from '../utils/songLanguage.js';
 import { InstanceRequestError, liveAdmin } from './freshAuth.js';
 
-export const archived = `t.source = 'youtube' AND t.id = 'trk_youtube_' || t.source_id
+export const archived = `t.source <> 'local' AND t.id = 'trk_' || t.source || '_' || t.source_id
   AND t.cataloged_at IS NOT NULL AND t.source_verified_at IS NOT NULL AND t.availability <> 'deleted'`;
 
 const conflict = () => new InstanceRequestError('REVISION_CONFLICT', 409, 'Recording changed');
@@ -49,7 +49,9 @@ function creditLine(input, current) {
 // An edit never changes the upstream recording, media capabilities or source ID.
 async function edit(db, statements, row, meta, input, now) {
   const original = meta.catalogOriginal ??= {};
-  const line = creditLine(input, meta.youtubeArtistLine);
+  const currentArtistLine = meta.providerArtistLine ?? meta.youtubeArtistLine;
+  const currentAlbumId = meta.providerAlbumId ?? meta.youtubeAlbumId;
+  const line = creditLine(input, currentArtistLine);
   const payload = line ? { ...input, artistIds: line.filter(person => person.id != null).map(person => person.id) } : input;
   const credits = await resolveCatalogCredits(db, statements, payload, now, row);
   if (input.title !== undefined) {
@@ -60,18 +62,23 @@ async function edit(db, statements, row, meta, input, now) {
     if (!original.artist) {
       const { results } = await db.prepare('SELECT artist_id FROM track_contributors WHERE track_id = ? ORDER BY position')
         .bind(row.id).all();
-      original.artist = { id: row.artist_id, name: row.artist_display, line: meta.youtubeArtistLine,
+      original.artist = { id: row.artist_id, name: row.artist_display, line: currentArtistLine,
         contributors: results.map(item => item.artist_id) };
     }
     if (line?.some(person => person.id === null)) {
       const names = new Map(credits.selectedArtists.map(person => [person.id, person.name]));
       credits.artistDisplay = line.map(person => person.id ? names.get(person.id) : person.name).join(' / ');
-      meta.youtubeArtistLine = line;
-    } else delete meta.youtubeArtistLine;
+      meta.providerArtistLine = line;
+      delete meta.youtubeArtistLine;
+    } else {
+      delete meta.providerArtistLine;
+      delete meta.youtubeArtistLine;
+    }
   }
   if (input.albumId !== undefined || input.album !== undefined && input.album.trim() !== row.album_display) {
-    original.album ??= { id: row.album_id, title: row.album_display, providerId: meta.youtubeAlbumId };
+    original.album ??= { id: row.album_id, title: row.album_display, providerId: currentAlbumId };
     // The admission trigger must not reattach a release the administrator cleared.
+    delete meta.providerAlbumId;
     delete meta.youtubeAlbumId;
   }
   if (input.language !== undefined) {
@@ -108,8 +115,16 @@ function withdraw(row, meta) {
     row.language = null;
     delete meta.languageSource;
   }
-  if (original.artist) meta.youtubeArtistLine = original.artist.line;
-  if (original.album) meta.youtubeAlbumId = original.album.providerId;
+  if (original.artist) {
+    if (original.artist.line !== undefined) meta.providerArtistLine = original.artist.line;
+    else delete meta.providerArtistLine;
+    delete meta.youtubeArtistLine;
+  }
+  if (original.album) {
+    if (original.album.providerId !== undefined) meta.providerAlbumId = original.album.providerId;
+    else delete meta.providerAlbumId;
+    delete meta.youtubeAlbumId;
+  }
   return {
     artistId: original.artist ? original.artist.id : row.artist_id,
     artistDisplay: original.artist?.name ?? row.artist_display,

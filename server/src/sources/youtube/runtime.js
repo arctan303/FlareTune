@@ -1,5 +1,6 @@
 import { createYouTubeSourceProvider, YouTubeError } from './index.js';
 import { MEDIA_EPOCH_HEADER, MEDIA_ERROR_HEADER, MEDIA_RUNTIME_ORIGIN } from './media.js';
+import { parseAudioQuality } from '../../../../shared/audioQuality.js';
 
 const provider = createYouTubeSourceProvider({ useMediaRuntime: false });
 
@@ -19,6 +20,9 @@ export class YouTubeMediaRuntime {
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response(null, { status: 405 });
+    }
+    if (!parseAudioQuality(url.searchParams.get('quality'))) {
+      return new Response(null, { status: 400, headers: { [MEDIA_ERROR_HEADER]: 'INVALID_REQUEST' } });
     }
     try {
       return await provider.streamMedia(this.context, id, request, { expectedEpoch: epoch });

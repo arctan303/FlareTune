@@ -1,7 +1,6 @@
 import { formatUnifiedTrack } from '../sources/registry.js';
-import { unavailableYouTubeTrackState, YOUTUBE_EXTENSION_ID } from '../sources/youtube/extension-store.js';
-import { isColdSourceId, prepareExternalRegistration, registrationStatements } from './externalTrackRegistration.js';
 import { InstanceRequestError } from './freshAuth.js';
+import { resolveUnavailableStates } from './sourceContext.js';
 
 // The same monotone revision guards reads, clears, sync-state and receipts.
 // A merge or a split changes the set of identities a visible card represents.
@@ -36,7 +35,7 @@ function eventRows(events) {
   });
 }
 
-export async function recordPlaybackEvents(db, session, body, now = Date.now(), { sourceContext, onNewPlayedTracks } = {}) {
+export async function recordPlaybackEvents(db, session, body, now = Date.now()) {
   const { accountId } = session.account;
   const events = eventRows(body.events);
   const received = new Date(now).toISOString();
@@ -46,18 +45,9 @@ export async function recordPlaybackEvents(db, session, body, now = Date.now(), 
     json_extract(value, '$.mode') AS mode, json_extract(value, '$.originKind') AS origin_kind,
     json_extract(value, '$.originId') AS origin_id FROM json_each(?)`;
   const newEvent = `NOT EXISTS (SELECT 1 FROM member_play_events saved WHERE saved.account_id = ? AND saved.event_id = event.event_id)`;
-  let plan;
-  if (sourceContext && events.some(event => isColdSourceId(event.trackId))) {
-    const { results = [] } = await db.prepare(`SELECT event.track_id FROM (${submitted}) event WHERE ${newEvent}`)
-      .bind(encoded, accountId).all();
-    plan = await prepareExternalRegistration(db, results.map(row => row.track_id), sourceContext);
-  }
-  const active = [session.tokenHash, accountId, sourceContext ? new Date(Math.max(now, Date.now())).toISOString() : received];
-  const registration = plan ? registrationStatements(db, plan, received, {
-    predicate: `${activeSession} AND EXISTS (SELECT 1 FROM (${submitted}) event
-      WHERE event.track_id = proof.track_id AND ${newEvent})`,
-    bindings: [...active, encoded, accountId],
-  }) : [];
+  // Listening statistics accept only recordings already in the instance library.
+  // Admission is the separate 10-second / favorite / playlist pipeline.
+  const active = [session.tokenHash, accountId, received];
   // A retry cannot assign a new origin to an accepted legacy event, even
   // when its payload has been edited. Never resolve somebody else's playlist.
   const metadata = events.some(e => e.mode) ? [db.prepare(`INSERT INTO member_play_context
@@ -68,14 +58,14 @@ export async function recordPlaybackEvents(db, session, body, now = Date.now(), 
           WHEN 'playlist' THEN EXISTS (SELECT 1 FROM member_playlists p WHERE p.id = event.origin_id AND p.account_id = ?)
           WHEN 'artist' THEN EXISTS (SELECT 1 FROM artists a WHERE a.id = event.origin_id)
           WHEN 'album' THEN (EXISTS (SELECT 1 FROM albums a WHERE a.id = event.origin_id)
-            OR (t.source = 'youtube' AND json_extract(t.metadata_json, '$.youtubeAlbumId') = event.origin_id))
+            OR (t.source <> 'local' AND COALESCE(json_extract(t.metadata_json, '$.providerAlbumId'), json_extract(t.metadata_json, '$.youtubeAlbumId')) = event.origin_id))
           ELSE 0 END AS allowed
         FROM (${submitted}) event JOIN tracks t ON t.id = event.track_id
         WHERE event.mode IS NOT NULL AND ${newEvent} AND ${activeSession}
           AND (t.source = 'local' OR (t.cataloged_at IS NOT NULL AND t.source_verified_at IS NOT NULL))
       ) row WHERE 1 ON CONFLICT(account_id,event_id) DO NOTHING`).bind(accountId, accountId, encoded, accountId, ...active)] : [];
   const results = await db.batch([
-    ...registration, ...metadata,
+    ...metadata,
     db.prepare(`INSERT INTO member_play_events (account_id, event_id, track_id, played_at, received_at)
       SELECT ?, event.event_id, event.track_id, event.played_at, ? FROM (${submitted}) event
       JOIN tracks t ON t.id = event.track_id WHERE ${activeSession}
@@ -87,7 +77,7 @@ export async function recordPlaybackEvents(db, session, body, now = Date.now(), 
     db.prepare(`SELECT ${activeSession} AS allowed, ${historyRevisionSql} AS history_revision`)
       .bind(...active, accountId, accountId),
   ]);
-  const [inserted, existing, auth] = results.slice(registration.length + metadata.length);
+  const [inserted, existing, auth] = results.slice(metadata.length);
   if (auth.results[0]?.allowed !== 1) throw new InstanceRequestError('UNAUTHORIZED', 401, 'Session is no longer active');
   const byId = new Map(existing.results.map(row => [row.event_id, row]));
   const acceptedEventIds = [];
@@ -98,12 +88,6 @@ export async function recordPlaybackEvents(db, session, body, now = Date.now(), 
     if (!row) deferredEventIds.push(event.eventId);
     else if (row.track_id !== event.trackId || row.played_at !== event.playedAt) rejectedEventIds.push(event.eventId);
     else acceptedEventIds.push(event.eventId);
-  }
-  if (onNewPlayedTracks && inserted.results.length) {
-    const recorded = new Set(inserted.results.map(row => row.event_id));
-    const trackIds = [...new Set(events.filter(event => recorded.has(event.eventId) && isColdSourceId(event.trackId))
-      .map(event => event.trackId))];
-    if (trackIds.length) onNewPlayedTracks(trackIds);
   }
   return { recorded: inserted.results.length, historyRevision: auth.results[0].history_revision, acceptedEventIds, deferredEventIds, rejectedEventIds };
 }
@@ -138,10 +122,12 @@ export async function readPlaybackEvents(db, accountId, params, now = Date.now()
     statements.push(db.prepare(`SELECT ${historyRevisionSql} AS revision`).bind(accountId, accountId));
   } else if (!summary) statements.push(db.prepare(counts).bind(...args));
   const [ranked, extra] = await db.batch(statements);
-  const youtubeState = sourceContext && ranked.results.some(track => track.source === YOUTUBE_EXTENSION_ID)
-    ? await unavailableYouTubeTrackState(sourceContext) : undefined;
+  const externalSources = sourceContext
+    ? [...new Set(ranked.results.filter(track => track.source !== 'local').map(track => track.source))]
+    : [];
+  const unavailableMap = externalSources.length ? await resolveUnavailableStates(sourceContext, externalSources) : new Map();
   const tracks = ranked.results.map(row => ({
-    ...formatUnifiedTrack(row, row.source === 'local' ? undefined : (row.source === YOUTUBE_EXTENSION_ID && youtubeState) || {
+    ...formatUnifiedTrack(row, row.source === 'local' ? undefined : unavailableMap.get(row.source) || {
       enabled: row.extension_enabled === 1, status: row.extension_status,
     }),
     playCount: row.play_count,

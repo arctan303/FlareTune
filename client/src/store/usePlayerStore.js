@@ -10,6 +10,49 @@ import { usePlayHistoryStore } from './usePlayHistoryStore.js';
 import { isPlaybackMode, PLAYBACK_MODE_NAMES, PLAYBACK_MODES } from '../constants/playbackModes.js';
 import { throttledLocalStorage } from './throttledStorage.js';
 import { createPlayerPersistenceStorage } from './playerPersistence.js';
+import { isExternalEntity } from '../utils/musicSource.js';
+import { readStoredAudioQuality, stripAudioQuality, withAudioQuality } from '../../../shared/audioQuality.js';
+
+const withPlaybackQuality = (song) => {
+  if (!song || typeof song !== 'object' || typeof song.audio_url !== 'string' || !song.audio_url) return song;
+  if (!isExternalEntity(song)) return song;
+  const audioUrl = withAudioQuality(song.audio_url, readStoredAudioQuality());
+  return audioUrl === song.audio_url ? song : { ...song, audio_url: audioUrl };
+};
+
+const cleanSongAudioUrlCache = new WeakMap();
+const cleanSongAudioUrl = (song) => {
+  if (!song || typeof song !== 'object' || typeof song.audio_url !== 'string') return song;
+  const cached = cleanSongAudioUrlCache.get(song);
+  if (cached !== undefined) return cached;
+  const audioUrl = stripAudioQuality(song.audio_url);
+  const cleaned = audioUrl === song.audio_url ? song : { ...song, audio_url: audioUrl };
+  cleanSongAudioUrlCache.set(song, cleaned);
+  return cleaned;
+};
+
+const isCleanExternalSong = (song) => isExternalEntity(song)
+  && typeof song?.audio_url === 'string'
+  && Boolean(song.audio_url)
+  && stripAudioQuality(song.audio_url) === song.audio_url;
+
+// Keep the original queue reference when nothing needs cleaning so the
+// persistence layer can deduplicate progress-only updates by identity.
+const cleanPlaylistAudioUrlsCache = new WeakMap();
+const cleanPlaylistAudioUrls = (playlist) => {
+  if (!Array.isArray(playlist)) return playlist;
+  const cached = cleanPlaylistAudioUrlsCache.get(playlist);
+  if (cached !== undefined) return cached;
+  let changed = false;
+  const cleaned = playlist.map((song) => {
+    const next = cleanSongAudioUrl(song);
+    if (next !== song) changed = true;
+    return next;
+  });
+  const result = changed ? cleaned : playlist;
+  cleanPlaylistAudioUrlsCache.set(playlist, result);
+  return result;
+};
 
 export const usePlayerStore = create(
   persist(
@@ -24,12 +67,13 @@ export const usePlayerStore = create(
       // Store 再写一次 audio.src 会与 React 提交产生竞态并中断首次 play()。
       const selectSongForPlayback = (song, extraState = {}, options = {}) => {
           if (!isPlayableSong(song)) return false;
+          const playbackSong = withPlaybackQuality(song);
           const { currentSong, audioRef, playlist: curPlaylist } = get();
-          if (!options.forceReload || currentSong?.id !== song.id) listeningSession.begin(song, options);
-          const isSameResource = currentSong?.id === song.id
-              && currentSong?.audio_url === song.audio_url;
+          if (!options.forceReload || currentSong?.id !== playbackSong.id) listeningSession.begin(playbackSong, options);
+          const isSameResource = currentSong?.id === playbackSong.id
+              && currentSong?.audio_url === playbackSong.audio_url;
           const reusesCurrentUrl = currentSong?.audio_url
-              && currentSong.audio_url === song.audio_url;
+              && currentSong.audio_url === playbackSong.audio_url;
           const forceReload = options.forceReload || Boolean(audioRef?.current?.error);
           const lyricsResetState = currentSong?.id === song.id
               ? {}
@@ -55,7 +99,7 @@ export const usePlayerStore = create(
           if (!computedDirection) {
               const effectivePlaylist = extraState.playlist || curPlaylist;
               const oldIdx = effectivePlaylist.findIndex(s => s.id === currentSong?.id);
-              const newIdx = effectivePlaylist.findIndex(s => s.id === song?.id);
+              const newIdx = effectivePlaylist.findIndex(s => s.id === playbackSong?.id);
               computedDirection = (oldIdx >= 0 && newIdx >= 0 && newIdx < oldIdx) ? 'prev' : 'next';
           }
 
@@ -63,7 +107,7 @@ export const usePlayerStore = create(
               switchDirection: computedDirection || 'next',
               ...extraState,
               ...lyricsResetState,
-              currentSong: song,
+              currentSong: playbackSong,
               playbackOwnershipGeneration: get().playbackOwnershipGeneration + 1,
               isPlaying: true,
               shouldAutoPlay: forceReload || !isSameResource,
@@ -456,9 +500,18 @@ export const usePlayerStore = create(
           const { currentSong, playlist, audioRef, tryPlay } = get();
           const audio = audioRef?.current;
           if (!currentSong && playlist.length > 0) {
-              listeningSession.begin(playlist[0], { list: playlist });
-              set({ currentSong: playlist[0], isPlaying: true, shouldAutoPlay: true });
+              const playbackSong = withPlaybackQuality(playlist[0]);
+              listeningSession.begin(playbackSong, { list: playlist });
+              set({ currentSong: playbackSong, isPlaying: true, shouldAutoPlay: true });
           } else if (currentSong && audio) {
+              if (isCleanExternalSong(currentSong)) {
+                  const playbackSong = withPlaybackQuality(currentSong);
+                  if (playbackSong !== currentSong) {
+                      listeningSession.begin(playbackSong, { list: playlist });
+                      set({ currentSong: playbackSong, isPlaying: true, shouldAutoPlay: true });
+                      return;
+                  }
+              }
               if (audio.paused) {
                   set({ isPlaying: true });
                   tryPlay();
@@ -471,7 +524,12 @@ export const usePlayerStore = create(
       },
 
       play: () => {
-          const { audioRef, tryPlay } = get();
+          const state = get();
+          if (isCleanExternalSong(state.currentSong)) {
+              state.togglePlay();
+              return;
+          }
+          const { audioRef, tryPlay } = state;
           const audio = audioRef?.current;
           if (audio && audio.paused) {
               set({ isPlaying: true });
@@ -700,8 +758,8 @@ export const usePlayerStore = create(
       migrate: () => undefined,
       storage: createPlayerPersistenceStorage(() => throttledLocalStorage),
       partialize: (state) => ({
-        currentSong: state.currentSong,
-        playlist: state.playlist,
+        currentSong: cleanSongAudioUrl(state.currentSong),
+        playlist: cleanPlaylistAudioUrls(state.playlist),
         volume: state.volume,
         playMode: state.playMode,
         translationEnabled: state.translationEnabled,
@@ -711,10 +769,10 @@ export const usePlayerStore = create(
       merge: (persisted, current) => ({
         ...current,
         currentSong: isPlayableSong(persisted?.currentSong)
-          ? persisted.currentSong
+          ? cleanSongAudioUrl(persisted.currentSong)
           : current.currentSong,
         playlist: Array.isArray(persisted?.playlist)
-          ? sanitizePlayableQueue(persisted.playlist)
+          ? sanitizePlayableQueue(cleanPlaylistAudioUrls(persisted.playlist))
           : current.playlist,
         volume: Number.isFinite(persisted?.volume) ? persisted.volume : current.volume,
         playMode: isPlaybackMode(persisted?.playMode)

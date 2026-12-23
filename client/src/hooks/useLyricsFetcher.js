@@ -18,7 +18,8 @@ const isTransientLyricsError = error => error instanceof TypeError
     || [408, 425, 429, 500, 502, 503, 504].includes(Number(error?.status));
 const PLACEHOLDER_LYRIC_PATTERN = /^(?:暂无歌词|无歌词|纯音乐(?:\s*[，,、-]?\s*请欣赏)?|此歌曲为纯音乐)[。.!！]?$/;
 const VALID_SYNC_MODES = new Set(['word', 'line', 'none']);
-const validResolvedSource = source => isLyricSourceId(source) || source === 'manual' || source === 'youtube'
+const validResolvedSource = source => isLyricSourceId(source) || source === 'manual'
+    || /^[a-z][a-z0-9-]{0,31}$/u.test(source || '')
     || /^plugin:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(source || '') || Object.hasOwn(LEGACY_LYRIC_SOURCES, source);
 const VALID_TRANSLATION_STATES = new Set(['unavailable', 'missing', 'idle', 'pending', 'ready', 'failed', 'not_needed']);
 const TRANSLATION_POLL_INTERVAL_MS = 2_000;

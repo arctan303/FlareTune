@@ -1,5 +1,6 @@
 import { t } from '../i18n/index.js';
 import { trackSourceLabel } from '../utils/catalogIdentity.js';
+import { listHasMixedSources } from '../utils/musicSource.js';
 import React from 'react';
 import { X, Trash2, ListMusic, Compass, Loader2, GripVertical, Disc, MoreVertical, ListPlus } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
@@ -65,6 +66,7 @@ export default function PlaylistDrawer() {
     const saveInputRef = React.useRef(null);
     const saveRequestKeyRef = React.useRef('');
     const saveableQueue = React.useMemo(() => extractSaveableQueueTrackIds(playlist), [playlist]);
+    const showQueueSource = React.useMemo(() => listHasMixedSources(playlist), [playlist]);
 
     const { mounted, visible, onPanelTransitionEnd } = useDrawerTransition(isPlaylistOpen);
     const closeButtonRef = React.useRef(null);
@@ -368,7 +370,7 @@ export default function PlaylistDrawer() {
                                                         <p className="queue-row__title truncate text-sm font-medium">{song.title}</p>
                                                         <QualityBadge song={song} />
                                                     </div>
-                                                    <p className="queue-row__artist truncate text-xs">{[song.artist, trackSourceLabel(song)].filter(Boolean).join(' · ')}</p>
+                                                    <p className="queue-row__artist truncate text-xs">{[song.artist, showQueueSource ? trackSourceLabel(song) : ''].filter(Boolean).join(' · ')}</p>
                                                 </button>
 
                                                 {/* 移出播放列表按钮 */}

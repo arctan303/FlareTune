@@ -1,6 +1,6 @@
 import { useMusicSourcesRevision } from './useMusicSourcesRevision.js';
 import { getMusicSourcesRevision, subscribeMusicSources } from '../services/musicSources.js';
-import { canonicalArtist, isYouTubeEntity } from '../utils/musicSource.js';
+import { canonicalArtist, isExternalEntity } from '../utils/musicSource.js';
 import React from 'react';
 import { readCatalog } from '../services/catalogRead.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
@@ -43,10 +43,16 @@ function cachedPage(key) {
   return { page: entry.page, fresh };
 }
 
-export function invalidateCatalogSearch(query, language) {
+export function invalidateCatalogSearch(query, language, source) {
+  const normalizedSource = source === undefined ? undefined : (source && source !== 'all' ? source : '');
   for (const key of pageCache.keys()) {
-    const [base, , cachedQuery, cachedLanguage] = JSON.parse(key);
-    if (base === getApiBaseUrl() && cachedQuery === query.trim() && cachedLanguage === language) pageCache.delete(key);
+    const [base, , cachedQuery, cachedLanguage, , , , , cachedSource = ''] = JSON.parse(key);
+    if (base === getApiBaseUrl()
+      && cachedQuery === query.trim()
+      && cachedLanguage === language
+      && (normalizedSource === undefined || cachedSource === normalizedSource)) {
+      pageCache.delete(key);
+    }
   }
 }
 
@@ -107,13 +113,16 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export function useCatalogPage(type, { query = '', language = '', artist = '', sort = '', limit = 20, enabled = true, allowAll = false, retainWhileDisabled = false, refreshKey = 0, recoverable = false } = {}) {
+export function useCatalogPage(type, { query = '', language = '', artist = '', sort = '', source = '', limit = 20, enabled = true, allowAll = false, retainWhileDisabled = false, refreshKey = 0, recoverable = false } = {}) {
   const sourceRevision = useMusicSourcesRevision();
   const accountId = useUIStore(state => state.authSession?.authenticated ? state.authSession.user?.accountId : null);
   const base = getApiBaseUrl();
   const browsing = !query.trim();
   const languageKey = browsing && language === 'all' ? '' : language;
-  const key = JSON.stringify([base, type, query.trim(), languageKey, artist.trim(), sort, limit, accountId]);
+  const sourceKey = source && source !== 'all' ? source : '';
+  const key = JSON.stringify(sourceKey
+    ? [base, type, query.trim(), languageKey, artist.trim(), sort, limit, accountId, sourceKey]
+    : [base, type, query.trim(), languageKey, artist.trim(), sort, limit, accountId]);
   const [state, setState] = React.useState(() => ({ key, sourceRevision, ...(cachedPage(key)?.page || emptyPage('loading')) }));
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [retryVersion, setRetryVersion] = React.useState(0);
@@ -128,7 +137,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
     : state.key === key && state.status !== 'idle' ? state
       : { key, sourceRevision, ...(cachedPage(key)?.page || emptyPage('loading')) };
   const current = previous.sourceRevision === sourceRevision ? previous
-    : { ...previous, items: previous.items.filter(item => !isYouTubeEntity(item)), hasMore: false, sourceRevision };
+    : { ...previous, items: previous.items.filter(item => !isExternalEntity(item)), hasMore: false, sourceRevision };
 
   React.useEffect(() => {
     if (!browsing || !accountId || typeof window === 'undefined') return undefined;
@@ -171,11 +180,11 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
     } else setState(previous => (recoverable || browsing) && previous.key === key && previous.sourceRevision === sourceRevision && previous.status === 'ready'
       ? previous
       : previous.key === key && previous.sourceRevision !== sourceRevision
-      && previous.items.some(item => !isYouTubeEntity(item))
-      ? { ...previous, items: previous.items.filter(item => !isYouTubeEntity(item)), hasMore: false, sourceRevision }
+      && previous.items.some(item => !isExternalEntity(item))
+      ? { ...previous, items: previous.items.filter(item => !isExternalEntity(item)), hasMore: false, sourceRevision }
       : { key, sourceRevision, ...emptyPage('loading') });
     if (recoverable || browsing) setRefreshing(true);
-    readCatalog(type, { query, language: languageKey, artist, sort, limit, signal: controller.signal, accountId })
+    readCatalog(type, { query, language: languageKey, artist, sort, source: sourceKey || undefined, limit, signal: controller.signal, accountId })
       .then((result) => {
         if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
           failedRefreshKey.current = null;
@@ -198,7 +207,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
         }
       });
     return () => controller.abort();
-  }, [type, query, languageKey, artist, sort, limit, canLoad, key, retainWhileDisabled, refreshKey, sourceRevision,
+  }, [type, query, languageKey, artist, sort, sourceKey, limit, canLoad, key, retainWhileDisabled, refreshKey, sourceRevision,
     recoverable, retryVersion, catalogChange, accountId, base, browsing]);
 
   const retry = React.useCallback(() => {
@@ -213,7 +222,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
     if (recoverable || browsing) setRequestFailure(null);
     try {
       const revision = browsing ? currentCatalogRevision(base, accountId) : null;
-      const result = await readCatalog(type, { query, language: languageKey, artist, sort, cursor: current.nextCursor, limit, accountId });
+      const result = await readCatalog(type, { query, language: languageKey, artist, sort, source: sourceKey || undefined, cursor: current.nextCursor, limit, accountId });
       if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
         const items = type === 'artists' ? mergeArtistPages(current.items, result.items) : [...current.items, ...result.items];
         const page = { ...result, items, sourceRevision, status: 'ready' };
@@ -228,7 +237,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
     } finally {
       if (generation === generationRef.current) setLoadingMore(false);
     }
-  }, [artist, languageKey, sort, limit, loadingMore, refreshing, query, current.hasMore, current.items, current.nextCursor,
+  }, [artist, languageKey, sort, sourceKey, limit, loadingMore, refreshing, query, current.hasMore, current.items, current.nextCursor,
     current.status, type, key, sourceRevision, recoverable, accountId, base, browsing, canLoad]);
 
   return { ...current, loadingMore, loadMore, retry,

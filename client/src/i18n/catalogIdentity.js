@@ -63,4 +63,11 @@ export default Object.freeze({
   "查看全部": "Show all",
   "新建本地歌手“{p0}”并选用": "Create local artist “{p0}” and select",
   "新建本地专辑“{p0}”并选用": "Create local album “{p0}” and select",
+  "在此歌手下新建专辑": "New album for this artist",
+  "在此歌手下新建专辑“{p0}”并选用": "Create album “{p0}” for this artist and select",
+  "切换全部专辑": "Show all albums",
+  "管理专辑": "Manage albums",
+  "仅显示该歌手的专辑：{p0}": "Only albums by {p0} are shown",
+  "查看全部专辑": "Show all albums",
+  "常用语种": "Common languages",
 });
