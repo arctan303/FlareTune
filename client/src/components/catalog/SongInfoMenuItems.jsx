@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Disc3, Gauge, Globe, HardDrive, Hash, Pencil, UserRound } from 'lucide-react';
 import { localizeUnknownArtist, localizeUnknownTitle, t } from '../../i18n/index.js';
 import { showToast, useUIStore } from '../../store/useUIStore.js';
-import { artistFromSong, parseEntitySource } from '../../utils/musicSource.js';
+import { artistFromSong, isGroupArtistId, isUnifiedArtistId, parseEntitySource } from '../../utils/musicSource.js';
 import { sourceLabel } from '../../utils/catalogIdentity.js';
 import { formatPath, syncBrowserHistory } from '../../utils/navigation.js';
+import { resolveArtistRouteTarget } from '../../services/catalogRead.js';
+
+const hasStableArtistId = (id) => isUnifiedArtistId(id) || isGroupArtistId(id) || /^yt:artist:/u.test(String(id || ''));
 
 function formatAudioFormat(mime) {
   const value = String(mime || '').toLowerCase();
@@ -44,9 +47,10 @@ function extractSongArtists(song) {
   const rows = Array.isArray(song?.artists) ? song.artists : [];
   const normalized = rows
     .map((item) => ({
-      id: typeof item?.id === 'string' ? item.id : undefined,
+      id: hasStableArtistId(item?.id) ? item.id
+        : (rows.length === 1 && hasStableArtistId(song?.artistId) ? song.artistId : undefined),
       name: String(item?.name || '').trim(),
-      source: item?.source || fallbackSource,
+      source: item?.source || parseEntitySource(item?.id) || fallbackSource,
     }))
     .filter((item) => item.name && item.name !== '未知艺术家');
   if (normalized.length > 0) return normalized;
@@ -59,6 +63,7 @@ function extractSongArtists(song) {
 
 export default function SongInfoMenuItems({ song, closeMenu, onEditSongInfo = null }) {
   const [selectingArtist, setSelectingArtist] = useState(false);
+  const resolvingArtistRef = useRef(false);
   const artists = extractSongArtists(song);
   const songSource = sourceLabel(parseEntitySource(song));
   const audioSpec = [
@@ -83,6 +88,23 @@ export default function SongInfoMenuItems({ song, closeMenu, onEditSongInfo = nu
     if (ui.isFullScreen) ui.setIsFullScreen(false);
     if (ui.isPlaylistOpen) ui.setIsPlaylistOpen(false);
     action(ui);
+  }
+  async function openArtist(target) {
+    if (resolvingArtistRef.current) return;
+    if (hasStableArtistId(target?.id)) {
+      navigate(ui => ui.openArtistDrawer(target));
+      return;
+    }
+    resolvingArtistRef.current = true;
+    let destination = target;
+    try {
+      destination = await resolveArtistRouteTarget(target);
+    } catch {
+      destination = target;
+    } finally {
+      resolvingArtistRef.current = false;
+    }
+    navigate(ui => ui.openArtistDrawer(destination));
   }
   async function copy(text, message) {
     const focus = document.activeElement;
@@ -128,7 +150,7 @@ export default function SongInfoMenuItems({ song, closeMenu, onEditSongInfo = nu
           type="button"
           role="menuitem"
           className="track-row__menu-item justify-between gap-2"
-          onClick={() => navigate(ui => ui.openArtistDrawer(artist))}
+          onClick={() => { void openArtist(artist); }}
         >
           <span className="flex min-w-0 items-center gap-2">
             <UserRound size={16} className="shrink-0" aria-hidden="true" />
@@ -148,7 +170,7 @@ export default function SongInfoMenuItems({ song, closeMenu, onEditSongInfo = nu
         className="track-row__menu-item justify-between gap-3"
         onClick={(event) => {
           if (artists.length === 1) {
-            navigate(ui => ui.openArtistDrawer(artists[0]));
+            void openArtist(artists[0]);
           } else {
             event.stopPropagation();
             setSelectingArtist(true);

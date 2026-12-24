@@ -15,7 +15,6 @@ import { usePlayerBarThemeColors } from '../hooks/useCoverAccent.js';
 import ProgressBar from './playerbar/ProgressBar';
 import VolumeControl from './playerbar/VolumeControl';
 import PlayModeToggle from './playerbar/PlayModeToggle';
-import DocumentPipButton from './playerbar/DocumentPipButton.jsx';
 import CoinFlipCover from './playerbar/CoinFlipCover';
 import PlayerBarLyricPreview from './playerbar/PlayerBarLyricPreview.jsx';
 import ScrollingText from './playerbar/ScrollingText.jsx';
@@ -354,7 +353,6 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                             </span>
                             <PlayModeToggle isExpanded={true} />
 
-                            <DocumentPipButton isExpanded={true} />
                             <VolumeControl isExpanded={true} />
 
                             <button aria-label={t("打开播放列表")} onClick={() => setIsPlaylistOpen(true)} className={`text-white/70 hover:text-white transition-colors outline-none flex items-center justify-center ${playlistBouncing ? 'animate-playlist-bounce text-white' : ''}`}>

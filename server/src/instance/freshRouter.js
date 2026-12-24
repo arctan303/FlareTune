@@ -122,8 +122,8 @@ async function handleMedia(request, path, context) {
     return local.streamMedia(context, row, request);
   }
   const cover = /^\/media\/covers\/([^/]+)$/u.exec(path)?.[1];
-  const artistPhoto = /^\/media\/artist-photos\/([A-Za-z0-9_-]+)\/([A-Za-z0-9.-]+)$/u.exec(path);
-  if (artistPhoto) return serveArtistPhoto(context, request, artistPhoto[1], artistPhoto[2]);
+  const artistPhoto = /^\/media\/artist-photos\/([A-Za-z0-9_-]+)(?:\/([A-Za-z0-9.-]+))?$/u.exec(path);
+  if (artistPhoto) return serveArtistPhoto(context, request, artistPhoto[1], artistPhoto[2] || null);
   const coverProvider = cover ? context.registry.get(cover) : null;
   if (coverProvider?.isExternal && typeof coverProvider.proxyCoverImage === 'function') {
     return coverProvider.proxyCoverImage(context, request);

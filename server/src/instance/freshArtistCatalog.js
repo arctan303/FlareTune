@@ -160,7 +160,7 @@ export async function readArtistCatalog(context, id, options, { registry, visit,
     const loaded = await loadGroupMembers(context, group, activeMembers, options, {
       registry, state, requestedId: null, loadRequested,
     });
-    const coverUrl = group.coverUrl || members.find(member => member.coverUrl)?.coverUrl || loaded.profileCover || null;
+    const coverUrl = groupProfile(group).coverUrl || members.find(member => member.coverUrl)?.coverUrl || loaded.profileCover || null;
     return {
       ...groupProfile(group),
       ...groupDetail(group),
@@ -189,7 +189,7 @@ export async function readArtistCatalog(context, id, options, { registry, visit,
   const loaded = await loadGroupMembers(context, group, activeMembers, options, {
     registry, state, requestedId: id, loadRequested,
   });
-  const coverUrl = group.coverUrl || group.members.find(member => member.coverUrl)?.coverUrl
+  const coverUrl = groupProfile(group).coverUrl || group.members.find(member => member.coverUrl)?.coverUrl
     || loaded.profileCover || null;
   return {
     ...requestedMember,

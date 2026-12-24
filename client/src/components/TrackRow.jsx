@@ -185,7 +185,7 @@ export default function TrackRow({
                         {source && <span className="ml-2 shrink-0 text-xs">{source}</span>}
                         {album && (
                             <>
-                                <span className="mx-2 opacity-50 text-[10px]">•</span>
+                                <span className="track-row__album-sep mx-2 opacity-50 text-[10px]">•</span>
                                 <span className="track-row__album truncate">{album}</span>
                             </>
                         )}

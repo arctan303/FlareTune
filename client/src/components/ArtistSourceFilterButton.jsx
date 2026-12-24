@@ -22,6 +22,10 @@ function warningStatusLabel(warningText) {
   return /timeout|timed\s*out|超时/iu.test(String(warningText || '')) ? t('超时') : t('暂不可用');
 }
 
+/**
+ * 全局消费端筛选菜单按钮：排序（可选）+ 来源（可选）收进同一个下拉。
+ * 触发器与全局操作圆钮共用 `.app-section-icon-btn`，选中态不改变尺寸与形状。
+ */
 export function SourceFilterMenuButton({
   sources = [],
   value = 'all',
@@ -29,22 +33,29 @@ export function SourceFilterMenuButton({
   warningMap = {},
   onRetry = null,
   onHero = false,
-  compact = false,
+  sortOptions = [],
+  sortActive = false,
+  sortLabel,
+  ariaLabel,
   className = '',
 }) {
   useLocale();
   const [open, setOpen] = useState(false);
   const trigger = useRef(null);
   const normalized = (Array.isArray(sources) ? sources : []).map(normalizeOption).filter(Boolean);
-  if (normalized.length < 2) return null;
-  const active = value !== 'all';
-  const label = t('按音源筛选');
-  const warningKeys = normalized.map((item) => item.id).filter((id) => Boolean(warningMap?.[id]));
+  const normalizedSort = (Array.isArray(sortOptions) ? sortOptions : []).filter((item) => item && item.label);
+  const hasSources = normalized.length >= 2;
+  const hasSort = normalizedSort.length > 0;
+  if (!hasSources && !hasSort) return null;
+  const sourceActive = hasSources && value !== 'all';
+  const active = sourceActive || Boolean(sortActive);
+  const resolvedSortLabel = sortLabel || t('排序方式');
+  const label = ariaLabel || (hasSort ? t('筛选') : t('按音源筛选'));
+  const warningKeys = hasSources ? normalized.map((item) => item.id).filter((id) => Boolean(warningMap?.[id])) : [];
   const hasWarnings = warningKeys.length > 0;
   const singleFailedLabel = warningKeys.length === 1
     ? (normalized.find((item) => item.id === warningKeys[0])?.label || sourceLabel(warningKeys[0]))
     : '';
-  const sizeClass = compact ? 'h-9 w-9' : 'h-11 w-11';
 
   const close = (restoreFocus = true) => {
     setOpen(false);
@@ -71,21 +82,12 @@ export function SourceFilterMenuButton({
       onKeyDown={event => {
         if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); }
       }}
-      className={`pointer-events-auto relative inline-flex shrink-0 items-center justify-center rounded-full cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-current ${
-        active
-          ? (onHero
-            ? 'h-8 px-2.5 text-xs font-semibold bg-white/25 text-white drop-shadow-md'
-            : 'h-8 px-2.5 text-xs font-semibold bg-[var(--accent-soft,rgba(var(--accent-rgb,59,130,246),0.14))] text-[var(--accent)]')
-          : `${sizeClass} ${onHero ? 'text-white/90 hover:text-white drop-shadow-md' : 'text-[var(--muted)] hover:bg-[var(--line)] hover:text-[var(--ink)]'}`
-      } ${className}`}
+      className={`app-section-icon-btn pointer-events-auto${onHero ? ' app-section-icon-btn--hero' : ''}${active ? ' is-active' : ''}${className ? ` ${className}` : ''}`}
     >
-      {active ? <span>{shortSourceLabel(value)}</span> : <ListFilter size={compact ? 17 : 20} aria-hidden="true" />}
-      {hasWarnings && (
-        <span
-          aria-hidden="true"
-          className={`absolute h-1.5 w-1.5 rounded-full bg-amber-500 ${active ? 'right-1 top-1' : (compact ? 'right-1.5 top-1.5' : 'right-2.5 top-2.5')}`}
-        />
-      )}
+      {sourceActive
+        ? <span className="app-section-icon-btn__short">{shortSourceLabel(value)}</span>
+        : <ListFilter size={16} strokeWidth={2.1} aria-hidden="true" />}
+      {hasWarnings && <span aria-hidden="true" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-amber-500" />}
     </button>
     {open && <FloatingTrackMenu
       anchorRef={trigger}
@@ -100,30 +102,53 @@ export function SourceFilterMenuButton({
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close(false);
       }}
     >
-      {options.map(option => {
-        const checked = value === option.id;
-        const warningText = option.id !== 'all' ? warningMap?.[option.id] : '';
-        return <button
-          key={option.id}
+      {hasSort && <div role="group" aria-label={resolvedSortLabel}>
+        <div className="action-filter-menu__heading">{resolvedSortLabel}</div>
+        {normalizedSort.map((option) => <button
+          key={option.key}
           type="button"
           role="menuitemradio"
-          aria-checked={checked}
-          title={warningText || undefined}
-          className={`track-row__menu-item justify-between gap-3 ${checked ? 'text-[var(--accent)] font-semibold' : ''}`}
-          onClick={event => { event.stopPropagation(); select(option.id); }}
+          aria-checked={Boolean(option.checked)}
+          disabled={option.disabled}
+          className={`track-row__menu-item justify-between gap-3 ${option.checked ? 'text-[var(--accent)] font-semibold' : ''}`}
+          onClick={event => {
+            event.stopPropagation();
+            close(false);
+            option.onClick?.(event);
+          }}
         >
           <span className="truncate">{option.label}</span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            {warningText && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-normal text-amber-600 dark:text-amber-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-                {warningStatusLabel(warningText)}
-              </span>
-            )}
-            {checked && <Check size={15} aria-hidden="true" />}
-          </span>
-        </button>;
-      })}
+          <span className="flex shrink-0 items-center">{option.checked && <Check size={15} aria-hidden="true" />}</span>
+        </button>)}
+      </div>}
+      {hasSort && hasSources && <div className="my-1 border-t border-[var(--line)]" role="separator" />}
+      {hasSources && <div role="group" aria-label={t('按音源筛选')}>
+        {hasSort && <div className="action-filter-menu__heading">{t('按音源筛选')}</div>}
+        {options.map(option => {
+          const checked = value === option.id;
+          const warningText = option.id !== 'all' ? warningMap?.[option.id] : '';
+          return <button
+            key={option.id}
+            type="button"
+            role="menuitemradio"
+            aria-checked={checked}
+            title={warningText || undefined}
+            className={`track-row__menu-item justify-between gap-3 ${checked ? 'text-[var(--accent)] font-semibold' : ''}`}
+            onClick={event => { event.stopPropagation(); select(option.id); }}
+          >
+            <span className="truncate">{option.label}</span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              {warningText && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+                  {warningStatusLabel(warningText)}
+                </span>
+              )}
+              {checked && <Check size={15} aria-hidden="true" />}
+            </span>
+          </button>;
+        })}
+      </div>}
       {hasWarnings && onRetry && <>
         <div className="my-1 border-t border-[var(--line)]" role="separator" />
         <button

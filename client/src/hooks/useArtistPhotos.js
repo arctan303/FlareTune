@@ -5,7 +5,8 @@ import { readArtist } from '../services/catalogRead.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { isPageVisible, usePageVisibility } from './usePageVisibility.js';
 import { createArtistImagePreloader, ExpiringLruMap } from '../utils/artistPhotoResources.js';
-import { isExternalEntity } from '../utils/musicSource.js';
+import { isExternalEntity, parseEntitySource } from '../utils/musicSource.js';
+import { upgradeKugouSoftheadUrl } from '../../../shared/kugouArtwork.js';
 
 export const ARTIST_PHOTO_ROTATE_INTERVAL = 16000; // 16 秒平滑轮播下一张写真
 export const ARTIST_PHOTO_CACHE = new ExpiringLruMap({ maxEntries: 64, ttlMs: 30 * 60 * 1000 });
@@ -50,9 +51,9 @@ export function useArtistPhotos({
         const target = globalThis.window;
         if (!target?.addEventListener) return undefined;
         const refresh = event => {
-            if (artistSource === 'local' && (artistId ? event.detail?.artistId === artistId : event.detail?.name === artistName.trim())) {
-                setPhotoRevision(value => value + 1);
-            }
+            const matchedId = artistId && event.detail?.artistId === artistId;
+            const matchedName = artistSource === 'local' && !artistId && event.detail?.name === artistName.trim();
+            if (matchedId || matchedName) setPhotoRevision(value => value + 1);
         };
         target.addEventListener('flaretune:artist-photo', refresh);
         return () => target.removeEventListener('flaretune:artist-photo', refresh);
@@ -218,12 +219,21 @@ export function useArtistPhotos({
         setIsPhotoLoading(true);
 
         const apiBase = getArtistPhotoApiBase();
-        const lookup = isExternalArtist
-            ? readArtist(artistId, { limit: 1 }).then(artist => artist.coverUrl ? [{ url: artist.coverUrl }] : [])
-            : (artistId
-                ? authenticatedFetch(`${apiBase}/api/artist-photo?id=${encodeURIComponent(artistId)}`, { credentials: 'include' })
-                : authenticatedFetch(`${apiBase}/api/artist-photo?name=${encodeURIComponent(trimmedArtist)}`, { credentials: 'include' }))
-                .then(res => res.json()).then(data => data?.data?.photos || []);
+        // 惰性函数：只有真正选定走接口分支时才发起请求，避免未合并 YouTube 预先发出 ?id= 查询。
+        const apiLookup = () => (artistId
+            ? authenticatedFetch(`${apiBase}/api/artist-photo?id=${encodeURIComponent(artistId)}`, { credentials: 'include' })
+            : authenticatedFetch(`${apiBase}/api/artist-photo?name=${encodeURIComponent(trimmedArtist)}`, { credentials: 'include' }))
+            .then(res => res.json()).then(data => data?.data?.photos || []).catch(() => []);
+        // 外部歌手（除 YouTube）优先尝试 /api/artist-photo（酷狗可返回 1920×1080 高清写真），取不到再退回歌手头像。
+        // 未合并 YouTube（yt: / art_youtube_ / source=youtube）不查写真库，直接读源歌手封面。
+        const isYouTubeArtist = parseEntitySource({ id: artistId, source: artistSource }) === 'youtube';
+        const sourceCoverLookup = () => readArtist(artistId, { limit: 1 }).then(artist => {
+            const cover = upgradeKugouSoftheadUrl(artist.coverUrl || '', 800);
+            return cover ? [{ url: cover }] : [];
+        }).catch(() => []);
+        const lookup = !isExternalArtist ? apiLookup()
+            : isYouTubeArtist ? sourceCoverLookup()
+            : apiLookup().then(photos => (Array.isArray(photos) && photos.length ? photos : sourceCoverLookup()));
         lookup
             .then((photos) => {
                 if (!isCurrent()) return;

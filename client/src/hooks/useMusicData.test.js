@@ -89,7 +89,7 @@ test('adding the playing Kugou song to favorites refreshes metadata without repl
   assert.equal(playerState.currentSong.title, '自由飞翔 (新版)');
   assert.equal(playerState.currentSong.cover_url, '/new-cover.jpg');
   assert.deepEqual(playerState.currentSong.capabilities, { stream: true, seek: true });
-  assert.deepEqual(playerState.currentSong.availability, { status: 'available', reason: null });
+  assert.deepEqual(playerState.currentSong.availability, { status: 'available' });
 
   const queued = playerState.playlist.find(song => song.id === 'trk_kg_queued');
   assert.equal(queued.audio_url, '/media/tracks/trk_kg_queued?quality=standard');
@@ -112,5 +112,29 @@ test('YouTube external tracks keep their quality-bearing playback URL too', () =
   const merged = harness.exports.mergeFavoriteSongMetadata(playing, favorite);
   assert.equal(merged.audio_url, '/media/tracks/trk_youtube_dQw4w9WgXcQ?quality=high');
   assert.equal(merged.title, 'YT Song (New)');
+  harness.unmount();
+});
+
+test('availability refreshes from favorites (including track-level deletion) while playback resource stays frozen', () => {
+  const { harness, accountState, playerState } = fixture();
+  harness.render();
+  const originalAudioUrl = playerState.currentSong.audio_url;
+  const originalCapabilities = playerState.currentSong.capabilities;
+
+  accountState.details.fav = {
+    revision: 3,
+    songs: [{
+      id: 'trk_kg_playing',
+      source: 'kugou',
+      audio_url: '/media/tracks/trk_kg_playing',
+      capabilities: { stream: false },
+      availability: { status: 'deleted', reason: 'Track has been deleted' },
+    }],
+  };
+  harness.render();
+
+  assert.deepEqual(playerState.currentSong.availability, { status: 'deleted', reason: 'Track has been deleted' });
+  assert.equal(playerState.currentSong.audio_url, originalAudioUrl);
+  assert.equal(playerState.currentSong.capabilities, originalCapabilities);
   harness.unmount();
 });

@@ -16,10 +16,10 @@ test('queue drawer and discovery/browse views gate source labels on mixed source
   for (const view of [discover, browser]) {
     assert.match(view, /useEnabledSearchSources\(/);
     assert.match(view, /const showSource = enabledSources\.length >= 2;/);
-    // Browsing shares the search source filter: the bar renders for multiple
-    // sources, the picked source feeds useCatalogPage and a single-source
-    // selection hides the per-item badges.
-    assert.match(view, /<SearchSourceFilterBar sources=\{enabledSources\} value=\{sourceFilter\} onChange=\{setSourceFilter\}/);
+    // Browsing uses the shared source filter trigger (also hosting sort on
+    // browse pages): it renders for multiple sources, the picked source feeds
+    // useCatalogPage and a single-source selection hides the per-item badges.
+    assert.match(view, /<SourceFilterMenuButton\s+sources=\{enabledSources\}\s+value=\{sourceFilter\}\s+onChange=\{setSourceFilter\}/);
     assert.match(view, /source: activeSourceParam/);
     assert.match(view, /const showSourceLabels = showSource && sourceFilter === 'all';/);
     assert.equal((view.match(/showSource=\{showSource\}/gu) || []).length, 0);

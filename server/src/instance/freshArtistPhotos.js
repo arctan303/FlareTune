@@ -5,8 +5,10 @@ import { normalizeSearchText } from '../sources/normalize.js';
 import { formatCoverUrl } from '../sources/registry.js';
 import { resolveRegistry } from './sourceContext.js';
 import { parseArtistNames } from '../utils/artistParser.js';
-import { ARTIST_PHOTO_ARTIST_ID, ARTIST_PHOTO_REF, artistPhotoPath } from '../utils/artistPhotoPath.js';
+import { ARTIST_PHOTO_ARTIST_ID, ARTIST_PHOTO_FIXED_REF, ARTIST_PHOTO_LEGACY_REF, artistPhotoPath } from '../utils/artistPhotoPath.js';
+import { isGroupArtistId } from './artistGroups.js';
 import { artistPhotoDimensions } from '../utils/artistPhotoDimensions.js';
+import { upgradeKugouSoftheadUrl } from '../../../shared/kugouArtwork.js';
 import { downloadCommonsPhoto, findCommonsArtistPhotos } from './artistPhotoCommons.js';
 import { downloadKugouPhoto, findKugouArtistPhotos } from './artistPhotoKugou.js';
 
@@ -40,9 +42,9 @@ function stateFor(artist) {
 }
 
 function publicPhoto(artist, state) {
-  const url = artistPhotoPath(artist.id, state.photo?.ref);
+  const url = artistPhotoPath(artist.id, state.photo?.ref, state.revision);
   if (!url) return null;
-  const { ref, albumRef, remoteRef, ...details } = state.photo;
+  const { ref, albumRef, remoteRef, type, ...details } = state.photo;
   return { ...details, id: ref, url, artistName: artist.name, isRealArtist: details.source !== 'local_album' };
 }
 
@@ -51,9 +53,24 @@ function resultFor(artist, state) {
   return { revision: state.revision, photos: photo ? [photo] : [], mode: photo ? state.mode ?? 'manual' : null };
 }
 
+async function artistEntity(db, id) {
+  if (!ARTIST_PHOTO_ARTIST_ID.test(id || '')) return null;
+  if (isGroupArtistId(id)) {
+    const row = await db.prepare('SELECT id, name, metadata_json FROM artist_groups WHERE id = ?').bind(id).first();
+    if (!row) return null;
+    const kugouMember = await db.prepare(`SELECT a.source_id FROM artist_group_members m
+      JOIN artists a ON a.id = m.artist_id WHERE m.group_id = ? AND a.source = 'kugou'
+      ORDER BY m.position, a.id LIMIT 1`).bind(id).first().catch(() => null);
+    return { ...row, source: 'group', cover_ref: null, kugouArtistId: kugouMember?.source_id || null };
+  }
+  const row = await db.prepare('SELECT id, name, source, source_id, cover_ref, metadata_json FROM artists WHERE id = ?').bind(id).first();
+  if (!row) return null;
+  const rawKugouId = row.source === 'kugou' ? row.source_id : /^art_kugou_(\d+)$/u.exec(row.id)?.[1];
+  return { ...row, kugouArtistId: /^\d+$/u.test(String(rawKugouId || '')) ? String(rawKugouId) : null };
+}
+
 async function artistById(db, id) {
-  if (!ARTIST_PHOTO_ARTIST_ID.test(id)) throw missing();
-  const artist = await db.prepare("SELECT id, name, metadata_json FROM artists WHERE id = ? AND source = 'local'").bind(id).first();
+  const artist = await artistEntity(db, id);
   if (!artist) throw missing();
   return artist;
 }
@@ -80,7 +97,9 @@ function candidateSignal(signal) {
 function mediaKey(context, artistId, ref) {
   const prefix = mediaPrefix(context.env);
   if (!prefix) throw error('MEDIA_STORAGE_UNAVAILABLE', 503, 'Media storage unavailable');
-  return `${prefix}/artist-photos/${artistId}/${ref}`;
+  return ref === ARTIST_PHOTO_FIXED_REF
+    ? `${prefix}/artist-photos/${artistId}`
+    : `${prefix}/artist-photos/${artistId}/${ref}`;
 }
 
 async function validatedImage(input, expectedSize) {
@@ -111,28 +130,55 @@ async function validatedImage(input, expectedSize) {
 }
 
 async function publishState(context, artist, before, after) {
-  return context.db.prepare(`UPDATE artists SET metadata_json = json_set(metadata_json, '$.artistPhotos', json(?))
-    WHERE id = ? AND source = 'local' AND COALESCE(json_extract(metadata_json, '$.artistPhotos.revision'), 0) = ?
+  const table = isGroupArtistId(artist.id) ? 'artist_groups' : 'artists';
+  return context.db.prepare(`UPDATE ${table} SET metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.artistPhotos', json(?))
+    WHERE id = ? AND COALESCE(json_extract(metadata_json, '$.artistPhotos.revision'), 0) = ?
     RETURNING id`).bind(JSON.stringify(after), artist.id, before.revision).first();
 }
 
+const photoPublishLocks = new Map();
+
+async function withPhotoPublishLock(context, artistId, task) {
+  const lockKey = `${mediaPrefix(context.env) || 'media'}:${artistId}`;
+  const previous = photoPublishLocks.get(lockKey) || Promise.resolve();
+  let release;
+  const current = new Promise(resolve => { release = resolve; });
+  photoPublishLocks.set(lockKey, current);
+  await previous.catch(() => {});
+  try { return await task(); } finally {
+    release();
+    if (photoPublishLocks.get(lockKey) === current) photoPublishLocks.delete(lockKey);
+  }
+}
+
 async function publishImage(context, artist, before, photo, image, mode = 'manual') {
-  const bucket = context.env.MEDIA_BUCKET;
-  if (!bucket?.put) throw error('MEDIA_STORAGE_UNAVAILABLE', 503, 'Media storage unavailable');
-  const ref = `${crypto.randomUUID()}.${image.extension}`;
-  const key = mediaKey(context, artist.id, ref);
-  const object = await bucket.put(key, image.bytes, { onlyIf: new Headers({ 'If-None-Match': '*' }), httpMetadata: { contentType: image.type } });
-  if (!object) throw error('MEDIA_STORAGE_UNAVAILABLE', 503, 'Could not store image');
-  const after = { revision: before.revision + 1, mode, photo: { ref, ...photo, ...image.dimensions }, retryAfter: 0 };
-  // A failed comparison definitively leaves this newly generated object unused.
-  if (!await publishState(context, artist, before, after)) {
-    await bucket.delete(key).catch(() => {});
-    throw stale();
+  return withPhotoPublishLock(context, artist.id, async () => {
+    const bucket = context.env.MEDIA_BUCKET;
+    if (!bucket?.put) throw error('MEDIA_STORAGE_UNAVAILABLE', 503, 'Media storage unavailable');
+    // 在锁内重读版本，确保排队/并发请求若在下载期间已有人写入，不再覆盖 R2 固定文件。
+    const current = stateFor(await artistById(context.db, artist.id));
+    if (current.revision !== before.revision) {
+      if (mode === 'automatic') return { state: current, published: false };
+      throw stale();
+    }
+    const ref = ARTIST_PHOTO_FIXED_REF;
+    const key = mediaKey(context, artist.id, ref);
+    const after = { revision: current.revision + 1, mode, photo: { ref, type: image.type, ...photo, ...image.dimensions }, retryAfter: 0 };
+    await bucket.put(key, image.bytes, { httpMetadata: { contentType: image.type } });
+    if (!await publishState(context, artist, current, after)) throw stale();
+    if (ARTIST_PHOTO_LEGACY_REF.test(current.photo?.ref || '')) {
+      await bucket.delete(mediaKey(context, artist.id, current.photo.ref)).catch(() => {});
+    }
+    return { state: after, published: true };
+  });
+}
+
+export async function deleteStoredArtistPhoto(context, artistId, legacyRef) {
+  if (!isGroupArtistId(artistId) || !context.env?.MEDIA_BUCKET?.delete) return;
+  try { await context.env.MEDIA_BUCKET.delete(mediaKey(context, artistId, ARTIST_PHOTO_FIXED_REF)); } catch { /* best-effort cleanup */ }
+  if (ARTIST_PHOTO_LEGACY_REF.test(legacyRef || '')) {
+    try { await context.env.MEDIA_BUCKET.delete(mediaKey(context, artistId, legacyRef)); } catch { /* best-effort cleanup */ }
   }
-  if (ARTIST_PHOTO_REF.test(before.photo?.ref || '')) {
-    await bucket.delete(mediaKey(context, artist.id, before.photo.ref)).catch(() => {});
-  }
-  return after;
 }
 
 function storedCandidate(photo) {
@@ -196,14 +242,15 @@ async function gatherCandidates(context, artist, query, signal, auto) {
   const kugouSignal = AbortSignal.any([signal, AbortSignal.timeout(4800)]);
   let partialFailure = false;
   const onPartialFailure = () => { if (auto) partialFailure = true; };
+  const kugouHint = artist.kugouArtistId || metadata.kugouArtistId || null;
   const recordings = auto
     ? context.db.prepare(`SELECT title, album_display FROM tracks WHERE artist_id = ?
       AND availability = 'available' AND source = 'local' ORDER BY title COLLATE NOCASE, id LIMIT 40`)
-      .bind(artist.id).all().then(({ results = [] }) => results)
+      .bind(artist.id).all().then(({ results = [] }) => results).catch(() => [])
     : Promise.resolve([]);
   const outbound = fetcher(context);
   const outcomes = await Promise.allSettled([
-    localAlbumCandidates(context, artist.id),
+    artist.source === 'local' ? localAlbumCandidates(context, artist.id) : Promise.resolve([]),
     recordings.then(rows => {
       if (auto && !rows.length && !metadata.wikidataId) return [];
       return findCommonsArtistPhotos(outbound, query, {
@@ -211,10 +258,10 @@ async function gatherCandidates(context, artist, query, signal, auto) {
         titles: sampleNames(rows, 'title', 5), albums: sampleNames(rows, 'album_display', 3),
       });
     }),
-    recordings.then(rows => findKugouArtistPhotos(outbound, query, {
-      signal: kugouSignal, auto, exactArtistId: auto ? metadata.kugouArtistId : undefined, onPartialFailure,
-      titles: sampleNames(rows, 'title', 5),
-    })),
+    findKugouArtistPhotos(outbound, query, {
+      signal: kugouSignal, auto, exactArtistId: kugouHint || undefined, onPartialFailure,
+      titles: await recordings.then(rows => sampleNames(rows, 'title', 5)),
+    }),
   ]);
   const found = outcomes.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   const incomplete = partialFailure || outcomes.some(result => result.status === 'rejected');
@@ -241,6 +288,9 @@ async function loadCandidateImage(context, artist, candidate, signal) {
 async function bestArtistPhoto(context, artist, before, signal) {
   const { photos, incomplete } = await gatherCandidates(context, artist, artist.name, signal, true);
   const candidates = photos.filter(landscape);
+  if (artist.kugouArtistId) {
+    candidates.sort((a, b) => Number(b.source === 'kugou') - Number(a.source === 'kugou'));
+  }
   const providerSignals = new Map();
   const attempts = new Map();
   let failure;
@@ -267,8 +317,8 @@ async function bestArtistPhoto(context, artist, before, signal) {
     try { image = await loadCandidateImage(context, artist, candidate, downloadSignal); }
     catch (error) { failure = error; continue; }
     if (!landscape(image.dimensions)) continue;
-    const state = await publishImage(context, artist, before, storedCandidate(candidate), image, 'automatic');
-    return { state, outcome: 'updated' };
+    const published = await publishImage(context, artist, before, storedCandidate(candidate), image, 'automatic');
+    return { state: published.state, outcome: published.published ? 'updated' : 'unchanged' };
   }
   if (failure) throw failure;
   if (incomplete) throw unavailable();
@@ -301,25 +351,132 @@ function lookupPhoto(context, artist, signal) {
 }
 
 export async function acquireVisitedArtistPhoto(context, id, signal) {
-  if (!ARTIST_PHOTO_ARTIST_ID.test(id)) return null;
-  const artist = await artistById(context.db, id);
+  if (!ARTIST_PHOTO_ARTIST_ID.test(id || '')) return null;
+  const artist = await artistEntity(context.db, id);
+  if (!artist || artist.source === 'group' || artist.source !== 'local') return null;
   return publicPhoto(artist, await lookupPhoto(context, artist, signal));
+}
+
+const KUGOU_PORTRAIT_CACHE_TTL = 30 * 60 * 1000;
+const KUGOU_PORTRAIT_NEGATIVE_TTL = 5 * 60 * 1000;
+const kugouPortraitCache = new Map();
+const kugouPortraitInFlight = new Map();
+
+function cachedKugouPortraits(key) {
+  const entry = kugouPortraitCache.get(key);
+  if (!entry) return { hit: false, value: null };
+  const ttl = entry.negative ? KUGOU_PORTRAIT_NEGATIVE_TTL : KUGOU_PORTRAIT_CACHE_TTL;
+  if (Date.now() - entry.at > ttl) { kugouPortraitCache.delete(key); return { hit: false, value: null }; }
+  return { hit: true, value: entry.value };
+}
+
+async function findExternalKugouPortraits(context, id, resolved) {
+  const cached = cachedKugouPortraits(id);
+  if (cached.hit) return cached.value;
+  const active = kugouPortraitInFlight.get(id);
+  if (active) return active;
+  const task = loadExternalKugouPortraits(context, id, resolved)
+    .finally(() => { kugouPortraitInFlight.delete(id); });
+  kugouPortraitInFlight.set(id, task);
+  return task;
+}
+
+async function loadExternalKugouPortraits(context, id, resolved) {
+  const provider = resolved.provider;
+  const signal = AbortSignal.timeout(8000);
+  const row = await context.db.prepare('SELECT name, cover_ref, source_id FROM artists WHERE id = ? AND source = ?')
+    .bind(id, provider.id).first().catch(() => null);
+  let profile = null;
+  if (!row?.name) {
+    try { profile = await provider.getArtist(context, id, { limit: 1, signal }); } catch { profile = null; }
+  }
+  const artistName = row?.name || profile?.name || '';
+  if (!artistName) return null;
+  const kugouAuthorId = String(row?.source_id || resolved.sourceId || profile?.sourceId || /^art_kugou_(\d+)$/u.exec(id)?.[1] || '');
+  const found = await findKugouArtistPhotos(fetcher(context), artistName, {
+    exactArtistId: /^[1-9][0-9]{0,9}$/u.test(kugouAuthorId) ? kugouAuthorId : undefined,
+    signal,
+  });
+  // 16:9 高清横屏写真优先，走既有酷狗图片代理避免跨域与防盗链问题。
+  const photos = rankPhotos(found).map(photo => ({
+    id, url: `/media/covers/kugou?url=${encodeURIComponent(photo.url)}`,
+    artistName, source: 'kugou', isRealArtist: true, width: photo.width, height: photo.height,
+  }));
+  // 无官方横屏写真的歌手，酷狗方头像 softhead 支持 800 原图档位，替换默认 400 减少放大糊感。
+  const rawAvatar = formatCoverUrl(row?.cover_ref) || profile?.coverUrl || '';
+  const rawFallback = upgradeKugouSoftheadUrl(rawAvatar, 800);
+  const fallbackUrl = rawFallback.startsWith('http') ? `/media/covers/kugou?url=${encodeURIComponent(rawFallback)}` : rawFallback;
+  const value = { artistName, photos, fallbackUrl };
+  if (kugouPortraitCache.size >= 200) kugouPortraitCache.delete(kugouPortraitCache.keys().next().value);
+  kugouPortraitCache.set(id, { at: Date.now(), value, negative: !photos.length });
+  return value;
+}
+
+function photoResponse(artistName, photos) {
+  return { artist: artistName || '', artistNames: artistName ? [artistName] : [],
+    primary: photos[0]?.url || '', photos,
+    meta: { artistsCount: artistName ? 1 : 0, totalPhotos: photos.length } };
+}
+
+async function readEntityFallbackPhoto(context, entity) {
+  if (entity.source === 'group') {
+    const row = await context.db.prepare(`SELECT a.cover_ref FROM artist_group_members m
+      JOIN artists a ON a.id = m.artist_id WHERE m.group_id = ? AND a.cover_ref IS NOT NULL
+      ORDER BY m.position, a.id LIMIT 1`).bind(entity.id).first().catch(() => null);
+    const url = formatCoverUrl(row?.cover_ref) || '';
+    return url ? [{ id: entity.id, url, artistName: entity.name, source: 'group', isRealArtist: true, temporary: true }] : [];
+  }
+  const raw = formatCoverUrl(entity.cover_ref) || '';
+  const url = entity.source === 'kugou' ? upgradeKugouSoftheadUrl(raw, 800) : raw;
+  return url ? [{ id: entity.id, url, artistName: entity.name, source: entity.source, isRealArtist: true, temporary: true }] : [];
 }
 
 export async function readArtistPhotos(context, query) {
   const name = query.get('name');
   const id = query.get('id');
   if (query.size !== 1 || (!id && !safeName(name))) throw invalid();
-  const resolved = id ? resolveRegistry(context).resolveById(id, 'artist') : null;
-  if (resolved?.provider?.isExternal) {
-    const sourceId = resolved.provider.id;
-    const row = await context.db.prepare('SELECT name, cover_ref FROM artists WHERE id = ? AND source = ?').bind(id, sourceId).first();
-    const url = formatCoverUrl(row?.cover_ref) || '';
-    const photos = url ? [{ id, url, artistName: row.name, source: sourceId, isRealArtist: true }] : [];
-    return { artist: row?.name || '', artistNames: row ? [row.name] : [], primary: url, photos,
-      meta: { artistsCount: Number(Boolean(row)), totalPhotos: photos.length } };
+
+  if (id) {
+    const entity = await artistEntity(context.db, id);
+    if (entity) {
+      // 已入库实体（本地歌手、已注册外源歌手、合并组）：R2 固定写真优先，首次无图才自动落盘。
+      const state = stateFor(entity);
+      const stored = publicPhoto(entity, state);
+      if (stored) return photoResponse(entity.name, [stored]);
+      if (context.env?.MEDIA_BUCKET?.put) {
+        try {
+          const acquired = await lookupPhoto(context, entity, AbortSignal.timeout(9_500));
+          const nextPhoto = publicPhoto(entity, acquired);
+          if (nextPhoto) return photoResponse(entity.name, [nextPhoto]);
+        } catch { /* fall through to temporary source cover */ }
+      }
+      return photoResponse(entity.name, await readEntityFallbackPhoto(context, entity));
+    }
+
+    // 未入库临时歌手：现场挂削加载，不写 R2、不落库。
+    const resolved = resolveRegistry(context).resolveById(id, 'artist');
+    if (resolved?.provider?.isExternal) {
+      const sourceId = resolved.provider.id;
+      if (sourceId === 'kugou') {
+        let hd = null;
+        try { hd = await findExternalKugouPortraits(context, id, resolved); }
+        catch { /* 高清写真查询失败时回落到歌手头像，不影响页面可用性。 */ }
+        if (hd?.photos?.length) return photoResponse(hd.artistName, hd.photos);
+        if (hd?.artistName) {
+          const url = hd.fallbackUrl || '';
+          const photos = url ? [{ id, url, artistName: hd.artistName, source: sourceId, isRealArtist: true, temporary: true }] : [];
+          return photoResponse(hd.artistName, photos);
+        }
+      }
+      const row = await context.db.prepare('SELECT name, cover_ref FROM artists WHERE id = ? AND source = ?').bind(id, sourceId).first();
+      const url = formatCoverUrl(row?.cover_ref) || '';
+      const photos = url ? [{ id, url, artistName: row.name, source: sourceId, isRealArtist: true }] : [];
+      return photoResponse(row?.name || '', photos);
+    }
+    return photoResponse('', []);
   }
-  const exact = id ? await artistById(context.db, id) : await exactArtistByName(context.db, name);
+
+  const exact = await exactArtistByName(context.db, name);
   const names = (!exact ? parseArtistNames(name) : [exact.name]).slice(0, 6);
   const artists = exact ? [exact] : await Promise.all(names.map(value => exactArtistByName(context.db, value)));
   const photoRows = artists.filter(Boolean).slice(0, 3);
@@ -388,7 +545,7 @@ export async function selectArtistPhoto(context, id, body, signal) {
   const before = expectedState(artist, body.expectedRevision);
   const candidate = await openCandidate(context, id, body.candidateId);
   const image = await loadCandidateImage(context, artist, candidate, candidateSignal(signal));
-  const state = await publishImage(context, artist, before, storedCandidate(candidate), image);
+  const { state } = await publishImage(context, artist, before, storedCandidate(candidate), image);
   return resultFor(artist, state);
 }
 
@@ -407,20 +564,35 @@ export async function uploadArtistPhoto(context, id, request, query) {
   const artist = await artistById(context.db, id);
   const before = expectedState(artist, Number(rawRevision));
   const image = await validatedImage(request, request.headers.get('X-FlareTune-Media-Size'));
-  return resultFor(artist, await publishImage(context, artist, before, { source: 'upload' }, image));
+  const { state } = await publishImage(context, artist, before, { source: 'upload' }, image);
+  return resultFor(artist, state);
 }
 
 export async function serveArtistPhoto(context, request, id, ref) {
-  const artist = await artistById(context.db, id);
-  if (!ARTIST_PHOTO_REF.test(ref) || stateFor(artist).photo?.ref !== ref) throw missing();
-  const key = mediaKey(context, id, ref);
+  const artist = await artistEntity(context.db, id);
+  if (!artist) throw missing();
+  const stored = stateFor(artist).photo;
+  if (!stored) throw missing();
+  if (ref) {
+    if (!ARTIST_PHOTO_LEGACY_REF.test(ref) || stored.ref !== ref) throw missing();
+  } else if (stored.ref !== ARTIST_PHOTO_FIXED_REF) {
+    throw missing();
+  }
+  const key = mediaKey(context, id, ref || ARTIST_PHOTO_FIXED_REF);
   const bucket = context.env.MEDIA_BUCKET;
   if (!bucket?.get) throw error('MEDIA_STORAGE_UNAVAILABLE', 503, 'Media storage unavailable');
   const object = request.method === 'HEAD' ? await bucket.head(key) : await bucket.get(key);
   if (!object) throw missing();
-  const type = Object.keys(mimeExtensions).find(mime => mimeExtensions[mime] === ref.split('.').at(-1));
-  return new Response(request.method === 'HEAD' ? null : object.body, { headers: {
-    'Content-Type': type, 'Content-Length': String(object.size), 'Cache-Control': 'private, no-store',
+  const type = ref
+    ? Object.keys(mimeExtensions).find(mime => mimeExtensions[mime] === ref.split('.').at(-1))
+    : object.httpMetadata?.contentType || stored.type || 'image/jpeg';
+  const headers = {
+    'Content-Type': type, 'Content-Length': String(object.size), 'Cache-Control': 'private, max-age=86400, immutable',
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-  } });
+  };
+  if (object.httpEtag) headers.ETag = object.httpEtag;
+  if (object.httpEtag && request.headers.get('If-None-Match') === object.httpEtag) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(request.method === 'HEAD' ? null : object.body, { headers });
 }

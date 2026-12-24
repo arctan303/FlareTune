@@ -144,12 +144,19 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
             const payload = await loadPlaylistPayload({ ...activePlaylist, ...options }, authUser, { revalidate: true });
             if (!isCurrent()) return;
             const { playlistSongs, playlistInfo } = useUIStore.getState();
-            setViewingPlaylist(payload.playlist, append ? [...playlistSongs, ...payload.songs] : payload.songs,
-                payload.info || playlistInfo);
+            let nextSongs = payload.songs;
+            if (append) {
+                const seen = new Set(playlistSongs.map(s => String(s.id)));
+                const extra = payload.songs.filter(s => { if (seen.has(String(s.id))) return false; seen.add(String(s.id)); return true; });
+                nextSongs = [...playlistSongs, ...extra];
+            }
+            setViewingPlaylist(payload.playlist, nextSongs, payload.info || playlistInfo);
+            return true;
         } catch (error) {
-            if (!isCurrent()) return;
+            if (!isCurrent()) return undefined;
             console.error(append ? '加载更多失败:' : '切换排序失败:', error);
-            showToast(append ? t("加载更多歌曲失败，请稍后重试") : t("切换排序失败，请稍后重试"));
+            if (!append) showToast(t("切换排序失败，请稍后重试"));
+            return false;
         } finally {
             if (manualLibraryRequestRef.current === request) {
                 manualLibraryRequestRef.current = null;

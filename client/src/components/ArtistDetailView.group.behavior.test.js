@@ -26,7 +26,7 @@ const groupProfile = (songs, extra = {}) => ({
   songs, albums: [], ...extra,
 });
 
-function groupFixture() {
+function groupFixture(options = {}) {
   const requests = [], navigations = [], replacements = [], invalidations = [], events = [];
   const useUIStore = Object.assign(
     selector => selector({ authSession: { authenticated: true, user: { accountId: 'member-a' } } }),
@@ -43,9 +43,10 @@ function groupFixture() {
       './catalog/CatalogReadState.jsx': 'read-state',
       './catalog/BatchSongBar.jsx': 'batch-bar', './ArtistPhotoMenu.jsx': 'artist-photo-menu',
       './ArtistSourceFilterButton.jsx': 'source-filter',
+      './catalog/InfiniteSongLoader.jsx': 'infinite-loader',
       './catalog/SectionHeading.jsx': 'heading', './PageBackButton.jsx': 'back',
       '../personalLibrary.js': { libraryEntityReference },
-      '../utils.js': { hydrateSong: song => song, isPlayableSong: () => true },
+      '../utils.js': { hydrateSong: song => song, isPlayableSong: options.isPlayableSong || (() => true) },
       '../services/playerActions.js': { enqueueWithFeedback() {}, playShuffledWithFeedback() {} },
       '../hooks/useArtistPhotos.js': { getArtistPhotoApiBase: () => '', ARTIST_PHOTO_CACHE: new Map(),
         preloadAndDecodeImage: async () => {}, publishArtistPhotoUpdate() {} },
@@ -101,9 +102,10 @@ test('a group artist pages each source on the server and pins the filtered membe
   assert.deepEqual({ ...menu().props.libraryRef }, { kind: 'artist', source: 'kugou', id: kugouMember.id });
 
   // Paging keeps both the source filter and the cursor.
-  const loadMore = nodes(tree).find(node => node.type === 'button' && text(node) === '加载更多');
-  assert.ok(loadMore, 'filtered group lists keep paging');
-  const paging = loadMore.props.onClick();
+  const loader = nodes(tree).find(node => node.type === 'infinite-loader');
+  assert.ok(loader, 'filtered group lists keep paging');
+  assert.equal(loader.props.hasMore, true);
+  const paging = loader.props.onLoadMore();
   await flushBackgroundAsync();
   assert.equal(fixture.requests.length, 3);
   assert.equal(fixture.requests[2].key, GROUP_ID);
@@ -164,4 +166,76 @@ test('a dissolved member page redirects to the group while keeping the source fi
     options: { replace: true },
   }]);
   fixture.unmount();
+});
+
+test('switching source filter pushes the URL filter param and syncs back to all without history replace', async () => {
+  const fixture = groupFixture();
+  let tree = fixture.render({ artist: { id: GROUP_ID, name: '周杰伦', view: 'overview' } });
+  fixture.requests[0].resolve(groupProfile([localSong, kugouSong], { hasMore: false, total: 2 }));
+  await flushBackgroundAsync();
+  tree = fixture.render();
+
+  const filterBtn = nodes(tree).find(node => node.type === 'source-filter');
+  assert.ok(filterBtn);
+  filterBtn.props.onChange('kugou');
+  tree = fixture.render();
+  assert.equal(nodes(tree).find(node => node.type === 'source-filter').props.value, 'kugou');
+  assert.equal(fixture.replacements.at(-1).route.sourceFilter, 'kugou');
+  assert.equal(fixture.replacements.at(-1).options?.replace, undefined);
+  assert.equal(fixture.navigations.at(-1).sourceFilter, 'kugou');
+
+  const latestFilterBtn = nodes(tree).find(node => node.type === 'source-filter');
+  latestFilterBtn.props.onChange('all');
+  tree = fixture.render();
+  assert.equal(nodes(tree).find(node => node.type === 'source-filter').props.value, 'all');
+  assert.equal(fixture.replacements.at(-1).route.sourceFilter, undefined);
+  assert.equal(fixture.replacements.at(-1).options?.replace, undefined);
+  assert.equal(fixture.navigations.at(-1).sourceFilter, undefined);
+  fixture.unmount();
+});
+
+test('cold entry with URL sourceFilter fetches that group source immediately without an all-sources preflight', async () => {
+  const fixture = groupFixture();
+  fixture.render({ artist: { id: GROUP_ID, name: '周杰伦', view: 'overview', sourceFilter: 'kugou' } });
+  assert.equal(fixture.requests.length, 1);
+  assert.equal(fixture.requests[0].options.source, 'kugou');
+  fixture.requests[0].resolve(groupProfile([kugouSong], { hasMore: false, total: 1 }));
+  await flushBackgroundAsync();
+  assert.equal(fixture.requests.length, 1, 'loaded group sources must not trigger a second redundant fetch');
+  fixture.unmount();
+});
+
+test('all-unplayable artist songs hide play/shuffle menu entries and disable shuffle', async () => {
+  const checkMenus = (all) => {
+    const menus = all.filter(node => node.type === 'artist-photo-menu');
+    assert.ok(menus.length > 0);
+    for (const menu of menus) {
+      const keys = (menu.props.extraItems || []).filter(Boolean).map(item => item.key);
+      assert.equal(keys.includes('play'), false, 'play-all entry is hidden when nothing is playable');
+      assert.equal(keys.includes('shuffle'), false, 'shuffle entry is hidden when nothing is playable');
+      assert.equal(keys.includes('enqueue'), true, 'queue management entry remains');
+    }
+  };
+
+  const overview = groupFixture({ isPlayableSong: () => false });
+  overview.render({ artist: { id: GROUP_ID, name: '周杰伦', view: 'overview' } });
+  overview.requests[0].resolve(groupProfile([localSong, kugouSong], { hasMore: false, total: 2 }));
+  await flushBackgroundAsync();
+  const overviewNodes = nodes(overview.render());
+  checkMenus(overviewNodes);
+  const buttons = overviewNodes.filter(node => node.type === 'button');
+  const shuffle = buttons.find(node => node.props.title === '随机播放');
+  assert.ok(shuffle, 'hero shuffle button is rendered');
+  assert.equal(shuffle.props.disabled, true);
+  const playAll = buttons.find(node => node.props.title === '播放全部');
+  assert.ok(playAll, 'hero play-all button is rendered');
+  assert.equal(playAll.props.disabled, true);
+  overview.unmount();
+
+  const songs = groupFixture({ isPlayableSong: () => false });
+  songs.render({ artist: { id: GROUP_ID, name: '周杰伦', view: 'songs' } });
+  songs.requests[0].resolve(groupProfile([localSong, kugouSong], { hasMore: false, total: 2 }));
+  await flushBackgroundAsync();
+  checkMenus(nodes(songs.render()));
+  songs.unmount();
 });

@@ -1,5 +1,6 @@
 import { buildSearchGrams, normalizeSearchText, romanizeKana } from '../sources/normalize.js';
 import { formatCoverUrl, formatUnifiedArtist } from '../sources/registry.js';
+import { artistPhotoPath } from '../utils/artistPhotoPath.js';
 
 export const GROUP_ID_PATTERN = /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 export const GROUP_REVISION_KEY = 'catalog.artistGroups';
@@ -105,12 +106,15 @@ export function buildGroupFromStateRows(rows) {
 }
 
 export function groupProfile(group, { includeMembers = false } = {}) {
+  const photoState = group.metadata?.artistPhotos;
+  const photo = artistPhotoPath(group.id, photoState?.photo?.ref, photoState?.revision);
   return {
     id: group.id,
     source: null,
     sourceId: group.id,
     name: group.name,
-    coverUrl: group.coverUrl ?? null,
+    coverUrl: photo || group.coverUrl || null,
+    ...(photo ? { photoUrl: photo } : {}),
     canonicalArtistId: group.id,
     canonicalSource: null,
     merged: true,

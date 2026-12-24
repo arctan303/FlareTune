@@ -126,6 +126,9 @@ export function createBackgroundModuleHarness({ file, exportName = 'default', mo
   const localModule = load(file);
   return {
     exports: localModule.exports,
+    // Exposes the sandbox's cached module instance so tests can drive the same
+    // module the component uses (e.g. applySourceStatus on sourceAvailability).
+    load,
     render(props = lastProps) {
       lastProps = props;
       for (let iteration = 0; iteration < 20; iteration++) {

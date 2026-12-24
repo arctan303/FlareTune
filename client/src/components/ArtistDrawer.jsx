@@ -6,6 +6,7 @@ import { usePlayerStore } from '../store/usePlayerStore.js';
 import { hydrateSong } from '../utils.js';
 import LazyImage from './LazyImage.jsx';
 import DrawerFrame from './drawers/DrawerFrame.jsx';
+import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 import { useDrawerTransition } from './drawers/useDrawerTransition.js';
 import { insertNextWithFeedback } from '../services/playerActions.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
@@ -309,26 +310,17 @@ export default function ArtistDrawer() {
             <div className="flex items-center gap-2">
               {resolvedSongs.length > 0 && (
                 <>
-                  <button
-                    type="button"
+                  <ActionCircleButton
+                    icon={ListPlus}
+                    label={t("稍后播放")}
                     onClick={handleQueueAll}
-                    className="text-button text-xs flex items-center gap-1 text-[var(--muted)] hover:text-[var(--ink)] px-2 py-1 rounded-lg hover:bg-current/5 transition-colors cursor-pointer"
-                    title={t("将全部歌曲加入稍后播放")}
-                    aria-label={t("将全部歌曲加入稍后播放")}
-                  >
-                    <ListPlus size={13} />
-                    <span>{t("稍后播放")}</span>
-                  </button>
-                  <button
-                    type="button"
+                  />
+                  <ActionCircleButton
+                    label={t("播放全部")}
                     onClick={handlePlayAll}
-                    className="text-button text-xs flex items-center gap-1 text-[var(--accent)] hover:text-[var(--accent-strong)] font-semibold px-2 py-1 rounded-lg hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] transition-colors cursor-pointer"
-                    title={t("播放 {p0} 全部作品", { p0: (artistName) })}
-                    aria-label={t("播放全部作品")}
                   >
-                    <Play size={12} fill="currentColor" />
-                    <span>{t("播放全部")}</span>
-                  </button>
+                    <Play size={16} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+                  </ActionCircleButton>
                 </>
               )}
             </div>

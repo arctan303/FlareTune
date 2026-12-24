@@ -14,6 +14,7 @@ import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
 import PageBackButton from './PageBackButton.jsx';
 import BatchSongBar from './catalog/BatchSongBar.jsx';
+import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 
 const TABS = [
   { key: 'songs', label: '歌曲' },
@@ -171,33 +172,30 @@ export default function PlayHistoryView({
         <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{t('播放历史')}</h1>
         <div className="discover-subpage-header__actions">
           {activeTab === 'songs' && hydratedSongs.length > 0 && (
-            <>
-              <button
-                type="button"
-                className={`secondary-button px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 ${isSelecting ? 'is-active' : ''}`}
+            <div className="action-btn-group">
+              <ActionCircleButton
+                icon={CheckSquare}
+                label={isSelecting ? t('退出多选') : t('多选')}
+                active={isSelecting}
+                pressed={isSelecting}
                 onClick={() => {
                   setIsSelecting((prev) => !prev);
                   setSelectedIds(new Set());
                 }}
-              >
-                <CheckSquare size={15} aria-hidden="true" />
-                <span>{isSelecting ? t('退出多选') : t('多选')}</span>
-              </button>
-              <button
-                type="button"
-                className="app-section-link"
+              />
+              <ActionCircleButton
+                label={t('播放全部')}
                 disabled={playableSongs.length === 0}
                 onClick={() => playSong(playableSongs[0], playableSongs)}
               >
-                <Play size={14} fill="currentColor" aria-hidden="true" />
-                <span>{t('播放全部')}</span>
-              </button>
-            </>
+                <Play size={16} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+              </ActionCircleButton>
+            </div>
           )}
           {tabCounts[activeTab] > 0 && (
             <button type="button" className="play-history-page__clear" onClick={handleClearCurrentTab}
               disabled={activeTab !== 'queues' && (saving || revision === null)}>
-              <Trash2 size={16} aria-hidden="true" />
+              <Trash2 size={14} aria-hidden="true" />
               <span>{t('清空历史')}</span>
             </button>
           )}
@@ -264,12 +262,14 @@ export default function PlayHistoryView({
               <p>{t('暂无播放历史')}</p>
             </div>
           ) : (
-            <div className="home-track-grid">
-              {hydratedSongs.map((song) => (
+            <div className="track-list track-list--detail full-song-list">
+              {hydratedSongs.map((song, index) => (
                 <TrackRow
                   key={song.id}
                   song={song}
                   songs={hydratedSongs}
+                  index={index}
+                  variant="detail"
                   showTrackSource={historyHasMixedSources}
                   showPlayCount={false}
                   currentSong={currentSong}

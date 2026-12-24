@@ -8,7 +8,8 @@ const EMPTY_LIST = Object.freeze([]);
 // Favorites carry refreshed metadata, but the queue entry owns the playback
 // resource. Replacing `audio_url` here (for example with the quality-less
 // favorite URL) reloads <audio> mid-play and leaves it stalled at 0:00.
-const PLAYBACK_OWNED_FIELDS = ['audio_url', 'capabilities', 'availability'];
+// `availability` 不属于播放地址：单曲级状态（如服务端下架 deleted）必须同步进队列与当前曲。
+const PLAYBACK_OWNED_FIELDS = ['audio_url', 'capabilities'];
 
 export function mergeFavoriteSongMetadata(song, favoriteSong) {
     if (!song || !favoriteSong) return song;

@@ -45,6 +45,59 @@
   font-weight: 600;
 }
 
+/* 统一完整歌曲列表：单列、桌面限宽 960px 整体居中，行版式与详情页一致 */
+.full-song-page {
+  width: 100%;
+  max-width: 960px;
+  margin-inline: auto;
+}
+
+.full-song-list {
+  width: 100%;
+  max-width: 960px;
+}
+
+.full-song-list .track-row__meta {
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.infinite-song-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 0 8px;
+}
+
+.infinite-song-footer[data-state="end"]:empty {
+  min-height: 28px;
+  padding: 0;
+}
+
+.infinite-song-footer__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.infinite-song-footer__retry {
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 8px;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.infinite-song-footer__retry:hover {
+  color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
 .local-playlist-empty {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -850,5 +903,5 @@ html[data-page-hidden='true'] .lazy-image:not([data-image-state='ready'])::after
   .track-row__number { display: none; }
   .track-row__cover { width: 48px !important; height: 48px !important; }
   .track-row__action { width: 44px; height: 44px; opacity: 1; }
-  .track-row__album { display: none; }
+  .track-row__album, .track-row__album-sep { display: none; }
 }

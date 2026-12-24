@@ -3,7 +3,7 @@ import { t } from '../i18n/index.js';
 import { authenticatedFetch } from './authenticatedFetch.js';
 import { getApiBaseUrl } from './apiBase.js';
 import { isPlayableSong, trackToSong } from '../utils.js';
-import { isExternalEntity, isUnifiedArtistId, parseEntitySource } from '../utils/musicSource.js';
+import { isExternalEntity, isGroupArtistId, isUnifiedArtistId, parseEntitySource } from '../utils/musicSource.js';
 import { AUTH_SESSION_INVALIDATED_EVENT, AUTH_SESSION_UPDATED_EVENT } from '../authNavigation.js';
 import { CATALOG_REVISION_EVENT } from './accountBrowseSync.js';
 import { quotaRetryAt, D1_QUOTA_CODE } from './d1Quota.js';
@@ -116,13 +116,16 @@ export async function resolveLocalArtist(name, signal) {
   return data.artist ?? null;
 }
 
-const comparableArtistName = name => name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+const exactArtistName = name => String(name || '').normalize('NFKC').trim().replace(/\s+/gu, ' ');
+const comparableArtistName = name => exactArtistName(name).toLowerCase();
 
 export async function resolveArtistByName(name, { source, signal } = {}) {
   if (source === 'local') return resolveLocalArtist(name, signal);
-  const expected = comparableArtistName(name);
+  const exactExpected = exactArtistName(name);
+  const expected = exactExpected.toLowerCase();
   if (!expected) return null;
   const matches = new Map();
+  const exactMatches = new Map();
   const cursors = new Set();
   let cursor;
   for (let page = 0; page < 3; page++) {
@@ -131,13 +134,32 @@ export async function resolveArtistByName(name, { source, signal } = {}) {
     for (const item of result.items) {
       if (!item || typeof item.name !== 'string' || comparableArtistName(item.name) !== expected) continue;
       const validIdentity = isUnifiedArtistId(item.id) && parseEntitySource(item.id) === item.source;
-      if (validIdentity && (!source || item.source === source)) matches.set(item.id, item);
+      if (validIdentity && (!source || item.source === source)) {
+        matches.set(item.id, item);
+        if (exactArtistName(item.name) === exactExpected) exactMatches.set(item.id, item);
+      }
     }
-    if (matches.size > 1) return null;
-    if (!result.nextCursor) return matches.values().next().value ?? null;
+    // Case-preserving spelling disambiguates case variants such as BESTie vs BESTiE,
+    // while two identical spellings still refuse to guess.
+    if (exactMatches.size > 1) return null;
+    if (!result.nextCursor) break;
     cursor = result.nextCursor;
     if (cursors.has(cursor)) break;
     cursors.add(cursor);
   }
-  return null;
+  if (exactMatches.size === 1) return exactMatches.values().next().value;
+  return matches.size === 1 ? matches.values().next().value : null;
+}
+
+export async function resolveArtistRouteTarget(artist) {
+  if (!artist || typeof artist.name !== 'string' || !artist.name.trim()) return artist;
+  const id = String(artist.id || '');
+  if (isUnifiedArtistId(id) || isGroupArtistId(id) || id.startsWith('yt:artist:')) return artist;
+  try {
+    const resolved = await resolveArtistByName(artist.name, { source: artist.source || undefined });
+    if (resolved && (isUnifiedArtistId(resolved.id) || isGroupArtistId(resolved.id))) {
+      return { ...artist, ...resolved };
+    }
+  } catch { /* Fall back to name-based navigation; the detail view retries resolution. */ }
+  return artist;
 }

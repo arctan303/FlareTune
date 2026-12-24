@@ -5,6 +5,8 @@ import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { useEnabledSearchSources, buildSourceWarningMap } from './search/SearchSourceFilterBar.jsx';
 import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
+import ActionCircleButton from './catalog/ActionCircleButton.jsx';
+import InfiniteSongLoader from './catalog/InfiniteSongLoader.jsx';
 import { formatSearchSourceWarning } from '../utils/musicSource.js';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
@@ -85,7 +87,7 @@ export default function DiscoverView({
     source: activeSourceParam,
     allowAll: true,
     sort: view === 'songs' ? songSort : '',
-    limit: view === 'songs' ? 30 : 16,
+    limit: view === 'songs' ? 40 : 16,
     enabled: view === 'overview' || view === 'songs',
   });
 
@@ -100,7 +102,7 @@ export default function DiscoverView({
     else if (view === 'songs') songs.retry();
     else { artists.retry(); albums.retry(); songs.retry(); }
   };
-  const sourceFilterButton = () => (
+  const sourceFilterButton = (extraProps = {}) => (
     <SourceFilterMenuButton
       sources={enabledSources}
       value={sourceFilter}
@@ -108,6 +110,7 @@ export default function DiscoverView({
       warningMap={discoverWarningMap}
       onRetry={retryDiscover}
       compact
+      {...extraProps}
     />
   );
 
@@ -166,58 +169,41 @@ export default function DiscoverView({
   if (view === 'songs') {
     return (
       <div className="app-page catalog-browser-page pb-24">
-        <PageBackButton onClick={() => navigateDiscover('overview')} className="mb-4" />
-        <header className="discover-subpage-header">
-          <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{t('全部歌曲')}</h1>
-          <div className="discover-subpage-header__actions">
-            {songs.items.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  className={`secondary-button px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 ${isSelecting ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setIsSelecting((prev) => !prev);
-                    setSelectedIds(new Set());
-                  }}
-                >
-                  <CheckSquare size={15} aria-hidden="true" />
-                  <span>{isSelecting ? t('退出多选') : t('多选')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="app-section-link"
-                  onClick={() => onPlaySong(songs.items[0], songs.items)}
-                >
-                  <Play size={14} fill="currentColor" aria-hidden="true" />
-                  <span>{t('播放全部')}</span>
-                </button>
-              </>
-            )}
-          </div>
-        </header>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-          {languagePillBar()}
-          <div className="flex items-center gap-2">
-            <div className="discover-sort-group" role="group" aria-label={t('排序方式')}>
-              <button
-                type="button"
-                className={`discover-sort-btn ${songSort === 'desc' ? 'is-active' : ''}`}
-                onClick={() => setSongSort('desc')}
-              >
-                {t('最新收录')}
-              </button>
-              <button
-                type="button"
-                className={`discover-sort-btn ${songSort === 'asc' ? 'is-active' : ''}`}
-                onClick={() => setSongSort('asc')}
-              >
-                {t('最早收录')}
-              </button>
-            </div>
-            {sourceFilterButton()}
+        <div className="full-song-page">
+        <div className="detail-page-topbar">
+          <PageBackButton onClick={() => navigateDiscover('overview')} />
+          <div className="detail-page-topbar__right action-btn-group">
+              {songs.items.length > 0 && (
+                <>
+                  <ActionCircleButton
+                    icon={CheckSquare}
+                    label={isSelecting ? t('退出多选') : t('多选')}
+                    active={isSelecting}
+                    pressed={isSelecting}
+                    onClick={() => {
+                      setIsSelecting((prev) => !prev);
+                      setSelectedIds(new Set());
+                    }}
+                  />
+                  <ActionCircleButton label={t('播放全部')} onClick={() => onPlaySong(songs.items[0], songs.items)}>
+                    <Play size={16} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+                  </ActionCircleButton>
+                </>
+              )}
+              {sourceFilterButton({
+                sortOptions: [
+                  { key: 'desc', label: t('最新收录'), checked: songSort === 'desc', onClick: () => setSongSort('desc') },
+                  { key: 'asc', label: t('最早收录'), checked: songSort === 'asc', onClick: () => setSongSort('asc') },
+                ],
+                sortActive: songSort !== 'desc',
+              })}
           </div>
         </div>
+        <header className="mb-5">
+          <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{t('全部歌曲')}</h1>
+        </header>
+
+        <div className="mb-6">{languagePillBar()}</div>
 
         {isSelecting && (
           <BatchSongBar
@@ -232,7 +218,7 @@ export default function DiscoverView({
 
         {songs.status === 'ready' && <CatalogRefreshStatus resource={songs} type="songs" />}
         {songs.status === 'loading' ? (
-          <CatalogSkeleton type="songs" overview={false} />
+          <CatalogSkeleton type="songs" overview={false} trackGridClassName="track-list track-list--detail full-song-list" />
         ) : songs.status === 'error' ? (
           <div className="app-inline-notice" role="alert">
             <span>{t('{p0}加载失败', { p0: t('歌曲') })}</span>
@@ -242,12 +228,14 @@ export default function DiscoverView({
           <p className="text-sm text-[var(--muted)]">{t('暂无{p0}', { p0: t('歌曲') })}</p>
         ) : (
           <>
-            <div className="home-track-grid">
-              {songs.items.map((song) => (
+            <div className="track-list track-list--detail full-song-list">
+              {songs.items.map((song, index) => (
                 <TrackRow
                   key={song.id}
                   song={song}
                   songs={songs.items}
+                  index={index}
+                  variant="detail"
                   showPlayCount={false}
                   currentSong={currentSong}
                   isPlaying={isPlaying}
@@ -262,20 +250,16 @@ export default function DiscoverView({
                 />
               ))}
             </div>
-            {songs.hasMore && (
-              <div className="mt-6">
-                <button
-                  type="button"
-                  className="secondary-button px-4 py-2"
-                  onClick={songs.loadMore}
-                  disabled={songs.loadingMore}
-                >
-                  {songs.loadingMore ? t('加载中…') : t('加载更多')}
-                </button>
-              </div>
-            )}
+            <InfiniteSongLoader
+              enabled={songs.status === 'ready' && songs.items.length > 0}
+              hasMore={songs.hasMore}
+              loadingMore={songs.loadingMore}
+              onLoadMore={() => songs.loadMore()}
+              resetKey={`${language}:${sourceFilter}:${songSort}`}
+            />
           </>
         )}
+        </div>
       </div>
     );
   }

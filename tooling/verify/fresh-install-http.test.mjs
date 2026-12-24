@@ -169,8 +169,8 @@ test('artist photo routes match a catalog recording and let normal members choos
   assert.equal(early.photos.length, 1, JSON.stringify(seen));
   assert.equal(visited.coverUrl, early.primary);
   assert.equal(early.photos[0].credit, 'Fixture Credit');
-  assert.ok(early.primary.startsWith(`/media/artist-photos/${autoId}/`));
-  assert.ok(await MEDIA_BUCKET.head(`media/${early.primary.slice('/media/'.length)}`));
+  assert.ok(early.primary.startsWith(`/media/artist-photos/${autoId}?v=`));
+  assert.ok(await MEDIA_BUCKET.head(`media/artist-photos/${autoId}`));
   const before = seen.length;
   const again = await inspect(await call(old, { session: member }), 200);
   assert.equal(again.primary, early.primary);
@@ -195,12 +195,18 @@ test('artist photo routes match a catalog recording and let normal members choos
   const candidates = await inspect(await call(`${linkPath}?q=Fixture+Singer`, memberRead), 200);
   assert.ok(candidates.artists.some(artist => artist.id === linkedId && artist.canonicalArtistId === linkedId));
   await inspect(await call(linkPath, { method: 'PUT', body: { artistId: linkedId, canonicalArtistId: autoId, expectedRevision: 0 } }), 401);
-  assert.deepEqual(await writeLink(autoId, 0, member), { revision: 1, links: { [linkedId]: autoId } });
+  const firstLink = await writeLink(autoId, 0, member);
+  assert.equal(firstLink.revision, 1);
+  const groupId = firstLink.links[linkedId];
+  assert.match(groupId, /^art_grp_[0-9a-f-]{36}$/u);
+  assert.equal(firstLink.links[autoId], groupId);
   const grouped = await inspect(await call(`/api/artists/${linkedId}`, { session: admin }), 200);
-  assert.equal(grouped.canonicalArtistId, autoId);
+  assert.equal(grouped.canonicalArtistId, groupId);
   assert.equal(grouped.coverUrl, early.primary);
-  assert.deepEqual(grouped.artistAliases.map(artist => artist.id), [autoId, linkedId]);
-  assert.deepEqual(await writeLink(null, 1, member), { revision: 2, links: {} });
+  assert.deepEqual([...grouped.artistAliases.map(artist => artist.id)].sort(), [autoId, linkedId].sort());
+  const afterUnlink = await writeLink(null, 1, member);
+  assert.equal(afterUnlink.revision, 2);
+  assert.equal(afterUnlink.links[linkedId], undefined);
   assert.deepEqual((await inspect(await call(`/api/artist-photo?id=${noResultId}`, { session: member }), 200)).photos, []);
   await inspect(await call(`/api/artists/${noResultId}?visit=1`, memberVisit), 200);
   await inspect(await call(`/api/artists/${noResultId}?visit=1`, memberVisit), 200);
@@ -241,7 +247,10 @@ test('artist photo routes match a catalog recording and let normal members choos
   assert.equal(replaced.revision, 2);
   assert.notEqual(replaced.photos[0].url, chosen.photos[0].url);
   assert.equal(replaced.photos[0].source, 'upload');
-  assert.equal((await call(chosen.photos[0].url, { session: member })).status, 404);
+  // 固定文件名覆盖写：旧 ?v= 地址仍命中同一 R2 对象，并返回覆盖后的最新字节。
+  const staleUrlResponse = await call(chosen.photos[0].url, { session: member });
+  assert.equal(staleUrlResponse.status, 200);
+  assert.deepEqual(Buffer.from(await staleUrlResponse.arrayBuffer()), rgba);
   const current = await call(replaced.photos[0].url, { session: member });
   assert.equal(current.status, 200);
   assert.deepEqual(Buffer.from(await current.arrayBuffer()), rgba);

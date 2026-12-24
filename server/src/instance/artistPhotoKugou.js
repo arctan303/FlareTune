@@ -99,7 +99,8 @@ async function probeImage(fetcher, url, signal) {
 }
 
 export async function findKugouArtistPhotos(fetcher, name, { titles = [], exactArtistId, auto = false, signal, onPartialFailure } = {}) {
-  const id = kugouArtistId(exactArtistId) || await resolveArtist(fetcher, name, titles, signal, auto);
+  const pinnedId = kugouArtistId(exactArtistId);
+  const id = pinnedId || await resolveArtist(fetcher, name, titles, signal, auto);
   if (!id) return [];
   const payload = await readArtistPhotoSourceJson(fetcher, authorImages, {
     fields_pack: 'allimages', authorimg_type: '2,3', entity_id: id,
@@ -107,8 +108,9 @@ export async function findKugouArtistPhotos(fetcher, name, { titles = [], exactA
   if (payload?.status !== 1 || !Array.isArray(payload.data)) throw new Error('Kugou artist photos unavailable');
   const author = payload.data.find(row => kugouArtistId(row?.base?.author_id) === id);
   const authorName = author?.base?.author_name;
-  if (typeof authorName !== 'string' || authorName.length > 200 || normalizeSearchText(authorName) !== normalizeSearchText(name)) return [];
-  if (!Array.isArray(author.imgs)) throw new Error('Kugou artist images unavailable');
+  if (typeof authorName !== 'string' || authorName.length > 200 || (!pinnedId && normalizeSearchText(authorName) !== normalizeSearchText(name))) return [];
+  // 部分歌手在酷狗没有官方写真集（extend 只返回 base.avatar），属于正常无图而非源故障。
+  if (!Array.isArray(author.imgs)) return [];
   const pictures = author.imgs.flatMap(photo => {
     if (photo?.type !== 2 && photo?.type !== 3) return [];
     const url = kugouImageUrl(photo.file);

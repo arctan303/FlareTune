@@ -6,15 +6,16 @@ import { t } from '../i18n/index.js';
 import React from 'react';
 import { CheckSquare, FolderPlus, ListPlus, Pause, Play, Shuffle, UserRound } from 'lucide-react';
 import { readAlbum, peekCachedAlbum } from '../services/catalogRead.js';
+import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js';
 import { enqueueWithFeedback, playShuffledWithFeedback } from '../services/playerActions.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { useUIStore } from '../store/useUIStore.js';
 import CollectionDetailSkeleton from './catalog/CollectionDetailSkeleton.jsx';
-import { SettingsButton } from './SettingsControls.jsx';
 import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
 import BatchSongBar from './catalog/BatchSongBar.jsx';
 import CollectionDetailPage from './catalog/CollectionDetailPage.jsx';
+import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 import PageBackButton from './PageBackButton.jsx';
 import { isPlayableSong, resolveCoverUrl } from '../utils.js';
 import { libraryEntityReference } from '../personalLibrary.js';
@@ -24,6 +25,8 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
   const session = useUIStore(state => state.authSession);
   const playbackCollectionKey = usePlayerStore(state => state.playbackCollectionKey);
   const sourceRevision = useMusicSourcesRevision();
+  // 订阅源可用性变化，确保下方 firstPlayableSong 与「播放全部」入口在源开关后立即重算。
+  useSourceAvailabilityRevision();
   const isExternalAlbum = isExternalEntity(id);
   const albumRevision = isExternalAlbum ? sourceRevision : 0;
   const cachedAlbum = peekCachedAlbum(id);
@@ -77,7 +80,7 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
   if (current.status === 'error' || !album) return <div className="app-page state-panel" role="alert">
     <div className="detail-page-topbar mb-4"><PageBackButton onClick={onBack} />
       {libraryRef && <CatalogDetailMenu key={menuKey} session={session} libraryRef={libraryRef} />}</div>
-    <p>{t('专辑暂时无法打开。')}</p><SettingsButton onClick={() => setRetry(value => value + 1)}>{t('重试')}</SettingsButton>
+    <p>{t('专辑暂时无法打开。')}</p><button type="button" className="consumer-secondary-btn" onClick={() => setRetry(value => value + 1)}>{t('重试')}</button>
   </div>;
 
   const firstPlayableSong = songs.find(isPlayableSong);
@@ -142,12 +145,6 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
             firstPlayableSong && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
             songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(songs, e, playbackOptions) },
             songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: (e) => onAddToPlaylist(songs, e) },
-            songs.length > 0 && {
-              key: 'select',
-              label: isSelecting ? t('退出多选') : t('多选管理'),
-              icon: CheckSquare,
-              onClick: () => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); },
-            },
             artistTarget && { key: 'artist', label: t('查看歌手'), icon: UserRound, onClick: openArtist },
           ]}
         />
@@ -177,11 +174,22 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
       )}
     >
       {current.refreshing && <p role="status" className="mb-4 text-sm text-[var(--muted)]">{t('刷新中…')}</p>}
-      {current.error && <div className="app-inline-notice mb-4" role="alert"><span>{t("专辑暂时无法打开。")}</span><SettingsButton onClick={() => setRetry(value => value + 1)}>{t('重试')}</SettingsButton></div>}
+      {current.error && <div className="app-inline-notice mb-4" role="alert"><span>{t("专辑暂时无法打开。")}</span><button type="button" className="consumer-secondary-btn" onClick={() => setRetry(value => value + 1)}>{t('重试')}</button></div>}
       {album.sourceWarnings?.length > 0 && (
         <div role="status" className="app-inline-notice mb-4">
           <span>{t('部分音源暂不可用。')}</span>
           <button type="button" className="app-section-link" onClick={() => setRetry(value => value + 1)}>{t('重试')}</button>
+        </div>
+      )}
+      {songs.length > 0 && (
+        <div className="detail-list-actions">
+          <ActionCircleButton
+            icon={CheckSquare}
+            label={isSelecting ? t('退出多选') : t('多选')}
+            active={isSelecting}
+            pressed={isSelecting}
+            onClick={() => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); }}
+          />
         </div>
       )}
       {isSelecting && (

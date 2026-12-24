@@ -43,6 +43,8 @@ function detail(kind = 'regular', mutations = {}, catalogSongs = songs) {
       './PlaylistEditableTracks.jsx': 'editor',
       './PageBackButton.jsx': 'back', './PlaylistCover': 'cover', './TrackRow': 'track', './UserImageEditor.jsx': 'image-editor',
       './catalog/BatchSongBar.jsx': 'batch', './catalog/DetailMoreMenu.jsx': 'menu',
+      './ArtistSourceFilterButton.jsx': 'source-filter',
+      './catalog/ActionCircleButton.jsx': 'action-btn',
       './PlaylistDetailSupport.jsx': { cleanPlaylistDescription: value => value, PendingPlaylistDetail: 'pending', PlaylistDescriptionDrawer: 'description' },
       '../accountPlaylists.js': { accountPlaylistsStore: { getState: () => store } },
       '../services/playerActions.js': { enqueueWithFeedback: (list, _event, options) => capture(options, 'enqueue', ids(list)),
@@ -55,15 +57,20 @@ function detail(kind = 'regular', mutations = {}, catalogSongs = songs) {
   });
   const all = type => flatten(harness.render(props)).filter(node => node.type === type).map(node => node.props);
   const item = key => all('menu').flatMap(menu => menu.items).find(option => option.key === key);
-  const button = label => all('button').find(btn => btn['aria-label'] === label);
-  return { props, all, calls, origins, item, button, unmount: harness.unmount };
+  const button = label => all('button').find(btn => btn['aria-label'] === label) || all('action-btn').find(btn => btn.label === label);
+  const filter = () => all('source-filter')[0];
+  const sortItem = key => filter()?.sortOptions?.find(option => option.key === key);
+  return { props, all, calls, origins, item, button, filter, sortItem, unmount: harness.unmount };
 }
 
-test('ordinary FT playlists keep editing and favorites stay read-only for details', () => {
+test('ordinary FT playlists keep editing and favorites stay read-only for details, with play/sort/source moved out of the more menu', () => {
   for (const kind of ['regular', 'favorite']) {
     const view = detail(kind);
     assert.equal(Boolean(view.item('edit')), kind === 'regular');
     assert.equal(view.item('sync'), undefined);
+    for (const moved of ['play', 'shuffle', 'select', 'reverse', 'source-youtube']) assert.equal(view.item(moved), undefined);
+    assert.ok(view.button('多选'));
+    assert.ok(view.filter());
     view.unmount();
   }
 });
@@ -83,16 +90,17 @@ test('500 mixed songs remain distinct, searchable by credits, and keep their sto
 });
 
 test('play, shuffle, enqueue and row click use the visible playable queue, even if a larger queue is active', () => {
-  const { all, calls, origins, item, button, unmount } = detail();
-  item('source-youtube').onClick();
+  const { all, calls, origins, item, button, filter, sortItem, unmount } = detail();
+  filter().onChange('youtube');
   button('在歌单中搜索').onClick();
   all('input')[0].onChange({ target: { value: 'jay november' } });
-  item('reverse').onClick();
+  sortItem('reverse').onClick();
+  assert.equal(filter().sortActive, true);
   const rows = all('track');
   assert.deepEqual(rows.map(row => row.song.id), ['remote', 'missing', 'trk_youtube_legacy']);
   const expected = ['remote', 'trk_youtube_legacy'];
   button('播放全部歌曲').onClick();
-  item('shuffle').onClick();
+  button('随机播放').onClick();
   item('enqueue').onClick();
   rows[2].playSong(rows[2].song, rows[2].songs);
   assert.deepEqual(calls, [['play', 'remote', expected], ['shuffle', expected], ['enqueue', expected], ['play', 'trk_youtube_legacy', expected]]);
@@ -100,19 +108,20 @@ test('play, shuffle, enqueue and row click use the visible playable queue, even 
   all('input')[0].onChange({ target: { value: 'no matches' } });
   assert.equal(all('track').length, 0);
   assert.equal(item('play'), undefined);
-  assert.equal(item('select'), undefined);
+  assert.equal(button('多选'), undefined);
   all('input')[0].onChange({ target: { value: '' } });
   assert.equal(all('track').length, 3);
   unmount();
 });
 
 test('favorite multi-select prunes hidden selections and removes unavailable songs by ID with the displayed revision', async () => {
-  const { all, calls, item, button, unmount } = detail('favorite');
+  const { all, calls, item, button, filter, unmount } = detail('favorite');
   assert.equal(item('edit'), undefined);
   assert.equal(item('delete'), undefined);
-  item('select').onClick();
+  button('多选').onClick();
+  assert.equal(button('退出多选').pressed, true);
   all('batch')[0].onToggleSelectAll();
-  item('source-youtube').onClick();
+  filter().onChange('youtube');
   button('在歌单中搜索').onClick();
   all('input')[0].onChange({ target: { value: '周杰伦' } });
   const batch = all('batch')[0];
@@ -124,8 +133,8 @@ test('favorite multi-select prunes hidden selections and removes unavailable son
 });
 
 test('the regular playlist draft always uses complete membership, keeps unavailable IDs and can be cancelled', async () => {
-  const { all, calls, item, button, unmount } = detail();
-  item('source-local').onClick();
+  const { all, calls, item, button, filter, unmount } = detail();
+  filter().onChange('local');
   item('edit').onClick();
   assert.deepEqual(ids(all('editor')[0].songs), ids(songs));
   all('editor')[0].onRemoveSong('local');
@@ -142,10 +151,10 @@ test('the regular playlist draft always uses complete membership, keeps unavaila
 
 test('a stale removal refreshes membership once without reapplying the delete or carrying filters across details', async () => {
   let deletes = 0;
-  const { all, calls, item, props, unmount } = detail('regular', {
+  const { all, calls, filter, props, unmount } = detail('regular', {
     removeSongs: async () => { deletes++; throw Object.assign(new Error('conflict'), { status: 409 }); },
   });
-  item('source-local').onClick();
+  filter().onChange('local');
   const row = all('track')[0];
   assert.equal(await row.onRemove(row.song), false);
   assert.equal(deletes, 1);
@@ -155,8 +164,8 @@ test('a stale removal refreshes membership once without reapplying the delete or
   unmount();
 });
 
-test('the playlist top-bar search clears and closes with Escape while composing, and the source menu reports its checked state', () => {
-  const { all, item, button, unmount } = detail();
+test('the playlist top-bar search clears and closes with Escape while composing, and the filter menu reports its checked state', () => {
+  const { all, button, filter, unmount } = detail();
   button('在歌单中搜索').onClick();
   all('input')[0].onChange({ target: { value: '周杰伦' } });
   assert.equal(all('track').length, 4);
@@ -167,10 +176,12 @@ test('the playlist top-bar search clears and closes with Escape while composing,
   assert.equal(all('input').length, 0);
   assert.ok(button('在歌单中搜索'));
   assert.equal(all('track').length, songs.length);
-  item('source-youtube').onClick();
-  assert.equal(item('source-youtube').checked, true);
-  assert.equal(item('source-local').checked, false);
+  assert.equal(filter().value, 'all');
+  filter().onChange('youtube');
+  assert.equal(filter().value, 'youtube');
   assert.deepEqual(all('track').map(row => row.song.id), ['trk_youtube_legacy', 'missing', 'remote']);
+  filter().onChange('all');
+  assert.equal(filter().value, 'all');
   unmount();
 });
 

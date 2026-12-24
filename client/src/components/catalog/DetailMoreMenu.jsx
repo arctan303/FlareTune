@@ -45,9 +45,9 @@ export default function DetailMoreMenu({
         aria-expanded={open}
         aria-label={label}
         title={label}
-        className={`detail-topbar-icon-btn ${open ? 'is-open' : ''} ${buttonClassName}`}
+        className={`app-section-icon-btn ${open ? 'is-open' : ''} ${buttonClassName}`.trim()}
       >
-        <TriggerIcon size={19} aria-hidden="true" />
+        <TriggerIcon size={18} aria-hidden="true" />
       </button>
       {open && (
         <FloatingTrackMenu

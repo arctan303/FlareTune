@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import usePlaylistEditor from '../hooks/usePlaylistEditor.js';
 import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js';
-import { sourceLabel } from '../utils/catalogIdentity.js';
 import { listHasMixedSources } from '../utils/musicSource.js';
 import { playlistSongView } from '../utils/playlistSongView.js';
 import PlaylistEditableTracks from './PlaylistEditableTracks.jsx';
@@ -27,6 +26,9 @@ import PageBackButton from './PageBackButton.jsx';
 import PlaylistCover from './PlaylistCover';
 import BatchSongBar from './catalog/BatchSongBar.jsx';
 import DetailMoreMenu from './catalog/DetailMoreMenu.jsx';
+import ActionCircleButton from './catalog/ActionCircleButton.jsx';
+import InfiniteSongLoader from './catalog/InfiniteSongLoader.jsx';
+import SourceFilterMenuButton from './ArtistSourceFilterButton.jsx';
 import {
     cleanPlaylistDescription,
     PendingPlaylistDetail,
@@ -89,10 +91,13 @@ export default function PlaylistDetailView({
     const [isSorting, setIsSorting] = React.useState(false);
 
     const handleLoadMore = async () => {
-        if (!onLoadMoreLibrarySongs || isLoadingMore || isSorting) return;
+        if (!onLoadMoreLibrarySongs || isLoadingMore || isSorting) return true;
         setIsLoadingMore(true);
         try {
-            await onLoadMoreLibrarySongs();
+            const result = await onLoadMoreLibrarySongs();
+            return result !== false;
+        } catch {
+            return false;
         } finally {
             setIsLoadingMore(false);
         }
@@ -251,19 +256,9 @@ export default function PlaylistDetailView({
         onClick: () => setViewSort(opt.key),
     }));
 
-    const sourceMenuItems = isPersonalPlaylist && (sources.length > 1 || sourceFilter) ? [
-        { key: 'div-source', divider: true },
-        ...['', ...sources].map((key) => ({
-            key: `source-${key || 'all'}`,
-            label: !key ? t('全部来源') : sourceLabel(key),
-            checked: sourceFilter === key,
-            onClick: () => setSourceFilter(key),
-        })),
-    ] : [];
+    const filterSourceList = isPersonalPlaylist && (sources.length > 1 || sourceFilter) ? sources : [];
 
     const moreMenuItems = [
-        playable.length > 0 && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
-        playable.length > 0 && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
         playable.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(playable, e, playbackOptions) },
         isDailyRecommend && onRefreshDailyRecommend && {
             key: 'refresh',
@@ -272,20 +267,12 @@ export default function PlaylistDetailView({
             disabled: isRefreshingDailyRecommend || isDailyRecommendCoolingDown,
             onClick: onRefreshDailyRecommend,
         },
-        sortedSongs.length > 0 && {
-            key: 'select',
-            label: isSelecting ? t('退出多选') : t('多选管理'),
-            icon: CheckSquare,
-            onClick: () => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); },
-        },
         isPersonalPlaylist && playlist?.kind === 'regular' && {
             key: 'edit',
             label: t('编辑歌单'),
             icon: Pencil,
             onClick: () => { setIsSelecting(false); setSelectedIds(new Set()); handleStartEdit(); },
         },
-        ...(playlistSongs.length > 1 ? [{ key: 'div-sort', divider: true }, ...sortMenuItems] : []),
-        ...sourceMenuItems,
         isPersonalPlaylist && playlist?.kind === 'regular' && { key: 'div-danger', divider: true },
         isPersonalPlaylist && playlist?.kind === 'regular' && {
             key: 'delete',
@@ -301,7 +288,7 @@ export default function PlaylistDetailView({
             {!isViewingPlaylist && <PendingPlaylistDetail loadState={loadState} onClose={onClose} onRetry={onRetry} headingRef={headingRef} />}
             {isViewingPlaylist && (
                 <div className={`app-page playlist-detail detail-page-shell pb-24 w-full ${leaving ? 'playlist-detail-leave' : 'playlist-detail-enter'}`}>
-                        {/* 顶部导航栏：左返回，右最多 2 钮（搜索展开 + 三点菜单收纳排序与来源） */}
+                        {/* 顶部导航栏：左返回，右搜索展开 + 低频三点菜单（排序与来源外移到列表工具行） */}
                         <div className="detail-page-topbar">
                             <PageBackButton onClick={onClose} />
                             {!isEditing && (
@@ -338,15 +325,12 @@ export default function PlaylistDetailView({
                                                 </button>
                                             </div>
                                         ) : (
-                                            <button
-                                                type="button"
+                                            <ActionCircleButton
+                                                icon={Search}
+                                                iconSize={16}
+                                                label={t('在歌单中搜索')}
                                                 onClick={() => setSearchOpen(true)}
-                                                className="detail-more-trigger"
-                                                aria-label={t('在歌单中搜索')}
-                                                title={t('在歌单中搜索')}
-                                            >
-                                                <Search size={18} aria-hidden="true" />
-                                            </button>
+                                            />
                                         )
                                     )}
                                     <DetailMoreMenu items={moreMenuItems} />
@@ -502,18 +486,27 @@ export default function PlaylistDetailView({
 
                             {/* 右侧单列曲目列表 */}
                             <div className="detail-split-layout__main custom-scrollbar">
-                            {isPersonalPlaylist && !isEditing && sourceFilter && (
-                                <div className="mb-3 flex items-center gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => setSourceFilter('')}
-                                        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-raised)] border border-[var(--line)] px-3 py-1 text-xs font-medium text-[var(--ink)] hover:border-[var(--line-strong)] cursor-pointer"
-                                    >
-                                        <span>{sourceLabel(sourceFilter)}</span>
-                                        <X size={13} aria-hidden="true" />
-                                    </button>
-                                </div>
-                            )}
+                                {!isEditing && (playlistSongs.length > 0 || filterSourceList.length > 0) && (
+                                    <div className="detail-list-actions">
+                                        {sortedSongs.length > 0 && (
+                                            <ActionCircleButton
+                                                icon={CheckSquare}
+                                                label={isSelecting ? t('退出多选') : t('多选')}
+                                                active={isSelecting}
+                                                pressed={isSelecting}
+                                                onClick={() => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); }}
+                                            />
+                                        )}
+                                        <SourceFilterMenuButton
+                                            sources={filterSourceList}
+                                            value={sourceFilter || 'all'}
+                                            onChange={(next) => setSourceFilter(next === 'all' ? '' : next)}
+                                            sortOptions={playlistSongs.length > 1 ? sortMenuItems : []}
+                                            sortActive={isLibraryCategory ? currentSort !== 'desc' : viewSort !== 'default'}
+                                            ariaLabel={t('筛选')}
+                                        />
+                                    </div>
+                                )}
                                 {isDailyRecommend && dailyRecommendationError && (
                                     <div className="app-inline-notice mb-4" role="alert">
                                         <span>{t(dailyRecommendationError)}</span>
@@ -570,24 +563,14 @@ export default function PlaylistDetailView({
                                                 />
                                             ))}
                                         </div>
-                                        {isLibraryCategory && pagination?.hasMore && (
-                                            <div className="py-6 flex justify-center">
-                                                <button
-                                                    type="button"
-                                                    onClick={handleLoadMore}
-                                                    disabled={isLoadingMore || isSorting}
-                                                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-raised)] text-[var(--ink)] transition-all cursor-pointer disabled:opacity-60"
-                                                >
-                                                    {isLoadingMore ? (
-                                                        <>
-                                                            <Loader2 size={14} className="animate-spin text-[var(--accent)]" />
-                                                            <span>{t("加载中...")}</span>
-                                                        </>
-                                                    ) : (
-                                                        <span>{t("加载更多")}</span>
-                                                    )}
-                                                </button>
-                                            </div>
+                                        {isLibraryCategory && (
+                                            <InfiniteSongLoader
+                                                enabled={!isEditing && !isSorting}
+                                                hasMore={Boolean(pagination?.hasMore)}
+                                                loadingMore={isLoadingMore}
+                                                onLoadMore={handleLoadMore}
+                                                resetKey={`${playlist?.id}:${currentSort}`}
+                                            />
                                         )}
                                     </>
                             ) : isPersonalPlaylist && playlistSongs.length > 0 ? (

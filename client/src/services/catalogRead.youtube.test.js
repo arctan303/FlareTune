@@ -138,3 +138,28 @@ test('a later same-named artist or an unavailable source prevents guessing a leg
     await assert.rejects(resolveArtistByName('Same Artist'), /all requested sources/u);
   } finally { globalThis.fetch = original; }
 });
+
+test('case-preserving spelling disambiguates case variants while identical duplicates stay ambiguous', async () => {
+  const original = globalThis.fetch;
+  const bestie = { id: 'art_kugou_91411', source: 'kugou', name: 'BESTie' };
+  const variants = [
+    { id: 'art_kugou_8704519', source: 'kugou', name: 'BESTiE' },
+    bestie,
+    { id: 'art_kugou_17537573', source: 'kugou', name: 'Bestie' },
+  ];
+  let duplicateExact = false;
+  globalThis.fetch = async () => Response.json({
+    ok: true,
+    data: {
+      artists: duplicateExact ? [bestie, { ...bestie, id: 'art_kugou_99999' }] : variants,
+      nextCursor: null,
+    },
+  });
+  try {
+    assert.deepEqual(await resolveArtistByName('BESTie', { source: 'kugou' }), bestie);
+    assert.deepEqual(await resolveArtistByName('Bestie', { source: 'kugou' }), variants[2]);
+    assert.equal(await resolveArtistByName('bestie', { source: 'kugou' }), null);
+    duplicateExact = true;
+    assert.equal(await resolveArtistByName('BESTie', { source: 'kugou' }), null);
+  } finally { globalThis.fetch = original; }
+});

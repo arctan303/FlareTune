@@ -130,3 +130,60 @@ test('togglePlay on a paused disabled-source current song advances to playable s
   usePlayerStore.getState().togglePlay();
   assert.equal(usePlayerStore.getState().currentSong.id, l1.id, 'pressing play starts next playable instead of grey current');
 });
+
+test('persist merge restores grey currentSong by stream reference so refresh does not drop queue context', () => {
+  const y1 = yt('persist1');
+  y1.availability = { status: 'source_disabled', reason: 'SOURCE_DISABLED' };
+  const merge = usePlayerStore.persist?.getOptions?.().merge;
+  assert.equal(typeof merge, 'function');
+  const merged = merge({ currentSong: y1, playlist: [y1], volume: 0.5 }, { currentSong: null, playlist: [] });
+  assert.equal(merged.currentSong.id, y1.id, 'grey persisted currentSong is kept by hasStreamReference');
+  assert.equal(merged.playlist.length, 1);
+});
+
+test('playPrev on grey current with no playable song before it pauses instead of jumping forward', () => {
+  const y1 = yt('prev1'), l1 = local('prev2');
+  setupQueue([y1, l1], y1);
+  applySourceStatus('youtube', { enabled: false });
+  usePlayerStore.setState({ currentSong: y1, isPlaying: true, shouldAutoPlay: true });
+  usePlayerStore.getState().playPrev();
+  const state = usePlayerStore.getState();
+  assert.equal(state.currentSong.id, y1.id, 'does not skip forward to later playable song');
+  assert.equal(state.isPlaying, false);
+});
+
+test('natural queue end on sequence without continuation resets progress and currentTime', () => {
+  const l1 = local('end1');
+  const audio = setupQueue([l1], l1);
+  usePlayerStore.setState({ playMode: 'sequence', progress: 12 });
+  audio.currentTime = 12;
+  usePlayerStore.getState().playNext({ type: 'ended', stopPropagation() {} });
+  assert.equal(usePlayerStore.getState().isPlaying, false);
+  assert.equal(usePlayerStore.getState().progress, 0);
+  assert.equal(audio.currentTime, 0);
+});
+
+test('appendQueueContinuation skips grey head, does not consume resume on all-grey batch, and plays first playable', () => {
+  const l1 = local('cont1');
+  setupQueue([l1], l1);
+  applySourceStatus('youtube', { enabled: false });
+  usePlayerStore.setState({ playMode: 'sequence', isPlaying: false, shouldAutoPlay: false });
+
+  const unregister = usePlayerStore.getState().registerQueueContinuation({ onQueueEnd: () => true });
+  try {
+    // prepare() 让 continuation.canResume() 为 true（模拟自动续播待恢复窗口）。
+    usePlayerStore.getState().setQueueSequence();
+    const greyA = yt('contGreyA'), greyB = yt('contGreyB');
+    const allGrey = usePlayerStore.getState().appendQueueContinuation([greyA, greyB], { resume: true });
+    assert.equal(allGrey.added.length, 2, 'grey tracks may still be appended to queue structure');
+    assert.equal(usePlayerStore.getState().currentSong.id, l1.id, 'all-grey continuation does not replace currentSong');
+
+    const l2 = local('cont2');
+    usePlayerStore.getState().appendQueueContinuation([greyA], { resume: true });
+    // 若上一批消费了 continuation，下面这次带可播歌的 resume 就不会自动恢复播放。
+    usePlayerStore.getState().appendQueueContinuation([l2], { resume: true });
+    assert.equal(usePlayerStore.getState().currentSong.id, l2.id, 'unconsumed continuation resumes on first playable song');
+  } finally {
+    unregister();
+  }
+});

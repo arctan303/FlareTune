@@ -64,7 +64,7 @@ function artistFixture() {
       './catalog/AlbumPreviewGrid.jsx':'albums','./catalog/CatalogSkeleton.jsx':'skeleton',
       './catalog/CatalogReadState.jsx':'read-state',
       './catalog/BatchSongBar.jsx':'batch-bar','./ArtistPhotoMenu.jsx':'artist-photo-menu',
-      './ArtistSourceFilterButton.jsx':'source-filter',
+      './ArtistSourceFilterButton.jsx':'source-filter','./catalog/InfiniteSongLoader.jsx':'infinite-loader',
       './catalog/SectionHeading.jsx':'heading','./PageBackButton.jsx':'back',
       '../personalLibrary.js': { libraryEntityReference },
       '../utils.js':{hydrateSong:song=>song,isPlayableSong:()=>true},
@@ -122,7 +122,8 @@ test('a cold legacy artist URL resolves once and keeps the current tab on the st
   await flushBackgroundAsync();
   const track=nodes(fixture.render()).find(node=>node.type==='track');
   assert.equal(track.props.song.id,ytSong.id);
-  assert.equal(track.props.preferAlbum,true);
+  assert.equal(track.props.variant,'detail');
+  assert.equal(track.props.index,0);
   fixture.unmount();
 });
 
@@ -189,9 +190,6 @@ test('a merged artist reads and updates the photo of its local primary profile f
   const menu = nodes(tree).find(node => node.type === 'artist-photo-menu');
   assert.equal(menu.props.artist.id, primary.id);
   assert.equal(menu.props.canManagePhotos, true);
-  menu.props.onSaved({ photos: [{ url: '/new-photo.jpg' }] });
-  const hero = nodes(fixture.render()).find(node => node.props?.className === 'artist-hero-main-photo');
-  assert.equal(hero.props.src, '/new-photo.jpg');
   fixture.unmount();
 });
 

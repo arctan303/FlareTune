@@ -44,7 +44,6 @@ export function parseExactHttpsOrigins(text) {
 
 export function adminErrorMessage(error) {
   if (error?.code === 'SELF_DELETE_FORBIDDEN') return '不能删除当前登录的管理员账号。';
-  if (error?.status === 404) return '该账号已不存在，请刷新列表。';
   if (error?.status === 409) return '内容已被其他会话更改，或该账号是最后一位可用管理员。请刷新后确认。';
   if (error?.status === 401) return '会话已失效，请重新登录。';
   if (error?.status === 403) return '当前账号没有管理员权限。';

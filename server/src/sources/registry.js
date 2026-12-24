@@ -173,7 +173,7 @@ export function formatUnifiedArtist(row) {
   const savedMetadata = row.metadata ?? safeJsonParse(row.metadata_json, {});
   const { artistPhotos, ...metadata } = savedMetadata || {};
   const picture = artistPhotos?.photo;
-  const photo = artistPhotoPath(row.id, picture?.ref);
+  const photo = artistPhotoPath(row.id, picture?.ref, artistPhotos?.revision);
   const thumbnailUrl = formatCoverUrl(row.thumbnail_ref);
   if (photo && ['commons', 'kugou'].includes(picture.source)) {
     const { source, credit, license, licenseUrl, pageUrl } = picture;

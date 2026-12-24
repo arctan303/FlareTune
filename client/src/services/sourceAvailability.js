@@ -54,6 +54,12 @@ const songSource = (song) => {
   return match ? normalizeId(match[1]) : 'local';
 };
 
+const entryConnected = (payload) => {
+  if (typeof payload?.connected === 'boolean') return payload.connected;
+  if (typeof payload?.account?.connected === 'boolean') return payload.account.connected;
+  return null;
+};
+
 export function normalizeSourceAvailability(payload) {
   if (!payload || typeof payload !== 'object') return 'available';
   const status = String(payload.status || 'ready');
@@ -61,7 +67,16 @@ export function normalizeSourceAvailability(payload) {
     return 'source_disabled';
   }
   if (status === 'auth_expired' || payload.authExpired) return 'auth_expired';
-  if (status === 'error' || status === 'temporarily_unavailable' || payload.needsReconnect) {
+  // 与后端对齐：外部源 status='ready' 但未连接/无凭证（connected:false、unconfigured）时，
+  // 曲目服务端可用性同样是 temporarily_unavailable，而不是可点播的 available。
+  if (
+    status === 'error'
+    || status === 'temporarily_unavailable'
+    || status === 'unconfigured'
+    || payload.needsReconnect
+    || payload.hasCredentials === false
+    || entryConnected(payload) === false
+  ) {
     return 'temporarily_unavailable';
   }
   return 'available';
@@ -80,9 +95,7 @@ export function applySourceStatus(sourceId, payload) {
   if (!id || id === 'local') return false;
   const nextStatus = normalizeSourceAvailability(payload);
   const nextEpoch = payload?.epoch ?? null;
-  const nextConnected = typeof payload?.connected === 'boolean'
-    ? payload.connected
-    : (typeof payload?.account?.connected === 'boolean' ? payload.account.connected : null);
+  const nextConnected = entryConnected(payload);
   const state = sourceAvailabilityStore.getState();
   const current = state.entries[id];
   if (current && current.status === nextStatus && (current.epoch ?? null) === nextEpoch
@@ -113,6 +126,7 @@ export function applyEnabledSourcesSnapshot(list, { startedRevision } = {}) {
     nextEntries[id] = {
       status: normalizeSourceAvailability({ ...item, enabled: item.enabled !== false }),
       epoch: item.epoch ?? null,
+      connected: entryConnected(item),
     };
   }
 
@@ -150,31 +164,47 @@ export function getSourceRuntimeStatus(source) {
   return state.entries[id]?.status ?? (state.synced ? 'source_disabled' : undefined);
 }
 
+// 只有明确按单曲标记删除/移除的状态不随源状态复活。服务端 resolveTrackAvailability
+// 同样只对 'deleted' 提前返回，temporarily_unavailable 可能来自源报错/未连接缓存期，
+// 因此外部源一旦确认恢复 available，源级 temporarily_unavailable 也必须一并恢复。
+const isTrackLevelTerminal = (status) => status === 'deleted' || status === 'removed';
+
 /**
  * Merges server per-track availability with live source availability. Live source
- * state wins over cached source-derived statuses ('source_disabled'/'auth_expired'),
- * but never revives an individually removed/deleted recording.
+ * state wins over source-derived statuses (including cached temporarily_unavailable),
+ * but never revives an individually deleted/removed recording.
  */
 export function effectiveAvailability(song) {
   if (!song) return { status: 'temporarily_unavailable', reason: null };
   const own = song.availability;
   const ownStatus = own?.status;
-  if (ownStatus && ownStatus !== 'available' && ownStatus !== 'source_disabled' && ownStatus !== 'auth_expired') {
-    return own;
-  }
+  if (isTrackLevelTerminal(ownStatus)) return own;
 
-  const runtime = getSourceRuntimeStatus(songSource(song));
+  const source = songSource(song);
+  const runtime = getSourceRuntimeStatus(source);
   if (runtime === 'source_disabled') return { status: 'source_disabled', reason: 'SOURCE_DISABLED' };
   if (runtime === 'auth_expired') return { status: 'auth_expired', reason: 'SOURCE_AUTH_EXPIRED' };
   if (runtime === 'temporarily_unavailable') return { status: 'temporarily_unavailable', reason: 'SOURCE_UNAVAILABLE' };
-  if (runtime === 'available') return { status: 'available', reason: null };
-  return own && ownStatus !== 'available' ? own : { status: 'available', reason: null };
+  if (runtime === 'available' && source !== 'local') return { status: 'available', reason: null };
+  return own ? own : { status: 'available', reason: null };
 }
 
+const getSourceAvailabilityRevisionSnapshot = () => sourceAvailabilityStore.getState().revision;
+
 export function useSourceAvailabilityRevision() {
-  const [, setTick] = useState(0);
-  useEffect(() => sourceAvailabilityStore.subscribe(() => setTick(tick => tick + 1)), []);
-  return sourceAvailabilityStore.getState().revision;
+  // 以 revision 数值作为 state（React 对相同值自动 bailout），所以仅更新 lastSyncedAt
+  // 不会触发重渲染；effect 内先订阅再立即同步一次，消除首次 render 到 effect 之间的订阅空窗。
+  const [revision, setRevision] = useState(getSourceAvailabilityRevisionSnapshot);
+  useEffect(() => {
+    const syncRevision = () => {
+      const next = getSourceAvailabilityRevisionSnapshot();
+      setRevision(current => (Object.is(current, next) ? current : next));
+    };
+    const unsubscribe = sourceAvailabilityStore.subscribe(syncRevision);
+    syncRevision();
+    return unsubscribe;
+  }, []);
+  return revision;
 }
 
 export function useEffectiveAvailability(song) {
@@ -189,4 +219,5 @@ export function resetSourceAvailabilityStore() {
     revision: state.revision + 1,
     lastSyncedAt: 0,
   }));
+  emitSourceAvailabilityChanged();
 }

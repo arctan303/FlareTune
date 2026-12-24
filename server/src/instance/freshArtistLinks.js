@@ -4,6 +4,7 @@ import { createValidatedMediaStream } from '../routes/localCatalogMedia.js';
 import { resolveLocalMediaKey } from '../sources/local/mediaStream.js';
 import { artistPhotoDimensions } from '../utils/artistPhotoDimensions.js';
 import { InstanceRequestError } from './freshAuth.js';
+import { deleteStoredArtistPhoto } from './freshArtistPhotos.js';
 import { registerVisitedExternalArtist } from './freshVisitedArtists.js';
 import { resolveRegistry } from './sourceContext.js';
 import {
@@ -385,6 +386,7 @@ export async function dissolveArtistGroup(context, groupId, body) {
   if (!current) throw groupMissing();
   const result = await commitGroupMutation(context, expectedRevision, ({ nextRevision, claim }) =>
     deleteGroupStatements(db, groupId, nextRevision, claim));
+  await deleteStoredArtistPhoto(context, groupId, current.metadata?.artistPhotos?.photo?.ref);
   return { revision: result.revision, dissolved: true, groupId, group: null };
 }
 
@@ -417,6 +419,7 @@ export async function updateArtistLink(context, body) {
     if (!remaining.length) {
       await commitGroupMutation(context, expectedRevision, ({ nextRevision, claim }) =>
         deleteGroupStatements(db, groupId, nextRevision, claim));
+      await deleteStoredArtistPhoto(context, groupId, group.metadata?.artistPhotos?.photo?.ref);
     } else {
       const metadata = { ...group.metadata, anchorArtistId: remaining[0].id };
       await commitGroupMutation(context, expectedRevision, ({ now, nextRevision, claim }) => [
@@ -498,6 +501,7 @@ export async function updateArtistLink(context, body) {
       .bind(now, targetId, GROUP_REVISION_KEY, nextRevision, claim));
     return statements;
   });
+  if (freshCurrent) await deleteStoredArtistPhoto(context, freshCurrent.id, freshCurrent.metadata?.artistPhotos?.photo?.ref);
   const next = await readArtistLinksState(db);
   return { revision: result.revision, links: next.links };
 }

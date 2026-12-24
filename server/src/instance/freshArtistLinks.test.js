@@ -225,3 +225,46 @@ test('creating a group from unlinked members and removing the last member dissol
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM artist_groups').get().n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM catalog_aliases WHERE entity_id = ?').get(created.group.id).n, 0);
 });
+
+test('legacy updateArtistLink group deletion and anchor merge remove group R2 fixed photos', async t => {
+  const { db, sqlite, context } = fixture(t);
+  const objects = new Set();
+  const bucket = {
+    async delete(key) { objects.delete(key); },
+    async put(key) { objects.add(key); },
+  };
+  const env = { MEDIA_BUCKET: bucket, MEDIA_PREFIX: 'media' };
+  const ctx = accountId => ({ ...context(accountId), env });
+  const putGroupPhoto = groupId => {
+    objects.add(`media/artist-photos/${groupId}`);
+    const meta = JSON.parse(sqlite.prepare('SELECT metadata_json FROM artist_groups WHERE id = ?').get(groupId).metadata_json || '{}');
+    meta.artistPhotos = { revision: 1, mode: 'manual', photo: { ref: 'current' } };
+    sqlite.prepare('UPDATE artist_groups SET metadata_json = ? WHERE id = ?').run(JSON.stringify(meta), groupId);
+  };
+
+  const first = await updateArtistLink(ctx('one'), { artistId: youtube, canonicalArtistId: local, expectedRevision: 0 });
+  const groupA = first.links[local];
+  assert.ok(groupA);
+  putGroupPhoto(groupA);
+
+  const second = await updateArtistLink(ctx('one'), { artistId: otherSource, canonicalArtistId: otherYoutube, expectedRevision: first.revision });
+  const groupB = second.links[otherSource];
+  assert.ok(groupB && groupB !== groupA);
+  putGroupPhoto(groupB);
+
+  // Merging anchor of group A into group B deletes group A's row and must clean its R2 photo, keeping group B's.
+  const merged = await updateArtistLink(ctx('one'), { artistId: local, canonicalArtistId: groupB, expectedRevision: second.revision });
+  assert.equal(merged.links[groupA], undefined);
+  assert.equal(objects.has(`media/artist-photos/${groupA}`), false, 'absorbed group fixed photo deleted');
+  assert.equal(objects.has(`media/artist-photos/${groupB}`), true, 'surviving group fixed photo kept');
+
+  // Unlink every remaining member via legacy canonicalArtistId:null until group B dissolves.
+  let revision = merged.revision;
+  for (const memberId of [...new Set(Object.keys(merged.links).filter(id => merged.links[id] === groupB))]) {
+    if (merged.links[memberId] !== groupB) continue;
+    const next = await updateArtistLink(ctx('one'), { artistId: memberId, canonicalArtistId: null, expectedRevision: revision });
+    revision = next.revision;
+  }
+  assert.equal((await readArtistLinksState(db)).groups[groupB], undefined, 'group B dissolved');
+  assert.equal(objects.has(`media/artist-photos/${groupB}`), false, 'dissolved group fixed photo deleted via legacy unlink');
+});

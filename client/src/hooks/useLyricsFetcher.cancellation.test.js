@@ -97,6 +97,29 @@ const sourcePayload = (text, resultRef, state = 'pending') => ({ ok: true, data:
   translationAvailable: state === 'ready',
 } });
 
+test('same-song metadata object replacement keeps lyrics intact without refetching', async () => {
+  const h = createHarness({ ignoreAbort: true });
+  h.render();
+  h.requests[0].resolve(response('Loaded lyrics'));
+  await flush();
+  h.render();
+  assert.equal(h.state.lyrics[0].text, 'Loaded lyrics');
+  assert.equal(h.state.lyricsStatus, 'ready');
+  assert.equal(h.requests.length, 1);
+
+  // Simulate favorite/catalog metadata refresh replacing currentSong with a fresh object of the same id.
+  h.state.currentSong = { ...h.state.currentSong, title: 'Updated title', artists: [{ name: 'New artist ref' }] };
+  h.render();
+  assert.equal(h.requests.length, 1, 'same song id must not trigger a second lyrics request');
+  assert.equal(h.state.lyrics[0].text, 'Loaded lyrics', 'existing lyrics must not be cleared');
+  assert.equal(h.state.lyricsStatus, 'ready');
+
+  h.state.currentSong = { id: 'different-song', language: 'en' };
+  h.render();
+  assert.equal(h.requests.length, 2, 'switching to a different song id still reloads lyrics');
+  h.unmount();
+});
+
 test('playback ownership changes restart a restored same-object song request and settle its loading state', async () => {
   const h = createHarness({ ignoreAbort: true }), song = h.state.currentSong;
   h.render();

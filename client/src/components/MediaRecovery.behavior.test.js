@@ -132,6 +132,7 @@ test('empty personal playlist routes to search when the optional assistant is un
       '../hooks/usePlaylistEditor.js': () => ({ isEditing: false }), './LazyImage': 'image', './PlaylistEditableTracks.jsx': 'editor',
       './PageBackButton.jsx': 'back', './PlaylistCover': 'cover', './TrackRow': 'track', './UserImageEditor.jsx': 'image-editor',
       './catalog/BatchSongBar.jsx': 'batch-bar', './catalog/DetailMoreMenu.jsx': 'detail-menu',
+      './ArtistSourceFilterButton.jsx': 'source-filter',
       './PlaylistDetailSupport.jsx': { cleanPlaylistDescription: value => value, PendingPlaylistDetail: 'pending', PlaylistDescriptionDrawer: 'description' },
       '../accountPlaylists.js': { accountPlaylistsStore: { getState: () => ({ details: {}, playlists: [], removeSongs: async () => {} }) } },
       '../services/playerActions.js': { enqueueWithFeedback() {}, playShuffledWithFeedback() {} },

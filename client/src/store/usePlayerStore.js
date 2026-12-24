@@ -4,7 +4,7 @@ import { t } from '../i18n/index.js';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useUIStore, showToast } from './useUIStore.js';
-import { isPlayableSong } from '../utils.js';
+import { hasStreamReference, isPlayableSong } from '../utils.js';
 import { planInsertNext, planQueueEdit, reorderQueue, sanitizePlayableQueue } from './playerQueue.js';
 import { usePlayHistoryStore } from './usePlayHistoryStore.js';
 import { isPlaybackMode, PLAYBACK_MODE_NAMES, PLAYBACK_MODES } from '../constants/playbackModes.js';
@@ -210,11 +210,17 @@ export const usePlayerStore = create(
           const shouldResume = options.resume === true && continuation.canResume();
           if (added.length) {
               added.forEach(listeningSession.detach);
-              const waiting = continuation.isWaiting();
-              continuation.consumed();
-              if (shouldResume) selectSongForPlayback(added[0], { playlist: next });
-              else if (waiting && !currentSong) set({ playlist: next, currentSong: added[0], isPlaying: false, shouldAutoPlay: false });
-              else set({ playlist: next });
+              const playableAdded = added.filter(isPlayableSong);
+              if (!playableAdded.length) {
+                  // 续播批次整批不可播：不消耗续播机会、不抢占当前播放或当前曲状态。
+                  set({ playlist: next });
+              } else {
+                  const waiting = continuation.isWaiting();
+                  continuation.consumed();
+                  if (shouldResume) selectSongForPlayback(playableAdded[0], { playlist: next });
+                  else if (waiting && !currentSong) set({ playlist: next, currentSong: playableAdded[0], isPlaying: false, shouldAutoPlay: false });
+                  else set({ playlist: next });
+              }
           }
           return { added: added.map(copy), snapshot: queueSnapshot() };
       },
@@ -750,6 +756,8 @@ export const usePlayerStore = create(
               } else {
                   if (isAutoAdvance) {
                       get().pause();
+                      set({ progress: 0 });
+                      if (audioRef?.current) audioRef.current.currentTime = 0;
                   } else {
                       applyNext(playlist[playableIndices[0]]);
                   }
@@ -788,7 +796,8 @@ export const usePlayerStore = create(
               }
               set({ progress: 0, isPlaying: true, shouldAutoPlay: false });
           } else {
-              applyNext(playlist[playableIndices[0]]);
+              // 当前为灰歌且之前没有可播歌时，「上一首」不应向后跳到后面的歌。
+              get().pause();
           }
       },
 
@@ -812,7 +821,8 @@ export const usePlayerStore = create(
       // IndexedDB 保存跨站播放上下文；Local Storage 保存当前播放器偏好与会话恢复数据。
       merge: (persisted, current) => ({
         ...current,
-        currentSong: isPlayableSong(persisted?.currentSong)
+        // 与队列成员判定一致：恢复当前曲只看结构流引用；是否可播交给运行时资格与 reconcile。
+        currentSong: hasStreamReference(persisted?.currentSong)
           ? cleanSongAudioUrl(persisted.currentSong)
           : current.currentSong,
         playlist: Array.isArray(persisted?.playlist)

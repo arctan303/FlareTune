@@ -1,34 +1,44 @@
 import { CheckSquare, ListPlus, Play } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import PageBackButton from '../PageBackButton.jsx';
+import ActionCircleButton from '../catalog/ActionCircleButton.jsx';
 
-export default function SearchSongsHeader({ disabled, isBulkSelecting, selectedCount,
+export default function SearchSongsHeader({ disabled, playbackDisabled = disabled, isBulkSelecting, selectedCount,
   onBack, onPlayAll, onInsertAllNext, onToggleBulkSelection }) {
   return (
     <div className="mb-5">
-      <PageBackButton onClick={onBack} className="mb-3" />
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 px-1">
-        <div>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-[var(--ink)] tracking-tight">{t('单曲')}</h2>
-          <p className="text-xs text-[var(--muted)] mt-1 font-medium">
-            {isBulkSelecting ? t('已选择 {p0} 首', { p0: selectedCount }) : null}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={onPlayAll} disabled={disabled}
-            className="search-action-btn" title={t('播放当前列表全部歌曲')}>
-            <Play size={12} fill="currentColor" />{t('播放全部')}
-          </button>
-          <button type="button" onClick={onInsertAllNext} disabled={disabled}
-            className="search-action-btn" title={t('将当前列表全部歌曲插入下一首')}>
-            <ListPlus size={13} />{t('全部加为下一首')}
-          </button>
-          <button type="button" onClick={onToggleBulkSelection} disabled={disabled}
-            className={`search-action-btn ${isBulkSelecting ? 'is-active' : ''}`}>
-            <CheckSquare size={13} />{isBulkSelecting ? t('退出多选') : t('多选')}
-          </button>
+      <div className="detail-page-topbar">
+        <PageBackButton onClick={onBack} />
+        <div className="detail-page-topbar__right action-btn-group">
+          <ActionCircleButton
+            icon={CheckSquare}
+            label={isBulkSelecting ? t('退出多选') : t('多选')}
+            active={isBulkSelecting}
+            pressed={isBulkSelecting}
+            onClick={onToggleBulkSelection}
+            disabled={disabled}
+          />
+          <ActionCircleButton
+            label={t('播放全部')}
+            onClick={onPlayAll}
+            disabled={playbackDisabled}
+          >
+            <Play size={16} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+          </ActionCircleButton>
+          <ActionCircleButton
+            icon={ListPlus}
+            label={t('全部加为下一首')}
+            onClick={onInsertAllNext}
+            disabled={playbackDisabled}
+          />
         </div>
       </div>
+      <header>
+        <h2 className="text-3xl sm:text-4xl font-bold text-[var(--ink)] tracking-tight">{t('单曲')}</h2>
+        {isBulkSelecting ? (
+          <p className="text-xs text-[var(--muted)] mt-1 font-medium">{t('已选择 {p0} 首', { p0: selectedCount })}</p>
+        ) : null}
+      </header>
     </div>
   );
 }

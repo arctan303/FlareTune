@@ -38,6 +38,7 @@ function historyView(overrides = {}) {
       '../utils/navigation.js': { formatPath: x => x.type + '/' + x.id, syncBrowserHistory: path => calls.push(path) },
       '../services/playerActions.js': { playFromDiscovery: player.playSong },
       './TrackRow.jsx': 'track', './PageBackButton.jsx': 'back', './LazyImage.jsx': 'image', './catalog/BatchSongBar.jsx': 'batch',
+      './catalog/ActionCircleButton.jsx': 'action-btn',
     },
     globals: { window: { confirm: text => { confirmations.push(text); return true; } } },
   });
@@ -102,7 +103,7 @@ test('a failed refresh shows retry without contradictory empty text or a broken 
   view.state.historyLoading = false;
   assert.equal(view.all('p')[0].children[0], '暂无播放历史');
   view.state.history = [{ id: 'gone' }, { id: 'ok', audio_url: '/ok' }];
-  view.button('app-section-link')[0].onClick();
+  view.all('action-btn').find(btn => btn.label === '播放全部').onClick();
   assert.deepEqual(view.calls.at(-1), ['play', 'ok', ['ok']]);
   view.unmount();
 });

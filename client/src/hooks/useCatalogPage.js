@@ -125,6 +125,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
     : [base, type, query.trim(), languageKey, artist.trim(), sort, limit, accountId]);
   const [state, setState] = React.useState(() => ({ key, sourceRevision, ...(cachedPage(key)?.page || emptyPage('loading')) }));
   const [loadingMore, setLoadingMore] = React.useState(false);
+  const moreTokenRef = React.useRef(null);
   const [retryVersion, setRetryVersion] = React.useState(0);
   const [catalogChange, setCatalogChange] = React.useState(0);
   const [requestFailure, setRequestFailure] = React.useState(null);
@@ -216,26 +217,46 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
   }, [key]);
 
   const loadMore = React.useCallback(async () => {
-    if (!canLoad || loadingMore || ((recoverable || browsing) && refreshing) || current.status !== 'ready' || !current.hasMore) return;
+    if (!canLoad || loadingMore || moreTokenRef.current || ((recoverable || browsing) && refreshing) || current.status !== 'ready') return true;
+    if (!current.hasMore) return true;
     const generation = generationRef.current;
+    const token = {};
+    moreTokenRef.current = token;
     setLoadingMore(true);
     if (recoverable || browsing) setRequestFailure(null);
     try {
       const revision = browsing ? currentCatalogRevision(base, accountId) : null;
       const result = await readCatalog(type, { query, language: languageKey, artist, sort, source: sourceKey || undefined, cursor: current.nextCursor, limit, accountId });
       if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
-        const items = type === 'artists' ? mergeArtistPages(current.items, result.items) : [...current.items, ...result.items];
+        let items;
+        if (type === 'artists') items = mergeArtistPages(current.items, result.items);
+        else {
+          const seen = new Set(current.items.map(item => (item?.id != null ? String(item.id) : null)));
+          const extra = (result.items || []).filter(item => {
+            const id = item?.id != null ? String(item.id) : null;
+            if (!id) return true;
+            if (seen.has(id)) return false;
+            seen.add(id);
+            return true;
+          });
+          items = [...current.items, ...extra];
+        }
         const page = { ...result, items, sourceRevision, status: 'ready' };
         rememberPage(key, page, revision);
         setState({ key, ...page });
       }
+      return true;
     } catch {
       // Existing category pages retain their registered behavior; callers opt in.
       if ((recoverable || browsing) && generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
         setRequestFailure({ key, sourceRevision, kind: 'more' });
       }
+      return false;
     } finally {
-      if (generation === generationRef.current) setLoadingMore(false);
+      if (moreTokenRef.current === token) {
+        moreTokenRef.current = null;
+        if (generation === generationRef.current) setLoadingMore(false);
+      }
     }
   }, [artist, languageKey, sort, sourceKey, limit, loadingMore, refreshing, query, current.hasMore, current.items, current.nextCursor,
     current.status, type, key, sourceRevision, recoverable, accountId, base, browsing, canLoad]);

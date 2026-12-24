@@ -1,7 +1,8 @@
 import { trackSourceLabel } from '../../utils/catalogIdentity.js';
 import { artistFromSong, canReferenceAccountSong, isExternalEntity } from '../../utils/musicSource.js';
 import { formatDuration } from '../../utils.js';
-import { t } from '../../i18n/index.js';
+import { useEffectiveAvailability } from '../../services/sourceAvailability.js';
+import { t, useLocale } from '../../i18n/index.js';
 import React, { useRef, useState, useEffect } from 'react';
 import { MoreVertical, Check } from 'lucide-react';
 import LazyImage from '../LazyImage';
@@ -53,10 +54,19 @@ function resolveArtistTargets(song) {
   return [{ key: `0:${raw}`, name: raw, artist: artistFromSong(song, raw) }];
 }
 
+function unavailableReasonLabel(status) {
+  if (status === 'source_disabled') return t('音源已停用');
+  if (status === 'auth_expired') return t('音源授权已过期');
+  if (status === 'removed') return t('已在来源中移除');
+  return t('暂时无法播放');
+}
+
 export function SearchTrackRow({
   song,
   songs,
   query,
+  variant = 'featured',
+  index = null,
   currentSong,
   isPlaying,
   isActiveNav,
@@ -80,31 +90,44 @@ export function SearchTrackRow({
   onOpenArtist,
   onOpenAlbum,
 }) {
+  useLocale();
   const selecting = isBulkSelecting && canReferenceAccountSong(song);
-  const isCurrent = currentSong?.id === song.id;
+  const availability = useEffectiveAvailability(song);
+  // 行置灰按源可用性判定；远端外部条目即便尚未带本地 audio_url，也由下游点播解析处理。
+  const playable = availability?.status === 'available';
+  const isCurrent = playable && currentSong?.id === song.id;
   const source = showSource ? trackSourceLabel(song) : '';
   const artistLabel = song.artist || t('歌手未设置');
   const artistTargets = resolveArtistTargets(song);
   const displayTitle = isExternalEntity(song) && typeof song.displayTitle === 'string' && song.displayTitle.trim()
     ? song.displayTitle : song.title;
+  const unavailableReason = !playable ? unavailableReasonLabel(availability?.status) : '';
   const moreButtonRef = useRef(null);
 
+  const isDetail = variant === 'detail';
+
   return (
-    <LazyItem height={72} navIndex={navIndex}>
+    <LazyItem height={isDetail ? 64 : 72} navIndex={navIndex}>
       <div
         data-search-nav-index={navIndex}
-        className={`track-row group relative flex cursor-pointer items-center gap-4 ${isCurrent ? 'is-current' : ''} ${isMenuOpen ? 'is-menu-open z-30' : ''} ${isActiveNav ? 'is-active-nav' : ''}`}
+        title={unavailableReason || undefined}
+        className={`track-row group relative flex ${playable || selecting ? 'cursor-pointer' : 'cursor-default'} items-center gap-4 ${playable ? '' : 'opacity-55'} ${isCurrent ? 'is-current' : ''} ${isMenuOpen ? 'is-menu-open z-30' : ''} ${isActiveNav ? 'is-active-nav' : ''}`}
       >
         <button
           type="button"
           className="track-row__main-action"
-          onClick={(event) => (selecting ? onToggleBulkSelection(song, event) : onPlay(song, songs))}
+          onClick={(event) => (selecting ? onToggleBulkSelection(song, event) : (playable ? onPlay(song, songs) : undefined))}
+          disabled={!playable && !selecting}
+          aria-pressed={selecting ? isBulkSelected : undefined}
           aria-label={selecting
             ? `${isBulkSelected ? t("取消选择") : t("选择")} ${displayTitle}`
-            : t("播放 {p0} - {p1}", { p0: displayTitle, p1: artistLabel })}
+            : `${t("播放 {p0} - {p1}", { p0: displayTitle, p1: artistLabel })}${unavailableReason ? ` · ${unavailableReason}` : ''}`}
         />
         <div className="track-row__state" aria-hidden="true"></div>
-        <div className="track-row__cover relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-lg">
+        {isDetail && !selecting && index != null ? (
+          <span className="track-row__number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+        ) : null}
+        <div className={`track-row__cover relative ${isDetail ? 'h-[52px] w-[52px]' : 'h-14 w-14'} flex-shrink-0 overflow-hidden rounded-lg`}>
           <LazyImage
             src={song.cover_url || '/placeholder-album.svg'}
             className="h-full w-full object-cover"

@@ -10,6 +10,7 @@ import PageBackButton from './PageBackButton.jsx';
 import TrackRow from './TrackRow.jsx';
 import LazyImage from './LazyImage.jsx';
 import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
+import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 
 export default function ListeningStatsView({
   initialTab = 'songs',
@@ -92,14 +93,9 @@ export default function ListeningStatsView({
         </div>
         <div className="discover-subpage-header__actions">
           {activeTab === 'songs' && songs.length > 0 && (
-            <button
-              type="button"
-              className="app-section-link"
-              onClick={() => playSong(songs[0], songs)}
-            >
-              <Play size={14} fill="currentColor" aria-hidden="true" />
-              <span>{t('播放全部')}</span>
-            </button>
+            <ActionCircleButton label={t('播放全部')} onClick={() => playSong(songs[0], songs)}>
+              <Play size={16} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+            </ActionCircleButton>
           )}
         </div>
       </header>
@@ -135,20 +131,21 @@ export default function ListeningStatsView({
       )}
 
       {status === 'loading' && !hasLoaded ? (
-        <CatalogSkeleton type={activeTab === 'artists' ? 'artists' : 'songs'} overview={false} />
+        <CatalogSkeleton type={activeTab === 'artists' ? 'artists' : 'songs'} overview={false} trackGridClassName="track-list track-list--detail full-song-list" />
       ) : hasLoaded && activeTab === 'songs' ? (
         songs.length === 0 ? (
           <p className="text-sm text-[var(--muted)]">{t('还没有常听单曲')}</p>
         ) : (
-          <div className="home-track-grid">
+          <div className="track-list track-list--detail full-song-list">
             {songs.map((song, index) => (
               <TrackRow
                 key={song.id}
                 song={song}
                 songs={songs}
-                leadingRank={index + 1}
+                index={index}
+                variant="detail"
                 showPlayCount
-                showDuration={false}
+                showDuration
                 currentSong={currentSong}
                 isPlaying={isPlaying}
                 playSong={playSong}

@@ -281,36 +281,6 @@ input.settings-switch:focus-visible { outline: 2px solid var(--accent); outline-
   outline-offset: 3px;
 }
 
-.search-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 12px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink);
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  border: 1px solid var(--line);
-  transition: all 160ms ease;
-}
-
-.search-action-btn:hover:not(:disabled) {
-  background: var(--surface-raised);
-  border-color: var(--accent);
-  color: var(--accent-strong);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
-.search-action-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.search-action-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 /* Plugin catalog and overview: local presentation, shared theme and controls. */
 .plugin-catalog-card { min-width: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-raised); padding: 16px 20px; overflow-wrap: anywhere; transition: border-color 150ms ease; }
 .plugin-catalog-card:hover, .plugin-catalog-card:focus-within { border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); }
@@ -532,29 +502,12 @@ input.settings-switch:focus-visible { outline: 2px solid var(--accent); outline-
   gap: 10px;
 }
 
-.discover-sort-group {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--surface-raised);
-}
-
-.discover-sort-btn {
-  padding: 5px 12px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
+.action-filter-menu__heading {
+  padding: 6px 12px 4px;
   color: var(--muted);
-  cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.discover-sort-btn.is-active {
-  background: var(--surface);
-  color: var(--ink);
+  font-size: 11px;
   font-weight: 600;
+  line-height: 16px;
 }
 
 .discover-inline-filter {
@@ -1098,25 +1051,7 @@ input.settings-switch:focus-visible { outline: 2px solid var(--accent); outline-
 .detail-page-topbar__right {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-}
-
-.detail-topbar-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 999px;
-  color: var(--muted);
-  cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.detail-topbar-icon-btn:hover,
-.detail-topbar-icon-btn.is-open {
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  color: var(--ink);
+  gap: 8px;
 }
 
 .detail-split-layout {

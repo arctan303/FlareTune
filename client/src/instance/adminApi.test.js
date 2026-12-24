@@ -78,5 +78,5 @@ test('permanent member deletion sends CSRF-authenticated DELETE with revision an
   assert.equal(calls[0][1].headers['X-Requested-With'], 'FlareTune');
   assert.deepEqual(JSON.parse(calls[0][1].body), { expectedUpdatedAt: 123, confirmDelete: true });
   assert.match(adminErrorMessage({ status: 409, code: 'SELF_DELETE_FORBIDDEN' }), /不能删除当前登录/);
-  assert.match(adminErrorMessage({ status: 404 }), /已不存在/);
+  assert.doesNotMatch(adminErrorMessage({ status: 404 }), /账号已不存在/, 'generic 404 on non-delete admin calls must not claim an account is missing');
 });

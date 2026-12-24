@@ -21,7 +21,7 @@ const fixture = () => createBackgroundModuleHarness({ file: new URL('./SearchTra
       SOURCE_SHORT_LABELS: { youtube: 'YT', kugou: 'KG' },
       canReferenceAccountSong: () => true,
     },
-    '../../i18n/index.js': { t: translate }, 'lucide-react': { MoreHorizontal: 'more', Check: 'check' },
+    '../../i18n/index.js': { t: translate, useLocale: () => 'zh' }, 'lucide-react': { MoreHorizontal: 'more', Check: 'check' },
     '../LazyImage': 'image', '../catalog/SongActionsMenu.jsx': 'menu', './HighlightText': { HighlightText: 'highlight' },
   }, globals: {} });
 
@@ -156,5 +156,62 @@ test('artist and album buttons sit above the row action overlay and become inert
   for (const name of ['周杰伦', '费玉清', '依然范特西']) {
     assert.ok(selectingNodes.some(node => node.type === 'highlight' && node.props.text === name), name);
   }
+  h.unmount();
+});
+
+test('unavailable search songs grey out with tooltip/aria reason, disable play but remain selectable', () => {
+  const h = fixture(), played = [], selected = [];
+  const unavailable = { id: 'trk_youtube_grey1', source: 'youtube', title: '灰歌', artist: '歌手',
+    album: '专辑', audio_url: '/media/yt-grey1', availability: { status: 'source_disabled', reason: 'SOURCE_DISABLED' } };
+  const props = { song: unavailable, songs: [unavailable], onPlay: (...args) => played.push(args),
+    onToggleBulkSelection: (...args) => selected.push(args) };
+
+  let all = nodes(h.render(props));
+  const rowContainer = all.find(n => typeof n.props?.className === 'string' && n.props.className.includes('track-row'));
+  const mainAction = all.find(n => n.props?.className === 'track-row__main-action');
+  assert.match(rowContainer.props.className, /opacity-55/);
+  assert.equal(rowContainer.props.title, '音源已停用');
+  const metaNode = all.find(n => typeof n.props?.className === 'string' && n.props.className.includes('track-row__meta'));
+  assert.ok(nodes(metaNode).some(n => typeof n === 'object' && String(n.props?.children || '').includes('YT')), 'subtitle keeps YT source');
+  assert.equal(mainAction.props.disabled, true);
+  assert.match(mainAction.props['aria-label'], /音源已停用/);
+  mainAction.props.onClick({});
+  assert.equal(played.length, 0, 'grey row does not invoke onPlay');
+
+  all = nodes(h.render({ ...props, isBulkSelecting: true, isBulkSelected: true }));
+  const selectMain = all.find(n => n.props?.className === 'track-row__main-action');
+  assert.equal(selectMain.props.disabled, false, 'multi-select keeps grey row selectable');
+  selectMain.props.onClick({});
+  assert.equal(selected.length, 1);
+  h.unmount();
+});
+
+test('search rows follow live source availability changes from the shared store', () => {
+  const h = fixture();
+  const availability = h.load(new URL('../../services/sourceAvailability.js', import.meta.url)).exports;
+  const song = { id: 'trk_youtube_dyn1', source: 'youtube', title: '动态灰歌', artist: '歌手',
+    album: '专辑', audio_url: '/media/yt-dyn1' };
+  const props = { song, songs: [song], onPlay() {} };
+  const rowOf = tree => nodes(tree).find(n => typeof n.props?.className === 'string'
+    && n.props.className.split(/\s+/u).includes('track-row'));
+  const mainOf = tree => nodes(tree).find(n => n.props?.className === 'track-row__main-action');
+
+  let tree = h.render(props);
+  assert.doesNotMatch(rowOf(tree).props.className, /opacity-55/u);
+  assert.notEqual(mainOf(tree).props.disabled, true);
+
+  // 关闭 YT 源：无需重新拉取结果，已渲染的行应订阅到变更并置灰。
+  availability.applySourceStatus('youtube', { enabled: false });
+  tree = h.render(props);
+  assert.match(rowOf(tree).props.className, /opacity-55/u);
+  assert.equal(rowOf(tree).props.title, '音源已停用');
+  assert.equal(mainOf(tree).props.disabled, true);
+  assert.match(mainOf(tree).props['aria-label'], /音源已停用/u);
+
+  // 重新启用并确认就绪：行恢复可播外观。
+  availability.applySourceStatus('youtube', { enabled: true, status: 'ready', connected: true });
+  tree = h.render(props);
+  assert.doesNotMatch(rowOf(tree).props.className, /opacity-55/u);
+  assert.notEqual(mainOf(tree).props.disabled, true);
   h.unmount();
 });

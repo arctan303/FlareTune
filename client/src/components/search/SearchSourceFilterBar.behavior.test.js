@@ -112,6 +112,65 @@ test('SourceFilterMenuButton hides for <2 sources, shows active short label, war
   harness.unmount();
 });
 
+test('SourceFilterMenuButton merges sort and source groups without changing trigger geometry or label rules', () => {
+  const selectedSources = [];
+  const sortClicks = [];
+  const harness = createBackgroundModuleHarness({
+    file: new URL('../ArtistSourceFilterButton.jsx', import.meta.url),
+    exportName: 'SourceFilterMenuButton',
+    globals: {},
+    modules: {
+      'lucide-react': { Check: 'check-icon', ListFilter: 'list-filter-icon', RotateCw: 'rotate-icon' },
+      '../i18n/index.js': { t: (value, params) => params ? value.replace('{p0}', params.p0) : value, useLocale: () => 'zh' },
+      '../utils/catalogIdentity.js': {
+        SOURCE_LABELS: { youtube: 'YouTube Music', kugou: '酷狗音乐' },
+        shortSourceLabel: id => ({ local: 'R2', youtube: 'YT', kugou: 'KG' }[id] || id),
+        sourceLabel: id => ({ youtube: 'YouTube Music', kugou: '酷狗音乐', local: '本地曲库' }[id] || id),
+      },
+      '../utils/playerMenuKeyboard.js': { handlePlayerMenuKeyDown: () => {} },
+      './catalog/FloatingTrackMenu.jsx': { default: 'menu' },
+    },
+  });
+
+  const sortOptions = [
+    { key: 'desc', label: '最新收录', checked: true, onClick: () => sortClicks.push('desc') },
+    { key: 'asc', label: '最早收录', checked: false, onClick: () => sortClicks.push('asc') },
+  ];
+  // Sort alone works even with fewer than two sources and keeps filter icon.
+  let tree = harness.render({ sources: ['local'], value: 'all', sortOptions });
+  let trigger = nodes(tree).find(node => node.type === 'button');
+  assert.ok(trigger.props.className.includes('app-section-icon-btn'));
+  assert.ok(!trigger.props.className.includes('is-active'));
+  assert.equal(nodes(trigger).some(node => node.type === 'list-filter-icon'), true);
+  trigger.props.onClick();
+  tree = harness.render();
+  let radios = nodes(tree).filter(node => node.props?.role === 'menuitemradio');
+  assert.equal(radios.length, 2);
+  assert.equal(nodes(tree).some(node => node.props?.role === 'separator'), false);
+  radios[1].props.onClick({ stopPropagation() {} });
+  assert.deepEqual(sortClicks, ['asc']);
+  assert.equal(nodes(harness.render()).some(node => node.type === 'menu' || node.type?.default === 'menu'), false);
+
+  // Both groups render with headings + separator; picked source shows short label inside the same 34px circle class.
+  const sources = ['local', 'youtube', 'kugou'];
+  tree = harness.render({ sources, value: 'youtube', onChange: id => selectedSources.push(id), sortOptions });
+  trigger = nodes(tree).find(node => node.type === 'button');
+  assert.equal(text(trigger), 'YT');
+  assert.match(trigger.props.className, /app-section-icon-btn.*is-active/);
+  trigger.props.onClick();
+  tree = harness.render();
+  assert.ok(nodes(tree).some(node => node.props?.role === 'separator'));
+  const headings = nodes(tree).filter(node => node.props?.className === 'action-filter-menu__heading').map(node => text(node));
+  assert.deepEqual(headings, ['排序方式', '按音源筛选']);
+  radios = nodes(tree).filter(node => node.props?.role === 'menuitemradio');
+  assert.equal(radios.length, 6); // 2 sort + 全部来源 + 3 sources
+  assert.equal(radios[0].props['aria-checked'], true);
+  assert.ok(nodes(radios[0]).some(node => node.type === 'check-icon'));
+  radios[5].props.onClick({ stopPropagation() {} });
+  assert.deepEqual(selectedSources, ['kugou']);
+  harness.unmount();
+});
+
 test('useEnabledSearchSources refreshes on source change and degrades gracefully on error', async () => {
   let step = 0;
   const harness = createBackgroundModuleHarness({

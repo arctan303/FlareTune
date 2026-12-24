@@ -7,6 +7,7 @@ import {
   applySourceStatus,
   effectiveAvailability,
   getSourceRuntimeStatus,
+  normalizeSourceAvailability,
   resetSourceAvailabilityStore,
   sourceAvailabilityStore,
   subscribeSourceAvailabilityChanges,
@@ -95,4 +96,55 @@ test('playlistSongView keeps grey songs in visible list for management while exc
   const view = playlistSongView([localSong, ytSong], {});
   assert.deepEqual(view.visible.map(song => song.id), [localSong.id, ytSong.id]);
   assert.deepEqual(view.playable.map(song => song.id), [localSong.id]);
+});
+
+test('source-derived temporarily_unavailable revives when runtime recovers while deleted stays terminal', () => {
+  applySourceStatus('youtube', { enabled: true, status: 'error', connected: true });
+  assert.equal(getSourceRuntimeStatus('youtube'), 'temporarily_unavailable');
+
+  const cachedUnavailable = {
+    ...ytSong,
+    availability: { status: 'temporarily_unavailable', reason: 'YOUTUBE_NOT_CONNECTED' },
+  };
+  assert.equal(isPlayableSong(cachedUnavailable), false);
+
+  // 源恢复 ready 后，缓存期带 temporarily_unavailable 的歌应立即恢复可播，无需重新拉目录。
+  applySourceStatus('youtube', { enabled: true, status: 'ready', connected: true, hasCredentials: true });
+  assert.equal(getSourceRuntimeStatus('youtube'), 'available');
+  assert.equal(isPlayableSong(cachedUnavailable), true, 'source-derived temporarily_unavailable must revive with runtime');
+  assert.equal(effectiveAvailability({ ...ytSong, availability: { status: 'temporarily_unavailable', reason: 'SOURCE_UNAVAILABLE' } }).status, 'available');
+
+  // 但明确按单曲标记 deleted/removed 的记录不随源恢复而复活。
+  assert.equal(isPlayableSong({ ...ytSong, availability: { status: 'deleted' } }), false);
+  assert.equal(isPlayableSong({ ...ytSong, availability: { status: 'removed' } }), false);
+});
+
+test('normalizeSourceAvailability maps connected:false, hasCredentials:false and unconfigured to temporarily_unavailable', () => {
+  assert.equal(normalizeSourceAvailability({ status: 'ready', connected: false }), 'temporarily_unavailable');
+  assert.equal(normalizeSourceAvailability({ enabled: true, status: 'unconfigured', connected: false, hasCredentials: false }), 'temporarily_unavailable');
+  assert.equal(normalizeSourceAvailability({ enabled: true, status: 'ready', hasCredentials: false }), 'temporarily_unavailable');
+  // 显式停用优先级高于未连接。
+  assert.equal(normalizeSourceAvailability({ enabled: false, status: 'disabled', connected: false }), 'source_disabled');
+  assert.equal(normalizeSourceAvailability({ status: 'auth_expired', connected: false }), 'auth_expired');
+  // 未提供 connected 字段的旧式 status 负载仍按 status 判断。
+  assert.equal(normalizeSourceAvailability({ status: 'ready' }), 'available');
+
+  // /api/sources 快照条目带 status:'ready', connected:false 时也按暂不可用处理（与后端口径一致）。
+  applyEnabledSourcesSnapshot([{ id: 'local', status: 'ready' }, { id: 'youtube', status: 'ready', connected: false }]);
+  assert.equal(getSourceRuntimeStatus('youtube'), 'temporarily_unavailable');
+  assert.equal(isPlayableSong(ytSong), false);
+});
+
+test('resetSourceAvailabilityStore notifies change subscribers and resets entries', () => {
+  applySourceStatus('youtube', { enabled: false });
+  let notified = 0;
+  const unsubscribe = subscribeSourceAvailabilityChanges(() => { notified += 1; });
+  try {
+    resetSourceAvailabilityStore();
+    assert.equal(notified, 1);
+    assert.equal(sourceAvailabilityStore.getState().synced, false);
+    assert.deepEqual(sourceAvailabilityStore.getState().entries, {});
+  } finally {
+    unsubscribe();
+  }
 });
