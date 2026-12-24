@@ -36,7 +36,6 @@ test('local frontend uses the same-origin Worker proxy without OAuth defaults', 
 test('production consumers use the single no-strategy API base contract', () => {
   const sources = [
     '../accountPlaylists.js',
-    '../hooks/useArtistPhotos.js',
     '../hooks/useRandomSongs.js',
     '../hooks/useMusicData.js',
     '../components/SearchView.jsx',

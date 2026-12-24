@@ -121,13 +121,16 @@ export function ListeningPreferenceRows() {
               ))}
             </SelectControl>
           </div>
+          <p className="pb-2 text-[13px] text-[var(--muted)]">
+            {t('仅保存在当前设备，作用于在线音源；遇到不支持的格式会自动向下兼容；切换后从下一首生效，本地曲库始终播放原文件。')}
+          </p>
         </div>
       )}
     </>
   );
 }
 
-export default function ListeningPreferences({ playerModeSection = null }) {
+export default function ListeningPreferences() {
   return (
     <div
       className="space-y-6 animate-[fade-in_0.2s_ease-out]"
@@ -145,8 +148,6 @@ export default function ListeningPreferences({ playerModeSection = null }) {
       <div className="divide-y divide-[var(--line)] border-b border-[var(--line)]">
         <ListeningPreferenceRows />
       </div>
-
-      {playerModeSection}
     </div>
   );
 }

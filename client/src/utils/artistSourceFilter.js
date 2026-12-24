@@ -11,7 +11,7 @@ export function albumSourceOf(album, albumTrackSources = null) {
   return inferred || 'local';
 }
 
-export function collectArtistSources({ songs = [], albums = [], artistAliases = [] } = {}) {
+export function collectArtistSources({ songs = [], albums = [], members = [] } = {}) {
   const seen = new Set();
   const albumTrackSources = new Map();
   for (const song of songs) {
@@ -27,8 +27,8 @@ export function collectArtistSources({ songs = [], albums = [], artistAliases = 
     const src = albumSourceOf(album, albumTrackSources);
     if (src) seen.add(src);
   }
-  for (const alias of artistAliases) {
-    if (alias?.source) seen.add(alias.source);
+  for (const member of members) {
+    if (member?.source) seen.add(member.source);
   }
   return [...seen].sort((a, b) => (a === 'local' ? -1 : b === 'local' ? 1 : a.localeCompare(b)));
 }

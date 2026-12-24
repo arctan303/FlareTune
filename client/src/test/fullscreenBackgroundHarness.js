@@ -143,44 +143,6 @@ export function createBackgroundModuleHarness({ file, exportName = 'default', mo
   };
 }
 
-export function createArtistPhotoHarness() {
-  const scheduler = createBackgroundScheduler();
-  const document = createVisibilityDocument();
-  const images = new Map(), requests = new Map();
-  const fetches = new Map();
-  class MockImage {
-    set src(url) {
-      images.set(url, this);
-      requests.set(url, (requests.get(url) || 0) + 1);
-    }
-    decode() { return Promise.resolve(); }
-  }
-  const hook = createBackgroundModuleHarness({
-    file: new URL('../hooks/useArtistPhotos.js', import.meta.url),
-    exportName: 'useArtistPhotos',
-    modules: {
-      '../services/apiBase.js': { getApiBaseUrl: () => '' },
-      '../services/authenticatedFetch.js': {
-        authenticatedFetch: url => new Promise(resolve => { fetches.set(url, resolve); }),
-      },
-      '../store/useUIStore.js': { useUIStore: selector => selector({ authSession: { authenticated: true } }) },
-    },
-    globals: { Image: MockImage, document, ...scheduler },
-  });
-  return {
-    ...hook, scheduler, images, requests, fetches, document,
-    cache(artist, urls) { hook.exports.ARTIST_PHOTO_CACHE.set(artist, urls.map(url => ({ url }))); },
-    async succeed(url) { await images.get(url).onload(); await flushBackgroundAsync(); },
-    async fail(url) { images.get(url).onerror(); await flushBackgroundAsync(); },
-    async answer(artist, urls) {
-      fetches.get(`/api/artist-photo?name=${encodeURIComponent(artist)}`)({
-        json: async () => ({ data: { photos: urls.map(url => ({ url })) } }),
-      });
-      await flushBackgroundAsync();
-    },
-  };
-}
-
 export function createAppleFluidHarness({ registry } = {}) {
   const scheduler = createBackgroundScheduler();
   const document = createVisibilityDocument();

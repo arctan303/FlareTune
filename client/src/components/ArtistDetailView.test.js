@@ -15,7 +15,9 @@ test('ArtistDetailView provides full-width hero, photos, playback actions, and t
 
   // 歌手写真与标题
   assert.match(artist, /displayAvatar/);
-  assert.match(artist, /useArtistPhotos|getArtistPhotoApiBase/);
+  assert.match(artist, /profile\?\.photo/);
+  assert.match(artist, /ArtistPhotoCredit/);
+  assert.doesNotMatch(artist, /\/api\/artist-photo|useArtistPhotos|getArtistPhotoApiBase|profile\?\.group|artistAliases/);
   assert.match(artist, /\{artistName\}/);
   assert.doesNotMatch(artist, /已关注歌手/);
 

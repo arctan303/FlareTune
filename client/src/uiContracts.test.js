@@ -61,18 +61,14 @@ test('playlist navigation has immediate feedback, delayed skeleton, no hover fet
 test('dock progress stays on the bottom edge and progressBar debounces commits', () => {
   const app = readSource('./app.jsx');
   const playerBar = readSource('./components/PlayerBar.jsx');
-  const desktopImmersive = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
-  const immersiveChrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
   const progressBar = readSource('./components/playerbar/ProgressBar.jsx');
 
   assert.match(playerBar, /player-console__progress/);
-  assert.match(playerBar, /relative flex items-center w-full[\s\S]*justify-between/);
+  assert.match(playerBar, /relative flex items-center justify-between w-full/);
   assert.doesNotMatch(playerBar, /relative z-20 flex items-center w-full/);
   assert.match(playerBar, /relative z-20 flex items-center flex-shrink-0/);
   assert.match(progressBar, /absolute bottom-0 inset-x-0 z-10 h-3 w-full/);
   assert.doesNotMatch(progressBar, /-inset-y-3/);
-  assert.doesNotMatch(desktopImmersive, /musicPlayer_immersive_theme|showThemeMenu|setThemeId/);
-  assert.doesNotMatch(immersiveChrome, /Palette|切换沉浸主题|IMMERSIVE_THEMES/);
   assert.match(progressBar, /createDebouncedCommit/);
   assert.match(progressBar, /SEEK_DEBOUNCE_MS = 120/);
   assert.match(progressBar, /onPointerUp=\{flushPendingSeek\}/);
@@ -89,7 +85,6 @@ test('dock progress stays on the bottom edge and progressBar debounces commits',
 
 test('touch tablets keep desktop visual quality while expensive work remains serialized', () => {
   const app = readSource('./app.jsx');
-  const desktopPlayer = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
   const mobilePlayer = readSource('./components/fullscreen/MobileClassicPlayer.jsx');
   const uiStore = readSource('./store/useUIStore.js');
   const themeHook = readSource('./hooks/useTheme.js');
@@ -99,10 +94,8 @@ test('touch tablets keep desktop visual quality while expensive work remains ser
   const drawerTransition = readSource('./components/drawers/useDrawerTransition.js');
   const mobileBackground = readSource('./components/fullscreen/MobileClassicBackground.jsx');
   const fullscreenTransition = readSource('./hooks/useFullscreenTransition.js');
-  const background = readSource('./components/fullscreen/ImmersiveBackground.jsx');
   const trackRow = readSource('./components/TrackRow.jsx');
   const motionProfileHook = readSource('./hooks/useVisualMotionProfile.js');
-  const aura = readSource('./components/fullscreen/ImmersiveAudioAura.jsx');
 
   assert.match(app, /const loadFullScreenPlayer = createRetryablePlayerImport\(\(\) => import/);
   assert.match(app, /requestIdleCallback\(warmPlayerCode/);
@@ -133,28 +126,11 @@ test('touch tablets keep desktop visual quality while expensive work remains ser
   assert.match(app, /const \{[\s\S]*toggleTheme[\s\S]*\} = useTheme\(isDarkMode, setIsDarkMode\);/);
   assert.match(app, /const coverAccent = useCoverAccent\(\);/);
 
-  assert.match(desktopPlayer, /mediaEnabled=\{hasEntered\}\s+active=\{hasEntered && !isClosing\}/);
-  assert.doesNotMatch(desktopPlayer, /deferMedia=/);
-  assert.match(desktopPlayer, /const shouldMountAudioAura = hasEntered/);
-  assert.match(desktopPlayer, /\{shouldMountAudioAura && <ImmersiveAudioAura/);
-  assert.match(desktopPlayer, /enabled=\{hasEntered && immersiveAmbientEnabled/);
-  assert.match(desktopPlayer, /suspended=\{suspendPlayerEffects \|\| !hasEntered\}/);
-  assert.match(desktopPlayer, /presentationReady=\{hasEntered\}/);
-  assert.doesNotMatch(desktopPlayer, /isTabletQuality|qualityProfile|tablet-in-place/);
   assert.match(fullscreenTransition, /setVisualMotionPhase\(VISUAL_MOTION_PHASE\.FULLSCREEN_ENTER\)/);
   assert.match(fullscreenTransition, /setVisualMotionPhase\(VISUAL_MOTION_PHASE\.FULLSCREEN_EXIT\)/);
-  assert.match(background, /useArtistPhotos\(\{/);
-  assert.doesNotMatch(background, /<video|sampleBrightness/);
-  assert.match(aura, /!suspended && \(enabled \|\| isNoLyricsMode\)/);
-  assert.doesNotMatch(aura, /qualityProfile|isTabletQuality|tablet-in-place/);
-  assert.match(aura, /const maxWidth = 1920/);
-  assert.match(aura, /const visible = presentationReady &&/);
-  assert.match(aura, /if \(renderPaused\) \{\s*context\.clearRect/);
-  assert.match(background, /\{showPhotos && renderArtistPhotoLayer\(\)\}/);
   assert.match(mobileBackground, /coverUrl && hasEntered \? \([\s\S]*<AppleFluidCanvas/);
   assert.match(mobilePlayer, /cubic-bezier\(0\.22,1,0\.36,1\)/);
   assert.match(mobilePlayer, /visualMotionPhase === VISUAL_MOTION_PHASE\.DRAWER/);
-  assert.match(desktopPlayer, /visualMotionPhase === VISUAL_MOTION_PHASE\.DRAWER/);
 
   assert.match(drawer, /<DrawerFrame/);
   assert.match(drawerFrame, /onTransitionEnd=\{onPanelTransitionEnd\}/);
@@ -205,19 +181,33 @@ test('the confirmed brand name is consistent across metadata, the unique sidebar
   assert.match(manifest, /"short_name": "Tune"/);
 });
 
-test('artist player removes video gating and its transport uses the same width breakpoint', () => {
-  const desktopPlayer = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
-  const background = readSource('./components/fullscreen/ImmersiveBackground.jsx');
+test('retired cinematic artist players stay absent while the classic player remains the only presentation', () => {
+  for (const relative of [
+    '../components/fullscreen/DesktopImmersivePlayer.jsx',
+    '../components/fullscreen/MobileArtistPlayer.jsx',
+    '../components/fullscreen/ImmersiveBackground.jsx',
+    '../components/fullscreen/ImmersiveChrome.jsx',
+    '../components/fullscreen/ImmersiveLyrics.jsx',
+    '../components/fullscreen/ImmersiveAudioAura.jsx',
+    '../components/fullscreen/ArtistArtwork.jsx',
+    '../components/fullscreen/ArtistMobileLayout.jsx',
+    '../components/fullscreen/ThemeDebugger.jsx',
+    '../components/PlayerModeChoices.jsx',
+    '../constants/playerModes.js',
+    '../constants/immersiveThemes.js',
+    '../hooks/useArtistPhotos.js',
+    '../hooks/useArtistCardPhoto.js',
+    '../components/ArtistPhotoSettings.jsx',
+    '../components/ArtistDrawer.jsx',
+  ]) {
+    assert.equal(existsSync(new URL(relative, import.meta.url)), false, relative);
+  }
+  const router = readSource('./components/FullScreenPlayer.jsx');
   const playerBar = readSource('./components/PlayerBar.jsx');
-
-  assert.match(desktopPlayer, /const shouldMountAudioAura = hasEntered/);
-  assert.doesNotMatch(desktopPlayer, /settledVideoSrc|activeVideoSrc/);
-  assert.doesNotMatch(background, /<video|videoSrc/);
-
-  assert.match(playerBar, /const isDesktop = useMediaQuery\('\(min-width: 1024px\)', false\)/);
-  assert.doesNotMatch(playerBar, /motionProfile !== VISUAL_MOTION_PROFILE\.COMPACT_TOUCH/);
-  assert.match(playerBar, /case 'glass-invisible':/);
-  assert.doesNotMatch(playerBar, /player-console--immersive/);
+  assert.match(router, /<MobileClassicPlayer \/>/);
+  assert.doesNotMatch(router, /DesktopImmersivePlayer|MobileArtistPlayer|PLAYER_MODES|playerMode/);
+  assert.doesNotMatch(playerBar, /playerMode|isImmersiveMode|const isExpanded|glassMaterial/);
+  assert.doesNotMatch(playerBar, /player-console--immersive|player-dock--immersive/);
 });
 
 test('fluid classic player mounts AppleFluidCanvas for immersive experience', () => {
@@ -240,14 +230,10 @@ test('fullscreen locks the root scroller so Chromium does not reserve a black gu
 test('player surfaces omit collection and assistant entries', () => {
   const playerBar = readSource('./components/PlayerBar.jsx');
   const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
-  const chrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
-  const immersive = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
   const mobile = readSource('./components/fullscreen/MobileClassicPlayer.jsx');
-  const translationIndex = playerBar.indexOf('{showTranslationButton && (');
-
-  assert.ok(translationIndex >= 0, 'expanded controls should retain the translation entry');
+  assert.match(playerBar, /canTranslate=\{translationSupported\}/);
   assert.match(playerBar, /toggleFavorite|<Heart|<Star/);
-  for (const surface of [playerBar, moreMenu, chrome, immersive, mobile]) {
+  for (const surface of [playerBar, moreMenu, mobile]) {
     assert.doesNotMatch(surface, /data-ai-entry|onOpenAssistant|setIsAiReviewOpen|AiReviewDrawer/);
   }
 });
@@ -393,21 +379,18 @@ test('chat and bootstrap require a normal authenticated Host session', () => {
   }
 });
 
-test('player mode stays a persisted runtime state independent from shell theme', () => {
-  const modes = readSource('./constants/playerModes.js');
+test('single classic player has no player mode state, storage key, or switcher', () => {
   const store = readSource('./store/useUIStore.js');
   const router = readSource('./components/FullScreenPlayer.jsx');
+  const settings = readSource('./components/SettingsView.jsx');
+  const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
 
-  assert.match(modes, /PLAYER_MODE_STORAGE_KEY = 'musicPlayer_player_mode_v1'/);
-  assert.match(modes, /DEFAULT_PLAYER_MODE = PLAYER_MODES\.CLASSIC/);
-  assert.doesNotMatch(modes, /PORTRAIT|portrait/);
-  assert.match(modes, /getInitialPlayerMode\(\)/);
-
-  assert.match(store, /playerMode: getInitialPlayerMode\(\)/);
-  assert.match(store, /setPlayerMode: \(mode\) => \{[\s\S]*if \(!isPlayerMode\(mode\)\) return;[\s\S]*writeStoredPlayerMode\(mode\)[\s\S]*set\(\{ playerMode: mode \}\)/);
-
-  assert.match(router, /playerMode === PLAYER_MODES\.CINEMATIC && isDesktop/);
-  assert.doesNotMatch(router, /if \(shellThemeId === 'fluid' \|\| shellThemeId === 'paper'\) \{/);
+  assert.doesNotMatch(store, /playerMode|getInitialPlayerMode|writeStoredPlayerMode|isPlayerMode|immersiveControls|immersiveAmbient/);
+  assert.match(store, /name: 'musicPlayer_ui'/);
+  assert.match(store, /PERSISTED_UI_KEYS/);
+  assert.doesNotMatch(router, /PLAYER_MODES|playerMode/);
+  assert.doesNotMatch(settings, /PLAYER_MODE|playerMode|PlayerModeMockup/);
+  assert.doesNotMatch(moreMenu, /PlayerModeChoices|showPlayerModes|setPlayerMode|播放器形态/);
 });
 
 test('current-only frontend rejects retired shell, URL, origin, storage, and player action formats', () => {
@@ -448,29 +431,23 @@ test('all current overlays participate in inertness and browser-back closing', (
   assert.match(app, /if \(!closeTopOverlay\(state\)\)/);
 });
 
-test('fullscreen players use a shared menu for explicit presentation choices', () => {
+test('classic fullscreen surfaces expose no presentation-mode switcher', () => {
   const classic = readSource('./components/fullscreen/ClassicDesktopLayout.jsx');
   const mobile = readSource('./components/fullscreen/MobilePlayerLayout.jsx');
   const panes = readSource('./components/fullscreen/MobileClassicPanes.jsx');
-  const immersive = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
-  const chrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
+  const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
 
-  assert.doesNotMatch(classic, /PlayerSkinEntry/);
-  assert.doesNotMatch(mobile, /PlayerSkinEntry/);
-  assert.match(panes, /<PlayerMoreMenu[\s\S]*?showPlayerModes \/>/);
-  assert.match(panes, /<PlayerControls[\s\S]*?showPlayerModes \/>/);
-  assert.match(immersive, /toolEntry=\{<PlayerMoreMenu direction="down" showPlayerModes \/>\}/);
-  assert.match(chrome, /toolEntry = null/);
-  assert.match(chrome, /stopPropagation\(\)/);
-  assert.doesNotMatch(classic, /PlayerModeSwitcher/);
+  assert.doesNotMatch(classic, /PlayerSkinEntry|PlayerModeSwitcher/);
+  assert.doesNotMatch(mobile, /PlayerSkinEntry|PlayerModeSwitcher/);
+  assert.doesNotMatch(panes, /showPlayerModes/);
+  assert.match(panes, /<PlayerMoreMenu direction="down" \/>/);
+  assert.doesNotMatch(moreMenu, /showPlayerModes|PlayerModeChoices|TrackMenuGroup label=\{t\('播放器形态'\)\}/);
 });
 
 test('fullscreen lyric entry opens the shared workspace without a tools drawer', () => {
   const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
 
   const app = readSource('./app.jsx');
-  const chrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
-  const immersive = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
 
   assert.match(moreMenu, /歌词工作台/);
   assert.match(moreMenu, /openLyricsWorkspace\(currentSong\)/);
@@ -482,8 +459,6 @@ test('fullscreen lyric entry opens the shared workspace without a tools drawer',
   assert.match(readSource('./components/MainContent.jsx'), /<NativeLyricsWorkspace/);
   assert.doesNotMatch(app, /isLyricsWorkspaceOpen/);
 
-  assert.match(chrome, /toolEntry = null/);
-  assert.match(immersive, /toolEntry=\{<PlayerMoreMenu/);
 });
 
 test('daily suggestions stay auth-gated and persist versioned scoped browser data', () => {
@@ -606,7 +581,6 @@ test('identity-aware song reads include credentials and rely on the global sessi
 
   const worker = readSource('../../server/src/instance/httpRouter.js');
   const songs = readSource('../../server/src/routes/localMusicRead.js');
-  const artistPhotos = readSource('./hooks/useArtistPhotos.js');
   assert.match(songApi, /api\/tracks\/\$\{encodeURIComponent\(normalizedId\)\}[\s\S]{0,160}credentials: 'include',[\s\S]{0,80}cache: 'no-store'/);
   assert.match(songResolver, /\/api\/tracks\/resolve[\s\S]*credentials: 'include'/);
   assert.doesNotMatch(lyrics, /songUrl/);
@@ -615,9 +589,14 @@ test('identity-aware song reads include credentials and rely on the global sessi
   assert.match(lyrics, /credentials: 'include',[\s\S]{0,80}cache: 'no-store'/);
   assert.match(lyrics, /'Accept-Language': getLocale\(\)/);
   assert.doesNotMatch(lyrics, /\/api\/lyrics\/translation|source=/);
-  assert.match(artistPhotos, /api\/artists\/|api\/artist-photo/);
-  // Decode sharing, concurrency and timeout behaviour are exercised by
-  // artistPhotoResources.test.js; this contract only guards the session API.
+  assert.equal(existsSync(new URL('./hooks/useArtistPhotos.js', import.meta.url)), false);
+  const artistDetail = readSource('./components/ArtistDetailView.jsx');
+  const manageDialog = readSource('./components/ArtistManageDialog.jsx');
+  const recentCard = readSource('./components/search/RecentSearchCard.jsx');
+  assert.doesNotMatch(artistDetail, /\/api\/artist-photo/);
+  assert.doesNotMatch(manageDialog, /\/api\/artist-photo|artists\/links/);
+  assert.doesNotMatch(recentCard, /\/api\/artist-photo|authenticatedFetch/);
+  assert.match(manageDialog, /artists\/\$\{encodeURIComponent\(photoTargetId\)\}\/photos/);
 
   assert.equal(existsSync(new URL('./utils/xiaoaSongResolver.js', import.meta.url)), false);
   assert.doesNotMatch(worker, /handleGetSongById|searchParams\.get\('id'\)/);
@@ -688,7 +667,6 @@ test('add to playlist modal and multi-page track actions integrate across random
 test('retired assistant branding stays absent while empty playlists fall back to search', () => {
   const sidebar = readSource('./components/AppSidebar.jsx');
   const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
-  const immersive = readSource('./components/fullscreen/ImmersiveChrome.jsx');
   const detail = readSource('./components/PlaylistDetailView.jsx');
   const app = readSource('./app.jsx');
   const gate = readSource('./instance/InstanceGate.jsx');
@@ -697,11 +675,10 @@ test('retired assistant branding stays absent while empty playlists fall back to
   assert.equal(getPlugin('assistant'), null);
   assert.doesNotMatch(sidebar, /<span>小A<\/span>|data-tooltip="小A"/);
   assert.doesNotMatch(moreMenu, /<span>助手<\/span>|data-ai-entry|setIsAiReviewOpen/);
-  assert.doesNotMatch(immersive, /onOpenAssistant|data-ai-entry/);
   assert.match(detail, /搜索歌曲/);
   assert.doesNotMatch(app, /AiReviewDrawer|isAiReviewOpen|hasOpenedAiDrawer/);
   assert.doesNotMatch(
-    `${moreMenu}\n${immersive}\n${detail}\n${app}\n${gate}`,
+    `${moreMenu}\n${detail}\n${app}\n${gate}`,
     /小A/,
   );
 });

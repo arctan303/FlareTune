@@ -14,7 +14,7 @@ import SettingsSkeleton from './SettingsSkeleton.jsx';
 export function CatalogIdentity({ item, kind, compact = false, disambiguate = false, shortSource = false }) {
   const artist = kind === 'artists';
   const Placeholder = artist ? UserRound : Disc3;
-  const cover = item.photoUrl || item.coverUrl;
+  const cover = item.coverUrl;
   const shape = (compact ? 'h-8 w-8' : 'h-10 w-10') + ' shrink-0 object-cover ' + (artist ? 'rounded-full' : 'rounded-lg');
   const summary = identitySummary(item, { disambiguate, shortSource });
   return <>

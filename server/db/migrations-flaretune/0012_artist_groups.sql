@@ -6,15 +6,12 @@ CREATE TABLE IF NOT EXISTS artist_groups (
   name_norm TEXT NOT NULL DEFAULT '',
   romanized_norm TEXT NOT NULL DEFAULT '',
   search_grams TEXT NOT NULL DEFAULT '',
-  cover_ref TEXT,
-  cover_source_artist_id TEXT,
   metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_artist_groups_name_norm ON artist_groups(name_norm, id);
-CREATE INDEX IF NOT EXISTS idx_artist_groups_cover_source ON artist_groups(cover_source_artist_id);
 
 CREATE TABLE IF NOT EXISTS artist_group_members (
   group_id TEXT NOT NULL REFERENCES artist_groups(id) ON DELETE CASCADE,
@@ -53,8 +50,8 @@ CREATE TRIGGER IF NOT EXISTS trg_catalog_sync_artist_group_insert AFTER INSERT O
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_catalog_sync_artist_group_update AFTER UPDATE ON artist_groups
-WHEN (new.id, new.name, new.name_norm, new.romanized_norm, new.search_grams, new.cover_ref, new.cover_source_artist_id, new.metadata_json)
-  IS NOT (old.id, old.name, old.name_norm, old.romanized_norm, old.search_grams, old.cover_ref, old.cover_source_artist_id, old.metadata_json) BEGIN
+WHEN (new.id, new.name, new.name_norm, new.romanized_norm, new.search_grams, new.metadata_json)
+  IS NOT (old.id, old.name, old.name_norm, old.romanized_norm, old.search_grams, old.metadata_json) BEGIN
   UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
 END;
 
@@ -115,15 +112,13 @@ WITH RECURSIVE pairs(k, v) AS (
       lower(hex(randomblob(6))) AS id
   FROM legacy_roots r
 )
-INSERT INTO artist_groups (id, name, name_norm, romanized_norm, search_grams, cover_ref,
-  cover_source_artist_id, metadata_json, created_at, updated_at)
+INSERT INTO artist_groups (id, name, name_norm, romanized_norm, search_grams,
+  metadata_json, created_at, updated_at)
 SELECT g.id,
   COALESCE(NULLIF(json_extract(a.metadata_json, '$.displayName'), ''), a.name),
   lower(trim(COALESCE(NULLIF(json_extract(a.metadata_json, '$.displayName'), ''), a.name))),
   a.romanized_norm,
   a.search_grams,
-  NULL,
-  a.id,
   json_object('migratedFrom', 'catalog.artistLinks', 'migratedRoot', m.root,
     'anchorArtistId', m.root, 'aliases', json('[]')),
   COALESCE(s.updated_at, a.created_at, '1970-01-01T00:00:00.000Z'),

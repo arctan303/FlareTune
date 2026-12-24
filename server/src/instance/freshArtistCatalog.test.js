@@ -27,8 +27,8 @@ function fixture(t) {
   const link = (members, { name = '凤凰传奇', revision = 1 } = {}) => {
     const id = `art_grp_${crypto.randomUUID()}`;
     sqlite.prepare(`INSERT INTO artist_groups (id, name, name_norm, romanized_norm, search_grams,
-      cover_ref, cover_source_artist_id, metadata_json, created_at, updated_at)
-      VALUES (?, ?, ?, '', '', NULL, NULL, ?, ?, ?)`)
+      metadata_json, created_at, updated_at)
+      VALUES (?, ?, ?, '', '', ?, ?, ?)`)
       .run(id, name, name, JSON.stringify({ aliases: [], anchorArtistId: members[0] }), stamp, stamp);
     const insert = sqlite.prepare(`INSERT INTO artist_group_members (group_id, artist_id, position, added_at)
       VALUES (?, ?, ?, ?)`);
@@ -119,7 +119,7 @@ test('confirmed links collapse all-source cards and combine original works under
   assert.equal(detail.id, remote);
   assert.equal(detail.canonicalArtistId, groupId);
   assert.equal(detail.name, '凤凰传奇');
-  assert.deepEqual(detail.artistAliases.map(artist => artist.id), [local, remote]);
+  assert.deepEqual(detail.members.map(artist => artist.id), [local, remote]);
   assert.deepEqual(detail.tracks.map(song => song.id), ['song-local', 'song-remote']);
   assert.deepEqual(detail.albums.map(album => album.id), ['album-local', 'album-remote']);
   const subsequent = await open(remote, { cursor: detail.nextCursor }, false);

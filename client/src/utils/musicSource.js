@@ -109,13 +109,12 @@ export function songSourceMetadata(song) {
 export function canonicalArtist(artist) {
   const id = artist?.canonicalArtistId;
   if (!isUnifiedArtistId(id) || artist.id === id) return artist;
-  const primary = artist.artistAliases?.find(item => item.id === id);
+  const primary = artist.members?.find(item => item.id === id);
+  const group = isGroupArtistId(id);
   return {
     ...artist, id,
-    source: isGroupArtistId(id)
-      ? null
-      : (artist.canonicalSource || primary?.source || parseEntitySource(id) || 'local'),
-    sourceId: primary?.sourceId,
+    source: group ? null : (artist.canonicalSource || primary?.source || parseEntitySource(id) || 'local'),
+    ...(group ? { sourceId: id } : primary?.sourceId ? { sourceId: primary.sourceId } : {}),
   };
 }
 

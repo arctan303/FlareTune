@@ -23,10 +23,9 @@ import { handleListeningHistory } from './freshHistory.js';
 import { readPlaybackEvents, recordPlaybackEvents } from './freshPlayEvents.js';
 import { readArtistCatalog, withLinkedArtistCards } from './freshArtistCatalog.js';
 import {
-  addArtistGroupMember, createArtistGroup, dissolveArtistGroup, findArtistLinkCandidates,
-  removeArtistGroupMember, updateArtistGroup, updateArtistLink, uploadArtistGroupCover,
+  addArtistGroupMember, createArtistGroup, dissolveArtistGroup, findArtistGroupCandidates,
+  listArtistGroups, removeArtistGroupMember, updateArtistGroup,
 } from './freshArtistLinks.js';
-import { readArtistLinksState } from './artistGroups.js';
 import { isD1ReadQuotaError, isTransientD1Error, retryAfterDailyD1Reset } from './freshD1Errors.js';
 import { readFreshSyncState } from './freshSyncState.js';
 import { deletePlaybackCheckpoint, readPlaybackCheckpoint, readPlaybackCheckpointSummary, writePlaybackCheckpoint } from './freshPlaybackCheckpoint.js';
@@ -38,8 +37,8 @@ import { handleArchiveAdmin } from './catalogArchiveAdmin.js';
 import { handleCatalogIdentity } from './catalogIdentityAdmin.js';
 import { admitExternalTracks } from './externalTrackRegistration.js';
 import { withStoredExternalArtwork } from './freshVisitedArtists.js';
-import { acquireVisitedArtistPhoto, chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotos, readArtistPhotoWorkspace,
-  resolveArtistPhotoIdentity, selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto } from './freshArtistPhotos.js';
+import { acquireVisitedArtistPhoto, chooseAutomaticArtistPhoto, listArtistPhotoCandidates, readArtistPhotoWorkspace,
+  resolveArtistIdentity, selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto } from './freshArtistPhotos.js';
 import { handleFreshGoogle, isPublicFreshGoogleRoute } from './freshGoogle.js';
 import { handleFreshSubsonic, readFreshSubsonicSettings, writeFreshSubsonicSettings } from './freshSubsonic.js';
 import { allowsFreshOrigin, readFreshLyricSettings, readFreshSettings, writeFreshLyricSettings, writeFreshSetting } from './freshSettings.js';
@@ -122,8 +121,8 @@ async function handleMedia(request, path, context) {
     return local.streamMedia(context, row, request);
   }
   const cover = /^\/media\/covers\/([^/]+)$/u.exec(path)?.[1];
-  const artistPhoto = /^\/media\/artist-photos\/([A-Za-z0-9_-]+)(?:\/([A-Za-z0-9.-]+))?$/u.exec(path);
-  if (artistPhoto) return serveArtistPhoto(context, request, artistPhoto[1], artistPhoto[2] || null);
+  const artistPhoto = /^\/media\/artist-photos\/([A-Za-z0-9_-]+)$/u.exec(path);
+  if (artistPhoto) return serveArtistPhoto(context, request, artistPhoto[1]);
   const coverProvider = cover ? context.registry.get(cover) : null;
   if (coverProvider?.isExternal && typeof coverProvider.proxyCoverImage === 'function') {
     return coverProvider.proxyCoverImage(context, request);
@@ -280,17 +279,17 @@ async function handleCatalog(request, url, context) {
         return readStoredDetail(context, type, id, error);
       }
       if (result?.id !== id) return null;
-      if (visit && !provider.isExternal) {
-        const photo = await acquireVisitedArtistPhoto(context, id, page.signal);
-        if (photo) return { ...result, coverUrl: photo.url };
-      }
       return result;
     };
     const artistOptions = type === 'artists'
       ? { ...options, source: readSourceFilter(url, registry) } : options;
-    const result = type === 'artists' ? await readArtistCatalog(context, id, artistOptions, { registry, visit, loadRequested })
+    let result = type === 'artists' ? await readArtistCatalog(context, id, artistOptions, { registry, visit, loadRequested })
       : await loadRequested(options);
     if (result?.id !== id) return failure('NOT_FOUND', 404, 'Catalog item not found');
+    if (visit && type === 'artists') {
+      const photo = await acquireVisitedArtistPhoto(context, result.canonicalArtistId || result.id, request.signal);
+      if (photo) result = { ...result, coverUrl: photo.url, photo };
+    }
     return catalog(await withAssignedRecordings(context, result, artistOptions));
   }
   return null;
@@ -675,16 +674,19 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
     if (method === 'GET' && path === '/api/lyrics/sources') {
       return success(await readTrackLyricsSources(context, url.searchParams.get('trackId')));
     }
-    if (method === 'GET' && path === '/api/artist-photo') {
-      return respond({ ok: true, code: 0, data: await readArtistPhotos(context, url.searchParams) }, 200);
-    }
     if (method === 'GET' && path === '/api/artists/resolve') {
-      return success(await resolveArtistPhotoIdentity(context, url.searchParams));
+      return success(await resolveArtistIdentity(context, url.searchParams));
     }
-    if (path === '/api/artist-groups' && method === 'POST') {
-      return success(await createArtistGroup(context, await readBoundedJson(request, 32 * 1024)), 201);
+    if (path === '/api/artist-groups') {
+      if (method === 'GET') return success(await listArtistGroups(context));
+      if (method === 'POST') {
+        return success(await createArtistGroup(context, await readBoundedJson(request, 32 * 1024)), 201);
+      }
     }
-    const artistGroup = /^\/api\/artist-groups\/(art_grp_[0-9a-f-]{36})(?:\/(members|cover)(?:\/([A-Za-z0-9_-]+))?)?$/u.exec(path);
+    if (path === '/api/artist-groups/candidates' && method === 'GET') {
+      return success(await findArtistGroupCandidates(context, url.searchParams));
+    }
+    const artistGroup = /^\/api\/artist-groups\/(art_grp_[0-9a-f-]{36})(?:\/(members)(?:\/([A-Za-z0-9_-]+))?)?$/u.exec(path);
     if (artistGroup) {
       const [, groupId, action, artistId] = artistGroup;
       if (!action && method === 'PATCH') {
@@ -699,16 +701,6 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
       if (action === 'members' && artistId && method === 'DELETE') {
         return success(await removeArtistGroupMember(context, groupId, artistId, await readBoundedJson(request, 8 * 1024)));
       }
-      if (action === 'cover' && !artistId && method === 'PUT') {
-        return success(await uploadArtistGroupCover(context, groupId, request, url));
-      }
-    }
-    if (path === '/api/artists/links') {
-      if (method === 'GET' && url.searchParams.size === 1 && url.searchParams.get('includeCandidates') === '0') {
-        return success(await readArtistLinksState(context.db));
-      }
-      if (method === 'GET') return success(await findArtistLinkCandidates(context, url.searchParams));
-      if (method === 'PUT') return success(await updateArtistLink(context, await readBoundedJson(request)));
     }
     const artistPhotos = /^\/api\/artists\/([A-Za-z0-9_-]+)\/photos(?:\/(automatic|candidates|upload))?$/u.exec(path);
     if (artistPhotos) {

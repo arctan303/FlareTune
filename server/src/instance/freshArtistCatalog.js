@@ -1,7 +1,7 @@
 import { decodeCursor, encodeCursor } from '../sources/cursor.js';
 import { InstanceRequestError } from './freshAuth.js';
 import {
-  groupDetail, groupProfile, isGroupArtistId, readArtistLinksState,
+  groupProfile, isGroupArtistId, readArtistLinksState,
 } from './artistGroups.js';
 
 const distinctArtistsCatalogItems = items => [...new Map(items.map(item => [item.id, item])).values()];
@@ -11,20 +11,18 @@ const badCursor = () => new InstanceRequestError('INVALID_REQUEST', 400, 'Invali
 
 function groupProfileFromState(artist, group, sourceFilter) {
   if (!group) return artist;
+  const profile = groupProfile(group);
   if (sourceFilter) {
     return {
       ...artist,
-      canonicalArtistId: group.id,
-      canonicalSource: null,
-      merged: true,
-      sources: group.sources,
+      ...profile,
+      id: artist.id,
+      source: artist.source ?? null,
+      sourceId: artist.sourceId ?? artist.id,
+      coverUrl: profile.coverUrl || artist.coverUrl || null,
     };
   }
-  return {
-    ...artist,
-    ...groupProfile(group),
-    coverUrl: group.coverUrl || artist.coverUrl || null,
-  };
+  return { ...artist, ...profile, coverUrl: profile.coverUrl || artist.coverUrl || null };
 }
 
 export async function withLinkedArtistCards(context, data, sourceFilter, knownState, knownArtists) {
@@ -160,17 +158,11 @@ export async function readArtistCatalog(context, id, options, { registry, visit,
     const loaded = await loadGroupMembers(context, group, activeMembers, options, {
       registry, state, requestedId: null, loadRequested,
     });
-    const coverUrl = groupProfile(group).coverUrl || members.find(member => member.coverUrl)?.coverUrl || loaded.profileCover || null;
+    const profile = groupProfile(group, { includeMembers: true });
+    const coverUrl = profile.coverUrl || members.find(member => member.coverUrl)?.coverUrl || loaded.profileCover || null;
     return {
-      ...groupProfile(group),
-      ...groupDetail(group),
-      id: group.id,
-      name: group.name,
+      ...profile,
       coverUrl,
-      canonicalArtistId: group.id,
-      canonicalSource: null,
-      merged: true,
-      artistAliases: members,
       tracks: loaded.tracks,
       albums: loaded.albums,
       total: loaded.total,
@@ -189,22 +181,16 @@ export async function readArtistCatalog(context, id, options, { registry, visit,
   const loaded = await loadGroupMembers(context, group, activeMembers, options, {
     registry, state, requestedId: id, loadRequested,
   });
-  const coverUrl = groupProfile(group).coverUrl || group.members.find(member => member.coverUrl)?.coverUrl
+  const profile = groupProfile(group, { includeMembers: true });
+  const coverUrl = profile.coverUrl || group.members.find(member => member.coverUrl)?.coverUrl
     || loaded.profileCover || null;
   return {
     ...requestedMember,
-    ...groupProfile(group),
+    ...profile,
     id,
     source: requestedMember.source ?? null,
     sourceId: requestedMember.sourceId ?? id,
-    name: group.name,
     coverUrl,
-    canonicalArtistId: group.id,
-    canonicalSource: null,
-    merged: true,
-    sources: group.sources,
-    artistAliases: group.members,
-    group: groupDetail(group).group,
     tracks: loaded.tracks,
     albums: loaded.albums,
     total: loaded.total,

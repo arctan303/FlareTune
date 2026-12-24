@@ -20,7 +20,6 @@ const text = node => typeof node === 'string' ? node
 
 function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, groupId = null, sessionValue = session } = {}) {
   const calls = [];
-  const liveFetches = [];
   const uploads = [];
   const published = [];
   const updated = [];
@@ -28,26 +27,27 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
   const closed = [];
   let state = {
     revision: 5,
-    links: initialGroup ? { [local.id]: GROUP_ID, [kugou.id]: GROUP_ID } : {},
-    groups: initialGroup ? { [GROUP_ID]: groupRecord(initialGroup.members) } : {},
+    groups: initialGroup ? [groupRecord(initialGroup.members)] : [],
   };
   const instanceRequest = async (path, options = {}) => {
     calls.push({ path, options: { ...options, body: options.body ? JSON.parse(JSON.stringify(options.body)) : undefined } });
-    if (path === 'artists/links?includeCandidates=0' && !options.method) return state;
+    if (path === 'artist-groups' && !options.method) return { revision: state.revision, groups: state.groups };
     if (handler) {
       const custom = await handler(path, options, state);
       if (custom !== undefined) return custom;
     }
     throw new Error(`Unexpected request ${options.method || 'GET'} ${path}`);
   };
-  const authenticatedFetch = async (url, options = {}) => {
-    liveFetches.push({ url, options });
-    if (fetchHandler) return fetchHandler(url, options);
-    return { ok: true, json: async () => ({ data: { photos: [{ url: '/live.png' }] } }) };
-  };
   const runtimeFetch = async (url, options = {}) => {
     uploads.push({ url, options });
-    return { ok: true, json: async () => ({ ok: true, data: { revision: 2, photos: [{ url: '/media/artist-photos/x?v=2', source: 'upload' }] } }) };
+    if (fetchHandler) return fetchHandler(url, options);
+    return {
+      ok: true,
+      json: async () => ({
+        ok: true,
+        data: { revision: 2, managed: true, photo: { url: '/media/artist-photos/x?v=2', source: 'upload' }, mode: 'manual' },
+      }),
+    };
   };
   const harness = createBackgroundModuleHarness({
     file: new URL('./ArtistManageDialog.jsx', import.meta.url),
@@ -55,7 +55,6 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
       'lucide-react': { Loader2: 'loader' },
       '../i18n/index.js': { t: value => value },
       '../instance/api.js': { instanceRequest, InstanceApiError: class extends Error {} },
-      '../services/authenticatedFetch.js': { authenticatedFetch },
       '../services/runtimeFetch.js': { runtimeFetch },
       '../services/apiBase.js': { getApiBaseUrl: () => '' },
       '../services/imageProcessing.js': {
@@ -67,7 +66,7 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
         getCatalogEntity: async (kind, id) => ({ id, kind, name: bestie.name, displayName: '', originalName: bestie.name, aliases: [], updatedAt: 'u1' }),
         updateCatalogEntity: async (kind, item, changes) => { updated.push({ catalogPatch: changes }); return { ...item, ...changes }; },
       },
-      '../hooks/useArtistPhotos.js': { publishArtistPhotoUpdate: (name, photos, id) => published.push({ name, photos, id }) },
+      '../utils/artistPhotoEvents.js': { publishArtistPhotoUpdate: (id, photo) => published.push({ id, photo }) },
       '../utils/musicSource.js': { isGroupArtistId: id => String(id || '').startsWith('art_grp_') },
       '../utils/catalogIdentity.js': { sourceLabel: s => s },
       './PrivateCoverImage.jsx': 'cover', './SettingsEditDialog.jsx': 'dialog',
@@ -84,7 +83,7 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
   const allButtons = () => descendants(render()).filter(node => node.type === 'button' || node.type === 'settings-button');
   const findButton = label => allButtons().find(node => text(node) === label);
   return {
-    harness, calls, liveFetches, uploads, published, updated, dissolved, render,
+    harness, calls, uploads, published, updated, dissolved, render,
     closed: () => closed.length,
     find: predicate => descendants(render()).find(predicate),
     all: predicate => descendants(render()).filter(predicate),
@@ -93,10 +92,12 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
   };
 }
 
+const emptyWorkspace = { revision: 0, managed: true, photo: null, mode: null };
+
 test('opening the dialog performs no online candidate search and offers only 完成 as a primary button', async () => {
   const fx = fixture({
     handler: path => {
-      if (path.startsWith(`artists/${bestie.id}/photos`)) return { revision: 0, photos: [], mode: null };
+      if (path.startsWith(`artists/${bestie.id}/photos`)) return emptyWorkspace;
       return undefined;
     },
   });
@@ -104,8 +105,8 @@ test('opening the dialog performs no online candidate search and offers only 完
   fx.render();
 
   assert.equal(fx.calls.some(c => c.path.includes('q=') && c.path.includes('online=1')), false, 'no online search on mount');
-  assert.ok(fx.calls.some(c => c.path === 'artists/links?includeCandidates=0'));
-  assert.ok(fx.liveFetches.every(call => !call.url.includes('online=1')));
+  assert.ok(fx.calls.some(c => c.path === 'artist-groups'));
+  assert.equal(fx.calls.some(c => c.path.includes('artist-photo')), false);
   const primaryButtons = fx.all(node => node.type === 'settings-button' && node.props.variant === 'primary');
   assert.equal(primaryButtons.length, 1);
   assert.equal(text(primaryButtons[0]), '完成');
@@ -118,15 +119,13 @@ test('photo picker searches on submit and clicking a thumbnail immediately write
   const photoWrites = [];
   const fx = fixture({
     handler: (path, options) => {
-      if (path === `artists/${bestie.id}/photos` && !options.method) {
-        return { revision: 0, photos: [], mode: null };
-      }
+      if (path === `artists/${bestie.id}/photos` && !options.method) return emptyWorkspace;
       if (path === `artists/${bestie.id}/photos/candidates` && options.method === 'POST') {
         return { candidates: [{ id: 'cand-1', url: 'https://img1/a.jpg' }, { id: 'cand-2', url: 'https://img2/b.jpg' }] };
       }
       if (path === `artists/${bestie.id}/photos` && options.method === 'PUT') {
         photoWrites.push(options.body);
-        return { revision: options.body.expectedRevision + 1, photos: [{ id: 'current', url: `/media/artist-photos/${bestie.id}?v=1`, source: 'kugou' }], mode: 'manual' };
+        return { revision: options.body.expectedRevision + 1, managed: true, photo: { url: `/media/artist-photos/${bestie.id}?v=1`, source: 'kugou' }, mode: 'manual' };
       }
       return undefined;
     },
@@ -158,27 +157,26 @@ test('photo picker searches on submit and clicking a thumbnail immediately write
   assert.equal(photoWrites[0].candidateId, 'cand-2');
   assert.equal(photoWrites[0].expectedRevision, 0);
   assert.equal(fx.published.at(-1).id, bestie.id);
-  assert.equal(fx.published.at(-1).photos[0].url, `/media/artist-photos/${bestie.id}?v=1`);
+  assert.equal(fx.published.at(-1).photo.url, `/media/artist-photos/${bestie.id}?v=1`);
   assert.equal(fx.closed(), 0);
   fx.harness.unmount();
 });
 
-test('unmerged artist merges on row click with current artist as anchor and switches in place to members', async () => {
+test('unmerged artist merges through POST artist-groups and switches in place to members', async () => {
   const merged = groupRecord([bestie, local], { name: 'BESTie', aliases: [] });
   const fx = fixture({
     artist: bestie,
     handler: (path, options, state) => {
-      if (path.includes('artists/links?q=') && !options.method) {
-        return { revision: state.revision, links: state.links, artists: [bestie, local], groups: state.groups };
+      if (path.startsWith('artist-groups/candidates?') && !options.method) {
+        return { revision: state.revision, candidates: [bestie, local] };
       }
-      if (path === 'artists/links' && options.method === 'PUT') {
-        assert.deepEqual({ ...options.body }, { artistId: local.id, canonicalArtistId: bestie.id, expectedRevision: 5 });
+      if (path === 'artist-groups' && options.method === 'POST') {
+        assert.deepEqual(JSON.parse(JSON.stringify(options.body)), { expectedRevision: 5, memberIds: [bestie.id, local.id] });
         state.revision = 6;
-        state.links = { [bestie.id]: GROUP_ID, [local.id]: GROUP_ID };
-        state.groups = { [GROUP_ID]: merged };
-        return { revision: 6, links: state.links };
+        state.groups = [merged];
+        return { revision: 6, group: merged };
       }
-      if (path.startsWith(`artists/${GROUP_ID}/photos`)) return { revision: 0, photos: [], mode: null };
+      if (path.startsWith(`artists/`) && path.endsWith('/photos') && !options.method) return emptyWorkspace;
       return undefined;
     },
   });
@@ -208,21 +206,24 @@ test('unmerged artist merges on row click with current artist as anchor and swit
 
 test('group mode edits name and aliases via 完成, removes members instantly, and requires inline confirm to dissolve', async () => {
   const patches = [];
+  const groupAt = state => state.groups.find(group => group.id === GROUP_ID);
   const fx = fixture({
     artist: { id: GROUP_ID, name: '凤凰传奇' },
     initialGroup: groupRecord([local, kugou]),
     groupId: GROUP_ID,
     handler: (path, options, state) => {
-      if (path.startsWith(`artists/${GROUP_ID}/photos`) && !options.method) return { revision: 0, photos: [], mode: null };
+      if (path.startsWith(`artists/${GROUP_ID}/photos`) && !options.method) return emptyWorkspace;
       if (path === `artist-groups/${GROUP_ID}` && options.method === 'PATCH') {
         patches.push(options.body);
-        const next = groupRecord(state.groups[GROUP_ID].members, { name: options.body.name, aliases: options.body.aliases });
-        state.revision += 1; state.groups[GROUP_ID] = next;
+        const index = state.groups.findIndex(group => group.id === GROUP_ID);
+        const next = groupRecord(groupAt(state).members, { name: options.body.name, aliases: options.body.aliases });
+        state.revision += 1; state.groups[index] = next;
         return { revision: state.revision, group: next };
       }
       if (path === `artist-groups/${GROUP_ID}/members/${kugou.id}` && options.method === 'DELETE') {
-        const next = groupRecord([local], { name: state.groups[GROUP_ID].name });
-        state.groups[GROUP_ID] = next; state.revision += 1;
+        const index = state.groups.findIndex(group => group.id === GROUP_ID);
+        const next = groupRecord([local], { name: groupAt(state).name });
+        state.groups[index] = next; state.revision += 1;
         return { revision: state.revision, dissolved: false, group: next };
       }
       if (path === `artist-groups/${GROUP_ID}` && options.method === 'DELETE') {
@@ -272,7 +273,7 @@ test('group mode edits name and aliases via 完成, removes members instantly, a
 test('admin single-artist rename patches catalog displayName on 完成', async () => {
   const fx = fixture({
     handler: path => {
-      if (path === `artists/${bestie.id}/photos`) return { revision: 0, photos: [], mode: null };
+      if (path === `artists/${bestie.id}/photos`) return emptyWorkspace;
       return undefined;
     },
   });
@@ -295,21 +296,23 @@ test('rename after merge failure surfaces error and keeps dirty name for 完成 
   const fx = fixture({
     artist: bestie,
     handler: (path, options, state) => {
-      if (path.includes('artists/links?q=') && !options.method) return { revision: state.revision, links: state.links, artists: [bestie, local] };
-      if (path === 'artists/links' && options.method === 'PUT') {
+      if (path.includes('artist-groups/candidates?') && !options.method) {
+        return { revision: state.revision, candidates: [bestie, local] };
+      }
+      if (path === 'artist-groups' && options.method === 'POST') {
         state.revision = 6;
-        state.links = { [bestie.id]: GROUP_ID, [local.id]: GROUP_ID };
-        state.groups = { [GROUP_ID]: merged };
-        return { revision: 6, links: state.links };
+        state.groups = [merged];
+        return { revision: 6, group: merged };
       }
       if (path === `artist-groups/${GROUP_ID}` && options.method === 'PATCH') {
         patches.push(options.body);
         if (!allowRename) throw Object.assign(new Error('forbidden'), { status: 403 });
-        const next = { ...state.groups[GROUP_ID], name: options.body.name };
-        state.groups[GROUP_ID] = next; state.revision += 1;
+        const index = state.groups.findIndex(group => group.id === GROUP_ID);
+        const next = { ...state.groups[index], name: options.body.name };
+        state.groups[index] = next; state.revision += 1;
         return { revision: state.revision, group: next };
       }
-      if (path.endsWith('/photos') && !options.method) return { revision: 0, photos: [], mode: null };
+      if (path.endsWith('/photos') && !options.method) return emptyWorkspace;
       return undefined;
     },
   });
@@ -351,10 +354,11 @@ test('empty group name with dirty aliases blocks 完成 with explicit error inst
     initialGroup: groupRecord([local, kugou]),
     groupId: GROUP_ID,
     handler: (path, options, state) => {
-      if (path.endsWith('/photos') && !options.method) return { revision: 0, photos: [], mode: null };
+      if (path.endsWith('/photos') && !options.method) return emptyWorkspace;
       if (path === `artist-groups/${GROUP_ID}` && options.method === 'PATCH') {
         patches.push(options.body);
-        const next = groupRecord(state.groups[GROUP_ID].members, { name: options.body.name, aliases: options.body.aliases });
+        const current = state.groups.find(group => group.id === GROUP_ID);
+        const next = groupRecord(current.members, { name: options.body.name, aliases: options.body.aliases });
         return { revision: state.revision + 1, group: next };
       }
       return undefined;

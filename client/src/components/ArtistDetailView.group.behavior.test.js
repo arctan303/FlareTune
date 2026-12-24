@@ -13,7 +13,7 @@ const text = node => typeof node === 'string' ? node
 const localMember = { id: 'art_loc_jay', source: 'local', sourceId: 'jay', name: '周杰伦', coverUrl: null, thumbnailUrl: null, position: 0 };
 const kugouMember = { id: 'art_kugou_9', source: 'kugou', sourceId: '9', name: '周杰伦', coverUrl: null, thumbnailUrl: null, position: 1 };
 const groupRecord = {
-  id: GROUP_ID, name: '周杰伦', aliases: ['周董'], coverSourceArtistId: null, coverRef: null, coverUrl: null,
+  id: GROUP_ID, name: '周杰伦', aliases: ['周董'], coverUrl: null,
   sources: ['local', 'kugou'], members: [localMember, kugouMember],
 };
 const localSong = { id: 'trk_loc_1', source: 'local', title: 'Local Song', artist: '周杰伦' };
@@ -21,9 +21,9 @@ const kugouSong = { id: 'trk_kugou_1', source: 'kugou', title: 'KuGou Song', art
 const kugouSong2 = { id: 'trk_kugou_2', source: 'kugou', title: 'Second KuGou Song', artist: '周杰伦' };
 
 const groupProfile = (songs, extra = {}) => ({
-  id: GROUP_ID, name: '周杰伦', canonicalArtistId: GROUP_ID, canonicalSource: null, merged: true,
-  sources: ['local', 'kugou'], group: groupRecord, artistAliases: [localMember, kugouMember],
-  songs, albums: [], ...extra,
+  id: GROUP_ID, name: '周杰伦', coverUrl: null, aliases: ['周董'], canonicalArtistId: GROUP_ID,
+  canonicalSource: null, merged: true, sources: ['local', 'kugou'],
+  members: [localMember, kugouMember], songs, albums: [], ...extra,
 });
 
 function groupFixture(options = {}) {
@@ -48,12 +48,9 @@ function groupFixture(options = {}) {
       '../personalLibrary.js': { libraryEntityReference },
       '../utils.js': { hydrateSong: song => song, isPlayableSong: options.isPlayableSong || (() => true) },
       '../services/playerActions.js': { enqueueWithFeedback() {}, playShuffledWithFeedback() {} },
-      '../hooks/useArtistPhotos.js': { getArtistPhotoApiBase: () => '', ARTIST_PHOTO_CACHE: new Map(),
-        preloadAndDecodeImage: async () => {}, publishArtistPhotoUpdate() {} },
       '../store/useUIStore.js': { showToast() {}, useUIStore },
       '../store/usePlayerStore.js': { usePlayerStore: Object.assign(select => select({}),
         { getState: () => ({ appendSongs: songs => songs.length }) }) },
-      '../services/authenticatedFetch.js': { authenticatedFetch: async () => ({ json: async () => ({}) }) },
       '../services/catalogRead.js': {
         readArtist: (key, options) => new Promise(resolve => requests.push({ key, options, resolve })),
         resolveArtistByName: () => Promise.resolve(null),

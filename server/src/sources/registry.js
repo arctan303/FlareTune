@@ -1,5 +1,5 @@
 import { decodeCursor, encodeCursor } from './cursor.js';
-import { artistPhotoPath } from '../utils/artistPhotoPath.js';
+import { publicArtistPhoto } from '../utils/artistPhotoPath.js';
 
 const DEFAULT_TIMEOUT_MS = 4000;
 const VALID_AVAILABILITY = new Set([
@@ -172,19 +172,15 @@ export function formatUnifiedTrack(row, availability = undefined) {
 export function formatUnifiedArtist(row) {
   const savedMetadata = row.metadata ?? safeJsonParse(row.metadata_json, {});
   const { artistPhotos, ...metadata } = savedMetadata || {};
-  const picture = artistPhotos?.photo;
-  const photo = artistPhotoPath(row.id, picture?.ref, artistPhotos?.revision);
+  const photo = row.id && row.id.startsWith('art_') ? publicArtistPhoto(row.id, { artistPhotos }) : null;
   const thumbnailUrl = formatCoverUrl(row.thumbnail_ref);
-  if (photo && ['commons', 'kugou'].includes(picture.source)) {
-    const { source, credit, license, licenseUrl, pageUrl } = picture;
-    metadata.artistPhotos = { photo: { source, credit, license, licenseUrl, pageUrl } };
-  }
   return {
     id: row.id,
     source: row.source ?? 'local',
     sourceId: row.source_id ?? row.sourceId ?? row.id,
     name: metadata.displayName || row.name || '',
-    coverUrl: photo ?? (row.coverUrl !== undefined ? row.coverUrl : formatCoverUrl(row.cover_ref ?? null)),
+    coverUrl: photo?.url ?? (row.coverUrl !== undefined ? row.coverUrl : formatCoverUrl(row.cover_ref ?? null)),
+    ...(photo && { photo }),
     ...(thumbnailUrl && { thumbnailUrl }),
     metadata,
   };

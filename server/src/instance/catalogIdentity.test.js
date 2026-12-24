@@ -108,9 +108,20 @@ test('partial artist queries carry one canonical hit across pages and do not los
   const others = [await create('Jay Chen'), await create('Jay Chinese')];
   for (let i = 0; i < 8; i++) others.push(await create('Jay Concert ' + i));
   const unrelated = await create('Jay Wong');
-  const join = (id, target, revision) => member('artists/links', 'PUT', {
-    artistId: id, canonicalArtistId: target, expectedRevision: revision,
-  });
+  let joinedGroupId = null;
+  const join = async (id, target, revision) => {
+    if (target === null) {
+      return member(`artist-groups/${joinedGroupId}/members/${id}`, 'DELETE', { expectedRevision: revision });
+    }
+    if (joinedGroupId) {
+      return member(`artist-groups/${joinedGroupId}/members`, 'POST', { expectedRevision: revision, artistId: id }, 201);
+    }
+    const created = await member('artist-groups', 'POST', {
+      expectedRevision: revision, memberIds: [target, id],
+    }, 201);
+    joinedGroupId = created.group.id;
+    return created;
+  };
   for (const [i, other] of others.entries()) await join(other.id, main.id, i);
   const get = (cursor, source, status = 200) => member('tracks/search?' + new URLSearchParams({
     q: 'Jay', type: 'artists', limit: 1, ...(source && { source }), ...(cursor && { cursor }),
@@ -194,9 +205,9 @@ test('exact matches page by kind without an identity cut-off or duplicates from 
   check(mixed.albums, 128);
   assert.deepEqual(mixed.tracks, [track.id]);
 
-  await member('artists/links', 'PUT', {
-    artistId: 'art_loc_person1', canonicalArtistId: person.id, expectedRevision: 0,
-  });
+  await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [person.id, 'art_loc_person1'],
+  }, 201);
   const scoped = await all('all', 'local');
   check(scoped.artists, 128);
   assert.ok(scoped.artists.includes(person.id));
@@ -218,10 +229,13 @@ test('alias search pages are read-only, group pins are reversible per account an
   }
   for (const p of [b, d, c]) await pin(admin, p);
   for (const p of [c, a]) await pin(member, p);
-  const merge = (id, primary, version) => member('artists/links', 'PUT',
-    { artistId: id, canonicalArtistId: primary, expectedRevision: version });
-  await merge(b.id, c.id, 0);
-  await merge(c.id, a.id, 1);
+  const created = await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [a.id, b.id],
+  }, 201);
+  await member(`artist-groups/${created.group.id}/members`, 'POST', { expectedRevision: 1, artistId: c.id }, 201);
+  const merge = (id, primary, version) => primary === null
+    ? member(`artist-groups/${created.group.id}/members/${id}`, 'DELETE', { expectedRevision: version })
+    : Promise.reject(new Error('only unlink is used'));
   const old = await member('artists/' + b.id);
   assert.equal(old.id, b.id);
   const groupId = old.canonicalArtistId;
@@ -282,7 +296,7 @@ test('per-request search cards agree with a fresh projection for merged duets, e
              ('art_youtube_UCTwo','youtube','UCTwo','Saved second','saved second','2026','2026');
     INSERT INTO albums(id,source,source_id,title,title_norm,artist_id,created_at,updated_at)
       VALUES ('alb_youtube_remote','youtube','remote','Saved album','saved album','art_youtube_UCJay','2026','2026')`);
-  await member('artists/links', 'PUT', { artistId: 'art_youtube_UCJay', canonicalArtistId: main.id, expectedRevision: 0 });
+  await member('artist-groups', 'POST', { expectedRevision: 0, memberIds: [main.id, 'art_youtube_UCJay'] }, 201);
   const remote = { searchAll: async () => ({
     artists: [{ id: 'art_youtube_UCTwo', name: 'Stale name', source: 'youtube' }],
     albums: [{ id: 'alb_youtube_remote', title: 'Stale title', source: 'youtube' }],

@@ -66,7 +66,7 @@ export async function withStoredExternalArtwork(db, data) {
   if (!stored.size) return data;
   function project(item) {
     if (!item || typeof item !== 'object') return item;
-    const coverUrl = item.source && item.source !== 'local' && !item.artistAliases
+    const coverUrl = item.source && item.source !== 'local' && !item.members && !item.merged
       && (stored.get(item.id) || stored.get(item.albumId));
     const result = coverUrl ? { ...item, coverUrl } : { ...item };
     for (const key of ['tracks', 'artists', 'albums', 'sections', 'items']) {

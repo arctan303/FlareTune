@@ -11,47 +11,29 @@ const readDesktopCss = () => readFileSync(new URL('./classic-desktop.css', impor
 const readDesktopLayout = () => readFileSync(new URL('./ClassicDesktopLayout.jsx', import.meta.url), 'utf8');
 const readMobileLayout = () => readFileSync(new URL('./ClassicMobileLayout.jsx', import.meta.url), 'utf8');
 const readSharedMobileLayout = () => readFileSync(new URL('./MobilePlayerLayout.jsx', import.meta.url), 'utf8');
-const readArtistMobileLayout = () => readFileSync(new URL('./ArtistMobileLayout.jsx', import.meta.url), 'utf8');
 const readClassicArtwork = () => readFileSync(new URL('./ClassicArtwork.jsx', import.meta.url), 'utf8');
-const readArtistArtwork = () => readFileSync(new URL('./ArtistArtwork.jsx', import.meta.url), 'utf8');
 const readMoreMenu = () => readFileSync(new URL('../PlayerMoreMenu.jsx', import.meta.url), 'utf8');
 
-test('mobile artist photos are enabled only by the artist player entry', () => {
+test('MobileClassicPlayer renders only the classic artwork and AppleFluidCanvas background', () => {
     const src = readClassicPlayer();
-    assert.match(src, /import \{ useArtistPhotos \} from '\.\.\/\.\.\/hooks\/useArtistPhotos'/);
-    assert.match(src, /const isArtistMode = mobileVisual === 'artist' && isMobile/);
-    assert.match(readFileSync(new URL('./MobileArtistPlayer.jsx', import.meta.url), 'utf8'), /mobileVisual="artist"/);
-    assert.match(src, /useArtistPhotos\(\{/);
-    assert.ok(
-        src.indexOf('} = useFullscreenTransition({') < src.indexOf('const suspendPlayerEffects = isClosing'),
-        'fullscreen transition state must be initialized before it gates artist effects',
-    );
+    const background = readClassicBackground();
+    assert.doesNotMatch(src, /useArtistPhotos|isArtistMode|ArtistMobileLayout|ArtistPhotoCredit|mobileVisual/);
+    assert.doesNotMatch(src, /showMobilePhotos|photoLayers/);
+    assert.match(background, /coverUrl && hasEntered \? \([\s\S]*<AppleFluidCanvas/);
+    assert.doesNotMatch(background, /photoLayers|kenburnsZoomIn|maskImage|useArtistPhotos/);
+    assert.match(src, /data-player-theme="classic"/);
+    assert.match(src, /t\("经典播放器画面"\)/);
 });
 
-test('MobileClassicPlayer renders frameless artist photo with linear vertical mask and blurred ambient fill', () => {
-    const src = `${readClassicPlayer()}\n${readClassicBackground()}\n${readClassicPanes()}`;
-    assert.match(src, /filter blur-\[40px\] brightness-\[0\.45\]/);
-    assert.match(src, /maskImage: 'linear-gradient\(to bottom/);
-    assert.match(src, /kenburnsZoomIn/);
-    assert.match(src, /canShowLyrics && hasValidLyrics/);
-    assert.doesNotMatch(src, /isPaperTheme/);
-});
-
-test('MobileClassicPlayer renders full screen blurred artist photo backdrop in multi-line lyric mode', () => {
-    const src = readClassicBackground();
-    assert.match(src, /filter blur-\[24px\] brightness-\[0\.38\]/);
-    assert.match(src, /bg-gradient-to-b from-black\/40/);
-});
-
-test('PlayerMoreMenu offers explicit mode choices when requested by the classic player', () => {
+test('PlayerMoreMenu no longer offers player mode choices from the classic player', () => {
     const src = readMoreMenu();
     assert.match(src, /歌词工作台/);
-    assert.match(src, /showPlayerModes = false/);
-    assert.match(src, /showPlayerModes && <TrackMenuGroup/);
-    assert.match(src, /<PlayerModeChoices/);
-    assert.doesNotMatch(src, /playerModeAction|nextPlayerMode|切换到：/);
-    assert.match(readClassicPanes(), /<PlayerMoreMenu[\s\S]*?showPlayerModes \/>/);
-    assert.match(readClassicPanes(), /<PlayerControls[\s\S]*?showPlayerModes \/>/);
+    assert.doesNotMatch(src, /showPlayerModes|PlayerModeChoices|播放器形态|setPlayerMode/);
+    const panes = readClassicPanes();
+    assert.match(panes, /<PlayerMoreMenu direction="down" \/>/);
+    assert.match(panes, /<PlayerControls \{\.\.\.playerControlsProps\} hideMetadata \/>/);
+    assert.match(panes, /<PlayerControls \{\.\.\.playerControlsProps\} hideMetadata=\{false\} \/>/);
+    assert.doesNotMatch(panes, /showPlayerModes/);
 });
 
 test('MobileClassicPlayer isolates lyric translation and volume tool interactions from auto-hide wake', () => {
@@ -74,15 +56,12 @@ test('classic player mounts one layout for each viewport while sharing state and
     const desktop = readDesktopLayout();
     const mobile = readMobileLayout();
     const sharedMobile = readSharedMobileLayout();
-    assert.match(player, /const MobileLayout = isArtistMode \? ArtistMobileLayout : ClassicMobileLayout/);
-    assert.match(player, /isMobile \? \([\s\S]*?<MobileLayout[\s\S]*?\) : \([\s\S]*?<ClassicDesktopLayout/);
+    assert.match(player, /isMobile \? \([\s\S]*?<ClassicMobileLayout[\s\S]*?\) : \([\s\S]*?<ClassicDesktopLayout/);
+    assert.doesNotMatch(player, /ArtistMobileLayout|isArtistMode|showMobilePhotos/);
     assert.match(sharedMobile, /<MobileLyricsPane/);
     assert.match(mobile, /<MobileSongPane/);
-    assert.match(readArtistMobileLayout(), /<MobileSongPane/);
     assert.match(mobile, /artwork=\{<ClassicArtwork/);
-    assert.match(readArtistMobileLayout(), /artwork=\{<ArtistArtwork showPhotos=\{showMobilePhotos\}/);
     assert.match(readClassicArtwork(), /classic-player__cover/);
-    assert.match(readArtistArtwork(), /if \(!showPhotos\) return <ClassicArtwork/);
     assert.doesNotMatch(readClassicArtwork(), /showPhotos|photoLayers/);
     assert.match(desktop, /<MobileSongPane/);
     assert.match(desktop, /<DesktopLyricsPane/);

@@ -56,14 +56,11 @@ test('lightweight side drawers keep the shared transform-only frame', () => {
 test('retired assistant drawer animation is absent while queue drawers still suspend player effects', () => {
   const styles = readSource('../index.css');
   const classicPlayer = readSource('./fullscreen/MobileClassicPlayer.jsx');
-  const immersivePlayer = readSource('./fullscreen/DesktopImmersivePlayer.jsx');
 
   assert.equal(existsSync(new URL('./AiReviewDrawer.jsx', import.meta.url)), false);
   assert.doesNotMatch(styles, /xiaoa-drawer-(?:in|out|panel)/);
-  for (const player of [classicPlayer, immersivePlayer]) {
-    assert.match(player, /suspendPlayerEffects[\s\S]*?\|\| isPlaylistOpen/);
-    assert.doesNotMatch(player, /isAiReviewOpen|setIsAiReviewOpen/);
-  }
+  assert.match(classicPlayer, /suspendPlayerEffects[\s\S]*?\|\| isPlaylistOpen/);
+  assert.doesNotMatch(classicPlayer, /isAiReviewOpen|setIsAiReviewOpen/);
 });
 
 test('tablet-specific visual profile is absent from runtime sources and CSS', () => {
@@ -71,9 +68,7 @@ test('tablet-specific visual profile is absent from runtime sources and CSS', ()
     readSource('../utils/motionPerformance.js'),
     readSource('../hooks/useTheme.js'),
     readSource('../index.css'),
-    readSource('./fullscreen/DesktopImmersivePlayer.jsx'),
-    readSource('./fullscreen/ImmersiveBackground.jsx'),
-    readSource('./fullscreen/ImmersiveAudioAura.jsx'),
+    readSource('./fullscreen/MobileClassicPlayer.jsx'),
   ];
 
   for (const source of sources) {

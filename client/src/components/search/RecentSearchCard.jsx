@@ -1,49 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Disc, User, X } from 'lucide-react';
 import LazyImage from '../LazyImage';
 import { t } from '../../i18n/index.js';
-import { isExternalEntity, parseEntitySource } from '../../utils/musicSource.js';
+import { parseEntitySource } from '../../utils/musicSource.js';
 import { shortSourceLabel } from '../../utils/catalogIdentity.js';
-import { authenticatedFetch } from '../../services/authenticatedFetch.js';
-import {
-  getArtistPhotoApiBase,
-  ARTIST_PHOTO_CACHE,
-  preloadAndDecodeImage,
-} from '../../hooks/useArtistPhotos.js';
 
 export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRemove, showSource = true }) {
-  const [photoUrl, setPhotoUrl] = useState(null);
-
-  useEffect(() => {
-    if (item.type !== 'artist' || !item.name || isExternalEntity(item)) return;
-    const trimmed = item.name.trim();
-    if (ARTIST_PHOTO_CACHE.has(trimmed)) {
-      const cached = ARTIST_PHOTO_CACHE.get(trimmed);
-      if (Array.isArray(cached) && cached.length > 0 && cached[0]?.url) {
-        setPhotoUrl(cached[0].url);
-        return;
-      }
-    }
-    let cancelled = false;
-    const apiBase = getArtistPhotoApiBase();
-    authenticatedFetch(`${apiBase}/api/artist-photo?name=${encodeURIComponent(trimmed)}`, { credentials: 'include' })
-      .then((r) => r.json())
-      .then((data) => {
-        if (cancelled) return;
-        const photos = data?.data?.photos || [];
-        ARTIST_PHOTO_CACHE.set(trimmed, photos);
-        if (photos.length > 0 && photos[0]?.url) {
-          setPhotoUrl(photos[0].url);
-          preloadAndDecodeImage(photos[0].url);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [item.type, item.name]);
-
-  const displayAvatar = photoUrl || item.coverUrl;
+  const displayAvatar = item.coverUrl;
   const sourceText = showSource ? shortSourceLabel(parseEntitySource(item)) : '';
   const detailText = item.type === 'artist'
     ? [t('歌手'), sourceText].filter(Boolean).join(' · ')

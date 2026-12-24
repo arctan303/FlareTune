@@ -316,10 +316,10 @@ test('live releases honor manual years and album artists, including clearing, re
 
 test('the primary and old artist links show the same admitted works and warnings when YouTube is disabled', async t => {
   const { member, track } = await fixture(t);
-  const linked = await member('artists/links', 'PUT', {
-    artistId: originalArtist, canonicalArtistId: track.artistId, expectedRevision: 0,
-  });
-  const groupId = linked.links[originalArtist];
+  const linked = await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [track.artistId, originalArtist],
+  }, 201);
+  const groupId = linked.group.id;
   assert.match(groupId, /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
   for (const key of [track.artistId, originalArtist]) {
     const page = await member('artists/' + key);

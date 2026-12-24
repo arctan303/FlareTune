@@ -27,7 +27,7 @@ export async function withAssignedRecordings(context, data, options) {
   const artist = data.id.startsWith('art_');
   if ((!artist && !data.id.startsWith('alb_')) || options.cursor || options.limit === '1') return data;
   const { db } = context;
-  const allIdentities = data.artistAliases?.length ? data.artistAliases : [data];
+  const allIdentities = data.members?.length ? data.members : [data];
   const identities = options.source
     ? allIdentities.filter(identity => identity.source === options.source) : allIdentities;
   if (!identities.length) return data;

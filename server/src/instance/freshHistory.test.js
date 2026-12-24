@@ -108,9 +108,20 @@ test('legacy plays do not imply manual choice, merged history resolves aliases a
     playedAt: heard.playedAt + offset, originKind: 'artist', originId: song.artistId, mode: 'manual' });
   await report(member, entering(track, 'a', 2000), entering(other, 'b', 3000));
   const staleView = await member(history);
-  const link = (canonicalArtistId, expectedRevision) => admin('artists/links', 'PUT', {
-    artistId: other.artistId, canonicalArtistId, expectedRevision,
-  });
+  let linkedGroupId = null;
+  const link = async (canonicalArtistId, expectedRevision) => {
+    if (canonicalArtistId === null) {
+      return admin(`artist-groups/${linkedGroupId}/members/${other.artistId}`, 'DELETE', { expectedRevision });
+    }
+    if (linkedGroupId) {
+      return admin(`artist-groups/${linkedGroupId}/members`, 'POST', { expectedRevision, artistId: other.artistId }, 201);
+    }
+    const created = await admin('artist-groups', 'POST', {
+      expectedRevision, memberIds: [canonicalArtistId, other.artistId],
+    }, 201);
+    linkedGroupId = created.group.id;
+    return created;
+  };
   const removeOld = view => member(history, 'DELETE',
     { expectedRevision: view.revision, kind: 'artist', ids: [track.artistId] }, 409);
   await link(track.artistId, 0);

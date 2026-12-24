@@ -2,7 +2,6 @@ import { t } from '../../i18n/index.js';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { usePlayerStore } from '../../store/usePlayerStore';
-import { useThemeStore } from '../../store/useThemeStore';
 import { useShallow } from 'zustand/react/shallow';
 import { createDebouncedCommit } from '../../utils/debouncedCommit';
 
@@ -25,14 +24,13 @@ const formatDuration = (time) => {
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 };
 
-export default function ProgressBar({ isImmersiveBottom = false }) {
+export default function ProgressBar() {
     const { currentSong, progress, duration, audioRef } = usePlayerStore(useShallow((state) => ({
         currentSong: state.currentSong,
         progress: state.progress,
         duration: state.duration,
         audioRef: state.audioRef,
     })));
-    const accentColor = useThemeStore((state) => state.accentColor);
     const progressRef = React.useRef(null);
     const seekSchedulerRef = React.useRef(null);
     const pendingSeekRef = React.useRef(null);
@@ -126,11 +124,7 @@ export default function ProgressBar({ isImmersiveBottom = false }) {
 
     return (
         <div 
-            className={`player-progress-control relative flex-1 cursor-pointer group transition-all duration-300 ${
-                isImmersiveBottom 
-                    ? 'player-progress-control--immersive h-1 hover:h-2 bg-white/10 rounded-none w-full'
-                    : 'player-progress h-[3px] hover:h-[5px] w-full rounded-none'
-            }`}
+            className="player-progress relative flex-1 cursor-pointer group transition-all duration-300 h-[3px] hover:h-[5px] w-full rounded-none"
             onClick={handleSeek}
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
@@ -151,17 +145,13 @@ export default function ProgressBar({ isImmersiveBottom = false }) {
                 }}
                 onBlur={flushPendingSeek}
                 className="absolute bottom-0 inset-x-0 z-10 h-3 w-full cursor-pointer opacity-0"
-                // Keep the immersive bar's existing pointer-to-position click behavior.
-                style={isImmersiveBottom ? { pointerEvents: 'none' } : undefined}
                 aria-label={t("播放进度")}
             />
             <div 
                 className={`absolute top-0 left-0 h-full transition-[width] duration-100 ease-linear rounded-r-sm`}
                 style={{ 
                     width: `${percentage}%`,
-                    backgroundColor: isImmersiveBottom
-                        ? (accentColor || 'rgba(255,255,255,0.8)')
-                        : 'var(--accent)'
+                    backgroundColor: 'var(--accent)'
                 }}
             />
             {hoverPos !== null && (

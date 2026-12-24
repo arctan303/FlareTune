@@ -64,7 +64,8 @@ export default function AccountRow({ account, currentAccountId, csrfToken, onSav
       onDeleted?.(account.accountId);
       onMessage(t('已永久删除 {p0} 的账号。', { p0: account.username }));
     } catch (error) {
-      setDeleteError(adminErrorMessage(error));
+      // 404「账号已不存在」只属于删除账号场景，勿放进公共 adminErrorMessage 误伤设置保存等接口。
+      setDeleteError(error?.status === 404 ? '该账号已不存在，请刷新列表。' : adminErrorMessage(error));
     } finally {
       setBusy(false);
     }

@@ -89,8 +89,8 @@ test('language browse routes expose the same track-language membership in all th
   const memberSync = await inspect(await call(syncPath, { session: member }), 200);
   assert.ok(adminSync.catalogRevision > 0);
   assert.equal(memberSync.catalogRevision, adminSync.catalogRevision);
-  const links = await inspect(await call('/api/artists/links?includeCandidates=0', { session: member }), 200);
-  assert.deepEqual(links, { revision: 0, links: {} });
+  const groups = await inspect(await call('/api/artist-groups', { session: member }), 200);
+  assert.deepEqual(groups, { revision: 0, groups: [] });
 
   const library = '/api/account/library';
   const shelf = '/api/account/playlist-shelf';

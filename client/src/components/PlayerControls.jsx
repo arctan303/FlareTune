@@ -87,7 +87,6 @@ export default React.memo(function PlayerControls({
     playPrev, togglePlay, isPlaying, playNext, setIsPlaylistOpen,
     layoutRef,
     hideMetadata = false,
-    showPlayerModes = false,
 }) {
     useLocale();
     const { progress, duration, setProgress, isBuffering } = usePlayerStore(useShallow((state) => ({
@@ -163,10 +162,7 @@ export default React.memo(function PlayerControls({
 
                         {/* 与歌名对齐，避免占用歌手和专辑的横向空间 */}
                         <div className="classic-controls__metadata-actions flex items-center gap-2 shrink-0 relative">
-                            <PlayerMoreMenu
-                                direction="up"
-                                showPlayerModes={showPlayerModes}
-                            />
+                            <PlayerMoreMenu direction="up" />
                         </div>
                     </div>
 

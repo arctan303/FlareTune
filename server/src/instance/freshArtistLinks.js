@@ -1,8 +1,5 @@
 import { normalizeSearchText, romanizeKana } from '../sources/normalize.js';
 import { formatUnifiedArtist } from '../sources/registry.js';
-import { createValidatedMediaStream } from '../routes/localCatalogMedia.js';
-import { resolveLocalMediaKey } from '../sources/local/mediaStream.js';
-import { artistPhotoDimensions } from '../utils/artistPhotoDimensions.js';
 import { InstanceRequestError } from './freshAuth.js';
 import { deleteStoredArtistPhoto } from './freshArtistPhotos.js';
 import { registerVisitedExternalArtist } from './freshVisitedArtists.js';
@@ -94,8 +91,8 @@ const guarded = "EXISTS (SELECT 1 FROM instance_settings WHERE key = ? AND revis
 
 function insertGroupStatement(db, id, fields, metadata, nextRevision, now, claim) {
   return db.prepare(`INSERT INTO artist_groups (id, name, name_norm, romanized_norm, search_grams,
-      cover_ref, cover_source_artist_id, metadata_json, created_at, updated_at)
-    SELECT ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ? WHERE ${guarded}`)
+      metadata_json, created_at, updated_at)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guarded}`)
     .bind(id, fields.name, fields.nameNorm, fields.romanizedNorm, fields.searchGrams,
       JSON.stringify(metadata), now, now, GROUP_REVISION_KEY, nextRevision, claim);
 }
@@ -204,9 +201,14 @@ async function artistRows(db, ids) {
 }
 
 // ---------------------------------------------------------------------------
-// Candidate search
+// Group reads and candidate search
 // ---------------------------------------------------------------------------
-export async function findArtistLinkCandidates(context, query) {
+export async function listArtistGroups(context) {
+  const state = await readArtistLinksState(context.db);
+  return { revision: state.revision, groups: state.list.map(groupRecord) };
+}
+
+export async function findArtistGroupCandidates(context, query) {
   for (const key of query.keys()) if (!['q', 'online'].includes(key)) throw invalid();
   if (query.getAll('q').length > 1 || query.getAll('online').length > 1) throw invalid();
   const raw = query.get('q');
@@ -223,7 +225,10 @@ export async function findArtistLinkCandidates(context, query) {
   const [state, { results = [] }] = await Promise.all([readArtistLinksState(context.db), candidates.all()]);
   const artists = results.map(row => {
     const { id, source, name: displayName, coverUrl } = formatUnifiedArtist(row);
-    return { id, source, name: displayName, coverUrl, canonicalArtistId: state.links[id] ?? id, registered: true };
+    return {
+      id, source, name: displayName, coverUrl: coverUrl ?? null,
+      groupId: state.links[id] ?? null, registered: true,
+    };
   });
   if (online && raw?.trim()) {
     const known = new Set(artists.map(artist => artist.id));
@@ -236,12 +241,14 @@ export async function findArtistLinkCandidates(context, query) {
       for (const item of found?.artists ?? []) {
         if (!item?.id || !item.source || item.source === 'local' || !isArtistId(item.id) || known.has(item.id)) continue;
         known.add(item.id);
-        artists.push({ id: item.id, source: item.source, name: item.name, coverUrl: item.coverUrl ?? null,
-          canonicalArtistId: state.links[item.id] ?? item.id, registered: false });
+        artists.push({
+          id: item.id, source: item.source, name: item.name, coverUrl: item.coverUrl ?? null,
+          groupId: state.links[item.id] ?? null, registered: false,
+        });
       }
     } catch { /* Online candidates are optional; stored matches remain usable. */ }
   }
-  return { revision: state.revision, links: state.links, groups: state.groups, artists };
+  return { revision: state.revision, candidates: artists };
 }
 
 // ---------------------------------------------------------------------------
@@ -281,7 +288,7 @@ export async function createArtistGroup(context, body) {
 export async function updateArtistGroup(context, groupId, body) {
   if (!isGroupArtistId(groupId)) throw groupMissing();
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
-  if (Object.keys(body).some(key => !['expectedRevision', 'name', 'aliases', 'coverSourceArtistId', 'clearCover'].includes(key))) throw invalid();
+  if (Object.keys(body).some(key => !['expectedRevision', 'name', 'aliases'].includes(key))) throw invalid();
   const expectedRevision = revisionOf(body);
   const { db } = context;
   const current = await readArtistGroup(db, groupId);
@@ -289,38 +296,21 @@ export async function updateArtistGroup(context, groupId, body) {
   const changes = {};
   if (body.name !== undefined) changes.fields = groupSearchFields(label(body.name));
   if (body.aliases !== undefined) changes.aliases = validateAliases(body.aliases);
-  if (body.coverSourceArtistId !== undefined) {
-    if (body.coverSourceArtistId !== null) {
-      if (typeof body.coverSourceArtistId !== 'string' || !current.members.some(member => member.id === body.coverSourceArtistId)) throw invalid();
-      changes.coverSourceArtistId = body.coverSourceArtistId;
-      changes.coverRef = null;
-    } else {
-      changes.coverSourceArtistId = null;
-      changes.coverRef = null;
-    }
-  } else if (body.clearCover === true) {
-    changes.coverSourceArtistId = null;
-    changes.coverRef = null;
-  } else if (body.clearCover !== undefined && body.clearCover !== false) {
-    throw invalid();
-  }
-  if (!changes.fields && changes.aliases === undefined && !Object.hasOwn(changes, 'coverRef')) {
+  if (!changes.fields && changes.aliases === undefined) {
     await verifyActiveSession(context, expectedRevision);
     return { revision: expectedRevision, group: groupRecord(current) };
   }
   const fields = changes.fields ?? { name: current.name, nameNorm: current.nameNorm,
     romanizedNorm: current.romanizedNorm, searchGrams: current.searchGrams };
   const aliases = changes.aliases ?? current.metadata.aliases;
-  const metadata = { ...current.metadata, aliases };
-  const coverRef = Object.hasOwn(changes, 'coverRef') ? changes.coverRef : current.coverRef ?? null;
-  const coverSource = Object.hasOwn(changes, 'coverSourceArtistId')
-    ? changes.coverSourceArtistId : current.coverSourceArtistId ?? null;
+  // Patch only aliases so a concurrent photo publish (which writes
+  // $.artistPhotos without bumping the group revision) is never overwritten.
   const result = await commitGroupMutation(context, expectedRevision, ({ now, nextRevision, claim }) => {
     const statements = [db.prepare(`UPDATE artist_groups SET name = ?, name_norm = ?, romanized_norm = ?,
-      search_grams = ?, cover_ref = ?, cover_source_artist_id = ?, metadata_json = ?, updated_at = ?
+      search_grams = ?, metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.aliases', json(?)), updated_at = ?
       WHERE id = ? AND ${guarded}`)
-      .bind(fields.name, fields.nameNorm, fields.romanizedNorm, fields.searchGrams, coverRef,
-        coverSource, JSON.stringify(metadata), now, groupId, GROUP_REVISION_KEY, nextRevision, claim)];
+      .bind(fields.name, fields.nameNorm, fields.romanizedNorm, fields.searchGrams,
+        JSON.stringify(aliases), now, groupId, GROUP_REVISION_KEY, nextRevision, claim)];
     if (changes.aliases !== undefined) statements.push(...replaceAliasesStatements(db, groupId, aliases, nextRevision, claim));
     return statements;
   });
@@ -363,15 +353,12 @@ export async function removeArtistGroupMember(context, groupId, artistId, body) 
   if (!current) throw groupMissing();
   if (!current.members.some(member => member.id === artistId)) throw missing();
   const remaining = current.members.filter(member => member.id !== artistId);
-  if (!remaining.length) return dissolveArtistGroup(context, groupId, { expectedRevision });
-  const metadata = { ...current.metadata, anchorArtistId: remaining[0].id };
+  if (!remaining.length) return { ...(await dissolveArtistGroup(context, groupId, { expectedRevision })), dissolved: true };
   const result = await commitGroupMutation(context, expectedRevision, ({ now, nextRevision, claim }) => [
     db.prepare(`DELETE FROM artist_group_members WHERE group_id = ? AND artist_id = ? AND ${guarded}`)
       .bind(groupId, artistId, GROUP_REVISION_KEY, nextRevision, claim),
-    db.prepare(`UPDATE artist_groups SET cover_source_artist_id =
-        CASE WHEN cover_source_artist_id = ? THEN NULL ELSE cover_source_artist_id END,
-      metadata_json = ?, updated_at = ? WHERE id = ? AND ${guarded}`)
-      .bind(artistId, JSON.stringify(metadata), now, groupId, GROUP_REVISION_KEY, nextRevision, claim),
+    db.prepare(`UPDATE artist_groups SET metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.anchorArtistId', ?), updated_at = ? WHERE id = ? AND ${guarded}`)
+      .bind(remaining[0].id, now, groupId, GROUP_REVISION_KEY, nextRevision, claim),
   ]);
   const payload = await mutationResult(context, groupId, result.revision);
   return { ...payload, dissolved: false };
@@ -386,175 +373,6 @@ export async function dissolveArtistGroup(context, groupId, body) {
   if (!current) throw groupMissing();
   const result = await commitGroupMutation(context, expectedRevision, ({ nextRevision, claim }) =>
     deleteGroupStatements(db, groupId, nextRevision, claim));
-  await deleteStoredArtistPhoto(context, groupId, current.metadata?.artistPhotos?.photo?.ref);
+  await deleteStoredArtistPhoto(context, groupId);
   return { revision: result.revision, dissolved: true, groupId, group: null };
-}
-
-// ---------------------------------------------------------------------------
-// Legacy compatibility: catalog.artistLinks PUT contract backed by groups
-// ---------------------------------------------------------------------------
-function appendMembersStatement(db, groupId, memberIds, nextRevision, now, claim) {
-  return db.prepare(`INSERT INTO artist_group_members (group_id, artist_id, position, added_at)
-    SELECT ?, j.value, COALESCE((SELECT MAX(position) FROM artist_group_members WHERE group_id = ?), -1)
-      + CAST(j.key AS INTEGER) + 1, ? FROM json_each(?) j WHERE ${guarded}`)
-    .bind(groupId, groupId, now, JSON.stringify(memberIds), GROUP_REVISION_KEY, nextRevision, claim);
-}
-
-export async function updateArtistLink(context, body) {
-  const { db } = context;
-  const { artistId, canonicalArtistId, expectedRevision } = body ?? {};
-  if (Object.keys(body ?? {}).length !== 3 || !isArtistId(artistId)
-    || (canonicalArtistId !== null && !isArtistId(canonicalArtistId) && !isGroupArtistId(canonicalArtistId))
-    || artistId === canonicalArtistId || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw invalid();
-  const state = await readArtistLinksState(db);
-  if (expectedRevision !== state.revision) throw conflict();
-  if (canonicalArtistId === null) {
-    const groupId = state.links[artistId];
-    if (!groupId) {
-      await verifyActiveSession(context, expectedRevision);
-      return { revision: state.revision, links: state.links };
-    }
-    const group = state.groups[groupId];
-    const remaining = group.members.filter(member => member.id !== artistId);
-    if (!remaining.length) {
-      await commitGroupMutation(context, expectedRevision, ({ nextRevision, claim }) =>
-        deleteGroupStatements(db, groupId, nextRevision, claim));
-      await deleteStoredArtistPhoto(context, groupId, group.metadata?.artistPhotos?.photo?.ref);
-    } else {
-      const metadata = { ...group.metadata, anchorArtistId: remaining[0].id };
-      await commitGroupMutation(context, expectedRevision, ({ now, nextRevision, claim }) => [
-        db.prepare(`DELETE FROM artist_group_members WHERE group_id = ? AND artist_id = ? AND ${guarded}`)
-          .bind(groupId, artistId, GROUP_REVISION_KEY, nextRevision, claim),
-        db.prepare(`UPDATE artist_groups SET cover_source_artist_id =
-            CASE WHEN cover_source_artist_id = ? THEN NULL ELSE cover_source_artist_id END,
-          metadata_json = ?, updated_at = ? WHERE id = ? AND ${guarded}`)
-          .bind(artistId, JSON.stringify(metadata), now, groupId, GROUP_REVISION_KEY, nextRevision, claim),
-      ]);
-    }
-    const next = await readArtistLinksState(db);
-    return { revision: next.revision, links: next.links };
-  }
-
-  const currentGroupId = state.links[artistId] ?? null;
-  const currentGroup = currentGroupId ? state.groups[currentGroupId] : null;
-  const anchor = currentGroup?.members[0]?.id ?? null;
-  let targetGroup = isGroupArtistId(canonicalArtistId)
-    ? state.groups[canonicalArtistId] ?? null
-    : state.links[canonicalArtistId] ? state.groups[state.links[canonicalArtistId]] ?? null : null;
-  if (isGroupArtistId(canonicalArtistId) && !targetGroup) throw groupMissing();
-  if (!isGroupArtistId(canonicalArtistId) && targetGroup) {
-    const targetAnchor = targetGroup.members[0]?.id ?? canonicalArtistId;
-    if (artistId === targetAnchor) throw invalid();
-  }
-  if (currentGroup) {
-    if (targetGroup?.id === currentGroup.id) {
-      await verifyActiveSession(context, expectedRevision);
-      return { revision: state.revision, links: state.links };
-    }
-    if (artistId !== anchor) throw alreadyLinked();
-    if (isGroupArtistId(canonicalArtistId)) {
-      // Moving a group's anchor into another group merges the whole group.
-    }
-  }
-  await ensureGroupArtist(context, artistId);
-  if (!isGroupArtistId(canonicalArtistId)) await ensureGroupArtist(context, canonicalArtistId);
-  const fresh = await readArtistLinksState(db);
-  if (fresh.revision !== expectedRevision) throw conflict();
-  const freshCurrent = currentGroupId ? fresh.groups[currentGroupId] : null;
-  targetGroup = isGroupArtistId(canonicalArtistId)
-    ? fresh.groups[canonicalArtistId] ?? null
-    : fresh.links[canonicalArtistId] ? fresh.groups[fresh.links[canonicalArtistId]] ?? null : null;
-  if (isGroupArtistId(canonicalArtistId) && !targetGroup) throw groupMissing();
-  if (freshCurrent && targetGroup?.id === freshCurrent.id) {
-    await verifyActiveSession(context, expectedRevision);
-    return { revision: fresh.revision, links: fresh.links };
-  }
-  if (fresh.links[artistId] && fresh.links[artistId] !== targetGroup?.id && !freshCurrent) throw alreadyLinked();
-  const movedMembers = freshCurrent ? freshCurrent.members.map(member => member.id) : [];
-  const targetMembers = targetGroup ? targetGroup.members.map(member => member.id) : [];
-  const added = freshCurrent
-    ? movedMembers.filter(id => !targetMembers.includes(id))
-    : [artistId];
-  let createdGroupId = null;
-  let targetId = targetGroup?.id ?? null;
-  if (!targetId) {
-    createdGroupId = newGroupId();
-    targetId = createdGroupId;
-  }
-  const canonicalRow = !isGroupArtistId(canonicalArtistId)
-    ? (await artistRows(db, [canonicalArtistId])).get(canonicalArtistId) : null;
-  const result = await commitGroupMutation(context, expectedRevision, ({ now, nextRevision, claim }) => {
-    const statements = [];
-    if (createdGroupId) {
-      const metadata = parseGroupMetadata(canonicalRow?.metadata_json);
-      const fields = groupSearchFields(metadata.displayName || canonicalRow?.name || canonicalArtistId);
-      statements.push(insertGroupStatement(db, createdGroupId, fields,
-        { aliases: [], anchorArtistId: canonicalArtistId }, nextRevision, now, claim));
-      statements.push(insertMembersStatement(db, createdGroupId, [canonicalArtistId], 0, nextRevision, now, claim));
-    }
-    if (freshCurrent) statements.push(...deleteGroupStatements(db, freshCurrent.id, nextRevision, claim));
-    if (added.length) {
-      if (freshCurrent || targetGroup) statements.push(appendMembersStatement(db, targetId, added, nextRevision, now, claim));
-      else statements.push(insertMembersStatement(db, targetId, added, 1, nextRevision, now, claim));
-    }
-    statements.push(db.prepare(`UPDATE artist_groups SET updated_at = ? WHERE id = ? AND ${guarded}`)
-      .bind(now, targetId, GROUP_REVISION_KEY, nextRevision, claim));
-    return statements;
-  });
-  if (freshCurrent) await deleteStoredArtistPhoto(context, freshCurrent.id, freshCurrent.metadata?.artistPhotos?.photo?.ref);
-  const next = await readArtistLinksState(db);
-  return { revision: result.revision, links: next.links };
-}
-
-// ---------------------------------------------------------------------------
-// Group cover upload (stored in the instance R2 media bucket under cover/)
-// ---------------------------------------------------------------------------
-const MAX_COVER_BYTES = 8 * 1024 * 1024;
-const coverMimeExtensions = Object.freeze({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' });
-
-export async function uploadArtistGroupCover(context, groupId, request, url) {
-  if (!isGroupArtistId(groupId)) throw groupMissing();
-  const expectedRevision = Number(url.searchParams.get('expectedRevision'));
-  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw invalid();
-  const { db } = context;
-  const current = await readArtistGroup(db, groupId);
-  if (!current) throw groupMissing();
-  await verifyActiveSession(context, expectedRevision);
-  const type = request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
-  const extension = Object.hasOwn(coverMimeExtensions, type) && coverMimeExtensions[type];
-  if (!extension || !request.body) {
-    throw new InstanceRequestError('INVALID_GROUP_COVER', 415, 'A JPEG, PNG or WebP image is required');
-  }
-  const declared = request.headers.get('Content-Length');
-  if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > MAX_COVER_BYTES)) {
-    throw new InstanceRequestError('MEDIA_TOO_LARGE', 413, 'Artist group cover exceeds 8 MiB');
-  }
-  const validated = createValidatedMediaStream(request.body, { extension, maxBytes: MAX_COVER_BYTES });
-  let bytes;
-  try { bytes = await new Response(validated.stream).arrayBuffer(); }
-  catch {
-    if (validated.error()?.status === 413) throw new InstanceRequestError('MEDIA_TOO_LARGE', 413, 'Artist group cover exceeds 8 MiB');
-    throw new InstanceRequestError('INVALID_GROUP_COVER', 415, 'Invalid artist group cover image');
-  }
-  const dimensions = artistPhotoDimensions(bytes, type);
-  if (!dimensions?.width || !dimensions.height) throw new InstanceRequestError('INVALID_GROUP_COVER', 415, 'Invalid artist group cover image');
-  if (dimensions.width > 6000 || dimensions.height > 6000 || dimensions.width * dimensions.height > 20_000_000) {
-    throw new InstanceRequestError('GROUP_COVER_DIMENSIONS', 413, 'Artist group covers must be at most 6000 pixels per side and 20 megapixels');
-  }
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  const sha256 = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
-  const coverRef = `cover/${sha256.slice(0, 16)}.${extension}`;
-  const bucket = context.env?.MEDIA_BUCKET ?? context.bucket;
-  const key = resolveLocalMediaKey(coverRef, context);
-  if (!bucket?.put || !key) throw new InstanceRequestError('MEDIA_STORAGE_UNAVAILABLE', 503, 'Media storage unavailable');
-  await bucket.put(key, bytes, {
-    onlyIf: new Headers({ 'If-None-Match': '*' }),
-    httpMetadata: { contentType: type },
-  });
-  const result = await commitGroupMutation(context, expectedRevision, ({ now, nextRevision, claim }) => [
-    db.prepare(`UPDATE artist_groups SET cover_ref = ?, cover_source_artist_id = NULL, updated_at = ?
-      WHERE id = ? AND ${guarded}`)
-      .bind(coverRef, now, groupId, GROUP_REVISION_KEY, nextRevision, claim),
-  ]);
-  return mutationResult(context, groupId, result.revision);
 }

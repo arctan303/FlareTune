@@ -8,11 +8,6 @@ import {
   getDrawerVisibilityUpdate,
   getPlaylistVisibilityUpdate,
 } from '../utils/motionPerformance.js';
-import {
-  getInitialPlayerMode,
-  isPlayerMode,
-  writeStoredPlayerMode,
-} from '../constants/playerModes.js';
 import { accountPlaylistsStore } from '../accountPlaylists.js';
 import { personalLibraryStore } from '../personalLibrary.js';
 import { usePlayStatsStore } from './usePlayStatsStore.js';
@@ -20,11 +15,18 @@ import { usePlayHistoryStore } from './usePlayHistoryStore.js';
 import { discardUnownedSearchHistory } from '../utils/searchHistory.js';
 import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
 
+// Only current UI preferences hydrate. Retired player-mode/immersive fields in
+// old localStorage payloads are silently ignored.
+const PERSISTED_UI_KEYS = new Set([
+  'compactPlayerPlacement',
+  'assistantEnableThinking',
+  'xiaoaEnableThinking',
+]);
+
 export const mergePersistedUISettings = (persistedState, currentState) => {
   const settings = persistedState && typeof persistedState === 'object'
-    ? { ...persistedState }
+    ? Object.fromEntries(Object.entries(persistedState).filter(([key]) => PERSISTED_UI_KEYS.has(key)))
     : {};
-  delete settings.immersiveBgMode;
   return { ...currentState, ...settings };
 };
 
@@ -56,13 +58,6 @@ export const useUIStore = create(
         }, 220);
       },
 
-      playerMode: getInitialPlayerMode(),
-      setPlayerMode: (mode) => {
-        if (!isPlayerMode(mode)) return;
-        writeStoredPlayerMode(mode);
-        set({ playerMode: mode });
-      },
-
       visualMotionPhase: VISUAL_MOTION_PHASE.IDLE,
       setVisualMotionPhase: (val) => set({
         visualMotionPhase: typeof val === 'function' ? val(get().visualMotionPhase) : val,
@@ -78,18 +73,6 @@ export const useUIStore = create(
 
       fullScreenMobileView: 'song',
       setFullScreenMobileView: (val) => set({ fullScreenMobileView: val }),
-
-      immersiveControlsPinned: true,
-      setImmersiveControlsPinned: (val) => set({ immersiveControlsPinned: typeof val === 'function' ? val(get().immersiveControlsPinned) : val }),
-
-      immersiveControlsVisible: true,
-      setImmersiveControlsVisible: (val) => set({ immersiveControlsVisible: typeof val === 'function' ? val(get().immersiveControlsVisible) : val }),
-
-      immersiveAmbientEnabled: true,
-      setImmersiveAmbientEnabled: (val) => set({ immersiveAmbientEnabled: typeof val === 'function' ? val(get().immersiveAmbientEnabled) : val }),
-
-      immersiveAmbientIntensity: 'subtle',
-      setImmersiveAmbientIntensity: (val) => set({ immersiveAmbientIntensity: val }),
 
       lyricsWorkspaceSong: null,
       lyricsWorkspaceBeforeCloseGuard: null,
@@ -288,9 +271,6 @@ export const useUIStore = create(
       version: 1,
       migrate: () => undefined,
       partialize: (state) => ({
-        immersiveControlsPinned: state.immersiveControlsPinned,
-        immersiveAmbientEnabled: state.immersiveAmbientEnabled,
-        immersiveAmbientIntensity: state.immersiveAmbientIntensity,
         compactPlayerPlacement: state.compactPlayerPlacement,
         assistantEnableThinking: state.assistantEnableThinking ?? state.xiaoaEnableThinking,
         xiaoaEnableThinking: state.assistantEnableThinking ?? state.xiaoaEnableThinking,

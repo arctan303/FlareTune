@@ -320,11 +320,10 @@ test('personal library reads current local artist artwork for existing pins with
 
   const pinned = await call('listener', { action: 'add', item: artist });
   assert.equal(pinned.items.find(item => item.id === artist.id).coverUrl, null);
-  const photoRef = '01234567-89ab-4cde-8fab-0123456789ab.webp';
   sqlite.prepare('UPDATE artists SET metadata_json = ? WHERE id = ?')
-    .run(JSON.stringify({ artistPhotos: { photo: { ref: photoRef, source: 'manual' } } }), artist.id);
+    .run(JSON.stringify({ artistPhotos: { revision: 1, photo: { ref: 'current', source: 'manual' } } }), artist.id);
   const refreshed = await call('listener');
-  assert.equal(refreshed.items.find(item => item.id === artist.id).coverUrl, `/media/artist-photos/${artist.id}/${photoRef}`);
+  assert.equal(refreshed.items.find(item => item.id === artist.id).coverUrl, `/media/artist-photos/${artist.id}?v=1`);
   assert.equal(refreshed.revision, pinned.revision);
   assert.deepEqual(refreshed.items.map(item => item.id), pinned.items.map(item => item.id));
   assert.equal((await call('another')).items.some(item => item.id === artist.id), false);

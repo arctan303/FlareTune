@@ -2,19 +2,20 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { instanceRequest, InstanceApiError } from '../instance/api.js';
-import { authenticatedFetch } from '../services/authenticatedFetch.js';
 import { runtimeFetch } from '../services/runtimeFetch.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
 import { decodeUserImage, encodeUserImage, IMAGE_INPUT_LIMIT } from '../services/imageProcessing.js';
 import { getCatalogEntity, updateCatalogEntity } from '../services/catalogAdminApi.js';
-import { publishArtistPhotoUpdate } from '../hooks/useArtistPhotos.js';
+import { publishArtistPhotoUpdate } from '../utils/artistPhotoEvents.js';
+import { invalidateArtistCatalog } from '../hooks/useCatalogPage.js';
 import { isGroupArtistId } from '../utils/musicSource.js';
 import { sourceLabel } from '../utils/catalogIdentity.js';
 import PrivateCoverImage from './PrivateCoverImage.jsx';
+import ArtistPhotoCredit from './ArtistPhotoCredit.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 
-const LINKS_PATH = 'artists/links';
+const GROUPS_PATH = 'artist-groups';
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 
 function normalizeGroup(raw) {
@@ -22,7 +23,7 @@ function normalizeGroup(raw) {
   return {
     id: raw.id,
     name: raw.name || '',
-    aliases: Array.isArray(raw.aliases ?? raw.metadata?.aliases) ? (raw.aliases ?? raw.metadata?.aliases) : [],
+    aliases: Array.isArray(raw.aliases) ? raw.aliases : [],
     coverUrl: raw.coverUrl ?? null,
     members: (raw.members || []).map(member => ({
       id: member.id, source: member.source, name: member.name, coverUrl: member.coverUrl ?? null,
@@ -77,7 +78,6 @@ export default function ArtistManageDialog({
 
   const [photoWorkspace, setPhotoWorkspace] = useState(null);
   const [photoManaged, setPhotoManaged] = useState(null);
-  const [livePhoto, setLivePhoto] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [photoQuery, setPhotoQuery] = useState(() => artist?.name || '');
   const [candidates, setCandidates] = useState(null);
@@ -97,6 +97,7 @@ export default function ArtistManageDialog({
   const linksRevisionRef = useRef(null);
   const groupRef = useRef(group);
   groupRef.current = group;
+  const groupsRef = useRef({});
   const linksRef = useRef(links);
   linksRef.current = links;
   const groupSearchSeq = useRef(0);
@@ -108,41 +109,52 @@ export default function ArtistManageDialog({
   const photoTargetId = group?.id || artist?.id || '';
   const photoBase = `artists/${encodeURIComponent(photoTargetId)}/photos`;
 
+  const rebuildLinks = useCallback((groupsMap) => {
+    const next = {};
+    for (const record of Object.values(groupsMap)) {
+      for (const member of record.members || []) next[member.id] = record.id;
+    }
+    linksRef.current = next;
+    setLinks(next);
+    return next;
+  }, []);
+
   const applyGroupRecord = useCallback((raw, { syncIdentity = false } = {}) => {
     const nextGroup = normalizeGroup(raw);
     setGroup(nextGroup);
     groupRef.current = nextGroup;
     if (nextGroup) {
-      setLinks(previous => {
-        const next = { ...previous };
-        for (const member of nextGroup.members) next[member.id] = nextGroup.id;
-        linksRef.current = next;
-        return next;
-      });
+      const nextGroups = { ...groupsRef.current, [nextGroup.id]: nextGroup };
+      groupsRef.current = nextGroups;
+      rebuildLinks(nextGroups);
       if (syncIdentity) {
         setName(nextGroup.name);
         setAliases(nextGroup.aliases);
       }
     }
     return nextGroup;
-  }, []);
+  }, [rebuildLinks]);
 
-  const applyLinksState = useCallback((data, preferredGroupId, { syncIdentity = true } = {}) => {
-    const nextLinks = data.links || {};
-    const groups = data.groups || {};
+  const applyGroupsState = useCallback((data, preferredGroupId, { syncIdentity = true } = {}) => {
+    const list = Array.isArray(data?.groups) ? data.groups : [];
+    const nextGroups = {};
+    for (const record of list) {
+      const normalized = normalizeGroup(record);
+      if (normalized) nextGroups[normalized.id] = normalized;
+    }
+    groupsRef.current = nextGroups;
+    const nextLinks = rebuildLinks(nextGroups);
     const previousGroup = groupRef.current;
     const candidatesOrder = [preferredGroupId, previousGroup?.id, groupId, initialGroup?.id, artist?.id].filter(Boolean);
     let resolved = null;
     for (const candidate of candidatesOrder) {
-      const targetId = isGroupArtistId(candidate) ? candidate : nextLinks[candidate];
-      if (targetId && groups[targetId]) {
-        resolved = normalizeGroup(groups[targetId]);
+      const targetId = nextLinks[candidate] || (nextGroups[candidate] ? candidate : null);
+      if (targetId && nextGroups[targetId]) {
+        resolved = nextGroups[targetId];
         break;
       }
     }
-    setLinks(nextLinks);
-    linksRef.current = nextLinks;
-    if (Number.isSafeInteger(data.revision)) {
+    if (Number.isSafeInteger(data?.revision)) {
       setLinksRevision(data.revision);
       linksRevisionRef.current = data.revision;
     }
@@ -156,13 +168,13 @@ export default function ArtistManageDialog({
       setAliases([]);
     }
     return resolved;
-  }, [artist?.id, artist?.name, groupId, initialGroup?.id]);
+  }, [artist?.id, artist?.name, groupId, initialGroup?.id, rebuildLinks]);
 
-  const loadLinksState = useCallback(async (signal, preferredGroupId, options) => {
-    const data = await instanceRequest(`${LINKS_PATH}?includeCandidates=0`, { expectedAccountId: accountId, signal });
+  const loadGroupsState = useCallback(async (signal, preferredGroupId, options) => {
+    const data = await instanceRequest(GROUPS_PATH, { expectedAccountId: accountId, signal });
     if (signal?.aborted) return null;
-    return applyLinksState(data, preferredGroupId, options);
-  }, [accountId, applyLinksState]);
+    return applyGroupsState(data, preferredGroupId, options);
+  }, [accountId, applyGroupsState]);
 
   const loadPhotoWorkspace = useCallback(async (id, signal) => {
     if (!id) { setPhotoManaged(false); return null; }
@@ -170,7 +182,7 @@ export default function ArtistManageDialog({
       const data = await instanceRequest(`artists/${encodeURIComponent(id)}/photos`, { expectedAccountId: accountId, signal });
       if (signal?.aborted) return null;
       setPhotoWorkspace(data);
-      setPhotoManaged(true);
+      setPhotoManaged(data?.managed !== false);
       return data;
     } catch (error) {
       if (signal?.aborted) return null;
@@ -186,12 +198,12 @@ export default function ArtistManageDialog({
     }
   }, [accountId]);
 
-  // Initial mount: only local link metadata (no online search).
+  // Initial mount: only stored group metadata (no online search).
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
     setWorking('init');
-    loadLinksState(controller.signal, groupId || initialGroup?.id || (isGroupArtistId(artist?.id) ? artist.id : null))
+    loadGroupsState(controller.signal, groupId || initialGroup?.id || (isGroupArtistId(artist?.id) ? artist.id : null))
       .then(() => { if (!controller.signal.aborted) setInitFailed(false); })
       .catch(() => { if (!controller.signal.aborted) { setInitFailed(true); setErrorText(t('无法读取歌手关联，请重试。')); } })
       .finally(() => { if (!controller.signal.aborted) setWorking(null); });
@@ -208,17 +220,7 @@ export default function ArtistManageDialog({
     setCandidates(null);
     setPhotoSearched(false);
     setSelectedCandidateId(null);
-    setLivePhoto(null);
     void loadPhotoWorkspace(photoTargetId, controller.signal);
-    if (!isGroupArtistId(photoTargetId)) {
-      // Live portrait preview (works for both registered fallback and unregistered temporary artists).
-      authenticatedFetch(`${getApiBaseUrl()}/api/artist-photo?id=${encodeURIComponent(photoTargetId)}`, {
-        credentials: 'include', signal: controller.signal,
-      })
-        .then(response => (response.ok ? response.json() : null))
-        .then(body => { if (!controller.signal.aborted && body?.data?.photos?.[0]) setLivePhoto(body.data.photos[0]); })
-        .catch(() => {});
-    }
     return () => controller.abort();
   }, [photoTargetId, loadPhotoWorkspace]);
 
@@ -235,7 +237,7 @@ export default function ArtistManageDialog({
     } catch (error) {
       if (!signal.aborted) {
         if (error?.status === 409 && conflictReload) {
-          try { await loadLinksState(signal, groupRef.current?.id); } catch { /* keep message */ }
+          try { await loadGroupsState(signal, groupRef.current?.id); } catch { /* keep message */ }
           setErrorText(t('合并信息刚有变动，已同步最新状态，请重试。'));
         } else {
           setErrorText(error?.message && error instanceof Error && !error.status
@@ -250,16 +252,23 @@ export default function ArtistManageDialog({
     }
   }
 
-  const applyPhotoResult = useCallback((result, id, fallbackName) => {
+  const applyPhotoResult = useCallback((result, id) => {
     if (!result) return;
-    setPhotoWorkspace({ revision: result.revision, photos: result.photos || [], mode: result.mode ?? null });
-    setPhotoManaged(true);
-    publishArtistPhotoUpdate(fallbackName || name || artist?.name || '', result.photos || [], id);
-  }, [artist?.name, name]);
+    const photo = result.photo ?? null;
+    const managed = result.managed !== false;
+    setPhotoWorkspace({ revision: result.revision, managed, photo, mode: result.mode ?? null });
+    setPhotoManaged(managed);
+    invalidateArtistCatalog();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('flaretune:catalog-song-updated', { detail: { artistId: id, identityChanged: true } }));
+    }
+    publishArtistPhotoUpdate(id, photo);
+  }, []);
 
   const freshPhotoWorkspace = async signal => {
     const ws = await instanceRequest(photoBase, { expectedAccountId: accountId, signal });
     setPhotoWorkspace(ws);
+    setPhotoManaged(ws?.managed !== false);
     return ws;
   };
 
@@ -273,7 +282,7 @@ export default function ArtistManageDialog({
       setNoticeText(t('没有找到合适的高清横图，可尝试挂削挑选或上传。'));
       return;
     }
-    applyPhotoResult(result, photoTargetId, name || artist?.name);
+    applyPhotoResult(result, photoTargetId);
     setNoticeText(t('写真已更新。'));
   });
 
@@ -299,7 +308,7 @@ export default function ArtistManageDialog({
         ...auth, method: 'PUT', signal, body: { candidateId: photo.id, expectedRevision: ws.revision },
       });
       if (signal.aborted) return;
-      applyPhotoResult(result, photoTargetId, name || artist?.name);
+      applyPhotoResult(result, photoTargetId);
       setNoticeText(t('写真已更新。'));
     });
   };
@@ -330,7 +339,7 @@ export default function ArtistManageDialog({
       const payload = await response.json().catch(() => null);
       if (!response.ok || payload?.ok !== true) throw new InstanceApiError(response.status, payload?.error);
       if (signal.aborted) return;
-      applyPhotoResult(payload.data, photoTargetId, name || artist?.name);
+      applyPhotoResult(payload.data, photoTargetId);
       setNoticeText(t('写真已更新。'));
     });
   };
@@ -344,11 +353,11 @@ export default function ArtistManageDialog({
     setErrorText('');
     void (async () => {
       try {
-        const data = await instanceRequest(`${LINKS_PATH}?q=${encodeURIComponent(keyword)}&online=1`, {
+        const data = await instanceRequest(`${GROUPS_PATH}/candidates?q=${encodeURIComponent(keyword)}&online=1`, {
           expectedAccountId: accountId, signal,
         });
         if (signal.aborted || seq !== groupSearchSeq.current) return;
-        setSearchResult({ artists: data.artists || [] });
+        setSearchResult({ candidates: data.candidates || [] });
       } catch {
         if (!signal.aborted && seq === groupSearchSeq.current) setErrorText(t('无法读取歌手关联，请重试。'));
       }
@@ -359,34 +368,56 @@ export default function ArtistManageDialog({
     if (!item?.id || group || isGroupArtistId(artist?.id)) return;
     void act('merge', async signal => {
       const desiredName = name.trim();
-      await instanceRequest(LINKS_PATH, {
-        ...auth, method: 'PUT', signal,
-        body: { artistId: item.id, canonicalArtistId: artist.id, expectedRevision: linksRevisionRef.current },
-      });
+      let created;
+      const existingGroupId = linksRef.current?.[artist.id];
+      try {
+        created = existingGroupId
+          ? await instanceRequest(`${GROUPS_PATH}/${existingGroupId}/members`, {
+            ...auth, method: 'POST', signal,
+            body: { expectedRevision: linksRevisionRef.current, artistId: item.id },
+          })
+          : await instanceRequest(GROUPS_PATH, {
+            ...auth, method: 'POST', signal,
+            body: { expectedRevision: linksRevisionRef.current, memberIds: [artist.id, item.id] },
+          });
+      } catch (error) {
+        if (error?.status !== 409 || error?.code !== 'ARTIST_ALREADY_LINKED') throw error;
+        await loadGroupsState(signal, null, { syncIdentity: false });
+        const linkedGroupId = linksRef.current?.[artist.id];
+        if (!linkedGroupId) throw error;
+        created = await instanceRequest(`${GROUPS_PATH}/${linkedGroupId}/members`, {
+          ...auth, method: 'POST', signal,
+          body: { expectedRevision: linksRevisionRef.current, artistId: item.id },
+        });
+      }
       if (signal.aborted) return;
-      let nextGroup = await loadLinksState(signal, artist.id, { syncIdentity: false });
+      if (Number.isSafeInteger(created?.revision)) {
+        setLinksRevision(created.revision);
+        linksRevisionRef.current = created.revision;
+      }
+      let nextGroup = applyGroupRecord(created?.group, { syncIdentity: false });
       let renameFailed = false;
       if (desiredName && nextGroup && desiredName !== nextGroup.name) {
         let saved = false;
         for (let attempt = 0; attempt < 2; attempt += 1) {
           try {
-            const renamed = await instanceRequest(`artist-groups/${nextGroup.id}`, {
+            const renamed = await instanceRequest(`${GROUPS_PATH}/${nextGroup.id}`, {
               ...auth, method: 'PATCH', signal,
               body: { expectedRevision: linksRevisionRef.current, name: desiredName },
             });
             if (signal.aborted) return;
-            if (renamed?.group) nextGroup = applyGroupRecord(renamed.group, { syncIdentity: false });
             if (Number.isSafeInteger(renamed?.revision)) {
               setLinksRevision(renamed.revision);
               linksRevisionRef.current = renamed.revision;
             }
+            if (renamed?.group) nextGroup = applyGroupRecord(renamed.group, { syncIdentity: false });
             saved = true;
             break;
           } catch (error) {
             if (signal.aborted) return;
             if (error?.status === 409 && attempt === 0) {
               try {
-                nextGroup = (await loadLinksState(signal, nextGroup.id, { syncIdentity: false })) || nextGroup;
+                nextGroup = (await loadGroupsState(signal, nextGroup.id, { syncIdentity: false })) || nextGroup;
                 continue;
               } catch { if (signal.aborted) return; }
             }
@@ -408,19 +439,6 @@ export default function ArtistManageDialog({
     });
   };
 
-  const addMember = item => {
-    if (!group || !item?.id) return;
-    void act('add-member', async signal => {
-      const data = await instanceRequest(`artist-groups/${group.id}/members`, {
-        ...auth, method: 'POST', signal,
-        body: { artistId: item.id, expectedRevision: linksRevisionRef.current },
-      });
-      if (signal.aborted) return;
-      applyGroupResult(data);
-      onUpdated?.({ group: groupRef.current });
-    });
-  };
-
   function applyGroupResult(data) {
     if (Number.isSafeInteger(data?.revision)) {
       setLinksRevision(data.revision);
@@ -429,15 +447,43 @@ export default function ArtistManageDialog({
     return applyGroupRecord(data?.group);
   }
 
+  const removeStoredGroup = useCallback((removedGroupId, revision) => {
+    if (Number.isSafeInteger(revision)) {
+      setLinksRevision(revision);
+      linksRevisionRef.current = revision;
+    }
+    const nextGroups = { ...groupsRef.current };
+    delete nextGroups[removedGroupId];
+    groupsRef.current = nextGroups;
+    rebuildLinks(nextGroups);
+    setGroup(null);
+    groupRef.current = null;
+  }, [rebuildLinks]);
+
+  const addMember = item => {
+    if (!group || !item?.id) return;
+    void act('add-member', async signal => {
+      const data = await instanceRequest(`${GROUPS_PATH}/${group.id}/members`, {
+        ...auth, method: 'POST', signal,
+        body: { expectedRevision: linksRevisionRef.current, artistId: item.id },
+      });
+      if (signal.aborted) return;
+      applyGroupResult(data);
+      onUpdated?.({ group: groupRef.current });
+    });
+  };
+
   const removeMember = member => {
     if (!group || !member?.id) return;
     void act('remove-member', async signal => {
-      const remaining = group.members.filter(item => item.id !== member.id);
-      const data = await instanceRequest(`artist-groups/${group.id}/members/${encodeURIComponent(member.id)}`, {
+      const removingGroup = group;
+      const remaining = removingGroup.members.filter(item => item.id !== member.id);
+      const data = await instanceRequest(`${GROUPS_PATH}/${removingGroup.id}/members/${encodeURIComponent(member.id)}`, {
         ...auth, method: 'DELETE', signal, body: { expectedRevision: linksRevisionRef.current },
       });
       if (signal.aborted) return;
-      if (data.dissolved || !data.group) {
+      if (data?.dissolved || !data?.group) {
+        removeStoredGroup(removingGroup.id, data?.revision);
         onDissolved?.(remaining);
         return;
       }
@@ -449,11 +495,13 @@ export default function ArtistManageDialog({
   const dissolve = () => {
     if (!group) return;
     void act('dissolve', async signal => {
-      await instanceRequest(`artist-groups/${group.id}`, {
+      const dissolvingGroup = group;
+      const data = await instanceRequest(`${GROUPS_PATH}/${dissolvingGroup.id}`, {
         ...auth, method: 'DELETE', signal, body: { expectedRevision: linksRevisionRef.current },
       });
       if (signal.aborted) return;
-      onDissolved?.(group.members);
+      removeStoredGroup(dissolvingGroup.id, data?.revision);
+      onDissolved?.(dissolvingGroup.members);
     });
   };
 
@@ -481,7 +529,7 @@ export default function ArtistManageDialog({
       const bodyBase = { name: name.trim(), aliases };
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          const data = await instanceRequest(`artist-groups/${group.id}`, {
+          const data = await instanceRequest(`${GROUPS_PATH}/${group.id}`, {
             ...auth, method: 'PATCH', signal,
             body: { ...bodyBase, expectedRevision: linksRevisionRef.current },
           });
@@ -490,7 +538,7 @@ export default function ArtistManageDialog({
           return true;
         } catch (error) {
           if (error?.status === 409 && attempt === 0) {
-            try { await loadLinksState(signal, group.id, { syncIdentity: false }); continue; }
+            try { await loadGroupsState(signal, group.id, { syncIdentity: false }); continue; }
             catch { /* fall through to error */ }
           }
           if (!signal.aborted) setErrorText(t('名称保存失败，请重试。'));
@@ -534,25 +582,25 @@ export default function ArtistManageDialog({
   const groupMembers = group?.members || [];
   const memberIds = new Set(groupMembers.map(member => member.id));
   const candidatesForMerge = useMemo(() => {
-    const rows = searchResult?.artists || [];
+    const rows = searchResult?.candidates || [];
     const seen = new Set();
     return rows.filter(item => {
       if (!item?.id || isGroupArtistId(item.id) || seen.has(item.id)) return false;
       seen.add(item.id);
-      if (group) return !memberIds.has(item.id) && !links[item.id];
-      return item.id !== artist?.id && !links[item.id];
+      if (item.groupId) return false;
+      if (group) return !memberIds.has(item.id);
+      return item.id !== artist?.id;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchResult, group, links, artist?.id]);
 
-  const previewPhoto = photoWorkspace?.photos?.[0] || null;
+  const previewPhoto = photoWorkspace?.photo || null;
   const previewSrc = previewPhoto?.url
-    || livePhoto?.url
     || group?.coverUrl
     || artist?.coverUrl
     || '';
   const previewCaption = previewPhoto
-    ? `${photoSourceText(previewPhoto)}${previewPhoto.temporary || !previewPhoto.url?.includes('/media/artist-photos/') ? '' : ` · ${t('已固定 R2')}`}`
+    ? `${photoSourceText(previewPhoto)}${!previewPhoto.temporary && previewPhoto.url?.includes('/media/artist-photos/') ? ` · ${t('已固定 R2')}` : ''}`
     : (photoManaged === false ? t('现场挂削写真 · 未入库不固定') : (previewSrc ? t('当前展示封面 · 尚未固定写真') : t('暂无写真')));
 
   const busy = Boolean(working);
@@ -572,7 +620,7 @@ export default function ArtistManageDialog({
         <button type="button" className="text-[var(--ink)] underline-offset-4 hover:underline" onClick={() => {
           const signal = lifetime.current?.signal;
           if (!signal) return;
-          void loadLinksState(signal, groupId).then(() => setInitFailed(false)).catch(() => {});
+          void loadGroupsState(signal, groupId).then(() => setInitFailed(false)).catch(() => {});
         }}>{t('重试')}</button>
       </div>}
 
@@ -624,6 +672,7 @@ export default function ArtistManageDialog({
           </div>
           <div className="min-w-0 flex-1 pt-0.5">
             <p className="text-xs text-[var(--muted)]">{previewCaption}</p>
+            {previewPhoto && <ArtistPhotoCredit photo={previewPhoto} className="mt-1 block break-words text-xs text-[var(--muted)]" />}
             {photoManaged === true ? (
               <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
                 <button type="button" className="font-medium text-[var(--ink)] hover:text-[var(--accent)] disabled:opacity-40"

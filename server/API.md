@@ -18,7 +18,8 @@
 | `GET /api/tracks/search` | 搜索曲目、歌手和专辑，使用 `q`、`type`、`cursor`，可按来源或语种筛选 |
 | `GET /api/tracks`、`/api/artists`、`/api/albums` | 浏览曲库，使用 `nextCursor` 继续分页。省略 `language` 浏览全部。`other` 包含五个主要语种之外及未标语种的条目。曲目请求可用 `sort=recently_added` 按实际入库时间浏览。 |
 | `GET /api/tracks/{id}`、`/api/artists/{id}`、`/api/albums/{id}` | 读取曲目、歌手或专辑详情 |
-| `GET /api/artists/links?includeCandidates=0` | 只读实例歌手关联映射与修订。打开合并界面后由原候选入口查找歌手。 |
+| `GET /api/artist-groups`、`GET /api/artist-groups/candidates?q=&online=1` | 读取实例总歌手列表（含 `revision`）与合并候选。写入使用 `POST /api/artist-groups`、`PATCH/DELETE /api/artist-groups/{id}`、`POST /api/artist-groups/{id}/members`、`DELETE /api/artist-groups/{id}/members/{artistId}`，均校验 `expectedRevision`。旧 `/api/artists/links` 与总歌手封面上传已移除。 |
+| `GET /api/artists/{id}/photos` | 读取歌手或总歌手的固定写真工作区 `{revision, managed, photo, mode}`（单个 `photo` 或 `null`）。`POST .../candidates` 挂削候选，`POST .../automatic` 自动匹配，`PUT .../photos` 选定候选，`PUT .../photos/upload?expectedRevision=` 上传（Web）；媒体为 `GET /media/artist-photos/{id}?v=revision`。旧 `/api/artist-photo` 与旧写真路径已移除。 |
 | `/api/account/playlists`、`/api/account/library` | 操作当前账号的歌单、收藏和个人资料库 |
 | [曲库身份、收听历史与混合歌单](api/multisource.md) | 管理曲库录音与署名、收听回执、站内歌单权限 |
 | `GET /api/account/sync-state` | 正常会话读取 `catalogRevision`、本账号 `libraryRevision`、`historyRevision` 及轻量 `playbackCheckpoint` 摘要（单行主键点查，含 `revision`、`updatedAt`、`trackId`、`positionSec`、`deviceId`、`deviceLabel`，无检查点时为 `null`）。浏览版本对账可用 `includePlaybackCheckpoint=0` 省略摘要。 |

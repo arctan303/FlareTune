@@ -126,7 +126,7 @@ export default function DiscoverView({
   const openArtist = (artist) => useUIStore.getState().openArtistDrawer({
     ...artist,
     name: artist.name,
-    coverUrl: artist.photoUrl || artist.coverUrl,
+    coverUrl: artist.coverUrl,
   });
   const openAlbum = (album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }));
 

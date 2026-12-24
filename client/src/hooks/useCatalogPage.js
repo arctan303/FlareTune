@@ -89,9 +89,9 @@ function mergeArtistPages(previous, next) {
     }
     const index = byId.get(artist.id);
     const current = items[index];
-    const cover = artist.photoUrl || artist.coverUrl;
-    if (artworkQuality(cover) > artworkQuality(current.photoUrl || current.coverUrl)) {
-      items[index] = { ...current, photoUrl: artist.photoUrl, coverUrl: artist.coverUrl,
+    const cover = artist.coverUrl;
+    if (artworkQuality(cover) > artworkQuality(current.coverUrl)) {
+      items[index] = { ...current, coverUrl: artist.coverUrl,
         thumbnailUrl: current.thumbnailUrl || artist.thumbnailUrl };
     } else if (!current.thumbnailUrl && artist.thumbnailUrl) items[index] = { ...current, thumbnailUrl: artist.thumbnailUrl };
   }

@@ -172,7 +172,7 @@ export default function ListeningStatsView({
                   <span className="stats-artist-row__rank" aria-hidden="true">{index + 1}</span>
                   <span className="stats-artist-row__avatar">
                     <LazyImage
-                      src={artist.photoUrl || artist.coverUrl || '/placeholder-album.svg'}
+                      src={artist.coverUrl || '/placeholder-album.svg'}
                       fallback="/placeholder-album.svg"
                       alt=""
                     />

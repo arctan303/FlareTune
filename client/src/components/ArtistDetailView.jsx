@@ -13,14 +13,8 @@ import TrackRow from './TrackRow.jsx';
 import BatchSongBar from './catalog/BatchSongBar.jsx';
 import { enqueueWithFeedback, playShuffledWithFeedback } from '../services/playerActions.js';
 import { hydrateSong, isPlayableSong } from '../utils.js';
-import {
-  getArtistPhotoApiBase,
-  ARTIST_PHOTO_CACHE,
-  preloadAndDecodeImage,
-} from '../hooks/useArtistPhotos.js';
 import { showToast, useUIStore } from '../store/useUIStore.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
-import { authenticatedFetch } from '../services/authenticatedFetch.js';
 import { readArtist, resolveArtistByName } from '../services/catalogRead.js';
 import { invalidateArtistCatalog, useCatalogPage } from '../hooks/useCatalogPage.js';
 import { usePrivateMediaImage } from '../hooks/usePrivateMediaSource.js';
@@ -33,6 +27,7 @@ import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 import PageBackButton from './PageBackButton.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import ArtistPhotoMenu from './ArtistPhotoMenu.jsx';
+import ArtistPhotoCredit from './ArtistPhotoCredit.jsx';
 import ArtistSourceFilterButton from './ArtistSourceFilterButton.jsx';
 import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 import InfiniteSongLoader from './catalog/InfiniteSongLoader.jsx';
@@ -124,22 +119,22 @@ export default function ArtistDetailView({
   const [remoteArtist, setRemoteArtist] = useState(null);
   const matchesRoute = remoteArtist?.key === artistKey || remoteArtist?.data?.id === artistKey;
   const profile = matchesRoute && (!isExternalArtist || remoteArtist.revision === sourceRevision) ? remoteArtist.data : null;
-  const artistAliases = profile?.artistAliases || [];
-  const isGroup = isGroupArtistId(artistId) || Boolean(profile?.group);
-  const hasArtistLinks = isGroup || artistAliases.length > 1;
-  const primaryArtist = artistAliases.find(alias => alias.id === profile?.canonicalArtistId);
-  const identities = artistAliases.length ? artistAliases : [profile || artist];
-  const groupAliases = isGroup ? (profile?.group?.aliases || profile?.metadata?.aliases || []) : [];
+  const isGroup = isGroupArtistId(artistId) || isGroupArtistId(profile?.canonicalArtistId || '');
+  const groupMembers = isGroup && Array.isArray(profile?.members) ? profile.members : [];
+  const hasArtistLinks = isGroup || groupMembers.length > 1;
+  const primaryArtist = groupMembers.find(member => member.id === profile?.canonicalArtistId);
+  const identities = groupMembers.length ? groupMembers : [profile || artist];
+  const groupAliases = isGroup ? (profile?.aliases || []) : [];
   const sources = [...new Set(identities.map(item => sourceLabel(item?.source)).filter(Boolean))];
   const otherNames = [...new Set([
-    ...identities.flatMap(item => [item?.name, item?.originalName, ...(item?.metadata?.aliases || item?.aliases || [])]),
+    ...identities.flatMap(item => [item?.name, item?.originalName, ...(item?.aliases || item?.metadata?.aliases || [])]),
     ...groupAliases,
   ].filter(name => name && name !== profile?.name))];
   const groupEntityId = isGroup
-    ? (isGroupArtistId(profile?.group?.id || '') ? profile.group.id
+    ? (isGroupArtistId(profile?.id || '') ? profile.id
       : (isGroupArtistId(profile?.canonicalArtistId || '') ? profile.canonicalArtistId : artistId))
     : null;
-  // 本地、已入库外源（酷狗等）、合并组统一按实体 ID 查写真；YouTube 未合并歌手与原始 yt: 路由 ID 不查写真库。
+  // 本地、已入库外源（酷狗等）、合并组统一按实体 ID 管理写真；未合并 YouTube 与原始 yt: 路由不查写真库。
   const canonicalProfileArtistId = !isGroup && hasArtistLinks && profile?.canonicalArtistId ? profile.canonicalArtistId : null;
   const isUnmergedYoutube = !isGroup && !canonicalProfileArtistId && artistSource === 'youtube';
   const photoFetchId = groupEntityId
@@ -147,14 +142,9 @@ export default function ArtistDetailView({
   const artistName = profile?.name || identified?.name || (routeName && routeName !== artistId ? routeName : t('歌手'));
   // 酷狗头像 softhead 支持 800 档位（含包装在 /media/covers/kugou?url= 中的编码形式），背景大图避免直接用 400×400。
   const fallbackCover = upgradeKugouSoftheadUrl(
-    profile?.photoUrl || profile?.coverUrl || identified?.coverUrl || artist?.coverUrl || '',
+    profile?.coverUrl || identified?.coverUrl || artist?.coverUrl || '',
     800,
   );
-  const [artistPhoto, setArtistPhoto] = useState(null);
-  const [isPhotoLoading, setIsPhotoLoading] = useState(false);
-  const photoReadVersion = useRef(0);
-  const currentPhotoOwner = photoFetchId && session?.user?.accountId ? `${session.user.accountId}:${photoFetchId}` : null;
-  const photoFetchKey = currentPhotoOwner;
 
   const [fetchedSongs, setFetchedSongs] = useState([]);
   const artistGenerationRef = useRef(0);
@@ -164,14 +154,14 @@ export default function ArtistDetailView({
   const [retryVersion, setRetryVersion] = useState(0);
   const retryArtist = () => setRetryVersion(value => value + 1);
   const [artistPage, setArtistPage] = useState({ hasMore: false, total: 0, loadingMore: false });
-  const profileSources = profile?.group?.sources ?? profile?.sources;
+  const profileSources = profile?.sources;
   const availableSources = useMemo(() => {
     if (Array.isArray(profileSources) && profileSources.length) {
       return [...new Set(profileSources)].filter(isValidSourceId)
         .sort((a, b) => (a === 'local' ? -1 : b === 'local' ? 1 : a.localeCompare(b)));
     }
-    return collectArtistSources({ artistAliases });
-  }, [profileSources, artistAliases]);
+    return collectArtistSources({ members: groupMembers });
+  }, [profileSources, groupMembers]);
   // 冷启动带 ?filter=kugou 时源列表尚未返回，也先按 URL 指定源筛选，避免先拉全部再重拉一次。
   const hasActiveSource = isValidSourceId(selectedSource) && selectedSource !== 'all'
     && (availableSources.length < 2 || availableSources.includes(selectedSource));
@@ -336,85 +326,37 @@ export default function ArtistDetailView({
   </div>;
   const openAlbum = (album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }));
 
-  // 获取歌手高清写真
+  // 管理弹窗更新写真或合并身份后，通过全局事件重新读取服务端歌手资料。
   useEffect(() => {
-    if (!session?.authenticated || !photoFetchId || !photoFetchKey) {
-      setArtistPhoto(null);
-      setIsPhotoLoading(false);
-      return;
-    }
-
-    if (ARTIST_PHOTO_CACHE.has(photoFetchId)) {
-      const cached = ARTIST_PHOTO_CACHE.get(photoFetchId);
-      if (Array.isArray(cached) && cached.length > 0 && cached[0]?.url) {
-        setArtistPhoto({ owner: photoFetchKey, photo: cached[0] });
-        setIsPhotoLoading(false);
-        preloadAndDecodeImage(cached[0].url);
-        return;
-      }
-    }
-
-    const version = ++photoReadVersion.current;
-    let isCancelled = false;
-    setArtistPhoto(null);
-    setIsPhotoLoading(true);
-
-    const apiBase = getArtistPhotoApiBase();
-    const query = new URLSearchParams({ id: photoFetchId });
-    authenticatedFetch(`${apiBase}/api/artist-photo?${query}`, { credentials: 'include' })
-      .then((res) => res.json())
-      .then(async (data) => {
-        if (isCancelled || version !== photoReadVersion.current) return;
-        const photos = data?.data?.photos || [];
-        ARTIST_PHOTO_CACHE.set(photoFetchId, photos);
-        if (photos.length > 0 && photos[0]?.url) {
-          const photoUrl = photos[0].url;
-          await preloadAndDecodeImage(photoUrl);
-          if (!isCancelled && version === photoReadVersion.current) {
-            setArtistPhoto({ owner: photoFetchKey, photo: photos[0] });
-          }
-        }
-      })
-      .catch((err) => {
-        console.warn('Failed to fetch artist photo for view:', err);
-      })
-      .finally(() => {
-        if (!isCancelled && version === photoReadVersion.current) setIsPhotoLoading(false);
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [photoFetchId, photoFetchKey, session?.authenticated]);
-
-  // 弹窗换图或合并切换后通过全局写真事件立即刷新首屏大图。
-  useEffect(() => {
-    if (!photoFetchId || !photoFetchKey) return undefined;
     const onPhotoUpdate = (event) => {
-      const detail = event?.detail || {};
-      if (detail.artistId && detail.artistId !== photoFetchId) return;
-      if (!detail.artistId && detail.name !== artistName) return;
-      const photos = ARTIST_PHOTO_CACHE.get(photoFetchId) || [];
-      photoReadVersion.current += 1;
-      setArtistPhoto({ owner: photoFetchKey, photo: photos[0] || null });
-      setIsPhotoLoading(false);
+      const targetId = event?.detail?.artistId;
+      if (!targetId) return;
+      if ((photoFetchId && targetId === photoFetchId) || (artistId && targetId === artistId)) {
+        invalidateArtistCatalog();
+        retryArtist();
+      }
     };
     window.addEventListener('flaretune:artist-photo', onPhotoUpdate);
     return () => window.removeEventListener('flaretune:artist-photo', onPhotoUpdate);
-  }, [artistName, photoFetchId, photoFetchKey]);
+  }, [artistId, photoFetchId]);
 
-  // 视觉大片兜底：R2 写真优先；写真查询中且兜底封面不是 R2 写真时先保持干净占位，避免低清封面先糊后高清硬切。
+  // 服务端 coverUrl 始终是展示图（固定写真或来源封面兜底），photo 仅用于署名。
   const firstSongCover = songs.length > 0 ? (songs[0].cover_url || songs[0].coverUrl) : '';
-  const currentPhoto = artistPhoto?.owner === photoFetchKey ? artistPhoto?.photo : null;
-  const fallbackIsFixedPhoto = typeof fallbackCover === 'string' && fallbackCover.includes('/media/artist-photos/');
-  const displayAvatar = currentPhoto?.url
-    || (fallbackIsFixedPhoto ? fallbackCover : null)
-    || (photoFetchKey && isPhotoLoading ? '' : (fallbackCover || firstSongCover));
-  const canManagePhotos = Boolean(photoFetchId && currentPhotoOwner);
-  const groupRecord = isGroup ? (profile?.group || null) : null;
+  const displayAvatar = fallbackCover || firstSongCover;
+  const artistPhoto = profile?.photo || null;
+  const canManagePhotos = Boolean(photoFetchId && session?.user?.accountId);
   const groupId = groupEntityId;
+  const groupRecord = isGroup ? {
+    id: groupId || artistId,
+    name: profile?.name || artistName,
+    aliases: profile?.aliases || [],
+    coverUrl: displayAvatar || null,
+    members: groupMembers.map(member => ({
+      id: member.id, source: member.source, name: member.name, coverUrl: member.coverUrl ?? null,
+    })),
+  } : null;
   const filteredMember = isGroup && activeSourceFilter !== 'all'
-    ? (groupRecord?.members || artistAliases).find(member => member.source === activeSourceFilter)
+    ? groupMembers.find(member => member.source === activeSourceFilter)
     : null;
   const libraryRef = session?.authenticated && !session.mustChangePassword
     ? (filteredMember
@@ -731,6 +673,13 @@ export default function ArtistDetailView({
 
         {/* 底部自然环境消融羽化：精准融入当前主题的 --page 底色，彻底告别死黑与脏色断层 */}
         <div className="absolute inset-x-0 bottom-0 h-44 sm:h-56 artist-hero-bottom-fade pointer-events-none z-10" />
+
+        {/* 写真来源署名与许可（产品要求展示图片 credit/license 及链接） */}
+        {artistPhoto && (
+          <div className="absolute top-16 right-4 z-20 max-w-[60%] rounded bg-black/45 px-2 py-1 text-right text-[11px] text-white/80 backdrop-blur-sm">
+            <ArtistPhotoCredit photo={artistPhoto} className="[&_a]:text-white [&_a]:underline" />
+          </div>
+        )}
 
         {/* 居中艺人名与核心控制器 (悬浮在海报底部，随滚动优雅淡出) */}
         <div

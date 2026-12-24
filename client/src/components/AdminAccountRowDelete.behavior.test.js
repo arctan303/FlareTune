@@ -100,3 +100,18 @@ test('permanent delete hides itself on the signed-in row and keeps failed deleti
   }
   f.unmount();
 });
+
+test('delete 404 maps to account-missing message without polluting shared adminErrorMessage', async () => {
+  const f = rowFixture(async () => { throw Object.assign(new Error('not found'), { status: 404 }); });
+  button(f.renderRow(), '永久删除').props.onClick();
+  let tree = f.renderRow();
+  const dialogButton = label => nodes(nodes(tree).find(node => node.type === 'dialog'))
+    .find(node => node.type === 'button' && text(node) === label);
+  await dialogButton('永久删除').props.onClick();
+  await flushBackgroundAsync();
+  tree = f.renderRow();
+  const dialog = nodes(tree).find(node => node.type === 'dialog');
+  assert.equal(dialog.props.message, '该账号已不存在，请刷新列表。');
+  assert.equal(f.deleted.length, 0);
+  f.unmount();
+});

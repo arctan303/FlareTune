@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, FileText, FolderPlus, Info, Languages, Monitor, MoreVertical, Puzzle, RefreshCw, Sparkles, Star, Timer } from 'lucide-react';
+import { Check, FileText, FolderPlus, Info, Languages, MoreVertical, Puzzle, RefreshCw, Sparkles, Star, Timer } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { showToast, useUIStore } from '../store/useUIStore';
@@ -11,7 +11,6 @@ import { usePluginMenu } from '../hooks/usePluginMenu.js';
 import { applyPublishedLyricsToPlayback } from '../hooks/useLyricsFetcher.js';
 import { beginPlayerLyricAction, loadPlayerLyricAction } from '../instance/lyrics/playerLyricActions.js';
 import { createNativeLyricsWorkspaceApi } from '../instance/lyrics/workspaceApi.js';
-import PlayerModeChoices from './PlayerModeChoices.jsx';
 import PluginActionDialog from './PluginActionDialog.jsx';
 import FloatingTrackMenu, { TrackMenuGroup } from './catalog/FloatingTrackMenu.jsx';
 import SongInfoMenuItems from './catalog/SongInfoMenuItems.jsx';
@@ -88,7 +87,7 @@ const lyricActionErrors = {
   LYRIC_ONLINE_DISABLED: '此服务器已关闭联网查词。',
 };
 
-export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = false }) {
+export default function PlayerMoreMenu({ direction = 'up' }) {
   const [isOpen, setIsOpen] = React.useState(false);
   const [lyricAction, setLyricAction] = React.useState(null);
   const moreButtonRef = React.useRef(null);
@@ -101,8 +100,6 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
   const openAddToPlaylist = useUIStore((state) => state.openAddToPlaylist);
   const openQuickSongEdit = useUIStore((state) => state.openQuickSongEdit);
   const openLyricsWorkspace = useUIStore((state) => state.openLyricsWorkspace);
-  const playerMode = useUIStore((state) => state.playerMode);
-  const setPlayerMode = useUIStore((state) => state.setPlayerMode);
   const { isFavorite, toggleFavorite, pendingSongIds } = useFavoriteSongAction();
   const pluginMenu = usePluginMenu('menu.player');
   usePlayerInteractionLock(isOpen);
@@ -193,10 +190,6 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
           onOpenWorkspace={() => { closeMenu(false); openLyricsWorkspace(currentSong); }} />
       </TrackMenuGroup>}
       <SleepTimerMenu closeMenu={closeMenu} />
-      {showPlayerModes && <TrackMenuGroup label={t('播放器形态')} icon={Monitor}>
-        <PlayerModeChoices currentMode={playerMode}
-          onSelect={(mode) => { closeMenu(); if (mode !== playerMode) setPlayerMode(mode); }} />
-      </TrackMenuGroup>}
       {pluginMenu.entries.map(entry => <PlayerAction key={entry.pluginId + ':' + entry.id} icon={entry.icon || Puzzle}
         onClick={() => { closeMenu(false); pluginMenu.open(entry); }}>
         {entry.labelKey ? entry.label : t(entry.label)}

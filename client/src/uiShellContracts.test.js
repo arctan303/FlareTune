@@ -40,9 +40,8 @@ test('application shell does not render or track the retired pointer halo', () =
   assert.match(environment, /document\.documentElement\.dataset\.pageHidden/);
 });
 
-test('immersive spectrum renderer resets and reacquires analysis on media source changes', () => {
+test('audio analyser resource resets and reacquires analysis on media source changes', () => {
   const resource = readSource('./components/fullscreen/audioAnalyserResource.js');
-  const immersive = readSource('./components/fullscreen/ImmersiveAudioAura.jsx');
   const app = readSource('./app.jsx');
   const audioEngine = readSource('./hooks/useAudioEngine.js');
 
@@ -53,17 +52,6 @@ test('immersive spectrum renderer resets and reacquires analysis on media source
   assert.match(resource, /export const markAudioAnalyserPlaying/);
   assert.match(resource, /if \(!hasAudioAnalyserEnteredPlaying\(audio\)\) return null/);
   assert.doesNotMatch(resource, /\.createMediaElementSource\s*\(/);
-  assert.match(immersive, /invalidateAudioAnalyser/);
-  assert.match(immersive, /refreshAudioAnalyser/);
-  assert.match(immersive, /addEventListener\('loadstart'/);
-  assert.match(immersive, /addEventListener\('emptied'/);
-  assert.match(immersive, /addEventListener\('playing'/);
-  assert.match(immersive, /markAudioAnalyserPlaying/);
-  assert.match(immersive, /hasAudioAnalyserEnteredPlaying/);
-  assert.match(immersive, /audio(?:El)?\.paused/);
-  assert.match(immersive, /HTMLMediaElement\.HAVE_CURRENT_DATA/);
-  assert.doesNotMatch(immersive, /addEventListener\('play'/);
-  assert.doesNotMatch(immersive, /addEventListener\('canplay'/);
   assert.match(app, /\.\.\.audioHandlers/);
   assert.match(audioEngine, /const handleLoadStart = useCallback\(\(e\) => \{[\s\S]*invalidateAudioAnalyser\(e\.currentTarget\)/);
   assert.match(audioEngine, /onLoadStart: handleLoadStart/);

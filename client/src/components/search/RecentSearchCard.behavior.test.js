@@ -16,12 +16,9 @@ function fixture() {
       'lucide-react': { Disc: 'disc', User: 'user', X: 'x' },
       '../LazyImage': 'image',
       '../../utils/musicSource.js': {
-        isExternalEntity: item => Boolean(item?.source && item.source !== 'local' && item.source !== 'r2'),
         parseEntitySource: item => item?.source || (/^trk_kugou_/u.test(item?.id || '') ? 'kugou' : /^trk_youtube_/u.test(item?.id || '') ? 'youtube' : /^trk_loc_/u.test(item?.id || '') ? 'local' : null),
       },
       '../../utils/catalogIdentity.js': { shortSourceLabel: source => ({ local: '本地', youtube: 'YT', kugou: 'KG' }[source] || source || '') },
-      '../../services/authenticatedFetch.js': { authenticatedFetch: async () => ({ json: async () => ({ data: { photos: [] } }) }) },
-      '../../hooks/useArtistPhotos.js': { getArtistPhotoApiBase: () => '', ARTIST_PHOTO_CACHE: new Map(), preloadAndDecodeImage: () => {} },
     },
   });
 }

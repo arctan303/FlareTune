@@ -16,7 +16,6 @@ function fixture() {
       'lucide-react': { User: 'user' },
       '../LazyImage.jsx': 'image',
       '../../utils.js': { resolveCoverUrl: value => value },
-      '../../hooks/useArtistCardPhoto.js': { useArtistCardPhoto: () => ({ containerRef: { current: null }, photoUrl: null }) },
       '../../utils/catalogIdentity.js': { shortSourceLabel: source => ({ local: 'R2', r2: 'R2', youtube: 'YT', kugou: 'KG' }[source] || source || '') },
     },
   });

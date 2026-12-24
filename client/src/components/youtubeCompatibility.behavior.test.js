@@ -51,7 +51,7 @@ test('YouTube menus allow account actions, and only admitted songs expose catalo
 });
 
 function artistFixture() {
-  const requests=[],lookups=[],catalogCalls=[],photos=[],navigations=[],replacements=[];
+  const requests=[],lookups=[],catalogCalls=[],navigations=[],replacements=[];
   const useUIStore = Object.assign(selector => selector({ authSession: { authenticated: true, user: { accountId: 'member-a' } } }), {
     getState: () => ({ openArtistDrawer: artist => navigations.push({ ...artist }) }),
   });
@@ -69,10 +69,8 @@ function artistFixture() {
       '../personalLibrary.js': { libraryEntityReference },
       '../utils.js':{hydrateSong:song=>song,isPlayableSong:()=>true},
       '../services/playerActions.js':{enqueueWithFeedback(){},playShuffledWithFeedback(){}},
-      '../hooks/useArtistPhotos.js':{getArtistPhotoApiBase:()=>'',ARTIST_PHOTO_CACHE:new Map(),preloadAndDecodeImage:async()=>{},publishArtistPhotoUpdate(){}},
       '../store/useUIStore.js':{showToast(){},useUIStore},
       '../store/usePlayerStore.js':{usePlayerStore:Object.assign(select=>select({}),{getState:()=>({appendSongs:songs=>songs.length})})},
-      '../services/authenticatedFetch.js':{authenticatedFetch:async url=>{photos.push(url);return {json:async()=>({})};}},
       '../services/catalogRead.js':{
         readArtist:(key,options)=>new Promise(resolve=>requests.push({key,options,resolve})),
         resolveArtistByName:(name,options)=>new Promise(resolve=>lookups.push({name,options,resolve})),
@@ -83,7 +81,7 @@ function artistFixture() {
         syncBrowserHistory:(url,options)=>replacements.push({route:JSON.parse(url),options:{ ...options }})},
     },globals:{AbortController,URLSearchParams,window:{addEventListener(){},removeEventListener(){},scrollY:0}},
   });
-  return {...fixture,requests,lookups,catalogCalls,photos,navigations,replacements};
+  return {...fixture,requests,lookups,catalogCalls,navigations,replacements};
 }
 
 test('YouTube artist deep links load their browse identity and render upstream name, songs and albums', async () => {
@@ -100,7 +98,7 @@ test('YouTube artist deep links load their browse identity and render upstream n
   assert.equal(nodes(view).find(node=>node.type==='track').props.song.id,ytSong.id);
   assert.equal(nodes(view).find(node=>node.type==='track').props.preferAlbum,true);
   assert.equal(nodes(view).find(node=>node.type==='albums').props.albums[0].id,'yt:album:MPREb_a');
-  assert.deepEqual(fixture.photos,[],'YT avatar does not query a same-name local artist');
+  assert.equal(fixture.requests.length, 1, 'YT avatar does not query extra artist data');
   fixture.unmount();
 });
 
@@ -177,19 +175,22 @@ test('source disconnect retires the visible YouTube artist data and prevents old
   fixture.unmount();
 });
 
-test('a merged artist reads and updates the photo of its local primary profile from a source alias', async () => {
+test('a merged member page reads its cover and photo attribution from the canonical group profile', async () => {
+  const GROUP = 'art_grp_123e4567-e89b-42d3-a456-426614174000';
   const fixture = artistFixture();
+  const member = { id: 'art_youtube_UCalias', name: 'Alias', source: 'youtube' };
   const primary = { id: 'art_loc_primary', name: 'Artist', source: 'local' };
-  const alias = { id: 'art_youtube_UCalias', name: 'Alias', source: 'youtube' };
-  fixture.render({ artist: alias });
-  fixture.requests[0].resolve({ ...alias, name: primary.name, canonicalArtistId: primary.id,
-    artistAliases: [primary, alias], songs: [], albums: [], coverUrl: '/previous-photo.jpg' });
+  fixture.render({ artist: member });
+  fixture.requests[0].resolve({ ...member, name: primary.name, canonicalArtistId: GROUP, canonicalSource: null,
+    merged: true, aliases: [], sources: ['local', 'youtube'], members: [primary, member],
+    songs: [], albums: [], coverUrl: '/media/artist-photos/' + GROUP + '?v=1',
+    photo: { url: '/media/artist-photos/' + GROUP + '?v=1', source: 'upload' } });
   await flushBackgroundAsync();
   const tree = fixture.render();
-  assert.deepEqual(fixture.photos, ['/api/artist-photo?id=art_loc_primary']);
   const menu = nodes(tree).find(node => node.type === 'artist-photo-menu');
-  assert.equal(menu.props.artist.id, primary.id);
+  assert.equal(menu.props.artist.id, GROUP);
   assert.equal(menu.props.canManagePhotos, true);
+  assert.equal(menu.props.group.id, GROUP);
   fixture.unmount();
 });
 
@@ -214,50 +215,66 @@ test('merged artist details keep available songs and retry the unavailable sourc
   fixture.unmount();
 });
 
-test('an old source artist URL is replaced in place and reuses the first response and the primary pin', async () => {
+test('an old source artist URL is replaced in place by its canonical group and reuses the first response', async () => {
+  const GROUP = 'art_grp_123e4567-e89b-42d3-a456-426614174000';
   const fixture = artistFixture();
   const primary = { id: 'art_loc_jay', name: '周杰伦', source: 'local' };
   const old = { id: 'art_youtube_UCold', name: 'Jay Chou', source: 'youtube' };
+  const groupData = { ...old, name: primary.name, canonicalArtistId: GROUP, canonicalSource: null, merged: true,
+    aliases: [], sources: ['local', 'youtube'], members: [primary, old],
+    songs: [ytSong], albums: [], hasMore: false, total: 1 };
   fixture.render({ artist: { ...old, view: 'songs' } });
-  fixture.requests[0].resolve({ ...old, name: primary.name, canonicalArtistId: primary.id, canonicalSource: 'local',
-    artistAliases: [primary, old], songs: [ytSong], albums: [], hasMore: false, total: 1 });
+  fixture.requests[0].resolve(groupData);
   await flushBackgroundAsync();
-  assert.deepEqual(fixture.navigations, [{ ...primary, view: 'songs' }]);
-  assert.deepEqual(fixture.replacements, [{ route: { type: 'artist', ...primary, view: 'songs' }, options: { replace: true } }]);
+  assert.deepEqual(fixture.navigations, [{ id: GROUP, name: primary.name, source: null, view: 'songs' }]);
+  assert.deepEqual(fixture.replacements, [{ route: { type: 'artist', id: GROUP, name: primary.name, source: null, view: 'songs' }, options: { replace: true } }]);
   const page = fixture.render({ artist: fixture.navigations[0] });
   assert.equal(fixture.requests.length, 1);
   assert.equal(nodes(page).find(node => node.type === 'track').props.song.id, ytSong.id);
-  assert.deepEqual(nodes(page).find(node => node.type === 'artist-photo-menu').props.libraryRef,
-    { kind: 'artist', source: 'local', id: primary.id });
+  assert.deepEqual(JSON.parse(JSON.stringify(nodes(page).find(node => node.type === 'artist-photo-menu').props.libraryRef)),
+    { kind: 'artist', source: null, id: GROUP });
   fixture.unmount();
 });
 
 test('merged artist initializes and preserves sourceFilter across canonical redirect while honoring manual switching', async () => {
+  const GROUP = 'art_grp_123e4567-e89b-42d3-a456-426614174000';
   const fixture = artistFixture();
   const primary = { id: 'art_loc_jay', name: '周杰伦', source: 'local' };
   const kugouAlias = { id: 'art_kugou_99', name: '周杰伦', source: 'kugou' };
   const localSong = { id: 'trk_loc_1', source: 'local', title: 'Local Song', artist: '周杰伦' };
   const kugouSong = { id: 'trk_kugou_1', source: 'kugou', title: 'KuGou Song', artist: '周杰伦' };
+  const groupData = {
+    ...kugouAlias, name: primary.name, canonicalArtistId: GROUP, canonicalSource: null, merged: true,
+    aliases: [], sources: ['local', 'kugou'], members: [primary, kugouAlias],
+    songs: [localSong, kugouSong], albums: [], hasMore: false, total: 2,
+  };
 
   fixture.render({ artist: { ...kugouAlias, sourceFilter: 'kugou' } });
-  fixture.requests[0].resolve({
-    ...kugouAlias, name: primary.name, canonicalArtistId: primary.id, canonicalSource: 'local',
-    artistAliases: [primary, kugouAlias], songs: [localSong, kugouSong], albums: [], hasMore: false, total: 2,
-  });
+  fixture.requests[0].resolve(groupData);
   await flushBackgroundAsync();
 
-  assert.deepEqual(fixture.navigations, [{ ...primary, view: 'overview', sourceFilter: 'kugou' }]);
-  assert.deepEqual(fixture.replacements, [{ route: { type: 'artist', ...primary, view: 'overview', sourceFilter: 'kugou' }, options: { replace: true } }]);
+  assert.deepEqual(fixture.navigations, [{ id: GROUP, name: primary.name, source: null, view: 'overview', sourceFilter: 'kugou' }]);
+  assert.deepEqual(fixture.replacements, [{ route: { type: 'artist', id: GROUP, name: primary.name, source: null, view: 'overview', sourceFilter: 'kugou' }, options: { replace: true } }]);
 
   let page = fixture.render({ artist: fixture.navigations[0] });
-  const filterButton = nodes(page).find(node => node.type === 'source-filter');
+  let filterButton = nodes(page).find(node => node.type === 'source-filter');
   assert.equal(filterButton.props.value, 'kugou');
+  assert.equal(fixture.requests.length, 2);
+  assert.equal(fixture.requests[1].options.source, 'kugou');
+  fixture.requests[1].resolve({ ...groupData, songs: [kugouSong], total: 1 });
+  await flushBackgroundAsync();
+  page = fixture.render();
   assert.deepEqual(nodes(page).filter(node => node.type === 'track').map(node => node.props.song.id), ['trk_kugou_1']);
 
-  // User manually switches to 'all' inside artist view -> stays 'all'
+  // User manually switches to 'all' inside the group view and the server returns both sources.
+  filterButton = nodes(page).find(node => node.type === 'source-filter');
   filterButton.props.onChange('all');
   page = fixture.render();
   assert.equal(nodes(page).find(node => node.type === 'source-filter').props.value, 'all');
+  assert.equal(fixture.requests.length, 3);
+  fixture.requests[2].resolve({ ...groupData, songs: [localSong, kugouSong] });
+  await flushBackgroundAsync();
+  page = fixture.render();
   assert.deepEqual(nodes(page).filter(node => node.type === 'track').map(node => node.props.song.id), ['trk_loc_1', 'trk_kugou_1']);
   fixture.unmount();
 });

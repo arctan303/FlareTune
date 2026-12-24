@@ -115,34 +115,3 @@ test('group artist passes group id and groupId through to the dialog', () => {
   fixture.harness.unmount();
 });
 
-test('legacy ArtistPhotoSettings aborts pending saves when unmounted', async () => {
-  const saved = [];
-  let finishSave, saveSignal;
-  const harness = createBackgroundModuleHarness({ file: new URL('./ArtistPhotoSettings.jsx', import.meta.url),
-    modules: {
-      '../i18n/index.js': { t: value => value },
-      '../instance/api.js': { async instanceRequest(path, options) {
-        if (path.endsWith('/candidates')) return { candidates: [{ id: 'photo-one' }] };
-        if (options.method !== 'PUT') return { revision: 0, photos: [] };
-        saveSignal = options.signal;
-        return new Promise(resolve => { finishSave = resolve; });
-      } },
-      '../services/runtimeFetch.js': {}, '../services/imageProcessing.js': {},
-      './SettingsEditDialog.jsx': 'dialog', './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button' },
-      './ArtistPhotoCredit.jsx': 'credit',
-    }, globals: { AbortController },
-  });
-  const descendants = node => node && typeof node === 'object'
-    ? [node, ...(node.props?.children || []).flat(Infinity).flatMap(descendants)] : [];
-  harness.render({ artist, session, onSaved: value => saved.push(value) });
-  await flushBackgroundAsync();
-  descendants(harness.render()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
-  await flushBackgroundAsync();
-  descendants(harness.render()).find(node => node.props.type === 'radio').props.onChange();
-  descendants(harness.render()).find(node => node.props.variant === 'primary').props.onClick();
-  harness.unmount();
-  assert.equal(saveSignal.aborted, true);
-  finishSave({ revision: 1, photos: [{ url: '/artist-one.png' }] });
-  await flushBackgroundAsync();
-  assert.deepEqual(saved, []);
-});

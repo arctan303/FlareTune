@@ -22,15 +22,13 @@ function renderSettingsHarness(role = 'member') {
       },
       '../store/useUIStore.js': {
         useUIStore: Object.assign(
-          (sel) => sel({ playerMode: 'classic', setPlayerMode() {}, authSession, setAuthSession() {} }),
+          (sel) => sel({ authSession, setAuthSession() {} }),
           { getState: () => ({ authSession }) },
         ),
         showToast() {},
       },
       '../instance/api.js': { instanceRequest: async () => ({}), updateOwnUiLanguage: async () => ({}) },
       '../hooks/useSettingsResource.js': { useSettingsResource: () => ({ data: null, loading: false, error: null, refresh: async () => {} }) },
-      '../store/usePlayerStore.js': { usePlayerStore: (sel) => sel({ currentSong: null }) },
-      '../constants/playerModes.js': { AVAILABLE_PLAYER_MODES: [], PLAYER_MODE_META: {} },
       '../utils.js': { resolveCoverUrl: (v) => v },
       './AccountSettings.jsx': 'account-settings',
       './ListeningPreferences.jsx': { default: 'listening-preferences', ListeningPreferenceRows: 'listening-preference-rows' },

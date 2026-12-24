@@ -147,16 +147,19 @@ test('artist photo routes match a catalog recording and let normal members choos
     await DB.prepare('UPDATE tracks SET album_id = ? WHERE artist_id = ?').bind(album, artist).run();
   }
   await DB.prepare('UPDATE tracks SET album_id = ? WHERE id = ?').bind('alb_a', 'trk_01_auto').run();
-  const old = '/api/artist-photo?name=Fixture%20Singer';
-  await inspect(await call(old), 401);
+  const workspacePath = artistId => `/api/artists/${artistId}/photos`;
+  for (const legacy of ['/api/artist-photo?name=Fixture%20Singer', '/api/artists/links?includeCandidates=0']) {
+    await inspect(await call(legacy, { session: member }), 404);
+  }
+  await inspect(await call(workspacePath(autoId)), 401);
   await inspect(await call('/api/artists/resolve?name=Fixture+Singer'), 401);
   assert.deepEqual(await inspect(await call('/api/artists/resolve?name=fixture+singer', { session: member }), 200),
     { artist: { id: autoId, name: 'Fixture Singer', source: 'local' }, status: 'found' });
   assert.deepEqual(await inspect(await call('/api/artists/resolve?name=Fixture+Sing', { session: member }), 200),
     { artist: null, status: 'not_found' });
-  assert.deepEqual((await inspect(await call('/api/artist-photo?name=Not+in+catalog', { session: member }), 200)).photos, []);
   const memberRead = { session: member };
-  assert.deepEqual((await inspect(await call(old, memberRead), 200)).photos, []);
+  assert.deepEqual((await inspect(await call(workspacePath(autoId), memberRead), 200)),
+    { revision: 0, managed: true, photo: null, mode: null });
   await inspect(await call(`/api/artists/${autoId}?limit=1`, memberRead), 200);
   await inspect(await call('/api/tracks/search?q=Fixture&source=local', memberRead), 200);
   await inspect(await call(`/api/artists/${autoId}?visit=1`, memberRead), 200);
@@ -165,60 +168,65 @@ test('artist photo routes match a catalog recording and let normal members choos
   assert.equal(seen.length, 0);
   const memberVisit = { ...memberRead, headers: { 'X-Requested-With': 'FlareTune', 'Sec-Fetch-Site': 'same-origin' } };
   const visited = await inspect(await call(`/api/artists/${autoId}?visit=1`, memberVisit), 200);
-  const early = await inspect(await call(old, { session: member }), 200);
-  assert.equal(early.photos.length, 1, JSON.stringify(seen));
-  assert.equal(visited.coverUrl, early.primary);
-  assert.equal(early.photos[0].credit, 'Fixture Credit');
-  assert.ok(early.primary.startsWith(`/media/artist-photos/${autoId}?v=`));
+  const early = await inspect(await call(workspacePath(autoId), { session: member }), 200);
+  assert.equal(early.managed, true);
+  assert.ok(early.photo, JSON.stringify(seen));
+  assert.equal(visited.coverUrl, early.photo.url);
+  assert.equal(early.photo.credit, 'Fixture Credit');
+  assert.ok(early.photo.url.startsWith(`/media/artist-photos/${autoId}?v=`));
   assert.ok(await MEDIA_BUCKET.head(`media/artist-photos/${autoId}`));
   const before = seen.length;
-  const again = await inspect(await call(old, { session: member }), 200);
-  assert.equal(again.primary, early.primary);
-  const alias = await inspect(await call('/api/artist-photo?name=fixture+singer', { session: member }), 200);
-  assert.equal(alias.artist, 'fixture singer');
-  assert.deepEqual(alias.artistNames, ['Fixture Singer']);
+  const again = await inspect(await call(workspacePath(autoId), { session: member }), 200);
+  assert.equal(again.photo.url, early.photo.url);
   assert.equal(seen.length, before);
   const catalog = await inspect(await call('/api/artists?limit=5', { session: member }), 200);
-  assert.equal(catalog.artists.find(artist => artist.id === autoId).coverUrl, early.primary);
-  assert.deepEqual(catalog.artists.find(artist => artist.id === autoId).metadata.artistPhotos, { photo: {
+  const catalogArtist = catalog.artists.find(artist => artist.id === autoId);
+  assert.equal(catalogArtist.coverUrl, early.photo.url);
+  assert.equal(catalogArtist.metadata.artistPhotos, undefined);
+  assert.deepEqual({
+    source: catalogArtist.photo.source, credit: catalogArtist.photo.credit, license: catalogArtist.photo.license,
+    licenseUrl: catalogArtist.photo.licenseUrl, pageUrl: catalogArtist.photo.pageUrl,
+  }, {
     source: 'commons', credit: 'Fixture Credit', license: 'CC BY 4.0', licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
     pageUrl: 'https://commons.wikimedia.org/wiki/File:Fixture_Portrait.png',
-  } });
-  assert.deepEqual(early.photos.map(({ width, height }) => [width, height]), [[1600, 900]]);
+  });
+  assert.deepEqual([early.photo.width, early.photo.height], [1600, 900]);
   const linkedId = 'art_youtube_UCFIXTUREartistP0123456789';
   await DB.prepare(`INSERT INTO artists (id, source, source_id, name, name_norm, created_at, updated_at)
     VALUES (?, 'youtube', ?, 'Fixture Singer', 'fixture singer', ?, ?)`).bind(linkedId, linkedId.slice('art_youtube_'.length), stamp, stamp).run();
-  const linkPath = '/api/artists/links';
-  const writeLink = async (canonicalArtistId, expectedRevision, session) => inspect(await call(linkPath, {
-    method: 'PUT', session, body: { artistId: linkedId, canonicalArtistId, expectedRevision },
-  }), 200);
-  const candidates = await inspect(await call(`${linkPath}?q=Fixture+Singer`, memberRead), 200);
-  assert.ok(candidates.artists.some(artist => artist.id === linkedId && artist.canonicalArtistId === linkedId));
-  await inspect(await call(linkPath, { method: 'PUT', body: { artistId: linkedId, canonicalArtistId: autoId, expectedRevision: 0 } }), 401);
-  const firstLink = await writeLink(autoId, 0, member);
-  assert.equal(firstLink.revision, 1);
-  const groupId = firstLink.links[linkedId];
+  const candidates = await inspect(await call('/api/artist-groups/candidates?q=Fixture+Singer', memberRead), 200);
+  assert.ok(candidates.candidates.some(artist => artist.id === linkedId && artist.groupId === null));
+  await inspect(await call('/api/artist-groups', { method: 'POST', body: { memberIds: [autoId, linkedId], expectedRevision: 0 } }), 401);
+  const created = await inspect(await call('/api/artist-groups', {
+    method: 'POST', session: member, body: { memberIds: [autoId, linkedId], expectedRevision: 0 },
+  }), 201);
+  assert.equal(created.revision, 1);
+  const groupId = created.group.id;
   assert.match(groupId, /^art_grp_[0-9a-f-]{36}$/u);
-  assert.equal(firstLink.links[autoId], groupId);
+  assert.deepEqual(created.group.members.map(member => member.id).sort(), [autoId, linkedId].sort());
   const grouped = await inspect(await call(`/api/artists/${linkedId}`, { session: admin }), 200);
   assert.equal(grouped.canonicalArtistId, groupId);
-  assert.equal(grouped.coverUrl, early.primary);
-  assert.deepEqual([...grouped.artistAliases.map(artist => artist.id)].sort(), [autoId, linkedId].sort());
-  const afterUnlink = await writeLink(null, 1, member);
+  assert.equal(grouped.coverUrl, early.photo.url);
+  assert.deepEqual([...grouped.members.map(artist => artist.id)].sort(), [autoId, linkedId].sort());
+  const afterUnlink = await inspect(await call(`/api/artist-groups/${groupId}/members/${linkedId}`, {
+    method: 'DELETE', session: member, body: { expectedRevision: 1 },
+  }), 200);
   assert.equal(afterUnlink.revision, 2);
-  assert.equal(afterUnlink.links[linkedId], undefined);
-  assert.deepEqual((await inspect(await call(`/api/artist-photo?id=${noResultId}`, { session: member }), 200)).photos, []);
+  assert.deepEqual(afterUnlink.group.members.map(member => member.id), [autoId]);
+  assert.deepEqual(await inspect(await call(workspacePath(noResultId), { session: member }), 200),
+    { revision: 0, managed: true, photo: null, mode: null });
   await inspect(await call(`/api/artists/${noResultId}?visit=1`, memberVisit), 200);
   await inspect(await call(`/api/artists/${noResultId}?visit=1`, memberVisit), 200);
   assert.equal(seen.length, before + 1);
 
-  const workspace = `/api/artists/${manualId}/photos`;
+  const workspace = workspacePath(manualId);
   const automatic = artistId => `/api/artists/${artistId}/photos/automatic`;
   const upload = `${workspace}/upload?expectedRevision=1`;
   await inspect(await call(workspace), 401);
   await inspect(await call(automatic(autoId), { method: 'POST', body: { expectedRevision: 1 } }), 401);
   await inspect(await call(`${workspace}/candidates`, { method: 'POST', body: {} }), 401);
-  assert.deepEqual(await inspect(await call(workspace, { session: member }), 200), { revision: 0, photos: [], mode: null });
+  assert.deepEqual(await inspect(await call(workspace, { session: member }), 200),
+    { revision: 0, managed: true, photo: null, mode: null });
   const { candidates: [candidate] } = await inspect(await call(`${workspace}/candidates`, { method: 'POST', session: member, body: {} }), 200);
   assert.equal(candidate.width, 1600);
   await inspect(await call(`/api/artists/${noResultId}/photos`, {
@@ -229,12 +237,12 @@ test('artist photo routes match a catalog recording and let normal members choos
   }), 200);
   assert.equal(chosen.revision, 1);
   assert.equal(chosen.mode, 'manual');
-  assert.equal(chosen.photos[0].source, 'commons');
+  assert.equal(chosen.photo.source, 'commons');
   await inspect(await call(workspace, { method: 'PUT', session: member,
     body: { expectedRevision: 0, candidateId: candidate.id },
   }), 409);
-  assert.equal((await call(chosen.photos[0].url)).status, 401);
-  assert.equal((await call(chosen.photos[0].url, { session: member, method: 'HEAD' })).headers.get('Content-Type'), 'image/png');
+  assert.equal((await call(chosen.photo.url)).status, 401);
+  assert.equal((await call(chosen.photo.url, { session: member, method: 'HEAD' })).headers.get('Content-Type'), 'image/png');
   await inspect(await call(upload, { method: 'PUT', body: rgba, headers: { 'Content-Type': 'image/png' } }), 401);
   await inspect(await call(upload, { method: 'PUT', session: member, body: new Uint8Array(16), headers: { 'Content-Type': 'image/png' } }), 415);
   const oversized = Buffer.from(rgba);
@@ -245,20 +253,21 @@ test('artist photo routes match a catalog recording and let normal members choos
     headers: { 'Content-Type': 'image/png', 'X-FlareTune-Media-Size': String(rgba.length) },
   }), 200);
   assert.equal(replaced.revision, 2);
-  assert.notEqual(replaced.photos[0].url, chosen.photos[0].url);
-  assert.equal(replaced.photos[0].source, 'upload');
+  assert.equal(replaced.photo.url, `/media/artist-photos/${manualId}?v=2`);
+  assert.equal(chosen.photo.url, `/media/artist-photos/${manualId}?v=1`);
+  assert.equal(replaced.photo.source, 'upload');
   // 固定文件名覆盖写：旧 ?v= 地址仍命中同一 R2 对象，并返回覆盖后的最新字节。
-  const staleUrlResponse = await call(chosen.photos[0].url, { session: member });
+  const staleUrlResponse = await call(chosen.photo.url, { session: member });
   assert.equal(staleUrlResponse.status, 200);
   assert.deepEqual(Buffer.from(await staleUrlResponse.arrayBuffer()), rgba);
-  const current = await call(replaced.photos[0].url, { session: member });
+  const current = await call(replaced.photo.url, { session: member });
   assert.equal(current.status, 200);
   assert.deepEqual(Buffer.from(await current.arrayBuffer()), rgba);
   const requests = seen.length;
-  assert.equal((await inspect(await call(`/api/artist-photo?id=${manualId}`, { session: member }), 200)).primary, replaced.photos[0].url);
+  assert.equal((await inspect(await call(workspace, { session: member }), 200)).photo.url, replaced.photo.url);
   assert.equal(requests, seen.length);
 
-  const exactWorkspace = `/api/artists/${autoId}/photos`;
+  const exactWorkspace = workspacePath(autoId);
   const { candidates: exactCandidates } = await inspect(await call(`${exactWorkspace}/candidates`, {
     method: 'POST', session: member, body: {},
   }), 200);
@@ -272,7 +281,7 @@ test('artist photo routes match a catalog recording and let normal members choos
   assert.equal(restored.outcome, 'updated');
   assert.equal(restored.revision, 3);
   assert.equal(restored.mode, 'automatic');
-  assert.equal(restored.photos[0].width, 1600);
+  assert.equal(restored.photo.width, 1600);
   assert.equal((await inspect(await call(automatic(autoId), {
     method: 'POST', session: member, body: { expectedRevision: 3 },
   }), 200)).outcome, 'unchanged');
@@ -286,9 +295,9 @@ test('artist photo routes match a catalog recording and let normal members choos
   const localChoice = await inspect(await call(automatic(albumId), { method: 'POST', session: member, body: { expectedRevision: 0 } }), 200);
   assert.equal(localChoice.outcome, 'updated');
   assert.equal(localChoice.mode, 'automatic');
-  const [{ source, albumTitle, width, height, isRealArtist, url }] = localChoice.photos;
-  assert.deepEqual({ source, albumTitle, width, height, isRealArtist }, {
-    source: 'local_album', albumTitle: 'Own wide cover', width: 1600, height: 900, isRealArtist: false,
+  const { source, albumTitle, width, height, url } = localChoice.photo;
+  assert.deepEqual({ source, albumTitle, width, height }, {
+    source: 'local_album', albumTitle: 'Own wide cover', width: 1600, height: 900,
   });
   assert.deepEqual(Buffer.from(await (await call(url, { session: member })).arrayBuffer()), landscape);
   assert.equal((await inspect(await call(automatic(albumId), {
@@ -303,7 +312,8 @@ test('artist photo routes match a catalog recording and let normal members choos
   depictsUnavailable = true;
   await DB.prepare(`INSERT INTO tracks (id, source, source_id, artist_id, title, created_at, updated_at)
     VALUES ('trk_partial_auto', 'local', 'partial', 'art_loc_same_name', 'Fixture Song', ?, ?)`).bind(stamp, stamp).run();
-  assert.deepEqual((await inspect(await call('/api/artist-photo?id=art_loc_same_name', { session: member }), 200)).photos, []);
+  assert.deepEqual(await inspect(await call(workspacePath('art_loc_same_name'), { session: member }), 200),
+    { revision: 0, managed: true, photo: null, mode: null });
   await inspect(await call('/api/artists/art_loc_same_name?visit=1', memberVisit), 200);
   const pending = await DB.prepare("SELECT json_extract(metadata_json, '$.artistPhotos.retryAfter') AS retryAfter FROM artists WHERE id = 'art_loc_same_name'").first();
   assert.ok(pending.retryAfter > Date.now() && pending.retryAfter <= Date.now() + 300_000);
@@ -321,7 +331,7 @@ test('artist photo routes match a catalog recording and let normal members choos
     method: 'POST', session: member, body: { expectedRevision: 4 },
   }), 200);
   assert.equal(fromFastSource.outcome, 'updated');
-  assert.deepEqual(fromFastSource.photos.map(photo => [photo.width, photo.height]), [[1600, 900]]);
+  assert.deepEqual([fromFastSource.photo.width, fromFastSource.photo.height], [1600, 900]);
 
   depictsDelay = 0;
   depictsUnavailable = false;
@@ -334,7 +344,7 @@ test('artist photo routes match a catalog recording and let normal members choos
   const fromKugou = await inspect(await call(automatic(autoId), {
     method: 'POST', session: member, body: { expectedRevision: 5 },
   }), 200);
-  const [winner] = fromKugou.photos;
+  const winner = fromKugou.photo;
   assert.equal(winner.source, 'kugou');
   assert.equal(winner.pageUrl, 'https://pc.service.kugou.com/yueku/v9/singer/home/3520-0-1-o.html');
   assert.equal(winner.remoteRef, undefined);
@@ -343,12 +353,12 @@ test('artist photo routes match a catalog recording and let normal members choos
   const manualKugou = await inspect(await call(exactWorkspace, {
     method: 'PUT', session: member, body: { expectedRevision: 6, candidateId: secondKugouPhoto.id },
   }), 200);
-  assert.equal(manualKugou.photos[0].pageUrl, winner.pageUrl);
+  assert.equal(manualKugou.photo.pageUrl, winner.pageUrl);
   const betterKugou = await inspect(await call(automatic(autoId), {
     method: 'POST', session: member, body: { expectedRevision: 7 },
   }), 200);
-  assert.equal(betterKugou.photos[0].width, 1920);
-  assert.notEqual(betterKugou.photos[0].url, manualKugou.photos[0].url);
+  assert.equal(betterKugou.photo.width, 1920);
+  assert.notEqual(betterKugou.photo.url, manualKugou.photo.url);
 
   const duplicateId = 'art_loc_single_recording';
   await DB.prepare(`INSERT INTO artists (id, source, source_id, name, name_norm, created_at, updated_at)

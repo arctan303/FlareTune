@@ -155,9 +155,9 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   };
 
   const handleOpenArtist = async (artist, { applySourceFilter = true } = {}) => {
-    const baseEntity = { ...artist, type: 'artist', coverUrl: artist.photoUrl || artist.coverUrl };
+    const baseEntity = { ...artist, type: 'artist', coverUrl: artist.coverUrl };
     const resolved = await resolveArtistRouteTarget(baseEntity);
-    const entity = { ...resolved, type: 'artist', coverUrl: resolved.photoUrl || resolved.coverUrl };
+    const entity = { ...resolved, type: 'artist', coverUrl: resolved.coverUrl };
     recordRecentEntity(entity);
     const drawerTarget = applySourceFilter && sourceFilter !== 'all' ? { ...entity, sourceFilter } : entity;
     useUIStore.getState().openArtistDrawer(drawerTarget);

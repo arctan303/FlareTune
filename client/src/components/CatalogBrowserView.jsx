@@ -48,7 +48,7 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
     if (target === 'overview') returnToParentRoute(url);
     else syncBrowserHistory(url);
   };
-  const openArtist = (artist) => useUIStore.getState().openArtistDrawer({ ...artist, name: artist.name, coverUrl: artist.photoUrl || artist.coverUrl });
+  const openArtist = (artist) => useUIStore.getState().openArtistDrawer({ ...artist, name: artist.name, coverUrl: artist.coverUrl });
   const openAlbum = (album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }));
   const label = t(EXPLORE_PRESETS[language]?.subtitle || EXPLORE_PRESETS[language]?.label || '曲库');
   const renderItems = (type, items) => {

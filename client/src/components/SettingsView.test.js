@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const readSource = (relativePath) => readFileSync(new URL(relativePath, import.meta.url), 'utf8');
 
-test('SettingsView natively embeds theme and player skin without retired public pages', () => {
+test('SettingsView natively embeds appearance mode without retired player mode choices or public pages', () => {
   const settings = readSource('./SettingsView.jsx');
 
   // 1. 外观模式
@@ -15,12 +15,8 @@ test('SettingsView natively embeds theme and player skin without retired public 
   assert.match(settings, /selectTheme\?\.\(event\.target\.value\)/);
   assert.match(settings, /value=\{themePreference\}/);
 
-  // 2. 播放器外观形态与沙盘
-  assert.match(settings, /播放器外观/);
-  assert.match(settings, /PlayerModeMockup/);
-  assert.match(settings, /AVAILABLE_PLAYER_MODES/);
-  assert.match(settings, /setPlayerMode/);
-  assert.match(settings, /写真/);
+  // 2. 播放器形态切换已移除：经典播放器是唯一形态
+  assert.doesNotMatch(settings, /PLAYER_MODE_META|AVAILABLE_PLAYER_MODES|playerModes|PlayerModeMockup|playerModeSection|setPlayerMode|播放器外观/);
   assert.doesNotMatch(settings, /setImmersiveBgMode|沉浸背景：/);
 
   assert.doesNotMatch(settings, /全站壁纸|Wallpaper|CARD_GLASS/);

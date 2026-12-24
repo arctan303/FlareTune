@@ -7,24 +7,21 @@ import { extractAppleMusicPalette } from './AppleFluidCanvas';
 import MobileClassicBackground from './MobileClassicBackground.jsx';
 import ClassicDesktopLayout from './ClassicDesktopLayout.jsx';
 import ClassicMobileLayout from './ClassicMobileLayout.jsx';
-import ArtistMobileLayout from './ArtistMobileLayout.jsx';
 import { useShallow } from 'zustand/react/shallow';
 import { useMediaQuery } from './useMediaQuery';
 import { getPrimaryLyricLine } from './mobileLyricPreview';
 import { VISUAL_MOTION_PHASE } from '../../utils/motionPerformance';
-import { useArtistPhotos } from '../../hooks/useArtistPhotos';
 import { resolveCoverUrl } from '../../utils';
 import { imageLoadRegistry } from '../../utils/imageLoadRegistry.js';
 import { songLanguageHasLyrics } from '../../constants/language';
 import { useFullscreenTransition } from '../../hooks/useFullscreenTransition.js';
 import { usePlayerAutoHide } from '../../hooks/usePlayerAutoHide.js';
 import { requestLyricsTranslationCompletion } from '../../hooks/useLyricsFetcher.js';
-import ArtistPhotoCredit from '../ArtistPhotoCredit.jsx';
 import './classic-player.css';
 import './classic-mobile.css';
 import './classic-desktop.css';
 
-export default function MobileClassicPlayer({ instantEnter = false, mobileVisual = 'classic' }) {
+export default function MobileClassicPlayer({ instantEnter = false }) {
     const showInterludeIndicator = useListeningPreferences((state) => state.preferences.showLyricInterludes);
     const {
         currentSong, isPlaying, isBuffering, togglePlay, playNext, playPrev,
@@ -154,21 +151,6 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
     const suspendPlayerEffects = isClosing
         || isPlaylistOpen
         || visualMotionPhase === VISUAL_MOTION_PHASE.DRAWER;
-    const isArtistMode = mobileVisual === 'artist' && isMobile;
-    const {
-        photoLayers,
-        showPhotos,
-        activePhoto,
-    } = useArtistPhotos({
-        artistName: currentSong?.artist || '',
-        artistId: currentSong?.artistId,
-        artistSource: currentSong?.source,
-        enabled: isMobile && isArtistMode && Boolean(currentSong?.artist?.trim()),
-        isPlaying,
-        isBuffering,
-        suspendEffects: suspendPlayerEffects,
-    });
-    const showMobilePhotos = isMobile && showPhotos;
 
     const { visible: controlsVisible, reveal: resetAutoHideTimer } = usePlayerAutoHide({
         enabled: isMobile && fullScreenMobileView === 'lyrics' && isPlaying && !isBuffering && !isPlaylistOpen,
@@ -372,14 +354,12 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
         handleTouchEnd,
         handleTouchCancel: () => { touchStartRef.current = null; },
     };
-    const MobileLayout = isArtistMode ? ArtistMobileLayout : ClassicMobileLayout;
-
     return (
         <div
             ref={contentRef}
-            aria-label={isArtistMode ? t("歌手写真播放器画面") : t("经典播放器画面")}
+            aria-label={t("经典播放器画面")}
             tabIndex={-1}
-            data-player-theme={isArtistMode ? 'artist' : 'classic'}
+            data-player-theme="classic"
             className={`fixed inset-0 z-50 text-white paper-classic-player ${(hasMounted && isFullScreen && !isClosing) ? 'translate-y-0' : 'translate-y-full'} ${instantEnter ? 'player-mode-fade-in' : ''}`}
             style={{
                 backgroundColor: palette.deep,
@@ -403,9 +383,6 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
             </div>
 
             <MobileClassicBackground
-                showPhotos={showMobilePhotos}
-                photoLayers={photoLayers}
-                isLyricsView={isMobile && fullScreenMobileView === 'lyrics'}
                 isPlaying={isPlaying}
                 isBuffering={isBuffering}
                 suspendPlayerEffects={suspendPlayerEffects}
@@ -414,7 +391,7 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
                 palette={palette}
             />
             {isMobile ? (
-                <MobileLayout
+                <ClassicMobileLayout
                     {...layoutTouchProps}
                     fullScreenMobileView={fullScreenMobileView}
                     coverUrl={coverUrl}
@@ -428,7 +405,6 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
                     mobileLyricsSurfaceVisible={mobileLyricsSurfaceVisible}
                     mobileSongSurfaceVisible={mobileSongSurfaceVisible}
                     songPaneProps={songPaneProps}
-                    showMobilePhotos={showMobilePhotos}
                 />
             ) : (
                 <ClassicDesktopLayout
@@ -439,8 +415,6 @@ export default function MobileClassicPlayer({ instantEnter = false, mobileVisual
                     desktopLyricsSurfaceVisible={desktopLyricsSurfaceVisible}
                 />
             )}
-            {showMobilePhotos && controlsVisible && <ArtistPhotoCredit photo={activePhoto}
-                className="absolute right-3 top-16 z-[35] max-w-[60%] rounded bg-black/65 px-2 py-1 text-right text-xs text-white/90" />}
         </div>
     );
 }
