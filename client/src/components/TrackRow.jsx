@@ -1,6 +1,7 @@
 import { trackSourceLabel } from '../utils/catalogIdentity.js';
 import { listHasMixedSources } from '../utils/musicSource.js';
 import { formatDuration, isPlayableSong } from '../utils.js';
+import { useEffectiveAvailability } from '../services/sourceAvailability.js';
 import { formatPlayCount, localizeUnknownArtist, localizeUnknownTitle, t, useLocale } from '../i18n/index.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, MoreVertical } from 'lucide-react';
@@ -9,8 +10,7 @@ import SongActionsMenu from './catalog/SongActionsMenu.jsx';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { usePageActivity } from '../hooks/usePageActivity.js';
 
-function unavailableReasonLabel(song) {
-    const status = song?.availability?.status;
+function unavailableReasonLabel(status) {
     if (status === 'source_disabled') return t('音源已停用');
     if (status === 'auth_expired') return t('音源授权已过期');
     if (status === 'removed') return t('已在来源中移除');
@@ -71,8 +71,8 @@ export default function TrackRow({
     const source = sourceAllowed ? trackSourceLabel(song) : '';
     const featuredContext = [source, preferAlbum && album].filter(Boolean).join(' · ');
     const active = usePageActivity();
-    const availability = song.availability?.status;
-    const playable = isPlayableSong(song) && (!availability || availability === 'available');
+    const availability = useEffectiveAvailability(song);
+    const playable = isPlayableSong(song);
     const isCurrent = playable && currentSong?.id === song.id;
     const isBuffering = usePlayerStore((state) => state.isBuffering);
     const [isMoreOpen, setIsMoreOpen] = useState(false);
@@ -131,12 +131,15 @@ export default function TrackRow({
 
     const hasDuration = showDuration && Number(song.duration) > 0;
     const artistLabel = localizeUnknownArtist(song.artist);
-    const unavailableText = !playable ? unavailableReasonLabel(song) : '';
+    // 行内不显示常驻原因文案，只保留置灰；原因放进悬浮提示与无障碍标签。
+    const unavailableReason = !playable ? unavailableReasonLabel(availability?.status) : '';
+    const playAriaLabel = t('播放 {p0} - {p1}', { p0: localizeUnknownTitle(song.title), p1: artistLabel });
 
     const row = (
         <div
+            title={unavailableReason || undefined}
             style={isExiting ? { maxHeight: 0, opacity: 0, transform: 'translateX(-24px)', overflow: 'hidden', transition: 'all 260ms cubic-bezier(0.16, 1, 0.3, 1)' } : undefined}
-            className={`track-row group relative flex items-center gap-3.5 ${playable || selectable ? 'cursor-pointer' : 'opacity-55 cursor-default'} ${isCurrent ? 'is-current' : ''} ${selected ? 'is-selected' : ''} ${isMoreOpen ? 'is-menu-open z-30' : ''}`}
+            className={`track-row group relative flex items-center gap-3.5 ${playable || selectable ? 'cursor-pointer' : 'cursor-default'} ${playable ? '' : 'opacity-55'} ${isCurrent ? 'is-current' : ''} ${selected ? 'is-selected' : ''} ${isMoreOpen ? 'is-menu-open z-30' : ''}`}
         >
             <button
                 type="button"
@@ -146,7 +149,7 @@ export default function TrackRow({
                 aria-pressed={selectable ? selected : undefined}
                 aria-label={selectable
                     ? t('选择 {p0}', { p0: localizeUnknownTitle(song.title) })
-                    : t('播放 {p0} - {p1}', { p0: localizeUnknownTitle(song.title), p1: artistLabel })}
+                    : (unavailableReason ? `${playAriaLabel} · ${unavailableReason}` : playAriaLabel)}
             />
             <div className="track-row__state" aria-hidden="true"></div>
             {selectable ? (
@@ -179,28 +182,19 @@ export default function TrackRow({
                 {isDetail ? (
                     <div className="track-row__meta flex items-center truncate text-sm">
                         <span className="truncate max-w-[55%]">{artistLabel}</span>
-                        {unavailableText ? (
+                        {source && <span className="ml-2 shrink-0 text-xs">{source}</span>}
+                        {album && (
                             <>
-                                <span className="mx-1.5 opacity-60">·</span>
-                                <span className="truncate text-xs">{unavailableText}</span>
+                                <span className="mx-2 opacity-50 text-[10px]">•</span>
+                                <span className="track-row__album truncate">{album}</span>
                             </>
-                        ) : (
+                        )}
+                        {showPlayCount && song.play_count != null && song.play_count > 0 && (
                             <>
-                                {source && <span className="ml-2 shrink-0 text-xs">{source}</span>}
-                                {album && (
-                                    <>
-                                        <span className="mx-2 opacity-50 text-[10px]">•</span>
-                                        <span className="track-row__album truncate">{album}</span>
-                                    </>
-                                )}
-                                {showPlayCount && song.play_count != null && song.play_count > 0 && (
-                                    <>
-                                        <span className="mx-2 opacity-50 text-[10px]">•</span>
-                                        <span className="shrink-0 px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-full bg-[color-mix(in_srgb,var(--accent)_12%,var(--surface))] text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_20%,transparent)]">
-                                            {formatPlayCount(song.play_count)}
-                                        </span>
-                                    </>
-                                )}
+                                <span className="mx-2 opacity-50 text-[10px]">•</span>
+                                <span className="shrink-0 px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-full bg-[color-mix(in_srgb,var(--accent)_12%,var(--surface))] text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_20%,transparent)]">
+                                    {formatPlayCount(song.play_count)}
+                                </span>
                             </>
                         )}
                     </div>
@@ -208,7 +202,7 @@ export default function TrackRow({
                     <div className="flex items-center gap-1.5 mt-1 truncate">
                         <p className="track-row__meta truncate text-xs">
                             {artistLabel}
-                            {(unavailableText || featuredContext) && ` · ${unavailableText || featuredContext}`}
+                            {featuredContext && ` · ${featuredContext}`}
                         </p>
                     </div>
                 )}

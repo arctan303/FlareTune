@@ -18,6 +18,7 @@ import {
     X,
 } from 'lucide-react';
 import usePlaylistEditor from '../hooks/usePlaylistEditor.js';
+import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js';
 import { sourceLabel } from '../utils/catalogIdentity.js';
 import { listHasMixedSources } from '../utils/musicSource.js';
 import { playlistSongView } from '../utils/playlistSongView.js';
@@ -129,11 +130,12 @@ export default function PlaylistDetailView({
         if (searchOpen) searchInputRef.current?.focus();
     }, [searchOpen]);
 
+    const sourceAvailabilityRevision = useSourceAvailabilityRevision();
     const { sources, visible: sortedSongs, playable } = React.useMemo(() => playlistSongView(playlistSongs ?? [], {
         source: isPersonalPlaylist ? sourceFilter : '',
         query: isPersonalPlaylist ? query : '',
         sort: viewSort,
-    }), [playlistSongs, isPersonalPlaylist, sourceFilter, query, viewSort]);
+    }), [playlistSongs, isPersonalPlaylist, sourceFilter, query, viewSort, sourceAvailabilityRevision]);
 
     // A narrower view must not silently retain selected tracks outside the result.
     React.useEffect(() => {

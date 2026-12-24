@@ -89,7 +89,7 @@ test('listening stats fetch on entry, offer a retry after failure, and reset on 
 
 test('queue exposes keyboard-activatable songs and bounded arrow-key reordering through existing store actions', () => {
   const scheduler = createBackgroundScheduler(); const played = [], moved = [];
-  const player = { playlist: [{ id: 'one', title: 'One', artist: 'Artist' }, { id: 'two', title: 'Two', artist: 'Artist' }],
+  const player = { playlist: [{ id: 'one', title: 'One', artist: 'Artist', audio_url: '/one.mp3' }, { id: 'two', title: 'Two', artist: 'Artist', audio_url: '/two.mp3' }],
     currentSong: { id: 'one' }, isPlaying: false, playSong: song => played.push(song.id), reorderPlaylist: (...args) => moved.push(args) };
   const usePlayerStore = selector => selector(player);
   const harness = createBackgroundModuleHarness({ file: new URL('./PlaylistDrawer.jsx', import.meta.url),

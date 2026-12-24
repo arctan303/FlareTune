@@ -181,7 +181,7 @@ export const usePlayerStore = create(
           return queueSnapshot();
       },
       startQueueContinuation: songs => {
-          const playlist = sanitizePlayableQueue(songs);
+          const playlist = sanitizePlayableQueue(songs).filter(isPlayableSong);
           if (!playlist.length) return false;
           continuation.prepare();
           return selectSongForPlayback(playlist[0], { playlist, playMode: 'sequence', playbackCollectionKey: null }, { list: playlist });
@@ -330,15 +330,19 @@ export const usePlayerStore = create(
               return true;
           }
 
-          // 优先选择原队列中的下一首；删除队尾时不能倒退重播本轮已听歌曲。
-          const nextSong = index < nextPlaylist.length ? nextPlaylist[index] : null;
+          // 优先选择原队列中的下一首可播歌；删除队尾时不能倒退重播本轮已听歌曲。
+          const nextSong = nextPlaylist.slice(index).find(isPlayableSong) || null;
           if (nextSong) return selectSongForPlayback(nextSong, { playlist: nextPlaylist });
 
           // A provider can continue a deleted current tail without replaying
           // an already played item. An unrelated queue retains old semantics.
+          const hadPlayableNext = nextPlaylist.some(isPlayableSong);
           set({ playlist: nextPlaylist, currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
           const accepted = notify('onQueueEnd');
-          if (!accepted) return selectSongForPlayback(nextPlaylist[nextPlaylist.length - 1], { playlist: nextPlaylist });
+          if (!accepted && hadPlayableNext) {
+              const fallback = [...nextPlaylist].reverse().find(isPlayableSong);
+              return selectSongForPlayback(fallback, { playlist: nextPlaylist });
+          }
           return true;
       },
 
@@ -471,6 +475,11 @@ export const usePlayerStore = create(
           const { audioRef, progress, currentSong, playbackOwnershipGeneration } = get();
           const audio = audioRef?.current;
           if (!audio) return;
+          if (!isPlayableSong(currentSong)) {
+              get().cancelPendingPlayback();
+              if (!audio.paused && typeof audio.pause === 'function') audio.pause();
+              return;
+          }
           const attempt = ++playbackAttempt, src = audio.src;
           const samePlayback = () => {
               const state = get();
@@ -499,8 +508,20 @@ export const usePlayerStore = create(
           e?.stopPropagation && e.stopPropagation();
           const { currentSong, playlist, audioRef, tryPlay } = get();
           const audio = audioRef?.current;
-          if (!currentSong && playlist.length > 0) {
-              const playbackSong = withPlaybackQuality(playlist[0]);
+          if (!isPlayableSong(currentSong)) {
+              const firstPlayable = playlist.find(isPlayableSong);
+              if (!firstPlayable) {
+                  get().pause();
+                  return;
+              }
+              if (currentSong) {
+                  get().switchToNextPlayable();
+                  if (!isPlayableSong(get().currentSong)) {
+                      selectSongForPlayback(firstPlayable, { playlist, switchDirection: 'next' });
+                  }
+                  return;
+              }
+              const playbackSong = withPlaybackQuality(firstPlayable);
               listeningSession.begin(playbackSong, { list: playlist });
               set({ currentSong: playbackSong, isPlaying: true, shouldAutoPlay: true });
           } else if (currentSong && audio) {
@@ -603,7 +624,7 @@ export const usePlayerStore = create(
 
       enqueueSongs: (songsOrSong, options = {}) => {
           const list = Array.isArray(songsOrSong) ? songsOrSong : (songsOrSong ? [songsOrSong] : []);
-          const playable = sanitizePlayableQueue(list);
+          const playable = sanitizePlayableQueue(list).filter(isPlayableSong);
           if (!playable.length) return { action: 'reject', count: 0 };
           const { playlist, currentSong } = get();
           if (!currentSong && playlist.length === 0) {
@@ -622,7 +643,7 @@ export const usePlayerStore = create(
       },
 
       playShuffled: (list, options) => {
-          const playable = sanitizePlayableQueue(list);
+          const playable = sanitizePlayableQueue(list).filter(isPlayableSong);
           if (!playable.length) return false;
           const shuffled = [...playable];
           for (let index = shuffled.length - 1; index > 0; index -= 1) {
@@ -666,10 +687,27 @@ export const usePlayerStore = create(
           showToast(t("已切换为：{p0}", { p0: (modeName) }));
       },
 
+      switchToNextPlayable: () => {
+          const { playlist, currentSong } = get();
+          const currentIndex = playlist.findIndex(song => String(song.id) === String(currentSong?.id));
+          const nextSong = playlist.slice(currentIndex + 1).find(isPlayableSong);
+          if (nextSong) {
+              return selectSongForPlayback(nextSong, { playlist, switchDirection: 'next' });
+          }
+          // 后面没有可播歌：暂停并保留队列与当前曲目，不回绕重播本轮已听歌曲。
+          get().pause();
+          return false;
+      },
+
       playNext: (e = null) => {
           e?.stopPropagation && e.stopPropagation();
           const { playlist, playMode, currentSong, audioRef } = get();
-          if (!playlist.length) return;
+          const playableIndices = [];
+          playlist.forEach((song, index) => { if (isPlayableSong(song)) playableIndices.push(index); });
+          if (!playableIndices.length) {
+              get().pause();
+              return;
+          }
 
           const applyNext = (song) => selectSongForPlayback(
               song,
@@ -677,7 +715,7 @@ export const usePlayerStore = create(
               { forceReload: e?.type === 'error', repeat: e?.type === 'ended' }
           );
           const isAutoAdvance = e?.type === 'ended';
-          if (isAutoAdvance && playMode === 'single') {
+          if (isAutoAdvance && playMode === 'single' && isPlayableSong(currentSong)) {
               listeningSession.begin(currentSong, { repeat: true });
               if (audioRef?.current) {
                   audioRef.current.currentTime = 0;
@@ -689,17 +727,18 @@ export const usePlayerStore = create(
 
           const currentIndex = playlist.findIndex(s => s.id === currentSong?.id);
 
-          if (playMode === 'random' && playlist.length > 1) {
+          if (playMode === 'random' && playableIndices.length > 1) {
               let nextIdx = currentIndex;
-              while(nextIdx === currentIndex) {
-                  nextIdx = Math.floor(Math.random() * playlist.length);
+              while (!isPlayableSong(playlist[nextIdx]) || nextIdx === currentIndex) {
+                  nextIdx = playableIndices[Math.floor(Math.random() * playableIndices.length)];
               }
               applyNext(playlist[nextIdx]);
               return;
           }
 
-          if (currentIndex >= 0 && currentIndex < playlist.length - 1) {
-              applyNext(playlist[currentIndex + 1]);
+          const afterCurrent = playableIndices.find(index => index > currentIndex);
+          if (afterCurrent !== undefined) {
+              applyNext(playlist[afterCurrent]);
           } else {
               if (playMode === 'sequence' && notify('onQueueEnd')) {
                   set({ isPlaying: false, progress: 0, shouldAutoPlay: false });
@@ -707,14 +746,12 @@ export const usePlayerStore = create(
                   return;
               }
               if (playMode === 'loop' || playMode === 'random') {
-                  applyNext(playlist[0]);
+                  applyNext(playlist[playableIndices[0]]);
               } else {
                   if (isAutoAdvance) {
-                      listeningSession.begin(currentSong, { repeat: true });
-                      set({ isPlaying: false, progress: 0 });
-                      if (audioRef?.current) audioRef.current.currentTime = 0;
+                      get().pause();
                   } else {
-                      applyNext(playlist[0]);
+                      applyNext(playlist[playableIndices[0]]);
                   }
               }
           }
@@ -723,28 +760,35 @@ export const usePlayerStore = create(
       playPrev: (e) => {
           e?.stopPropagation && e.stopPropagation();
           const { playlist, playMode, currentSong, audioRef } = get();
-          if (!playlist.length) return;
+          const playableIndices = [];
+          playlist.forEach((song, index) => { if (isPlayableSong(song)) playableIndices.push(index); });
+          if (!playableIndices.length) {
+              get().pause();
+              return;
+          }
 
           const applyNext = (song) => selectSongForPlayback(song, { switchDirection: 'prev' });
-          if (playMode === 'random' && playlist.length > 1) {
-              const currentIndex = playlist.findIndex(s => s.id === currentSong?.id);
+          const currentIndex = playlist.findIndex(s => s.id === currentSong?.id);
+          if (playMode === 'random' && playableIndices.length > 1) {
               let nextIdx = currentIndex;
-              while (nextIdx === currentIndex) {
-                  nextIdx = Math.floor(Math.random() * playlist.length);
+              while (!isPlayableSong(playlist[nextIdx]) || nextIdx === currentIndex) {
+                  nextIdx = playableIndices[Math.floor(Math.random() * playableIndices.length)];
               }
               applyNext(playlist[nextIdx]);
               return;
           }
 
-          const currentIndex = playlist.findIndex(s => s.id === currentSong?.id);
-          if (currentIndex > 0) {
-              applyNext(playlist[currentIndex - 1]);
-          } else {
+          const beforeCurrent = [...playableIndices].reverse().find(index => index < currentIndex);
+          if (beforeCurrent !== undefined) {
+              applyNext(playlist[beforeCurrent]);
+          } else if (isPlayableSong(currentSong) && currentIndex >= 0) {
               if (audioRef?.current) {
                   audioRef.current.currentTime = 0;
                   get().tryPlay();
               }
               set({ progress: 0, isPlaying: true, shouldAutoPlay: false });
+          } else {
+              applyNext(playlist[playableIndices[0]]);
           }
       },
 

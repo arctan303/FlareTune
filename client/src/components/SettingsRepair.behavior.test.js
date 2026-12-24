@@ -109,6 +109,7 @@ function accountFixture(request) {
     '../i18n/index.js': { t: (key, values = {}) => key.replace(/\{([^}]+)\}/g, (_, name) => values[name] ?? name) },
     'lucide-react': {}, './SettingsReadOnly.jsx': { SettingsInput: 'input', SettingsWriteButton: 'button' },
     './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button' }, './SelectControl.jsx': 'select',
+    './SettingsEditDialog.jsx': 'dialog',
     './AdminSettingsFields.jsx': { Field: 'field', inputClass: 'input', buttonClass: 'primary' },
     './api.js': { instanceRequest: async (path, options) => { calls.push({ path, options }); return request(path, options); } },
   }, globals: { FormData: FixtureFormData, TextEncoder } });

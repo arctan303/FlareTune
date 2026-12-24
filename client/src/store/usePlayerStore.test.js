@@ -35,6 +35,7 @@ const resetStore = () => {
     playlist: [],
     playbackCollectionKey: null,
     currentSong: null,
+    progress: 0,
     isPlaying: false,
     shouldAutoPlay: false,
     playMode: 'sequence',
@@ -305,15 +306,20 @@ test('reorderPlaylist updates store playlist order without affecting current pla
 test('tryPlay synchronizes audio.currentTime with store progress before playing when restored', async () => {
   resetStore();
   let playCalled = false;
+  const song = makeSong('restore-playable');
   const mockAudio = {
     currentTime: 0,
     duration: 180,
+    paused: true,
+    pause() { this.paused = true; },
     play: async () => {
       playCalled = true;
     },
   };
   usePlayerStore.setState({
     audioRef: { current: mockAudio },
+    currentSong: song,
+    playlist: [song],
     progress: 45,
     duration: 180,
     isPlaying: false,
@@ -325,6 +331,26 @@ test('tryPlay synchronizes audio.currentTime with store progress before playing 
   await Promise.resolve();
   assert.equal(playCalled, true);
   assert.equal(usePlayerStore.getState().isPlaying, true);
+});
+
+test('tryPlay refuses a currently unavailable song and pauses instead of starting audio', () => {
+  resetStore();
+  let playCalled = false;
+  const mockAudio = {
+    currentTime: 0,
+    paused: false,
+    pause() { this.paused = true; },
+    play: async () => { playCalled = true; },
+  };
+  usePlayerStore.setState({
+    audioRef: { current: mockAudio },
+    currentSong: { id: 'trk_youtube_bad', source: 'youtube', availability: { status: 'source_disabled' } },
+    isPlaying: true,
+  });
+  usePlayerStore.getState().tryPlay();
+  assert.equal(playCalled, false);
+  assert.equal(mockAudio.paused, true);
+  assert.equal(usePlayerStore.getState().isPlaying, false);
 });
 
 test('ordinary sequence, loop, random and single playback work without a continuation provider', async () => {

@@ -111,4 +111,10 @@ export default {
   '无法完成初始化。请检查管理员用户名和密码后重试。': 'Setup could not be completed. Check the administrator username and password, then try again.',
   '无法修改密码，请检查输入后重试。': 'The password could not be changed. Check your input and try again.',
   '请求暂时无法完成，请重试。': 'The request could not be completed. Try again.',
+  '永久删除': 'Permanently delete',
+  '永久删除账号': 'Permanently delete account',
+  '已永久删除 {p0} 的账号。': 'Account {p0} permanently deleted.',
+  '不能删除当前登录的管理员账号。': 'You cannot delete the account you are currently signed in with.',
+  '该账号已不存在，请刷新列表。': 'This account no longer exists. Refresh the list.',
+  '永久删除后无法恢复。该账号的所有会话将立即失效，个人歌单、收藏、收听历史、偏好设置和头像/封面图片都会删除，共享曲库不受影响。': 'Permanent deletion cannot be undone. All sessions for this account end immediately, and its playlists, favorites, listening history, preferences, and avatar and playlist cover images are deleted. The shared music library is not affected.',
 };

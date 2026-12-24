@@ -8,7 +8,7 @@ import { resolveSongs } from '../resolveSongs.js';
 import { CATALOG_REVISION_EVENT } from '../services/accountBrowseSync.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
 
-const fields = ['title', 'artist', 'artists', 'artistId', 'album', 'albumId', 'albumSource', 'originalArtist', 'originalAlbum', 'language', 'cover_url', 'cataloged'];
+const fields = ['title', 'artist', 'artists', 'artistId', 'album', 'albumId', 'albumSource', 'originalArtist', 'originalAlbum', 'language', 'cover_url', 'cataloged', 'availability'];
 
 function patchActiveSongs(subject, songs) {
   const changes = new Map(songs.map(song => [song.id,

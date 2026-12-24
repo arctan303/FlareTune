@@ -4,6 +4,7 @@ import { t, useLocale } from '../i18n/index.js';
 import { YOUTUBE_CONTENT_LOCALES } from '../../../shared/youtubeContentLocales.js';
 import { instanceRequest } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
+import { applySourceStatus } from '../services/sourceAvailability.js';
 import { notifyMusicSourcesChanged } from '../services/musicSources.js';
 import SettingsSection from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
@@ -42,6 +43,7 @@ export default function ExtensionSettings({ session, description }) {
       return;
     }
     if (!status) return;
+    applySourceStatus('youtube', status);
     const previous = lastStatus.current;
     lastStatus.current = status;
     if (previous && (previous.epoch !== status.epoch || previous.connected !== status.connected
@@ -62,6 +64,8 @@ export default function ExtensionSettings({ session, description }) {
         csrfToken: session.csrfToken,
         expectedAccountId: accountId,
       });
+      // 同步写入实时源状态，关闭源无需等弹窗保存或页面刷新即可置灰全站歌曲。
+      applySourceStatus('youtube', updated);
       setData(updated);
       return updated;
     } catch (failure) {

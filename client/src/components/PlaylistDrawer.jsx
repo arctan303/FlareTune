@@ -25,6 +25,8 @@ import useVerticalReorderDrag from '../hooks/useVerticalReorderDrag.js';
 import DrawerFrame from './drawers/DrawerFrame';
 import { useDrawerTransition } from './drawers/useDrawerTransition';
 import { usePluginContribution } from '../plugins/contributions.js';
+import { isPlayableSong } from '../utils.js';
+import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js';
 
 const inactiveQueueControls = Object.freeze({ available: false, actions: Object.freeze({}) });
 
@@ -67,6 +69,7 @@ export default function PlaylistDrawer() {
     const saveRequestKeyRef = React.useRef('');
     const saveableQueue = React.useMemo(() => extractSaveableQueueTrackIds(playlist), [playlist]);
     const showQueueSource = React.useMemo(() => listHasMixedSources(playlist), [playlist]);
+    useSourceAvailabilityRevision();
 
     const { mounted, visible, onPanelTransitionEnd } = useDrawerTransition(isPlaylistOpen);
     const closeButtonRef = React.useRef(null);
@@ -318,6 +321,7 @@ export default function PlaylistDrawer() {
                                 <div className="flex flex-col gap-1.5">
                                     {playlist.map((song, index) => {
                                         const isActive = currentSong?.id === song.id;
+                                        const songPlayable = isPlayableSong(song);
                                         const isDraggingCard = Boolean(dragState && !dragState.settling && index === dragState.startIndex);
                                         const isNewlyAdded = newlyAddedCutoff !== null && index >= newlyAddedCutoff && !isDraggingCard;
 
@@ -334,14 +338,15 @@ export default function PlaylistDrawer() {
                                                 }}
                                                 className={`queue-row group relative flex items-center gap-3 rounded-xl p-2 transition-colors ${
                                                     isActive ? 'is-active' : ''
-                                                } ${isDraggingCard ? 'is-drag-active' : ''} ${
+                                                } ${songPlayable ? '' : 'opacity-55'} ${isDraggingCard ? 'is-drag-active' : ''} ${
                                                     isNewlyAdded ? 'animate-roam-song-enter' : ''
                                                 }`}
                                             >
                                                 {/* 封面与播放态指示 */}
                                                 <button type="button" tabIndex={-1} aria-hidden="true"
-                                                    onClick={() => playSong(song)}
-                                                    className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-current/10 cursor-pointer"
+                                                    disabled={!songPlayable}
+                                                    onClick={() => { if (songPlayable) playSong(song); }}
+                                                    className={`relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-current/10 ${songPlayable ? 'cursor-pointer' : 'cursor-default'}`}
                                                 >
                                                     <LazyImage
                                                         src={song.cover_url || '/placeholder-album.svg'}
@@ -361,10 +366,11 @@ export default function PlaylistDrawer() {
 
                                                 {/* 歌曲信息 */}
                                                 <button type="button"
-                                                    onClick={() => playSong(song)}
+                                                    disabled={!songPlayable}
+                                                    onClick={() => { if (songPlayable) playSong(song); }}
                                                     aria-label={t("播放 {p0} - {p1}", { p0: song.title, p1: song.artist })}
                                                     aria-current={isActive ? 'true' : undefined}
-                                                    className="min-w-0 flex-1 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                                    className={`min-w-0 flex-1 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${songPlayable ? 'cursor-pointer' : 'cursor-default'}`}
                                                 >
                                                     <div className="flex items-center gap-1.5">
                                                         <p className="queue-row__title truncate text-sm font-medium">{song.title}</p>
@@ -415,7 +421,7 @@ export default function PlaylistDrawer() {
                                                         onClose={() => setOpenMenuSongId(null)}
                                                         isLiked={favoriteSongIds.has(String(song.id))}
                                                         onToggleLiked={toggleFavorite}
-                                                        onInsertNext={insertNextWithFeedback}
+                                                        onInsertNext={songPlayable ? insertNextWithFeedback : undefined}
                                                         onAddToPlaylist={(target, event) => {
                                                             event?.stopPropagation();
                                                             openAddToPlaylist(target);

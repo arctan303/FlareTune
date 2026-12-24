@@ -3,6 +3,7 @@ import { QrCode, RefreshCw, Settings2 } from 'lucide-react';
 import { t, useLocale } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
+import { applySourceStatus } from '../services/sourceAvailability.js';
 import { notifyMusicSourcesChanged } from '../services/musicSources.js';
 import SettingsSection from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
@@ -89,6 +90,7 @@ export default function KugouExtensionSettings({ session, description }) {
       return;
     }
     if (!status) return;
+    applySourceStatus('kugou', status);
     const previous = lastStatus.current;
     lastStatus.current = status;
     if (previous && (
@@ -120,6 +122,7 @@ export default function KugouExtensionSettings({ session, description }) {
         csrfToken: session.csrfToken,
         expectedAccountId: accountId,
       });
+      applySourceStatus('kugou', updated);
       if (mountedRef.current) setData(updated);
       return updated;
     } catch (failure) {

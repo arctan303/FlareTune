@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  adminErrorMessage, createManagedAccount, getAdminSettings, getManagedAccounts, parseExactHttpsOrigins,
+  adminErrorMessage, createManagedAccount, deleteManagedAccount, getAdminSettings, getManagedAccounts, parseExactHttpsOrigins,
   patchManagedAccount, putAdminSetting, resetManagedPassword,
 } from './adminApi.js';
 
@@ -65,4 +65,18 @@ test('admin UI removes Admin Key flow and provides conflict feedback', () => {
   assert.doesNotMatch(source, /AiProfilesPanel/);
   assert.match(accountSource, /expectedUpdatedAt/);
   assert.match(adminErrorMessage({ status: 409 }), /刷新/);
+});
+
+test('permanent member deletion sends CSRF-authenticated DELETE with revision and confirmation body', async () => {
+  const calls = [];
+  const fetchImpl = async (...args) => { calls.push(args); return respond({ ok: true, data: { deleted: true, accountId: 'account_1' } }); };
+  await deleteManagedAccount('account_1', 123, 'csrf', fetchImpl);
+  assert.equal(calls[0][0], '/api/admin/accounts/account_1');
+  assert.equal(calls[0][1].method, 'DELETE');
+  assert.equal(calls[0][1].credentials, 'same-origin');
+  assert.equal(calls[0][1].headers['X-CSRF-Token'], 'csrf');
+  assert.equal(calls[0][1].headers['X-Requested-With'], 'FlareTune');
+  assert.deepEqual(JSON.parse(calls[0][1].body), { expectedUpdatedAt: 123, confirmDelete: true });
+  assert.match(adminErrorMessage({ status: 409, code: 'SELF_DELETE_FORBIDDEN' }), /不能删除当前登录/);
+  assert.match(adminErrorMessage({ status: 404 }), /已不存在/);
 });

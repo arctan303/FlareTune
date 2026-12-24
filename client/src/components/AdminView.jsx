@@ -323,10 +323,15 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
                     <AccountRow
                       key={`${account.accountId}:${account.updatedAt}`}
                       account={account}
+                      currentAccountId={accountId}
                       csrfToken={csrfToken}
                       busy={busy}
                       setBusy={setBusy}
                       onMessage={setMessage}
+                      onDeleted={(deletedId) => setOverview((current) => ({
+                        ...current,
+                        accounts: current.accounts.filter((item) => item.accountId !== deletedId),
+                      }))}
                       onSaved={(saved) => setOverview((current) => ({
                         ...current,
                         accounts: current.accounts.map((item) => (item.accountId === saved.accountId ? saved : item)),

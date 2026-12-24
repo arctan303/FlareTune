@@ -618,7 +618,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   const sourceWarning = exactIdSearch ? songSourceWarnings[0] : (canRetrySongSource && formatSearchSourceWarning(songSourceWarnings)) || formatSearchSourceWarning(activeWarnings);
   const hasAnyActiveResults = subView === 'artists' ? fullArtistResults.items.length > 0
     : subView === 'albums' ? fullAlbumResults.items.length > 0
-      : (filteredSongs.length > 0 || matchedArtists.length > 0 || matchedAlbums.length > 0);
+      : (filteredSongs.length > 0 || matchedArtists.length > 0 || albumResults.items.length > 0);
   const showTopSourceWarning = Boolean(sourceWarning) && (exactIdSearch || sourceFilter !== 'all' || !hasAnyActiveResults);
 
   const hasActiveFilters = songSubCategory !== 'all' || sourceFilter !== 'all';

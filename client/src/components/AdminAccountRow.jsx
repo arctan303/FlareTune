@@ -1,20 +1,24 @@
 import React from 'react';
-import { Edit3, KeyRound } from 'lucide-react';
+import { Edit3, KeyRound, Trash2 } from 'lucide-react';
 import { SettingsInput, SettingsWriteButton } from './SettingsReadOnly.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
+import SettingsEditDialog from './SettingsEditDialog.jsx';
 import SelectControl from './SelectControl.jsx';
 import { t } from '../i18n/index.js';
 import { validLocalPassword } from '../instance/state.js';
-import { adminErrorMessage, patchManagedAccount, resetManagedPassword } from '../instance/adminApi.js';
+import { adminErrorMessage, deleteManagedAccount, patchManagedAccount, resetManagedPassword } from '../instance/adminApi.js';
 import { Field, inputClass, buttonClass } from './AdminSettingsFields.jsx';
 
-export default function AccountRow({ account, csrfToken, onSaved, onMessage, busy, setBusy }) {
+export default function AccountRow({ account, currentAccountId, csrfToken, onSaved, onDeleted, onMessage, busy, setBusy }) {
   const [resetOpen, setResetOpen] = React.useState(false);
   const [editOpen, setEditOpen] = React.useState(false);
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [deleteError, setDeleteError] = React.useState('');
   const [displayName, setDisplayName] = React.useState(account.displayName || '');
   const [role, setRole] = React.useState(account.role);
   const [status, setStatus] = React.useState(account.status);
   const [rowError, setRowError] = React.useState('');
+  const isSelf = Boolean(currentAccountId && account.accountId === currentAccountId);
 
   async function save(event) {
     event.preventDefault();
@@ -49,6 +53,21 @@ export default function AccountRow({ account, csrfToken, onSaved, onMessage, bus
       onMessage(t("已重置 {p0} 的临时密码；请通过安全渠道交给本人，首次登录须改密。", { p0: (account.username) }));
     } catch (error) { setRowError(adminErrorMessage(error)); }
     finally { setBusy(false); }
+  }
+
+  async function remove() {
+    setBusy(true);
+    setDeleteError('');
+    try {
+      await deleteManagedAccount(account.accountId, account.updatedAt, csrfToken);
+      setDeleteOpen(false);
+      onDeleted?.(account.accountId);
+      onMessage(t('已永久删除 {p0} 的账号。', { p0: account.username }));
+    } catch (error) {
+      setDeleteError(adminErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   }
 
   const cancelEdit = () => {
@@ -125,6 +144,24 @@ export default function AccountRow({ account, csrfToken, onSaved, onMessage, bus
           >
             <KeyRound size={18} aria-hidden="true" />
           </SettingsButton>
+
+          {!isSelf && (
+            <SettingsButton
+              type="button"
+              variant="icon"
+              title={t("永久删除")}
+              aria-label={t("永久删除")}
+              onClick={() => {
+                setRowError('');
+                setEditOpen(false);
+                setResetOpen(false);
+                setDeleteError('');
+                setDeleteOpen(true);
+              }}
+            >
+              <Trash2 size={18} aria-hidden="true" />
+            </SettingsButton>
+          )}
         </SettingsActions>
       </div>
 
@@ -169,6 +206,25 @@ export default function AccountRow({ account, csrfToken, onSaved, onMessage, bus
             <SettingsWriteButton className={buttonClass} type="submit" disabled={busy}>{t("确认重置")}</SettingsWriteButton>
           </SettingsActions>
         </form>
+      )}
+
+      {deleteOpen && (
+        <SettingsEditDialog title={t('永久删除账号')} size="small" busy={busy} message={deleteError}
+          onClose={() => { setDeleteOpen(false); setDeleteError(''); }}>
+          <strong className="block break-words text-sm">
+            {account.username}{account.displayName && account.displayName !== account.username ? ` (${account.displayName})` : ''}
+          </strong>
+          <p className="mt-3 text-sm leading-relaxed">
+            {t('永久删除后无法恢复。该账号的所有会话将立即失效，个人歌单、收藏、收听历史、偏好设置和头像/封面图片都会删除，共享曲库不受影响。')}
+          </p>
+          <SettingsActions className="settings-actions--footer">
+            <SettingsButton type="button" variant="quiet" disabled={busy}
+              onClick={() => { setDeleteOpen(false); setDeleteError(''); }}>{t('取消')}</SettingsButton>
+            <SettingsButton type="button" variant="danger" disabled={busy} onClick={remove}>
+              {busy ? t('正在删除…') : t('永久删除')}
+            </SettingsButton>
+          </SettingsActions>
+        </SettingsEditDialog>
       )}
     </div>
   );

@@ -15,6 +15,7 @@ import AddToPlaylistModal from './components/AddToPlaylistModal.jsx';
 import QuickSongEditDialog from './components/QuickSongEditDialog.jsx';
 import { publishSongUpdate } from './utils/quickSongEditPatch.js';
 import { useCatalogIdentitySync } from './hooks/useCatalogIdentitySync.js';
+import { useSourceAvailabilitySync } from './hooks/useSourceAvailabilitySync.js';
 import { usePlayerStore } from './store/usePlayerStore';
 import { useUIStore, showToast } from './store/useUIStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -260,6 +261,7 @@ export default function App({ validatedSession }) {
     }, [authInitialized, authenticated]);
 
     useCatalogIdentitySync(authenticated ? accountId : null, csrfToken);
+    useSourceAvailabilitySync(authenticated);
 
     const browseSyncRef = useRef(null);
     const initializingFallbackQueue = useRef(false);

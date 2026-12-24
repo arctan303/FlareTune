@@ -28,6 +28,7 @@
 | `GET / PATCH /api/account/listening-preferences` | `GET` 返回 `data.preferences`，含 `songClickAction`（`insert` 或 `replace`，默认 `insert`）与 `showLyricInterludes`（布尔值，默认 `true`）。每次 `PATCH` 更新一个已知字段，`data` 返回已保存的字段和值。会话按实例和登录账号校验。 |
 | [原生歌词](api/lyrics.md) | 读取、查词、选用候选、调时和补译 |
 | `/api/admin/catalog/tracks`、`/api/admin/extensions/youtube` | 管理员维护实例曲库及 YouTube Music。曲库列表可显式传 `includeTotal=1` 取得精确总数。Web 操作见[管理指南](https://flaretune.arcinks.com/docs/administration/)。 |
+| `/api/admin/accounts`、`/api/admin/accounts/{id}` | 管理员列出、创建和更新账号；`DELETE /api/admin/accounts/{id}` 永久删除账号，请求体须含 `confirmDelete: true` 与当前 `expectedUpdatedAt`。本人账号不可删除（409 `SELF_DELETE_FORBIDDEN`），最后一位可用管理员受保护，版本不符返回 409。删除在同一事务清除账号行及级联的个人数据（凭据、会话、Google/Subsonic 凭证、歌单、收藏、历史、播放接力），并清理个人语言/收听偏好/图片槽位与图片记录、`google_oauth_states`、`catalog_upload_receipts`，追加 `account.delete` 审计；共享曲库不受影响。随后尽力删除 R2 `users/<accountId>/` 前缀对象。`offline_device_proofs` 行保留并标记 `deleted = 1`，客户端携带离线凭证请求 `/api/auth/session` 时可读到 `offlineAccountState.state = "deleted"`。 |
 | [Subsonic 接入](api/subsonic.md) | 兼容客户端的认证、媒体、歌单和歌词 |
 
 D1 达到账号日读行限制时，普通业务入口返回 HTTP 503、`D1_READ_QUOTA_EXCEEDED` 和距 UTC 日界的 `Retry-After` 秒数。客户端可沿用现有缓存和待传操作，并推迟自动探测。

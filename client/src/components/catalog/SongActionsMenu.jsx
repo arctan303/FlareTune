@@ -5,6 +5,7 @@ import { FolderPlus, Info, ListEnd, ListPlus, Puzzle, Star, Trash2 } from 'lucid
 import { useUIStore } from '../../store/useUIStore.js';
 import { enqueueWithFeedback } from '../../services/playerActions.js';
 import { isPlayableSong } from '../../utils.js';
+import { useSourceAvailabilityRevision } from '../../services/sourceAvailability.js';
 import FloatingTrackMenu, { TrackMenuGroup } from './FloatingTrackMenu.jsx';
 import SongInfoMenuItems from './SongInfoMenuItems.jsx';
 import { usePluginMenu } from '../../hooks/usePluginMenu.js';
@@ -27,6 +28,7 @@ export default function SongActionsMenu({
   const isAdmin = useUIStore((state) => state.authSession?.user?.role === 'admin');
   const pluginMenu = usePluginMenu('menu.song', { song });
   const openQuickSongEdit = useUIStore((state) => state.openQuickSongEdit);
+  useSourceAvailabilityRevision();
   const playable = isPlayableSong(song);
   const dismiss = React.useCallback((restoreFocus = true) => {
     onClose?.();

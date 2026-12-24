@@ -352,3 +352,84 @@ export async function resetFreshAccountPassword(db, session, accountId, { tempor
   if (result[0].meta?.changes !== 1) throw new InstanceRequestError('NOT_FOUND', 404, 'Account not found or administrator authority changed');
   return { accountId, mustChangePassword: true };
 }
+
+const usableAdminCredentialsSql = `c.kdf = ? AND c.kdf_iterations = ? AND length(c.salt) = 22
+  AND c.salt NOT GLOB '*[^A-Za-z0-9_-]*' AND length(c.password_hash) = 43
+  AND c.password_hash NOT GLOB '*[^A-Za-z0-9_-]*'`;
+
+function keepLastAdminSql(targetRef) {
+  return `(${targetRef}.role <> 'admin' OR ${targetRef}.status <> 'active'
+    OR EXISTS (SELECT 1 FROM accounts a JOIN account_credentials c USING (account_id)
+      WHERE a.account_id <> ${targetRef}.account_id AND a.role = 'admin' AND a.status = 'active'
+        AND ${usableAdminCredentialsSql}))`;
+}
+
+async function deleteAccountR2Images(bucket, accountId) {
+  if (!bucket?.list || !bucket?.delete) return;
+  const prefix = `users/${encodeURIComponent(accountId)}/`;
+  let cursor;
+  do {
+    const page = await bucket.list({ prefix, cursor, limit: 1000 });
+    const keys = (page?.objects ?? []).map(object => object.key).filter(Boolean);
+    for (let index = 0; index < keys.length; index += 1000) {
+      await bucket.delete(keys.slice(index, index + 1000));
+    }
+    cursor = page?.truncated ? page.cursor : undefined;
+  } while (cursor);
+}
+
+export async function deleteFreshAccount(db, env, session, id, body, now = Date.now()) {
+  const expected = body?.expectedUpdatedAt;
+  // ECMAScript Date supports up to ±8.64e15 ms; larger safe integers would throw RangeError in iso().
+  if (body?.confirmDelete !== true || !Number.isSafeInteger(expected) || expected <= 0 || expected > 8_640_000_000_000_000) {
+    throw invalid('A valid account revision and explicit confirmation are required');
+  }
+  if (id === session.account.accountId) {
+    throw new InstanceRequestError('SELF_DELETE_FORBIDDEN', 409, 'Cannot delete the currently signed-in account');
+  }
+  const time = iso(now);
+  const expectedIso = iso(expected);
+  // Keep offline_device_proofs rows marked deleted = 1 so offline clients learn 'deleted'
+  // through /api/auth/session, instead of mistaking the account for a sign-out.
+  const deletableTarget = `EXISTS (SELECT 1 FROM accounts target WHERE target.account_id = ?
+    AND target.updated_at = ? AND target.account_id <> ? AND ${keepLastAdminSql('target')}) AND ${liveAdmin}`;
+  const guardBindings = [id, expectedIso, session.account.accountId, PASSWORD_KDF, PASSWORD_KDF_MIN_ITERATIONS,
+    session.tokenHash, session.account.accountId, time];
+  const statements = [
+    db.prepare(`INSERT INTO audit_events (actor_account_id, action, target_type, target_id, created_at)
+      SELECT ?, 'account.delete', 'account', ?, ? WHERE ${deletableTarget}`)
+      .bind(session.account.accountId, id, time, ...guardBindings),
+    db.prepare(`UPDATE offline_device_proofs SET deleted = 1
+      WHERE account_id = ? AND deleted = 0 AND ${deletableTarget}`)
+      .bind(id, ...guardBindings),
+    db.prepare(`DELETE FROM instance_settings WHERE (key IN (?, ?, ?)
+      OR (key >= ? AND key < ?) OR (key >= ? AND key < ?)
+      OR key IN (SELECT 'account.playlist.slot.' || id FROM member_playlists
+        WHERE account_id = ? AND kind = 'regular')) AND ${deletableTarget}`)
+      .bind(`account.avatar.slot.${id}`, `account.ui_language.${id}`, `account.listening_preferences.${id}`,
+        `account.avatar.image.${id}.`, `account.avatar.image.${id}/`,
+        `account.playlist.image.${id}.`, `account.playlist.image.${id}/`, id, ...guardBindings),
+    db.prepare(`DELETE FROM google_oauth_states WHERE account_id = ? AND ${deletableTarget}`)
+      .bind(id, ...guardBindings),
+    db.prepare(`DELETE FROM catalog_upload_receipts WHERE account_id = ? AND ${deletableTarget}`)
+      .bind(id, ...guardBindings),
+    db.prepare(`DELETE FROM accounts WHERE account_id = ? AND updated_at = ? AND account_id <> ?
+      AND ${keepLastAdminSql('accounts')} AND ${liveAdmin}`).bind(...guardBindings),
+  ];
+  const results = await db.batch(statements);
+  // D1 reports cascade-deleted child rows inside meta.changes, so a matching parent delete is >= 1, not === 1.
+  if (!(Number(results[statements.length - 1].meta?.changes) >= 1)) {
+    const stillAdmin = await db.prepare(`SELECT 1 WHERE ${liveAdmin}`)
+      .bind(session.tokenHash, session.account.accountId, time).first();
+    if (!stillAdmin) throw new InstanceRequestError('FORBIDDEN', 403, 'Administrator authority changed');
+    const target = await db.prepare('SELECT 1 FROM accounts WHERE account_id = ?').bind(id).first();
+    if (!target) throw new InstanceRequestError('NOT_FOUND', 404, 'Account not found');
+    throw conflict('The account changed');
+  }
+  try {
+    await deleteAccountR2Images(env?.MEDIA_BUCKET, id);
+  } catch (error) {
+    console.warn('Deleted account R2 image cleanup failed', error?.message ?? error);
+  }
+  return { deleted: true, accountId: id };
+}

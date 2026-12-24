@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const storageValues = new Map();
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: key => storageValues.get(key) ?? null,
+    setItem: (key, value) => storageValues.set(key, String(value)),
+    removeItem: key => storageValues.delete(key),
+  },
+});
+Object.defineProperty(globalThis, 'window', {
+  configurable: true,
+  value: { localStorage: globalThis.localStorage, addEventListener() {}, removeEventListener() {}, dispatchEvent() {} },
+});
+Object.defineProperty(globalThis, 'document', {
+  configurable: true,
+  value: {
+    documentElement: { classList: { contains: () => false } },
+    visibilityState: 'visible',
+    addEventListener() {},
+    removeEventListener() {},
+  },
+});
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+
+const { usePlayerStore } = await import('./usePlayerStore.js');
+const { applySourceStatus, resetSourceAvailabilityStore, subscribeSourceAvailabilityChanges } = await import('../services/sourceAvailability.js');
+const { isPlayableSong } = await import('../utils.js');
+const { reconcileUnavailableCurrentSong } = await import('../hooks/useSourceAvailabilitySync.js');
+
+const local = (id) => ({ id: `trk_loc_${id}`, source: 'local', title: `L${id}`, artist: 'A', audio_url: `/l${id}.mp3` });
+const yt = (id) => ({ id: `trk_youtube_${id}`, source: 'youtube', title: `Y${id}`, artist: 'B', audio_url: `/y${id}.mp3` });
+
+function setupQueue(songs, currentSong = songs[0]) {
+  resetSourceAvailabilityStore();
+  const audio = {
+    currentTime: 10,
+    paused: false,
+    pause() { this.paused = true; },
+    async play() { this.paused = false; },
+  };
+  usePlayerStore.setState({
+    playlist: songs,
+    currentSong,
+    isPlaying: true,
+    shouldAutoPlay: true,
+    playMode: 'loop',
+    audioRef: { current: audio },
+  });
+  return audio;
+}
+
+test('disabling the playing source immediately switches to the next playable song and keeps queue membership', () => {
+  const [y1] = [yt('1')];
+  const l1 = local('1'), l2 = local('2'), y2 = yt('2');
+  const audio = setupQueue([y1, l1, l2, y2], y1);
+  const unsubscribe = subscribeSourceAvailabilityChanges(reconcileUnavailableCurrentSong);
+  try {
+    applySourceStatus('youtube', { enabled: false });
+    const state = usePlayerStore.getState();
+    assert.equal(state.currentSong.id, l1.id, 'switches to next playable song after current position');
+    assert.equal(state.isPlaying, true);
+    assert.equal(state.playlist.length, 4, 'grey songs stay in queue structure');
+    assert.equal(audio.paused, false);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('when no playable song remains after the current one, pauses and preserves queue without wrapping', () => {
+  const l1 = local('1'), y1 = yt('1'), y2 = yt('2');
+  const audio = setupQueue([l1, y1, y2], y1);
+  const unsubscribe = subscribeSourceAvailabilityChanges(reconcileUnavailableCurrentSong);
+  try {
+    applySourceStatus('youtube', { enabled: false });
+    const state = usePlayerStore.getState();
+    assert.equal(state.currentSong.id, y1.id, 'current track context is preserved');
+    assert.equal(state.isPlaying, false);
+    assert.equal(state.shouldAutoPlay, false);
+    assert.equal(audio.paused, true);
+    assert.equal(state.playlist.length, 3);
+
+    // Paused session does not auto-switch currentSong on later source churn; re-enable restores playability.
+    applySourceStatus('youtube', { enabled: true });
+    assert.equal(usePlayerStore.getState().isPlaying, false, 're-enable does not surprise-autoplay a paused queue');
+    assert.equal(isPlayableSong(y1), true);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('playNext/playPrev skip grey songs and direct click/enqueue/shuffle reject grey songs', () => {
+  const l1 = local('1'), y1 = yt('1'), l2 = local('2'), y2 = yt('2');
+  setupQueue([l1, l2], l1);
+  applySourceStatus('youtube', { enabled: false });
+  const store = usePlayerStore.getState();
+
+  assert.equal(usePlayerStore.getState().playSong(y1), false, 'grey song cannot be clicked to play');
+  assert.equal(usePlayerStore.getState().playSong(y2, [l1, y1, l2]), false);
+
+  usePlayerStore.getState().playSong(l1, [l1, y1, l2, y2]);
+  usePlayerStore.getState().playNext();
+  assert.equal(usePlayerStore.getState().currentSong.id, l2.id, 'playNext skips grey y1');
+  usePlayerStore.getState().playNext();
+  assert.equal(usePlayerStore.getState().currentSong.id, l1.id, 'loop wraps to first playable skipping grey tail');
+  usePlayerStore.getState().playNext();
+  assert.equal(usePlayerStore.getState().currentSong.id, l2.id);
+  usePlayerStore.getState().playPrev();
+  assert.equal(usePlayerStore.getState().currentSong.id, l1.id, 'playPrev skips grey songs backwards');
+
+  usePlayerStore.getState().clearPlaylist();
+  const enqueued = usePlayerStore.getState().enqueueSongs([y1, l2, y2]);
+  assert.equal(enqueued.count, 1);
+  assert.deepEqual(usePlayerStore.getState().playlist.map(song => song.id), [l2.id], 'enqueue drops grey tracks');
+  assert.equal(usePlayerStore.getState().currentSong.id, l2.id);
+
+  assert.equal(usePlayerStore.getState().playShuffled([y1, y2]), false, 'shuffle with only grey songs is rejected');
+  assert.equal(store.playSong, usePlayerStore.getState().playSong);
+});
+
+test('togglePlay on a paused disabled-source current song advances to playable song or refuses', () => {
+  const y1 = yt('1'), l1 = local('1');
+  const audio = setupQueue([y1, l1], y1);
+  applySourceStatus('youtube', { enabled: false });
+  // Simulate paused state after source disabled with no auto switch (e.g. switched while backgrounded).
+  usePlayerStore.setState({ currentSong: y1, isPlaying: false, shouldAutoPlay: false });
+  audio.paused = true;
+  usePlayerStore.getState().togglePlay();
+  assert.equal(usePlayerStore.getState().currentSong.id, l1.id, 'pressing play starts next playable instead of grey current');
+});

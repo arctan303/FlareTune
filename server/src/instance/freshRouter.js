@@ -46,7 +46,7 @@ import { allowsFreshOrigin, readFreshLyricSettings, readFreshSettings, writeFres
 import { handleFreshListeningPreferences, handleFreshProfile, readFreshUiLanguage } from './freshProfile.js';
 import { handleFreshAccountAvatar, readFreshAvatarSlot } from './freshAccountAvatar.js';
 import {
-  authenticatePassword, changeFreshPassword, claimFreshInstance, createFreshAccount, FRESH_SCHEMA_VERSION,
+  authenticatePassword, changeFreshPassword, claimFreshInstance, createFreshAccount, deleteFreshAccount, FRESH_SCHEMA_VERSION,
   InstanceRequestError, listFreshAccounts, readFreshInstance, readFreshSession, resetFreshAccountPassword,
   renewFreshSession, revokeFreshSession, updateFreshAccount,
 } from './freshAuth.js';
@@ -359,6 +359,9 @@ async function handleAdmin(request, url, context, session) {
   const account = /^\/api\/admin\/accounts\/([A-Za-z0-9_-]+)$/u.exec(path)?.[1];
   if (account && request.method === 'PATCH') {
     return success(await updateFreshAccount(db, session, account, await readBoundedJson(request)));
+  }
+  if (account && request.method === 'DELETE') {
+    return success(await deleteFreshAccount(db, env, session, account, await readBoundedJson(request, 16 * 1024)));
   }
   const resetTarget = /^\/api\/admin\/accounts\/([A-Za-z0-9_-]+)\/reset-password$/u.exec(path)?.[1];
   if (resetTarget && request.method === 'POST') {
