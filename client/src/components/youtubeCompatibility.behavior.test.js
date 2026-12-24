@@ -31,21 +31,22 @@ test('YouTube menus allow account actions, and only admitted songs expose catalo
   assert.deepEqual(buttons.map(text),['加入收藏','插播到下一首','加入播放队列','加入歌单']);
   const info = nodes(menu).find(node => node.type === 'submenu');
   assert.equal(info.props.label, '歌曲信息');
-  assert.equal(nodes(info).find(node => node.type === 'song-info').props.song.id, ytSong.id);
-  assert.equal(buttons.map(text).includes('编辑歌曲信息'),false);
+  const songInfoNode = nodes(info).find(node => node.type === 'song-info');
+  assert.equal(songInfoNode.props.song.id, ytSong.id);
+  assert.equal(songInfoNode.props.onEditSongInfo, undefined);
   buttons[1].props.onClick({stopPropagation(){}});
   assert.deepEqual(calls,['next']);
   const admitted = { ...ytSong, id:'trk_youtube_QBtVFL0Qefs', cataloged:true };
   menu=fixture.render({...props,song:admitted});
-  nodes(menu).find(node => node.type==='button' && text(node)==='编辑歌曲信息').props.onClick({stopPropagation(){}});
+  nodes(menu).find(node => node.type === 'song-info').props.onEditSongInfo();
   assert.equal(calls.at(-1), admitted);
   menu=fixture.render({...props,song:{...admitted,cataloged:false}});
-  assert.ok(!nodes(menu).some(node => node.type==='button' && text(node)==='编辑歌曲信息'));
+  assert.equal(nodes(menu).find(node => node.type === 'song-info').props.onEditSongInfo, undefined);
   menu=fixture.render({...props,song:{id:'local',title:'Same'}});
   const labels=nodes(menu).filter(node=>node.type==='button').map(text);
   assert.equal(labels.includes('加入收藏'),true);
   assert.equal(labels.includes('加入歌单'),true);
-  assert.equal(labels.includes('编辑歌曲信息'),true);
+  assert.equal(typeof nodes(menu).find(node => node.type === 'song-info').props.onEditSongInfo, 'function');
   fixture.unmount();
 });
 

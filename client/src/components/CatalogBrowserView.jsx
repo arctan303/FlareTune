@@ -4,7 +4,7 @@ import { EXPLORE_PRESETS } from '../constants/explore.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { useEnabledSearchSources } from './search/SearchSourceFilterBar.jsx';
-import SearchSourceFilterBar from './search/SearchSourceFilterBar.jsx';
+import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import TrackRow from './TrackRow.jsx';
 import ArtistCard from './catalog/ArtistCard.jsx';
@@ -66,8 +66,10 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
   };
   return <div className="app-page catalog-browser-page pb-24">
     <PageBackButton onClick={selected === 'overview' ? onBack : () => navigate('overview')} className="mb-5" />
-    <h1 className="text-3xl sm:text-4xl font-bold mb-8 text-[var(--ink)]">{selected === 'overview' ? label : t(TYPES.find((type) => type.key === selected).label)}</h1>
-    <SearchSourceFilterBar sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} />
+    <div className="mb-8 flex items-center justify-between gap-3">
+      <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{selected === 'overview' ? label : t(TYPES.find((type) => type.key === selected).label)}</h1>
+      <SourceFilterMenuButton sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} compact />
+    </div>
     <div className="space-y-12">{TYPES.filter((type) => selected === 'overview' || type.key === selected).map(({ key, label: title }) => {
       const data = datasets[key];
       const previewLimit = key === 'songs' ? 20 : key === 'albums' ? 10 : 6;

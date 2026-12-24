@@ -7,18 +7,14 @@ import { resolveCoverUrl } from '../../utils.js';
 import { useArtistCardPhoto } from '../../hooks/useArtistCardPhoto.js';
 
 export default function ArtistCard({ artist, onOpen, showSource = true }) {
-  const subtitle = artist.songCount != null
-    ? t("{p0} 首歌曲", { p0: artist.songCount })
-    : artist.songs?.length
-      ? t("{p0} 首歌曲", { p0: artist.songs.length })
-      : t('歌手');
+  const isGroupArtist = Boolean(artist.merged)
+    || String(artist.id || '').startsWith('art_grp_')
+    || (Array.isArray(artist.sources) && artist.sources.length > 1);
+  const metaText = !isGroupArtist && showSource
+    ? shortSourceLabel(artist.source || artist.sources?.[0])
+    : '';
 
   const { containerRef, photoUrl } = useArtistCardPhoto(artist);
-  const sourceText = showSource
-    ? (Array.isArray(artist.sources) && artist.sources.length > 0
-      ? artist.sources.map(shortSourceLabel).filter(Boolean).join(' · ')
-      : shortSourceLabel(artist.source))
-    : '';
   const thumbnail = artist.thumbnailUrl && resolveCoverUrl(artist.thumbnailUrl);
   const artwork = photoUrl || artist.photoUrl || artist.coverUrl;
   const artworkSrc = artwork && resolveCoverUrl(artwork);
@@ -51,9 +47,11 @@ export default function ArtistCard({ artist, onOpen, showSource = true }) {
         <span className="w-full truncate text-[14px] font-semibold text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
           {artist.name}
         </span>
-        <span className="mt-0.5 text-[12px] text-[var(--muted)] truncate">
-          {[sourceText, subtitle].filter(Boolean).join(' · ')}
-        </span>
+        {metaText && (
+          <span className="mt-0.5 text-[12px] text-[var(--muted)] truncate">
+            {metaText}
+          </span>
+        )}
       </div>
     </button>
   );

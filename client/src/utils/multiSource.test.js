@@ -52,11 +52,11 @@ test('sourceLabel keeps full names while shortSourceLabel and trackSourceLabel u
   assert.equal(sourceLabel('youtube'), 'YouTube Music');
   assert.equal(sourceLabel('kugou'), '酷狗音乐');
   assert.equal(sourceLabel('mocksrc'), 'mocksrc');
-  assert.equal(shortSourceLabel('local'), '本地');
+  assert.equal(shortSourceLabel('local'), 'R2');
   assert.equal(shortSourceLabel('youtube'), 'YT');
   assert.equal(shortSourceLabel('kugou'), 'KG');
   assert.equal(shortSourceLabel('mocksrc'), 'mocksrc');
-  assert.equal(trackSourceLabel({ id: 'trk_loc_1' }), '本地');
+  assert.equal(trackSourceLabel({ id: 'trk_loc_1' }), 'R2');
   assert.equal(trackSourceLabel({ id: 'trk_mocksrc_1' }), 'mocksrc');
   assert.equal(trackSourceLabel({ id: 'trk_youtube_abc' }), 'YT');
   assert.equal(trackSourceLabel({ id: 'trk_kugou_abc' }), 'KG');

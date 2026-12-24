@@ -121,9 +121,6 @@ export function ListeningPreferenceRows() {
               ))}
             </SelectControl>
           </div>
-          <p className="pb-2 text-[13px] leading-relaxed text-[var(--muted)]">
-            {t('仅保存在当前设备，作用于在线音源；遇到不支持的格式会自动向下兼容；切换后从下一首生效，本地曲库始终播放原文件。')}
-          </p>
         </div>
       )}
     </>

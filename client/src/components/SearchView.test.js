@@ -77,6 +77,15 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
   assert.match(keyboard, /e\.key === 'k' \|\| e\.key === 'K'/);
   assert.match(keyboard, /e\.key === '\/'/);
 
+  // Search bar layout, unified source filter menu & button loading state
+  assert.match(source, /search-kbd[^>]*whitespace-nowrap/);
+  assert.match(source, /aria-busy=\{isSearching \|\| undefined\}/);
+  assert.match(source, /isSearching \? <Loader2/);
+  assert.match(source, /SourceFilterMenuButton/);
+  assert.match(source, /warningMap=\{sourceWarningMap\}/);
+  assert.match(source, /onRetry=\{refreshSearch\}/);
+  assert.match(source, /showTopSourceWarning/);
+
   // Styles & Layout stability
   assert.match(css, /scrollbar-gutter:\s*stable/);
   assert.doesNotMatch(row, /search-type-badge/);

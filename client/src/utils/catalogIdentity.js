@@ -5,7 +5,7 @@ export { SOURCE_LABELS, SOURCE_SHORT_LABELS };
 
 export function shortSourceLabel(source) {
   if (!source) return '';
-  if (source === 'local' || source === 'r2') return t('本地');
+  if (source === 'local' || source === 'r2') return 'R2';
   return Object.hasOwn(SOURCE_SHORT_LABELS, source) ? SOURCE_SHORT_LABELS[source] : source;
 }
 

@@ -17,31 +17,30 @@ function fixture() {
       '../LazyImage.jsx': 'image',
       '../../utils.js': { resolveCoverUrl: value => value },
       '../../hooks/useArtistCardPhoto.js': { useArtistCardPhoto: () => ({ containerRef: { current: null }, photoUrl: null }) },
-      '../../utils/catalogIdentity.js': { shortSourceLabel: source => ({ local: '本地', youtube: 'YT', kugou: 'KG' }[source] || source || '') },
+      '../../utils/catalogIdentity.js': { shortSourceLabel: source => ({ local: 'R2', r2: 'R2', youtube: 'YT', kugou: 'KG' }[source] || source || '') },
     },
   });
 }
 
-test('ArtistCard shows the short source label even for merged artist cards', () => {
+test('ArtistCard shows only the artist name for merged and group artists', () => {
   const harness = fixture();
   const merged = { id: 'art_youtube_UC1', source: 'youtube', name: '周杰伦', songCount: 3, merged: true };
-  assert.equal(text(harness.render({ artist: merged })).includes('YT · 3 首歌曲'), true);
-  assert.equal(text(harness.render({ artist: { ...merged, source: 'kugou' } })).includes('KG · 3 首歌曲'), true);
-  assert.equal(text(harness.render({ artist: merged, showSource: false })).includes('YT'), false);
+  assert.equal(text(harness.render({ artist: merged })), '周杰伦');
+  const group = {
+    id: 'art_grp_123e4567-e89b-42d3-a456-426614174000', source: null,
+    sources: ['local', 'youtube'], name: '凤凰传奇', songCount: 3,
+  };
+  assert.equal(text(harness.render({ artist: group })), '凤凰传奇');
+  assert.equal(text(harness.render({ artist: { ...group, sources: ['kugou'] } })), '凤凰传奇');
   harness.unmount();
 });
 
-test('ArtistCard summarizes every source of a group artist', () => {
+test('ArtistCard shows only the short source label for single-source artists when showSource is enabled', () => {
   const harness = fixture();
-  const group = {
-    id: 'art_grp_123e4567-e89b-42d3-a456-426614174000', source: null,
-    sources: ['local', 'kugou'], name: '周杰伦', songCount: 3, merged: true,
-  };
-  assert.equal(text(harness.render({ artist: group })).includes('本地 · KG · 3 首歌曲'), true);
-  assert.equal(text(harness.render({ artist: { ...group, sources: ['kugou'] } })).includes('KG · 3 首歌曲'), true);
-  const hidden = text(harness.render({ artist: group, showSource: false }));
-  assert.equal(hidden.includes('KG'), false);
-  assert.equal(hidden.includes('本地'), false);
-  assert.equal(hidden.includes('3 首歌曲'), true);
+  const kgArtist = { id: 'art_kugou_123', source: 'kugou', name: '凤凰传奇', songCount: 1134 };
+  assert.equal(text(harness.render({ artist: kgArtist })), '凤凰传奇KG');
+  assert.equal(text(harness.render({ artist: { ...kgArtist, source: 'youtube' } })), '凤凰传奇YT');
+  assert.equal(text(harness.render({ artist: { ...kgArtist, source: 'local' } })), '凤凰传奇R2');
+  assert.equal(text(harness.render({ artist: kgArtist, showSource: false })), '凤凰传奇');
   harness.unmount();
 });

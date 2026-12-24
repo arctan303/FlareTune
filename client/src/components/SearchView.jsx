@@ -46,7 +46,8 @@ import { HighlightText } from './search/HighlightText.jsx';
 import { SearchTrackRow } from './search/SearchTrackRow.jsx';
 import SearchSongsHeader from './search/SearchSongsHeader.jsx';
 import RecentSearchCard from './search/RecentSearchCard.jsx';
-import SearchSourceFilterBar, { useEnabledSearchSources } from './search/SearchSourceFilterBar.jsx';
+import { useEnabledSearchSources, buildSourceWarningMap } from './search/SearchSourceFilterBar.jsx';
+import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
 import {
   MAX_SEARCH_BULK_SELECTION,
   resolveSelectedSearchSongs,
@@ -610,12 +611,19 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
 
   const canRetrySongSource = status === 'ready' && (subView === 'overview' || subView === 'songs')
     && canRestartExternalSongSearch(songSourceWarnings);
-  const sourceWarning = exactIdSearch ? songSourceWarnings[0] : (canRetrySongSource && formatSearchSourceWarning(songSourceWarnings)) || formatSearchSourceWarning(subView === 'artists' ? fullArtistResults.sourceWarnings
-    : subView === 'albums' ? fullAlbumResults.sourceWarnings
-      : [...songSourceWarnings, ...(artistResults.sourceWarnings || []), ...(albumResults.sourceWarnings || [])]);
+  const activeWarnings = subView === 'artists' ? (fullArtistResults.sourceWarnings || [])
+    : subView === 'albums' ? (fullAlbumResults.sourceWarnings || [])
+      : [...songSourceWarnings, ...(artistResults.sourceWarnings || []), ...(albumResults.sourceWarnings || [])];
+  const sourceWarningMap = buildSourceWarningMap(activeWarnings, formatSearchSourceWarning);
+  const sourceWarning = exactIdSearch ? songSourceWarnings[0] : (canRetrySongSource && formatSearchSourceWarning(songSourceWarnings)) || formatSearchSourceWarning(activeWarnings);
+  const hasAnyActiveResults = subView === 'artists' ? fullArtistResults.items.length > 0
+    : subView === 'albums' ? fullAlbumResults.items.length > 0
+      : (filteredSongs.length > 0 || matchedArtists.length > 0 || matchedAlbums.length > 0);
+  const showTopSourceWarning = Boolean(sourceWarning) && (exactIdSearch || sourceFilter !== 'all' || !hasAnyActiveResults);
 
   const hasActiveFilters = songSubCategory !== 'all' || sourceFilter !== 'all';
   const showSourceFilterBar = enabledSources.length >= 2 && !exactIdSearch;
+  const isSearching = status === 'loading' || isFiltering;
   const renderSearchTrackRow = (song, idx) => (
     <SearchTrackRow
       key={song.id} song={song} songs={filteredSongs} query={query} currentSong={currentSong}
@@ -637,8 +645,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   return (
     <div className="app-page search-page">
       <div className="w-full pt-2 sm:pt-4">
-        <form role="search" onSubmit={(event) => { event.preventDefault(); submitSearch(); }} className={`search-bar-wrap search-page__bar mx-auto flex w-full max-w-[560px] items-center gap-1 rounded-full pl-5 pr-1.5 py-1 ${showSourceFilterBar ? 'mb-4' : 'mb-10'}`}>
-          <Search size={18} className="shrink-0 text-[var(--muted)] transition-colors" aria-hidden="true" />
+        <form role="search" onSubmit={(event) => { event.preventDefault(); submitSearch(); }} className="search-bar-wrap search-page__bar mx-auto mb-8 flex w-full max-w-[560px] items-center gap-1 rounded-full pl-5 pr-1.5 py-1">
           <input
             ref={inputRef}
             value={draftQuery}
@@ -648,49 +655,52 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
             onKeyDown={handleInputKeyDown}
             placeholder={t("搜索歌曲、歌手或专辑…")}
             aria-label={t("搜索曲库")}
-            className="ml-2 w-full min-w-0 bg-transparent text-sm font-medium text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
+            className="w-full min-w-0 bg-transparent text-sm font-medium text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
           />
           {draftQuery || query ? (
             <button
               type="button"
               onClick={clearSearch}
               aria-label={t("清空搜索")}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--line)] hover:text-[var(--ink)] cursor-pointer"
             >
               <X size={15} />
             </button>
-          ) : (
+          ) : !showSourceFilterBar && (
             <kbd
               role="button"
               tabIndex={0}
-              onClick={() => {
-                inputRef.current?.focus();
-                inputRef.current?.select();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  inputRef.current?.focus();
-                  inputRef.current?.select();
-                }
-              }}
-              className="search-kbd hidden sm:inline-flex text-[11px] px-1.5 py-0.5 rounded-md cursor-pointer select-none transition-all active:scale-95 hover:bg-[var(--line-strong)] hover:text-[var(--ink)]"
+              onClick={() => { inputRef.current?.focus(); inputRef.current?.select(); }}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.focus(); inputRef.current?.select(); } }}
+              className="search-kbd hidden sm:inline-flex shrink-0 whitespace-nowrap text-[11px] px-1.5 py-0.5 rounded-md cursor-pointer select-none transition-all active:scale-95 hover:bg-[var(--line-strong)] hover:text-[var(--ink)]"
               title={t("快捷键唤起搜索")}
             >
               {isMac ? '⌘K' : 'Ctrl K'}
             </kbd>
           )}
-          {(status === 'loading' || isFiltering) && <Loader2 size={16} className="shrink-0 animate-spin text-[var(--accent)]" aria-hidden="true" />}
-          <button type="submit" className="min-h-[44px] min-w-[52px] shrink-0 rounded-full px-3 text-sm font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--line)] disabled:opacity-50 disabled:cursor-default"
-            disabled={!draftQuery.trim()}>{t('搜索')}</button>
+          {showSourceFilterBar && (
+            <SourceFilterMenuButton
+              sources={enabledSources}
+              value={sourceFilter}
+              onChange={setSourceFilter}
+              warningMap={sourceWarningMap}
+              onRetry={refreshSearch}
+              compact
+            />
+          )}
+          <button
+            type="submit"
+            aria-label={t('搜索')}
+            aria-busy={isSearching || undefined}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--accent)] transition-colors hover:bg-[var(--line)] disabled:opacity-45 disabled:cursor-default"
+            disabled={!draftQuery.trim() || isSearching}
+          >
+            {isSearching ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Search size={18} aria-hidden="true" />}
+          </button>
         </form>
 
-        {showSourceFilterBar && (
-          <SearchSourceFilterBar sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} />
-        )}
-
-        {sourceWarning && (canRetrySongSource ? (
-          <div className="app-inline-notice mb-5 text-sm">
+        {showTopSourceWarning && (canRetrySongSource ? (
+          <div className="app-inline-notice mb-5 text-sm text-[var(--muted)]">
             <span role="status">{t(sourceWarning)}</span>
             <button type="button" className="app-section-link" onClick={refreshSearch} disabled={loadingMore || isFiltering}>{t('重试')}</button>
           </div>

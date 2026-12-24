@@ -3,8 +3,9 @@ import { CheckSquare, Play, Search, X } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { useUIStore } from '../store/useUIStore.js';
-import { useEnabledSearchSources } from './search/SearchSourceFilterBar.jsx';
-import SearchSourceFilterBar from './search/SearchSourceFilterBar.jsx';
+import { useEnabledSearchSources, buildSourceWarningMap } from './search/SearchSourceFilterBar.jsx';
+import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
+import { formatSearchSourceWarning } from '../utils/musicSource.js';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
 import TrackRow from './TrackRow.jsx';
@@ -51,9 +52,6 @@ export default function DiscoverView({
   // the per-item badges that would only repeat the same label.
   const activeSourceParam = sourceFilter === 'all' ? '' : sourceFilter;
   const showSourceLabels = showSource && sourceFilter === 'all';
-  const sourceFilterBar = () => (
-    <SearchSourceFilterBar sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} />
-  );
 
   const [songSort, setSongSort] = React.useState('desc');
   const [artistFilter, setArtistFilter] = React.useState('');
@@ -90,6 +88,28 @@ export default function DiscoverView({
     limit: view === 'songs' ? 30 : 16,
     enabled: view === 'overview' || view === 'songs',
   });
+
+  const discoverWarnings = view === 'artists' ? (artists.sourceWarnings || [])
+    : view === 'albums' ? (albums.sourceWarnings || [])
+      : view === 'songs' ? (songs.sourceWarnings || [])
+        : [...(artists.sourceWarnings || []), ...(albums.sourceWarnings || []), ...(songs.sourceWarnings || [])];
+  const discoverWarningMap = buildSourceWarningMap(discoverWarnings, formatSearchSourceWarning);
+  const retryDiscover = () => {
+    if (view === 'artists') artists.retry();
+    else if (view === 'albums') albums.retry();
+    else if (view === 'songs') songs.retry();
+    else { artists.retry(); albums.retry(); songs.retry(); }
+  };
+  const sourceFilterButton = () => (
+    <SourceFilterMenuButton
+      sources={enabledSources}
+      value={sourceFilter}
+      onChange={setSourceFilter}
+      warningMap={discoverWarningMap}
+      onRetry={retryDiscover}
+      compact
+    />
+  );
 
   const navigateDiscover = (nextView, nextLang = language, { replace = false } = {}) => {
     const url = formatPath({ type: 'page', page: 'discover', view: nextView, language: nextLang });
@@ -178,24 +198,26 @@ export default function DiscoverView({
 
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           {languagePillBar()}
-          <div className="discover-sort-group" role="group" aria-label={t('排序方式')}>
-            <button
-              type="button"
-              className={`discover-sort-btn ${songSort === 'desc' ? 'is-active' : ''}`}
-              onClick={() => setSongSort('desc')}
-            >
-              {t('最新收录')}
-            </button>
-            <button
-              type="button"
-              className={`discover-sort-btn ${songSort === 'asc' ? 'is-active' : ''}`}
-              onClick={() => setSongSort('asc')}
-            >
-              {t('最早收录')}
-            </button>
+          <div className="flex items-center gap-2">
+            <div className="discover-sort-group" role="group" aria-label={t('排序方式')}>
+              <button
+                type="button"
+                className={`discover-sort-btn ${songSort === 'desc' ? 'is-active' : ''}`}
+                onClick={() => setSongSort('desc')}
+              >
+                {t('最新收录')}
+              </button>
+              <button
+                type="button"
+                className={`discover-sort-btn ${songSort === 'asc' ? 'is-active' : ''}`}
+                onClick={() => setSongSort('asc')}
+              >
+                {t('最早收录')}
+              </button>
+            </div>
+            {sourceFilterButton()}
           </div>
         </div>
-        {sourceFilterBar()}
 
         {isSelecting && (
           <BatchSongBar
@@ -281,8 +303,10 @@ export default function DiscoverView({
             )}
           </div>
         </header>
-        <div className="mb-6">{languagePillBar()}</div>
-        {sourceFilterBar()}
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">{languagePillBar()}</div>
+          {sourceFilterButton()}
+        </div>
         {artists.status === 'ready' && <CatalogRefreshStatus resource={artists} type="artists" />}
         {artists.status === 'loading' ? (
           <CatalogSkeleton type="artists" overview={false} />
@@ -325,8 +349,10 @@ export default function DiscoverView({
         <header className="discover-subpage-header">
           <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{t('全部专辑')}</h1>
         </header>
-        <div className="mb-6">{languagePillBar()}</div>
-        {sourceFilterBar()}
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">{languagePillBar()}</div>
+          {sourceFilterButton()}
+        </div>
         {albums.status === 'ready' && <CatalogRefreshStatus resource={albums} type="albums" />}
         {albums.status === 'loading' ? (
           <CatalogSkeleton type="albums" overview={false} />
@@ -363,8 +389,10 @@ export default function DiscoverView({
       <header className="app-page-heading">
         <h1>{t('发现')}</h1>
       </header>
-      <div className="mb-8">{languagePillBar()}</div>
-      {sourceFilterBar()}
+      <div className="mb-8 flex items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">{languagePillBar()}</div>
+        {sourceFilterButton()}
+      </div>
 
       <div className="space-y-11">
         {/* 1. 歌手信息流 */}

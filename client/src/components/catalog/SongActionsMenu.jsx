@@ -1,7 +1,7 @@
 import { canEditCatalogSong, canReferenceAccountSong } from '../../utils/musicSource.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
-import { FolderPlus, Info, ListEnd, ListPlus, Pencil, Puzzle, Star, Trash2 } from 'lucide-react';
+import { FolderPlus, Info, ListEnd, ListPlus, Puzzle, Star, Trash2 } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore.js';
 import { enqueueWithFeedback } from '../../services/playerActions.js';
 import { isPlayableSong } from '../../utils.js';
@@ -94,7 +94,11 @@ export default function SongActionsMenu({
         </button>
       )}
       <TrackMenuGroup label={t('歌曲信息')} icon={Info}>
-        <SongInfoMenuItems song={song} closeMenu={dismiss} />
+        <SongInfoMenuItems
+          song={song}
+          closeMenu={dismiss}
+          onEditSongInfo={isAdmin && canEditCatalogSong(song) ? () => openQuickSongEdit(song, anchorRef.current) : undefined}
+        />
       </TrackMenuGroup>
       {pluginMenu.entries.map((entry) => {
         const Icon = entry.icon || Puzzle;
@@ -114,21 +118,6 @@ export default function SongActionsMenu({
           </button>
         );
       })}
-      {isAdmin && canEditCatalogSong(song) && (
-        <button
-          type="button"
-          role="menuitem"
-          className="track-row__menu-item"
-          onClick={(event) => {
-            event.stopPropagation();
-            onClose?.();
-            openQuickSongEdit(song, anchorRef.current);
-          }}
-        >
-          <Pencil size={16} aria-hidden="true" />
-          <span>{t('编辑歌曲信息')}</span>
-        </button>
-      )}
       {onRemove && (
         <button type="button" role="menuitem" className="track-row__menu-item text-[var(--danger)]" onClick={run(onRemove)}>
           <Trash2 size={16} aria-hidden="true" />

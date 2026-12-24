@@ -8,8 +8,7 @@ const nodes = tree => tree && typeof tree === 'object'
 const text = tree => typeof tree === 'string' ? tree
   : [tree?.props?.children].flat(Infinity).filter(child => child != null).map(text).join('');
 
-test('SearchSourceFilterBar hides when fewer than two sources exist and renders full names otherwise', () => {
-  const selected = [];
+test('SearchSourceFilterBar hides when fewer than two sources exist and renders unified dropdown button', () => {
   const harness = createBackgroundModuleHarness({
     file: new URL('./SearchSourceFilterBar.jsx', import.meta.url),
     globals: {},
@@ -21,27 +20,95 @@ test('SearchSourceFilterBar hides when fewer than two sources exist and renders 
         SOURCE_LABELS: { youtube: 'YouTube Music', kugou: '酷狗音乐' },
         sourceLabel: id => ({ youtube: 'YouTube Music', kugou: '酷狗音乐', local: '本地曲库' }[id] || id),
       },
+      '../ArtistSourceFilterButton.jsx': {
+        SourceFilterMenuButton: function MockMenuButton(props) {
+          return { type: 'mock-menu-button', props };
+        },
+      },
     },
   });
 
-  assert.equal(harness.render({ sources: [{ id: 'local', displayName: '本地' }], value: 'all', onChange: id => selected.push(id) }), null);
+  const sources = [
+    { id: 'local', displayName: '本地', isExternal: false, status: 'ready' },
+    { id: 'kugou', displayName: '酷狗音乐', isExternal: true, status: 'ready' },
+  ];
+  const onChange = () => {};
+  const onRetry = () => {};
+  const warningMap = { kugou: 'timeout' };
+  const tree = harness.render({ sources, value: 'kugou', onChange, warningMap, onRetry, compact: true });
+  assert.equal(tree.props.sources, sources);
+  assert.equal(tree.props.value, 'kugou');
+  assert.equal(tree.props.onChange, onChange);
+  assert.equal(tree.props.warningMap, warningMap);
+  assert.equal(tree.props.onRetry, onRetry);
+  assert.equal(tree.props.compact, true);
+  harness.unmount();
+});
 
-  const tree = harness.render({
-    sources: [
-      { id: 'local', displayName: '本地', isExternal: false, status: 'ready' },
-      { id: 'youtube', displayName: 'YouTube Music', isExternal: true, status: 'ready' },
-      { id: 'kugou', displayName: '酷狗音乐', isExternal: true, status: 'ready' },
-    ],
-    value: 'kugou',
-    onChange: id => selected.push(id),
+test('SourceFilterMenuButton hides for <2 sources, shows active short label, warning status, and targeted retry', () => {
+  const selected = [];
+  let retried = 0;
+  const harness = createBackgroundModuleHarness({
+    file: new URL('../ArtistSourceFilterButton.jsx', import.meta.url),
+    exportName: 'SourceFilterMenuButton',
+    globals: {},
+    modules: {
+      'lucide-react': {
+        Check: () => null,
+        ListFilter: () => null,
+        RotateCw: () => null,
+      },
+      '../i18n/index.js': {
+        t: (value, params) => params ? value.replace('{p0}', params.p0) : value,
+        useLocale: () => 'zh',
+      },
+      '../utils/catalogIdentity.js': {
+        SOURCE_LABELS: { youtube: 'YouTube Music', kugou: '酷狗音乐' },
+        shortSourceLabel: id => ({ local: 'R2', r2: 'R2', youtube: 'YT', kugou: 'KG' }[id] || id),
+        sourceLabel: id => ({ youtube: 'YouTube Music', kugou: '酷狗音乐', local: '本地曲库' }[id] || id),
+      },
+      '../utils/playerMenuKeyboard.js': { handlePlayerMenuKeyDown: () => {} },
+      './catalog/FloatingTrackMenu.jsx': {
+        default: 'menu',
+      },
+    },
   });
 
-  const buttons = nodes(tree).filter(node => node.type === 'button');
-  assert.deepEqual(buttons.map(text), ['全部来源', '本地', 'YouTube Music', '酷狗音乐']);
-  assert.equal(buttons[3].props['aria-pressed'], true);
-  assert.equal(buttons[0].props['aria-pressed'], false);
-  buttons[1].props.onClick();
+  assert.equal(harness.render({ sources: [{ id: 'local', displayName: '本地' }], value: 'all', onChange: () => {} }), null);
+
+  const sources = [
+    { id: 'local', displayName: '本地' },
+    { id: 'youtube', displayName: 'YouTube Music' },
+    { id: 'kugou', displayName: '酷狗音乐' },
+  ];
+  let tree = harness.render({
+    sources,
+    value: 'kugou',
+    warningMap: { youtube: 'YouTube Music 搜索超时' },
+    onChange: id => selected.push(id),
+    onRetry: () => { retried += 1; },
+  });
+  let trigger = nodes(tree).find(node => node.type === 'button');
+  assert.equal(text(trigger), 'KG');
+
+  trigger.props.onClick();
+  tree = harness.render();
+  const menu = nodes(tree).find(node => node.type === 'menu' || node.type?.default === 'menu');
+  const menuButtons = nodes(menu).filter(node => node.type === 'button');
+  assert.equal(menuButtons.length, 5); // all + 3 sources + retry
+  assert.match(text(menuButtons[2]), /YouTube Music.*超时/);
+  assert.equal(text(menuButtons[4]), '重试 YouTube Music');
+
+  menuButtons[1].props.onClick({ stopPropagation() {} });
   assert.deepEqual(selected, ['local']);
+
+  tree = harness.render();
+  trigger = nodes(tree).find(node => node.type === 'button');
+  trigger.props.onClick();
+  tree = harness.render();
+  const retryBtn = nodes(tree).filter(node => node.type === 'button' && node.props?.role === 'menuitem')[0];
+  retryBtn.props.onClick({ stopPropagation() {} });
+  assert.equal(retried, 1);
   harness.unmount();
 });
 
@@ -64,6 +131,7 @@ test('useEnabledSearchSources refreshes on source change and degrades gracefully
           ];
         },
       },
+      '../ArtistSourceFilterButton.jsx': { SourceFilterMenuButton: () => null },
     },
     render: (exports, props) => exports.useEnabledSearchSources(props.authenticated, props.accountId),
   });

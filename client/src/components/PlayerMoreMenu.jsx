@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, FileText, FolderPlus, Info, Languages, Monitor, MoreVertical, Pencil, Puzzle, RefreshCw, Sparkles, Star, Timer } from 'lucide-react';
+import { Check, FileText, FolderPlus, Info, Languages, Monitor, MoreVertical, Puzzle, RefreshCw, Sparkles, Star, Timer } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { showToast, useUIStore } from '../store/useUIStore';
@@ -179,11 +179,11 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
         </PlayerAction>
       </>}
       {currentSong?.id && <TrackMenuGroup label={t('歌曲信息')} icon={Info}>
-        <SongInfoMenuItems song={currentSong} closeMenu={closeMenu} />
-        {isAdmin && canEditCatalogSong(currentSong) &&
-          <PlayerAction icon={Pencil} onClick={() => { closeMenu(false); openQuickSongEdit(currentSong, moreButtonRef.current); }}>
-            {t('编辑歌曲信息')}
-          </PlayerAction>}
+        <SongInfoMenuItems
+          song={currentSong}
+          closeMenu={closeMenu}
+          onEditSongInfo={isAdmin && canEditCatalogSong(currentSong) ? () => openQuickSongEdit(currentSong, moreButtonRef.current) : undefined}
+        />
       </TrackMenuGroup>}
       {isAuthenticated && currentSong?.id && <TrackMenuGroup label={t('歌词工具')} icon={FileText}>
         <PlayerLyricMenuItems key={`${currentSong.id}:${playbackOwner}`}
