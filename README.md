@@ -77,6 +77,7 @@
 
 - **官网与在线文档**：[flaretune.arcinks.com](https://flaretune.arcinks.com/) · [文档总览](https://flaretune.arcinks.com/docs/) · [使用指南](https://flaretune.arcinks.com/docs/using-flaretune/) · [实例管理](https://flaretune.arcinks.com/docs/administration/) · [歌词来源](https://flaretune.arcinks.com/docs/lyric-sources/) · [本地开发](https://flaretune.arcinks.com/docs/local-development/)
 - **官方客户端**：[FlareTune-Client（Android 已发布）](https://github.com/arctan303/FlareTune-Client) · Windows 规划中 · iOS 欢迎社区参与
+- **本地管理工具**：[FlareTune-Manager（Windows / macOS / Linux）](https://github.com/arctan303/FlareTune-Manager) · 批量入库、本机响度与 AI 批处理、D1 备份与存储巡检（[使用文档](https://flaretune.arcinks.com/docs/manager/)）
 - **参与贡献**：欢迎阅读 [贡献指南](CONTRIBUTING.md) 或通过 [Issues](https://github.com/arctan303/FlareTune/issues) 反馈问题。
 
 ## 许可协议
