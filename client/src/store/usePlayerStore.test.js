@@ -378,142 +378,19 @@ test('ordinary sequence, loop, random and single playback work without a continu
   assert.equal(audio.currentTime, 0);
 });
 
-test('a generic continuation can append after pause without resuming; queue and context changes reject stale results', t => {
-  resetStore();
-  const store = usePlayerStore.getState();
-  const ended = [];
-  const dispose = store.registerQueueContinuation({ onQueueEnd: snapshot => { ended.push(snapshot); return true; } });
-  t.after(dispose);
-  store.startQueueContinuation(['a', 'b'].map(makeSong));
-  usePlayerStore.setState({ currentSong: usePlayerStore.getState().playlist[1] });
-  store.playNext({ type: 'ended' });
-  assert.equal(ended.length, 1);
-  const captured = store.getQueueSnapshot();
-  store.pause();
-  assert.equal(store.getQueueSnapshot().revision, captured.revision, 'pause retains queue generation');
-  const appended = store.appendQueueContinuation(['b', 'c', 'c'].map(makeSong), {
-    expectedRevision: captured.revision, expectedCurrentSongId: 'b', resume: true,
-  });
-  assert.deepEqual(appended.added.map(song => song.id), ['c']);
-  assert.equal(usePlayerStore.getState().currentSong.id, 'b');
-  assert.equal(usePlayerStore.getState().isPlaying, false);
-  assert.equal(usePlayerStore.getState().shouldAutoPlay, false);
-  assert.equal(store.appendQueueContinuation([makeSong('late')], { expectedRevision: captured.revision }).stale, true);
-  const beforeContext = store.getQueueSnapshot();
-  store.setQueueContextReady(false); store.setQueueContextReady(true);
-  assert.equal(store.appendQueueContinuation([makeSong('other-account')], { expectedRevision: beforeContext.revision }).stale, true);
-  assert.deepEqual(usePlayerStore.getState().playlist.map(song => song.id), ['a', 'b', 'c']);
-});
-
-test('deleting a provider-owned current tail waits with an accurate snapshot and resumes from new additions', t => {
-  resetStore();
-  const store = usePlayerStore.getState();
-  let requestSnapshot;
-  const dispose = store.registerQueueContinuation({ onQueueEnd: snapshot => { requestSnapshot = snapshot; return true; } });
-  t.after(dispose);
-  const songs = ['a', 'b'].map(makeSong);
-  usePlayerStore.setState({ playlist: songs, currentSong: songs[1], isPlaying: true });
-  store.removePlaylistSong('b');
-  assert.equal(usePlayerStore.getState().currentSong, null);
-  assert.deepEqual(requestSnapshot.queue.map(song => song.id), ['a']);
-  assert.equal(requestSnapshot.revision, store.getQueueSnapshot().revision);
-  store.appendQueueContinuation([makeSong('c')], {
-    expectedRevision: requestSnapshot.revision, expectedCurrentSongId: null, resume: true,
-  });
-  assert.equal(usePlayerStore.getState().currentSong.id, 'c');
-  assert.equal(usePlayerStore.getState().isPlaying, true);
-});
-
-test('continuation cleanup preserves playback and ordinary insert-next preserves the current song', t => {
-  resetStore();
-  const store = usePlayerStore.getState();
-  const events = [];
-  const dispose = store.registerQueueContinuation({ onQueueEnd: () => true,
-    onQueueCleared: () => events.push('clear'), onExplicitPlay: () => events.push('play'),
-    onModeChange: () => events.push('mode'), onPause: () => events.push('pause') });
-  t.after(dispose);
-  store.startQueueContinuation(['a', 'b'].map(makeSong));
-  store.insertAndPlay(makeSong('c'));
-  assert.deepEqual(usePlayerStore.getState().playlist.map(song => song.id), ['a', 'c', 'b']);
-  assert.equal(usePlayerStore.getState().currentSong.id, 'a');
-  assert.deepEqual(events, []);
-  const before = store.getQueueSnapshot();
-  before.queue[0].title = 'mutated';
-  assert.equal(usePlayerStore.getState().playlist[0].title, 'a');
-  dispose();
-  assert.equal(usePlayerStore.getState().isPlaying, true);
-  assert.deepEqual(usePlayerStore.getState().playlist.map(song => song.id), ['a', 'c', 'b']);
-  usePlayerStore.setState({ currentSong: usePlayerStore.getState().playlist[2] });
-  store.playNext({ type: 'ended' });
-  assert.equal(usePlayerStore.getState().isPlaying, false);
-  assert.equal(usePlayerStore.getState().currentSong.id, 'b');
-});
-
-test('user clear, explicit play and mode changes notify a provider while plugin queue setup does not', t => {
-  resetStore();
-  const store = usePlayerStore.getState(), events = [];
-  t.after(store.registerQueueContinuation({ onQueueEnd: () => true,
-    onQueueCleared: () => events.push('clear'), onExplicitPlay: () => events.push('play'),
-    onModeChange: () => events.push('mode') }));
-  store.setQueueSequence(); store.startQueueContinuation([makeSong('a')]);
-  store.trimQueueAfterCurrent();
-  assert.deepEqual(events, []);
-  store.playSong(makeSong('b'), [makeSong('b')]);
-  store.handleModeChange('random'); store.clearPlaylist();
-  assert.deepEqual(events, ['play', 'mode', 'clear']);
-});
-
-test('queue readiness is bound to the account session before React can reset the restore flag', async t => {
+test('restoration establishes new playback ownership generation across sessions', async t => {
   resetStore();
   const { useUIStore } = await import('./useUIStore.js');
-  const previous = useUIStore.getState().authSession;
-  t.after(() => { useUIStore.setState({ authSession: previous }); usePlayerStore.getState().setQueueContextReady(false); });
-  const auth = { authenticated: true, user: { accountId: 'A', role: 'member' }, csrfToken: 'A' };
-  useUIStore.setState({ authSession: auth });
-  const store = usePlayerStore.getState();
-  store.startQueueContinuation([makeSong('preserved')]);
-  store.setQueueContextReady(true);
-  const snapshot = store.getQueueSnapshot();
-  assert.equal(snapshot.ready, true);
-  useUIStore.setState({ authSession: { ...auth, user: { ...auth.user, accountId: 'B' } } });
-  assert.equal(store.getQueueSnapshot().ready, false);
-  assert.notEqual(store.getQueueSnapshot().revision, snapshot.revision);
-  assert.equal(usePlayerStore.getState().currentSong.id, 'preserved');
-  store.setQueueContextReady(true);
-  assert.equal(store.getQueueSnapshot().ready, true);
-});
-
-test('quiet cleanup cancels a native play promise without allowing its late completion to resume local sound', async () => {
-  resetStore();
-  const { capturePlaybackCleanup } = await import('../plugins/playbackCleanup.js');
-  let finish, pauses = 0;
-  const audio = { src: 'same.mp3', paused: true, currentTime: 0, play() {
-    return new Promise(resolve => { finish = () => { audio.paused = false; resolve(); }; });
-  }, pause() { pauses++; this.paused = true; } };
-  usePlayerStore.setState({ currentSong: makeSong('same'), audioRef: { current: audio }, shouldAutoPlay: true, progress: 0 });
-  usePlayerStore.getState().tryPlay();
-  const cleanup = capturePlaybackCleanup(usePlayerStore); cleanup(); finish(); await Promise.resolve();
-  assert.equal(usePlayerStore.getState().isPlaying, false); assert.equal(audio.paused, true); assert.equal(pauses, 1);
-});
-
-test('restoration establishes new ownership even for the same cached song and source', async t => {
-  resetStore();
-  const { useUIStore } = await import('./useUIStore.js');
-  const { capturePlaybackCleanup } = await import('../plugins/playbackCleanup.js');
   const previous = useUIStore.getState().authSession;
   t.after(() => { useUIStore.setState({ authSession: previous }); usePlayerStore.getState().setQueueContextReady(false); });
   const auth = { authenticated: true, user: { accountId: 'A', role: 'member' }, csrfToken: 'session-A' };
-  const audio = { src: 'same.mp3', paused: false, pause() { throw new Error('New owner must keep playing'); } };
   useUIStore.setState({ authSession: auth });
-  usePlayerStore.setState({ currentSong: makeSong('same'), audioRef: { current: audio }, isPlaying: true });
+  usePlayerStore.setState({ currentSong: makeSong('same'), isPlaying: true });
   usePlayerStore.getState().setQueueContextReady(true);
   const generation = usePlayerStore.getState().playbackOwnershipGeneration;
-  const cleanup = capturePlaybackCleanup(usePlayerStore);
   usePlayerStore.getState().setQueueContextReady(false);
-  // Logging in again as the same account creates a fresh hydration owner.
   useUIStore.setState({ authSession: { ...auth, csrfToken: 'session-B' } });
   usePlayerStore.getState().setQueueContextReady(true);
   assert.ok(usePlayerStore.getState().playbackOwnershipGeneration > generation);
-  assert.equal(cleanup(), false); assert.equal(usePlayerStore.getState().isPlaying, true);
   assert.equal(usePlayerStore.persist.getOptions().partialize(usePlayerStore.getState()).playbackOwnershipGeneration, undefined);
 });

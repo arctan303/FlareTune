@@ -125,7 +125,7 @@ async function fixture(t) {
   }
   const configure = (body = configuration) => call('/api/admin/google', { role: 'admin', method: 'PUT', body });
   const bind = async () => {
-    const step = await form(await call('/api/account/google/bind', { role: 'member', method: 'POST', body: { currentPassword: password } }), 'bind-code');
+    const step = await form(await call('/api/account/google/bind', { role: 'member', method: 'POST', body: {} }), 'bind-code');
     return call(step.path, { cookie: step.browser });
   };
   return { sqlite, db, call, form, bind, configure, issue, tokenCalls: () => totalTokenCalls, originalToken: member.token };
@@ -152,14 +152,14 @@ test('native Google configuration is administrator-only, masked and bound to the
   await assert.rejects(() => call('/api/auth/google/start', { method: 'POST', body: {}, securityHeaders: false }), { code: 'FORBIDDEN' });
 });
 
-test('browser binding and login require the correct password, browser state and signed Google subject', async t => {
+test('browser binding and login require browser state and signed Google subject without re-entering password', async t => {
   const { call, configure, form, db, issue, tokenCalls, originalToken } = await fixture(t);
   await configure();
   await assert.rejects(() => call('/api/account/google/bind', {
-    role: 'member', method: 'POST', body: { currentPassword: 'wrong' },
-  }), { code: 'UNAUTHORIZED' });
+    role: 'member', method: 'POST', body: { currentPassword: 'legacy-unexpected-field' },
+  }), { code: 'INVALID_REQUEST' });
   const binding = await form(await call('/api/account/google/bind', {
-    role: 'member', method: 'POST', body: { currentPassword: password },
+    role: 'member', method: 'POST', body: {},
   }), 'bind-code');
   assert.equal((await call(binding.path)).headers.get('Location'), '/?google=failed');
   assert.equal(tokenCalls(), 0);
@@ -187,10 +187,11 @@ test('browser binding and login require the correct password, browser state and 
   assert.equal(issued.mode, 'normal');
   assert.equal(tokenCalls(), 4);
 
-  const removed = await call('/api/account/google/unbind', { role: 'member', method: 'POST', body: { currentPassword: password } });
+  const removed = await call('/api/account/google/unbind', { role: 'member', method: 'POST', body: {} });
   assert.equal(removed.status, 200);
-  assert.equal(await readFreshSession(db, originalToken), null);
-  assert.equal(await readFreshSession(db, token), null);
+  assert.equal(removed.headers.get('Set-Cookie'), null);
+  assert.ok(await readFreshSession(db, originalToken));
+  assert.ok(await readFreshSession(db, token));
 });
 
 test('browser Google login returns to the settings page stored with its one-time transaction', async t => {

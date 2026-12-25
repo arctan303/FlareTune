@@ -1,6 +1,6 @@
 import { authenticatedFetch } from './authenticatedFetch.js';
-import { useUIStore } from '../store/useUIStore.js';
 import { requestErrorSource } from '../i18n/requestErrors.js';
+import { apiRequest } from './apiRequest.js';
 
 export async function requestAccountJson({
   fetchImpl,
@@ -10,24 +10,16 @@ export async function requestAccountJson({
   ErrorType,
   errorLabel,
 }) {
-  const method = init.method || 'GET';
-  const authSession = useUIStore.getState().authSession;
-  const csrfToken = method === 'GET' ? null : authSession?.csrfToken;
-  const expectedAccountId = authSession?.user?.accountId;
-  const response = await authenticatedFetch(`${base}${path}`, {
-    ...init,
-    method,
+  const { response, payload } = await apiRequest(path, {
+    base,
+    method: init.method || 'GET',
+    rawBody: init.body,
+    headers: init.headers,
+    signal: init.signal,
+    keepalive: init.keepalive,
     credentials: 'include',
-    cache: 'no-store',
-    headers: {
-      Accept: 'application/json',
-      ...(expectedAccountId ? { 'X-FlareTune-Expected-Account': expectedAccountId } : {}),
-      ...(method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-Requested-With': 'FlareTune',
-        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) }),
-      ...(init.headers || {}),
-    },
-  }, fetchImpl);
-  const payload = await response.json().catch(() => ({}));
+    fetchImpl: (url, options) => authenticatedFetch(url, options, fetchImpl),
+  });
   if (!response.ok || payload?.ok !== true) {
     throw new ErrorType(
       requestErrorSource(payload, errorLabel, response.status),

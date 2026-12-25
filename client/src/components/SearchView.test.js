@@ -7,7 +7,7 @@ const readSource = (relativePath) => readFileSync(new URL(relativePath, import.m
 test('SearchView source keeps current category filters, batch actions, keyboard nav, and stable layout', () => {
   const source = readSource('./SearchView.jsx');
   const songsHeader = readSource('./search/SearchSongsHeader.jsx');
-  const row = readSource('./search/SearchTrackRow.jsx');
+  const row = readSource('./TrackRow.jsx');
   const recentCard = readSource('./search/RecentSearchCard.jsx');
   const globalPlaylistModal = readSource('./AddToPlaylistModal.jsx');
   const keyboard = readSource('../hooks/useKeyboard.js');
@@ -49,7 +49,7 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
   assert.match(source, /BatchSongBar/);
   assert.match(source, /toggleSearchBulkSelection/);
   assert.match(source, /resolveSelectedSearchSongs/);
-  assert.match(row, /aria-pressed=\{isBulkSelected\}/);
+  assert.match(row, /aria-pressed=\{isSelecting \? isSelected : undefined\}/);
   assert.doesNotMatch(source, /selectedTargetIds/);
   assert.doesNotMatch(source, /addSongs\(/);
   assert.match(globalPlaylistModal, /songIds\.length \* selectedTargetIds\.length > 500/);

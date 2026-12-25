@@ -12,7 +12,7 @@ export const useListeningPreferences = create((set, get) => {
 
   function isCurrent(session, attempt) {
     const active = useUIStore.getState().authSession;
-    return generation === attempt && active?.authenticated && active.csrfToken === session.csrfToken
+    return generation === attempt && active?.authenticated
       && active.user?.accountId === session.user.accountId;
   }
 
@@ -24,7 +24,7 @@ export const useListeningPreferences = create((set, get) => {
 
     async load(session) {
       const accountId = session?.authenticated ? session.user?.accountId : null;
-      const key = accountId && `${accountId}:${session.csrfToken}`;
+      const key = accountId || null;
       if (sessionKey === key) return;
       sessionKey = key;
       const attempt = ++generation;
@@ -52,13 +52,13 @@ export const useListeningPreferences = create((set, get) => {
       const session = useUIStore.getState().authSession;
       const accountId = session?.user?.accountId;
       const attempt = generation;
-      if (!session?.authenticated || !accountId || sessionKey !== `${accountId}:${session.csrfToken}`
+      if (!session?.authenticated || !accountId || sessionKey !== accountId
           || get().loading || get().saving || !isListeningPreference(field, value)) return;
       set({ saving: true, status: null });
       let status = null;
       try {
         await instanceRequest(resource, {
-          method: 'PATCH', body: { [field]: value }, csrfToken: session.csrfToken,
+          method: 'PATCH', body: { [field]: value },
           expectedAccountId: accountId, signal: AbortSignal.timeout(8000),
         });
       } catch (error) {

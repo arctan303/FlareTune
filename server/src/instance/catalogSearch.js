@@ -21,6 +21,8 @@ export async function lookupCatalog(db, { query, type, source }) {
             SELECT 1 FROM artist_group_members gm
             JOIN artists a ON a.id = gm.artist_id
             WHERE gm.group_id = g.id
+              AND a.source = 'local'
+              AND (? IS NULL OR ? = 'local')
               AND a.rowid IN (SELECT rowid FROM artists_fts WHERE artists_fts MATCH ?)))` : '';
   // A corrected title may have no upstream matches. The source/title index
   // bounds this prefix probe even if local providers have a large library.
@@ -41,7 +43,7 @@ export async function lookupCatalog(db, { query, type, source }) {
       (EXISTS (SELECT 1 FROM albums WHERE title_norm = ?) OR
        EXISTS (SELECT 1 FROM catalog_aliases WHERE kind = 'album' AND normalized = ?)) AS albums,
        EXISTS (${titleSql}) AS titles`)
-      .bind(norm, norm, norm, ...(ftsQuery ? [ftsQuery, ftsQuery] : []), norm, norm, ...titleArgs),
+      .bind(norm, norm, norm, ...(ftsQuery ? [ftsQuery, source ?? null, source ?? null, ftsQuery] : []), norm, norm, ...titleArgs),
   });
   const groupState = buildArtistGroupState(groupRows, revisionRows[0]?.revision ?? 0);
   const decoded = { revision: groupState.revision, links: groupState.links, groups: groupState.groups };
@@ -125,7 +127,7 @@ async function matchingPage(context, opts, matches, offset, size) {
         CROSS JOIN artists t ON t.id = m.id GROUP BY m.owner`;
     queries.artists = db.prepare(`${sql}, cards AS (${cards})
       SELECT t.* FROM cards CROSS JOIN artists t ON t.id = cards.id
-      ORDER BY t.id LIMIT ? OFFSET ?`).bind(...bindings, ...args, size + 1, offset);
+      ORDER BY t.name_norm ASC, t.id ASC LIMIT ? OFFSET ?`).bind(...bindings, ...args, size + 1, offset);
   }
   if (matches.albums && allowed(type, 'albums')) {
     queries.albums = db.prepare(`${sql}

@@ -29,7 +29,6 @@ jobs:
     outputs:
       commit: ${{ steps.release.outputs.commit }}
       tag: ${{ steps.release.outputs.tag }}
-      npm_supported: ${{ steps.ingest-package.outputs.supported }}
     steps:
       - name: Validate recovery input
         if: github.event_name == 'workflow_dispatch'
@@ -68,65 +67,16 @@ jobs:
       - name: Test release runtime
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          if [[ "$RELEASE_TAG" =~ ^v?1\.0\.[0-9]+$ ]]; then
-            npm run test:release
-          else
-            npm test
-          fi
+        run: npm test
       - run: npm run build
       - run: npm run verify:dist-css
       - run: npm run verify:i18n
-      - name: Identify npm package support
-        id: ingest-package
-        run: |
-          node --input-type=module -e 'import {readFileSync} from "node:fs"; const [major,minor]=JSON.parse(readFileSync("package.json","utf8")).version.split(".").map(Number); console.log("supported="+(major>1 || (major===1 && minor>=2)));' >> "$GITHUB_OUTPUT"
-      - run: npm run ingest:pack
-        if: steps.ingest-package.outputs.supported == 'true'
-      - run: npm run ingest:verify-package
-        if: steps.ingest-package.outputs.supported == 'true'
       - name: Smoke test isolated Worker
         run: node tooling/dev/preview-worker.mjs --smoke
 
-  publish-npm:
-    needs: validate
-    if: needs.validate.outputs.npm_supported == 'true' && github.repository == 'arctan303/FlareTune' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ needs.validate.outputs.commit }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
-          package-manager-cache: false
-      - run: npm ci
-      - run: npm run ingest:pack
-      - run: npm run ingest:verify-package
-      - name: Confirm immutable tag before npm publication
-        env:
-          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
-        run: |
-          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main "refs/tags/$RELEASE_TAG:refs/release-candidate"
-          test "$(git cat-file -t refs/release-candidate)" = tag
-          test "$(git rev-parse 'refs/release-candidate^{}')" = "$(git rev-parse HEAD)"
-          git merge-base --is-ancestor HEAD origin/main
-          node tooling/release/prepare-notes.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
-      - name: Publish ingest package with npm trusted publishing
-        env:
-          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
-        run: node tooling/release/publish-ingest.mjs
-
   publish:
-    needs: [validate, publish-npm]
-    if: always() && !cancelled() && needs.validate.result == 'success' && (needs.publish-npm.result == 'success' || (needs.publish-npm.result == 'skipped' && needs.validate.outputs.npm_supported == 'false')) && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag'))
+    needs: [validate]
+    if: always() && !cancelled() && needs.validate.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -150,38 +100,15 @@ jobs:
           test "$(git rev-parse 'refs/release-candidate^{}')" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor HEAD origin/main
           node tooling/release/prepare-notes.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
-      - name: Prepare immutable system update manifest
-        env:
-          RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}
-          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          if node -e 'const [a,b]=require("./package.json").version.split(".").map(Number); process.exit(a>1 || (a===1 && b>=3) ? 0 : 1)'; then
-            if gh release view "$RELEASE_TAG" --json tagName >"$RUNNER_TEMP/update-release-exists.json" 2>/dev/null; then
-              gh release download "$RELEASE_TAG" --pattern flaretune-update.json --pattern flaretune-source.tar.gz --dir "$RUNNER_TEMP"
-              node tooling/release/update-manifest.mjs --commit "$RELEASE_COMMIT" --verify-existing "$RUNNER_TEMP"
-            else
-              node tooling/release/update-manifest.mjs --commit "$RELEASE_COMMIT" --output "$RUNNER_TEMP/flaretune-update.json" --archive-output "$RUNNER_TEMP/flaretune-source.tar.gz"
-            fi
-          fi
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
-          RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}
         run: |
           if gh release view "$RELEASE_TAG" --json tagName,isDraft,isPrerelease >"$RUNNER_TEMP/existing-release.json" 2>/dev/null; then
             node --input-type=module -e 'import {readFileSync} from "node:fs"; const r=JSON.parse(readFileSync(process.argv[1],"utf8")); if(r.tagName!==process.env.RELEASE_TAG||r.isDraft||r.isPrerelease) throw new Error("Existing release is not the expected stable release");' "$RUNNER_TEMP/existing-release.json"
-            if [ -f "$RUNNER_TEMP/flaretune-update.json" ]; then
-              mkdir -p "$RUNNER_TEMP/existing-update-assets"
-              gh release download "$RELEASE_TAG" --pattern flaretune-update.json --pattern flaretune-source.tar.gz --dir "$RUNNER_TEMP/existing-update-assets"
-              node tooling/release/update-manifest.mjs --commit "$RELEASE_COMMIT" --verify-existing "$RUNNER_TEMP/existing-update-assets"
-            fi
             echo "Release already exists; preserving its contents."
           else
-            update_assets=()
-            if [ -f "$RUNNER_TEMP/flaretune-update.json" ]; then update_assets+=("$RUNNER_TEMP/flaretune-update.json" "$RUNNER_TEMP/flaretune-source.tar.gz"); fi
-            gh release create "$RELEASE_TAG" "${update_assets[@]}" --verify-tag --title "FlareTune $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
+            gh release create "$RELEASE_TAG" --verify-tag --title "FlareTune $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
           fi

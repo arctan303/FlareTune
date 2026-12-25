@@ -1,7 +1,7 @@
 import { projectCatalog } from './catalogProjection.js';
 import { formatUnifiedTrack } from '../sources/registry.js';
 import { InstanceRequestError, liveNormalSession } from './freshAuth.js';
-import { resolveUncachedExternalTracks, unresolvedExternalTrackIds } from './freshTrackResolution.js';
+import { loadStoredTracksByIds, resolveUncachedExternalTracks, unresolvedExternalTrackIds } from './freshTrackResolution.js';
 import { withStoredExternalArtwork } from './freshVisitedArtists.js';
 import { hasInjectedExternalSource, resolveRegistry } from './sourceContext.js';
 
@@ -11,13 +11,8 @@ const MAX_DEVICE_ID_LENGTH = 128;
 const MAX_DEVICE_LABEL_LENGTH = 120;
 const TRACK_ID_PATTERN = /^[A-Za-z0-9_-]{1,256}$/u;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/u;
-const missingCheckpointTable = /\bno such table:\s*(?:main\.)?member_playback_checkpoint\b/iu;
 
 const invalid = message => new InstanceRequestError('INVALID_REQUEST', 400, message);
-
-function isMissingTableError(error) {
-  return missingCheckpointTable.test(error?.message ?? '') || missingCheckpointTable.test(error?.cause?.message ?? '');
-}
 
 function normalizeBoundedText(value, maxLength, fieldName) {
   if (value === undefined || value === null) return '';
@@ -141,28 +136,17 @@ function formatStoredCheckpoint(row) {
 }
 
 export async function readPlaybackCheckpointSummary(db, accountId) {
-  let row;
-  try {
-    row = await db.prepare(`SELECT track_id, position_sec, device_id, device_label, revision, updated_at
-      FROM member_playback_checkpoint WHERE account_id = ? AND track_id <> ''`).bind(accountId).first();
-  } catch (error) {
-    if (isMissingTableError(error)) return null;
-    throw error;
-  }
+  const row = await db.prepare(`SELECT track_id, position_sec, device_id, device_label, revision, updated_at
+    FROM member_playback_checkpoint WHERE account_id = ? AND track_id <> ''`).bind(accountId).first();
   return formatSummary(row);
 }
 
 async function resolveCheckpointTracks(db, ids, sourceContext) {
   if (!ids.length) return new Map();
-  const { results = [] } = await db.prepare(`SELECT t.*, e.enabled AS extension_enabled, e.status AS extension_status
-    FROM tracks t LEFT JOIN extensions e ON e.id = t.source AND e.kind = 'source'
-    WHERE t.id IN (${ids.map(() => '?').join(',')})
-      AND (t.source = 'local' OR t.source_verified_at IS NOT NULL)`)
-    .bind(...ids).all();
-
+  let resolved = await loadStoredTracksByIds(db, ids);
   const registry = resolveRegistry(sourceContext);
-  const remoteIds = unresolvedExternalTrackIds(ids, new Set(results.map(row => row.id)), registry);
-  const externalSources = new Set(results.filter(row => row.source !== 'local').map(row => row.source));
+  const remoteIds = unresolvedExternalTrackIds(ids, resolved, registry);
+  const externalSources = new Set([...resolved.values()].filter(track => track.source !== 'local').map(track => track.source));
   for (const id of remoteIds) {
     const match = registry.resolveById(id, 'track');
     if (match?.provider?.isExternal) externalSources.add(match.provider.id);
@@ -184,17 +168,11 @@ async function resolveCheckpointTracks(db, ids, sourceContext) {
     }));
   }
 
-  const formatted = results.map(row => formatUnifiedTrack(
-    row,
-    row.source === 'local'
-      ? undefined
-      : unavailableMap.get(row.source) || {
-        enabled: row.extension_enabled === 1,
-        status: row.extension_status,
-      },
-  ));
-
-  let resolved = new Map(formatted.map(track => [track.id, track]));
+  for (const [id, track] of resolved) {
+    if (track.source !== 'local' && unavailableMap.has(track.source)) {
+      resolved.set(id, { ...track, availability: unavailableMap.get(track.source) });
+    }
+  }
   const resolvableRemoteIds = remoteIds.filter(id => {
     const match = registry.resolveById(id, 'track');
     return match?.provider?.isExternal && !unavailableMap.has(match.provider.id);
@@ -216,17 +194,9 @@ async function resolveCheckpointTracks(db, ids, sourceContext) {
 }
 
 export async function readPlaybackCheckpoint(db, accountId, sourceContext) {
-  let row;
-  try {
-    row = await db.prepare(`SELECT track_id, position_sec, queue_track_ids_json, queue_index,
-      device_id, device_label, revision, updated_at
-      FROM member_playback_checkpoint WHERE account_id = ? AND track_id <> ''`).bind(accountId).first();
-  } catch (error) {
-    if (isMissingTableError(error)) {
-      throw new InstanceRequestError('CHECKPOINT_UNAVAILABLE', 404, 'Playback checkpoint migration is pending');
-    }
-    throw error;
-  }
+  const row = await db.prepare(`SELECT track_id, position_sec, queue_track_ids_json, queue_index,
+    device_id, device_label, revision, updated_at
+    FROM member_playback_checkpoint WHERE account_id = ? AND track_id <> ''`).bind(accountId).first();
   if (!row) return { checkpoint: null };
 
   const base = formatStoredCheckpoint(row);
@@ -252,15 +222,7 @@ export async function readPlaybackCheckpoint(db, accountId, sourceContext) {
 // A returned row already proves the session was active at the write. Only a
 // no-op needs another read to distinguish a revoked writer from an empty queue.
 async function guardedCheckpointChange(db, sql, values, active) {
-  let row;
-  try {
-    row = await db.prepare(sql).bind(...values, ...active).first();
-  } catch (error) {
-    if (isMissingTableError(error)) {
-      throw new InstanceRequestError('CHECKPOINT_UNAVAILABLE', 404, 'Playback checkpoint migration is pending');
-    }
-    throw error;
-  }
+  const row = await db.prepare(sql).bind(...values, ...active).first();
   if (row) return row;
   const check = await db.prepare(`SELECT ${liveNormalSession} AS allowed`).bind(...active).first();
   if (check?.allowed !== 1) {

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { jsonTaskResponse, deferredJsonTaskResponse } from './jsonTaskResponse.js';
-import { createPluginTransport } from '../../../client/src/plugins/transport.js';
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
 test('heartbeats keep the response open and the final body is ordinary JSON', async () => {
@@ -30,10 +29,4 @@ test('cancelling the body aborts the one running task', async () => {
   const done = deferred(); let signal;
   const response = jsonTaskResponse(async value => { signal = value; await done.promise; return { code: 200 }; });
   await Promise.resolve(); await response.body.cancel(); assert.equal(signal.aborted, true); done.resolve();
-});
-test('the plugin transport rejects late JSON errors even after HTTP headers were sent', async () => {
-  const transport = createPluginTransport({ pluginId: 'lyrics-workbench', session: { user: { role: 'member', accountId: 'a' } },
-    isCurrent: () => true, sessionStore: {}, pluginStore: {},
-    fetchImpl: async () => jsonTaskResponse(async () => new Response('{"ok":false,"code":409,"error":"LYRIC_ASSET_CONFLICT"}', { status: 409 })) });
-  await assert.rejects(transport.json('workspace/song'), error => error.status === 409 && error.code === 'LYRIC_ASSET_CONFLICT');
 });

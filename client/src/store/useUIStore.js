@@ -19,8 +19,6 @@ import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
 // old localStorage payloads are silently ignored.
 const PERSISTED_UI_KEYS = new Set([
   'compactPlayerPlacement',
-  'assistantEnableThinking',
-  'xiaoaEnableThinking',
 ]);
 
 export const mergePersistedUISettings = (persistedState, currentState) => {
@@ -170,24 +168,6 @@ export const useUIStore = create(
         if (returnFocus?.isConnected) requestAnimationFrame(() => returnFocus.focus());
       },
 
-      isViewingAdmin: false,
-      setIsViewingAdmin: (val) => {
-        const next = typeof val === 'function' ? val(get().isViewingAdmin) : val;
-        if (next && !get().authSession?.authenticated) return false;
-        set({
-          isViewingAdmin: next,
-          ...(next ? {
-            isViewingPlaylist: false,
-            viewingPlaylistData: null,
-            playlistSongs: [],
-            playlistInfo: null,
-            isPlaylistOpen: false,
-            isAccountPlaylistOpen: false,
-            isArtistDrawerOpen: false,
-          } : {}),
-        });
-        return true;
-      },
       isAddToPlaylistOpen: false,
       addToPlaylistSongs: [],
       openAddToPlaylist: (songsOrSong) => {
@@ -226,7 +206,6 @@ export const useUIStore = create(
           authSession: next,
           ...(!nextAccountId || previousAccountId !== nextAccountId ? {
             isAccountPlaylistOpen: false,
-            isViewingAdmin: false,
             accountPlaylistBeforeCloseGuard: null,
             isViewingPlaylist: false,
             viewingPlaylistData: null,
@@ -247,23 +226,6 @@ export const useUIStore = create(
 
       toastMessage: '',
       setToastMessage: (val) => set({ toastMessage: val }),
-
-      assistantClearHandler: null,
-      setAssistantClearHandler: (handler) => set({
-        assistantClearHandler: typeof handler === 'function' ? handler : null,
-      }),
-      requestAssistantClear: () => get().assistantClearHandler?.(),
-
-      assistantEnableThinking: true,
-      xiaoaEnableThinking: true,
-      setAssistantEnableThinking: (val) => set((s) => {
-        const next = typeof val === 'function' ? val(s.assistantEnableThinking ?? s.xiaoaEnableThinking ?? true) : Boolean(val);
-        return { assistantEnableThinking: next, xiaoaEnableThinking: next };
-      }),
-      setXiaoaEnableThinking: (val) => set((s) => {
-        const next = typeof val === 'function' ? val(s.assistantEnableThinking ?? s.xiaoaEnableThinking ?? true) : Boolean(val);
-        return { assistantEnableThinking: next, xiaoaEnableThinking: next };
-      }),
     }),
     {
       name: 'musicPlayer_ui',
@@ -272,8 +234,6 @@ export const useUIStore = create(
       migrate: () => undefined,
       partialize: (state) => ({
         compactPlayerPlacement: state.compactPlayerPlacement,
-        assistantEnableThinking: state.assistantEnableThinking ?? state.xiaoaEnableThinking,
-        xiaoaEnableThinking: state.assistantEnableThinking ?? state.xiaoaEnableThinking,
       }),
       merge: mergePersistedUISettings,
     }

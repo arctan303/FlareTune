@@ -8,8 +8,7 @@ import {
 } from './accountPlayStats.js';
 import { useUIStore } from '../store/useUIStore.js';
 
-test('history reads and deletions keep the expected account, revision, CSRF and conflict status', async () => {
-  useUIStore.setState((state) => ({ authSession: { ...state.authSession, csrfToken: 'verified' } }));
+test('history reads and deletions keep the expected account, revision and conflict status without CSRF token', async () => {
   assert.throws(() => requestAccountHistory({}), AccountPlayStatsRequestError);
   const mutation = { expectedRevision: 3, kind: 'artist', ids: ['a'] };
   const request = changes => requestAccountHistory({
@@ -25,7 +24,8 @@ test('history reads and deletions keep the expected account, revision, CSRF and 
         return Response.json({ ok: true, data: { revision: 3 } });
       }
       assert.deepEqual(JSON.parse(init.body), mutation);
-      assert.equal(init.headers['X-CSRF-Token'], 'verified');
+      assert.equal(init.headers['X-Requested-With'], 'FlareTune');
+      assert.equal(init.headers['X-CSRF-Token'], undefined);
       return Response.json({ ok: false, error: 'HISTORY_CHANGED' }, { status: 409 });
     },
   });
@@ -98,8 +98,7 @@ test('accountPlayStats client: maps unified ranked tracks from the play-events e
   assert.equal(data.totalPlays, 5);
 });
 
-test('accountPlayStats client: submitAccountPlayStats sends idempotent events with CSRF and keepalive', async () => {
-  useUIStore.setState((state) => ({ authSession: { ...state.authSession, csrfToken: 'local-csrf-test' } }));
+test('accountPlayStats client: submitAccountPlayStats sends idempotent events with keepalive and without CSRF token', async () => {
   let requestedUrl = null;
   let requestedInit = null;
   const mockFetch = async (url, init) => {
@@ -126,7 +125,7 @@ test('accountPlayStats client: submitAccountPlayStats sends idempotent events wi
   assert.equal(requestedUrl, 'https://test-api.example.com/api/account/play-events');
   assert.equal(requestedInit.method, 'POST');
   assert.equal(requestedInit.headers['X-Requested-With'], 'FlareTune');
-  assert.equal(requestedInit.headers['X-CSRF-Token'], 'local-csrf-test');
+  assert.equal(requestedInit.headers['X-CSRF-Token'], undefined);
   assert.equal(requestedInit.headers['X-FlareTune-Expected-Account'], 'account-a');
   assert.equal(requestedInit.keepalive, true);
   assert.deepEqual(JSON.parse(requestedInit.body), { events: [

@@ -2,7 +2,7 @@ import { BASELINE_STATEMENTS } from './baseline.generated.js';
 import { LIMITED_SESSION_MS, NORMAL_SESSION_MS } from '../auth/local/sessionCookie.js';
 import { isD1ReadQuotaError, isMissingInstanceTable, isTransientD1Error } from './freshD1Errors.js';
 import {
-  csrfTokenForSession, hashPassword, normalizeUsername, randomSessionToken, samePasswordInput,
+  hashPassword, normalizeUsername, randomSessionToken, samePasswordInput,
   tokenDigest, validatePassword, verifyPassword,
 } from '../auth/local/crypto.js';
 import {
@@ -60,17 +60,19 @@ async function isUnprovisioned(db) {
   return !ledger || !await db.prepare('SELECT 1 FROM d1_migrations LIMIT 1').first();
 }
 
+const readyInstancesByDb = new WeakMap();
+
 export async function readFreshInstance(db) {
   const unhealthy = { state: 'recovery_required', schemaVersion: null };
   if (!db?.prepare || !db?.batch) return unhealthy;
+  const cached = readyInstancesByDb.get(db);
+  if (cached) return cached;
   let row;
   try {
     row = await db.prepare(`SELECT schema_version, initialized_at,
       EXISTS (SELECT 1 FROM accounts) AS has_accounts,
       EXISTS (SELECT 1 FROM accounts a JOIN account_credentials c ON c.account_id = a.account_id
-        WHERE a.role = 'admin' AND a.status = 'active' AND c.kdf = ? AND c.kdf_iterations = ?
-        AND length(c.salt) = 22 AND c.salt NOT GLOB '*[^A-Za-z0-9_-]*'
-        AND length(c.password_hash) = 43 AND c.password_hash NOT GLOB '*[^A-Za-z0-9_-]*') AS has_admin
+        WHERE a.role = 'admin' AND a.status = 'active' AND c.kdf = ? AND c.kdf_iterations = ?) AS has_admin
       FROM ft_instance WHERE id = 1`).bind(PASSWORD_KDF, PASSWORD_KDF_MIN_ITERATIONS).first();
   } catch (error) {
     if (isD1ReadQuotaError(error) || isTransientD1Error(error)) throw error;
@@ -88,7 +90,9 @@ export async function readFreshInstance(db) {
     return { state: 'setup_required', schemaVersion: FRESH_SCHEMA_VERSION };
   }
   if (typeof row.initialized_at === 'string' && Number.isFinite(Date.parse(row.initialized_at)) && row.has_admin) {
-    return { state: 'ready', schemaVersion: FRESH_SCHEMA_VERSION };
+    const ready = Object.freeze({ state: 'ready', schemaVersion: FRESH_SCHEMA_VERSION });
+    readyInstancesByDb.set(db, ready);
+    return ready;
   }
   return unhealthy;
 }
@@ -137,28 +141,28 @@ export async function authenticatePassword(db, username, password, now = Date.no
   }
   const mode = row.must_change_password ? 'must_change_password' : 'normal';
   const token = randomSessionToken();
-  const [hash, csrfToken] = await Promise.all([tokenDigest(token), csrfTokenForSession(token)]);
+  const hash = await tokenDigest(token);
   const expiresAt = now + (mode === 'normal' ? NORMAL_SESSION_MS : LIMITED_SESSION_MS);
-  const result = await db.prepare(`INSERT INTO account_sessions (token_hash, account_id, csrf_token, mode, created_at, expires_at)
-    SELECT ?, a.account_id, ?, ?, ?, ? FROM accounts a JOIN account_credentials c USING (account_id)
+  const result = await db.prepare(`INSERT INTO account_sessions (token_hash, account_id, mode, created_at, expires_at)
+    SELECT ?, a.account_id, ?, ?, ? FROM accounts a JOIN account_credentials c USING (account_id)
     WHERE a.account_id = ? AND a.status = 'active' AND c.password_hash = ? AND c.salt = ?
-      AND c.must_change_password = ?`).bind(hash, csrfToken, mode, iso(now), iso(expiresAt),
+      AND c.must_change_password = ?`).bind(hash, mode, iso(now), iso(expiresAt),
     row.account_id, row.password_hash, row.salt, row.must_change_password).run();
   if (result.meta?.changes !== 1) throw unauthorized('Invalid credentials');
-  return { token, csrfToken, mode, expiresAt, account: publicAccount(row) };
+  return { token, mode, expiresAt, account: publicAccount(row) };
 }
 
 export async function readFreshSession(db, token, now = Date.now()) {
   const hash = await tokenDigest(token);
   if (!hash) return null;
-  const row = await db.prepare(`SELECT a.*, s.token_hash, s.csrf_token, s.mode, s.expires_at,
+  const row = await db.prepare(`SELECT a.*, s.token_hash, s.mode, s.expires_at,
     c.kdf, c.kdf_iterations, c.salt, c.password_hash, c.must_change_password
     FROM account_sessions s JOIN accounts a USING (account_id) JOIN account_credentials c USING (account_id)
     WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND a.status = 'active'`)
     .bind(hash, iso(now)).first();
   if (!row || row.mode !== (row.must_change_password ? 'must_change_password' : 'normal')
-    || !isUsableCredentialMaterial(credentialMaterial(row))) return null;
-  return { tokenHash: row.token_hash, csrfToken: row.csrf_token, mode: row.mode,
+    || !row.kdf || row.kdf_iterations !== PASSWORD_KDF_MIN_ITERATIONS) return null;
+  return { tokenHash: row.token_hash, mode: row.mode,
     expiresAt: Date.parse(row.expires_at), account: publicAccount(row) };
 }
 
@@ -389,8 +393,6 @@ export async function deleteFreshAccount(db, env, session, id, body, now = Date.
   }
   const time = iso(now);
   const expectedIso = iso(expected);
-  // Keep offline_device_proofs rows marked deleted = 1 so offline clients learn 'deleted'
-  // through /api/auth/session, instead of mistaking the account for a sign-out.
   const deletableTarget = `EXISTS (SELECT 1 FROM accounts target WHERE target.account_id = ?
     AND target.updated_at = ? AND target.account_id <> ? AND ${keepLastAdminSql('target')}) AND ${liveAdmin}`;
   const guardBindings = [id, expectedIso, session.account.accountId, PASSWORD_KDF, PASSWORD_KDF_MIN_ITERATIONS,
@@ -399,16 +401,8 @@ export async function deleteFreshAccount(db, env, session, id, body, now = Date.
     db.prepare(`INSERT INTO audit_events (actor_account_id, action, target_type, target_id, created_at)
       SELECT ?, 'account.delete', 'account', ?, ? WHERE ${deletableTarget}`)
       .bind(session.account.accountId, id, time, ...guardBindings),
-    db.prepare(`UPDATE offline_device_proofs SET deleted = 1
-      WHERE account_id = ? AND deleted = 0 AND ${deletableTarget}`)
-      .bind(id, ...guardBindings),
-    db.prepare(`DELETE FROM instance_settings WHERE (key IN (?, ?, ?)
-      OR (key >= ? AND key < ?) OR (key >= ? AND key < ?)
-      OR key IN (SELECT 'account.playlist.slot.' || id FROM member_playlists
-        WHERE account_id = ? AND kind = 'regular')) AND ${deletableTarget}`)
-      .bind(`account.avatar.slot.${id}`, `account.ui_language.${id}`, `account.listening_preferences.${id}`,
-        `account.avatar.image.${id}.`, `account.avatar.image.${id}/`,
-        `account.playlist.image.${id}.`, `account.playlist.image.${id}/`, id, ...guardBindings),
+    db.prepare(`DELETE FROM instance_settings WHERE key IN (?, ?) AND ${deletableTarget}`)
+      .bind(`account.ui_language.${id}`, `account.listening_preferences.${id}`, ...guardBindings),
     db.prepare(`DELETE FROM google_oauth_states WHERE account_id = ? AND ${deletableTarget}`)
       .bind(id, ...guardBindings),
     db.prepare(`DELETE FROM catalog_upload_receipts WHERE account_id = ? AND ${deletableTarget}`)

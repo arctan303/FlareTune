@@ -112,6 +112,4 @@ test('existing version-one JSON hydrates queue and preferences without restoring
   assert.equal(state.translationEnabled, true);
   assert.equal(state.randomRoam, undefined);
   assert.equal(state.queueContextReady, false);
-  assert.deepEqual(state.getLegacyPluginPreferences('roam'), { language: 'ja', batchSize: 7 });
-  assert.equal(state.getQueueSnapshot().waitingForContinuation, false);
 });

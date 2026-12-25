@@ -11,13 +11,13 @@ function fixture() {
   });
   const song = { id: 'trk_loc_one', artist: 'Old', audio_url: '/audio/local', queuePosition: 10 };
   const calls = [], pins = [];
-  const ui = store({ authSession: { authenticated: true, user: { accountId: 'a' }, csrfToken: 'csrf' },
+  const ui = store({ authSession: { authenticated: true, user: { accountId: 'a' } },
     isViewingPlaylist: true, playlistSongs: [song] });
   const player = store({ currentSong: song, playlist: [song, { id: 'yt:unregistered' }] });
   const lists = store({ subject: 'a', invalidations: [], invalidateCatalog(value) { this.invalidations.push(value); }, details: { one: { songs: [song] } } });
   const harness = createBackgroundModuleHarness({
     file: new URL('./useCatalogIdentitySync.js', import.meta.url), exportName: 'useCatalogIdentitySync',
-    render: module => module.useCatalogIdentitySync('a', 'csrf'),
+    render: module => module.useCatalogIdentitySync('a'),
     modules: {
       '../store/usePlayerStore.js': { usePlayerStore: player },
       '../store/useUIStore.js': { useUIStore: ui },

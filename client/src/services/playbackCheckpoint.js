@@ -107,8 +107,7 @@ export async function putPlaybackCheckpoint(
   } = {},
 ) {
   const accountId = authSession?.user?.accountId || '';
-  const csrfToken = authSession?.csrfToken || '';
-  if (!authSession?.authenticated || !accountId || !csrfToken) return null;
+  if (!authSession?.authenticated || !accountId) return null;
 
   const response = await authenticatedFetch(
     `${base}/api/account/playback-checkpoint`,
@@ -121,7 +120,6 @@ export async function putPlaybackCheckpoint(
         Accept: 'application/json',
         'Content-Type': 'application/json',
         'X-Requested-With': 'FlareTune',
-        'X-CSRF-Token': csrfToken,
         'X-FlareTune-Expected-Account': accountId,
       },
       body: JSON.stringify(payload),

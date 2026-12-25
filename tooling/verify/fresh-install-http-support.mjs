@@ -68,7 +68,6 @@ export function client(worker) {
     }
     if (session) {
       metadata.set('Cookie', session.cookie);
-      metadata.set('X-CSRF-Token', session.data.csrfToken);
     }
     return worker.dispatchFetch(origin + path, { method, body, headers: metadata });
   };

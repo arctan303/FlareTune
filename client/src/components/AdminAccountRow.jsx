@@ -1,6 +1,5 @@
 import React from 'react';
 import { Edit3, KeyRound, Trash2 } from 'lucide-react';
-import { SettingsInput, SettingsWriteButton } from './SettingsReadOnly.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import SelectControl from './SelectControl.jsx';
@@ -9,7 +8,7 @@ import { validLocalPassword } from '../instance/state.js';
 import { adminErrorMessage, deleteManagedAccount, patchManagedAccount, resetManagedPassword } from '../instance/adminApi.js';
 import { Field, inputClass, buttonClass } from './AdminSettingsFields.jsx';
 
-export default function AccountRow({ account, currentAccountId, csrfToken, onSaved, onDeleted, onMessage, busy, setBusy }) {
+export default function AccountRow({ account, currentAccountId, onSaved, onDeleted, onMessage, busy, setBusy }) {
   const [resetOpen, setResetOpen] = React.useState(false);
   const [editOpen, setEditOpen] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
@@ -27,7 +26,7 @@ export default function AccountRow({ account, currentAccountId, csrfToken, onSav
     setRowError('');
     try {
       const result = await patchManagedAccount(account.accountId,
-        { displayName, role, status, expectedUpdatedAt: account.updatedAt }, csrfToken);
+        { displayName, role, status, expectedUpdatedAt: account.updatedAt });
       onSaved(result.account);
       setEditOpen(false);
       onMessage('账号已更新。');
@@ -47,7 +46,7 @@ export default function AccountRow({ account, currentAccountId, csrfToken, onSav
     onMessage('');
     setRowError('');
     try {
-      await resetManagedPassword(account.accountId, password, csrfToken);
+      await resetManagedPassword(account.accountId, password);
       form.reset();
       setResetOpen(false);
       onMessage(t("已重置 {p0} 的临时密码；请通过安全渠道交给本人，首次登录须改密。", { p0: (account.username) }));
@@ -59,7 +58,7 @@ export default function AccountRow({ account, currentAccountId, csrfToken, onSav
     setBusy(true);
     setDeleteError('');
     try {
-      await deleteManagedAccount(account.accountId, account.updatedAt, csrfToken);
+      await deleteManagedAccount(account.accountId, account.updatedAt);
       setDeleteOpen(false);
       onDeleted?.(account.accountId);
       onMessage(t('已永久删除 {p0} 的账号。', { p0: account.username }));
@@ -172,7 +171,7 @@ export default function AccountRow({ account, currentAccountId, csrfToken, onSav
       {editOpen && (
         <form onSubmit={save} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem_7rem_auto] sm:items-end pt-3 border-t border-[var(--line)] animate-[fade-in_0.15s_ease-out]">
           <Field label={t("显示名称")}>
-            <SettingsInput className={inputClass} maxLength={80} value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder={t("用户昵称")} />
+            <input className={inputClass} maxLength={80} value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder={t("用户昵称")} />
           </Field>
           <Field label={t("角色")}>
             <SelectControl aria-label={t("角色")} className={inputClass} value={role} onChange={(event) => setRole(event.target.value)}>
@@ -188,7 +187,7 @@ export default function AccountRow({ account, currentAccountId, csrfToken, onSav
           </Field>
           <SettingsActions>
             <SettingsButton type="button" variant="quiet" onClick={cancelEdit}>{t("取消")}</SettingsButton>
-            <SettingsWriteButton className={buttonClass} type="submit" disabled={busy}>{t("保存")}</SettingsWriteButton>
+            <button className={buttonClass} type="submit" disabled={busy}>{t("保存")}</button>
           </SettingsActions>
         </form>
       )}
@@ -199,12 +198,12 @@ export default function AccountRow({ account, currentAccountId, csrfToken, onSav
           <p className="w-full text-xs leading-relaxed text-[var(--muted)]">{t('重置将退出该账号的所有会话；本人下次登录必须修改临时密码。')}</p>
           <div className="flex-1 min-w-[200px]">
             <Field label={t("一次性临时密码")}>
-              <SettingsInput className={inputClass} type="password" name="temporaryPassword" autoComplete="new-password" minLength={8} maxLength={1024} required placeholder={t("输入新的临时密码（至少 8 位）")} />
+              <input className={inputClass} type="password" name="temporaryPassword" autoComplete="new-password" minLength={8} maxLength={1024} required placeholder={t("输入新的临时密码（至少 8 位）")} />
             </Field>
           </div>
           <SettingsActions>
             <SettingsButton type="button" variant="quiet" onClick={() => { setResetOpen(false); setRowError(''); }}>{t("取消")}</SettingsButton>
-            <SettingsWriteButton className={buttonClass} type="submit" disabled={busy}>{t("确认重置")}</SettingsWriteButton>
+            <button className={buttonClass} type="submit" disabled={busy}>{t("确认重置")}</button>
           </SettingsActions>
         </form>
       )}

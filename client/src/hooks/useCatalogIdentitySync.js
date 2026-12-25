@@ -30,13 +30,13 @@ function patchActiveSongs(subject, songs) {
   usePlayStatsStore.getState().patchSongMetadata(songs);
 }
 
-export function useCatalogIdentitySync(subject, token) {
+export function useCatalogIdentitySync(subject) {
   useEffect(() => {
     if (!subject) return undefined;
     let controller;
     const current = () => {
       const session = useUIStore.getState().authSession;
-      return session?.authenticated && session.user?.accountId === subject && session.csrfToken === token;
+      return session?.authenticated && session.user?.accountId === subject;
     };
     async function refresh() {
       const library = personalLibraryStore.getState();
@@ -77,5 +77,5 @@ export function useCatalogIdentitySync(subject, token) {
       window.removeEventListener('flaretune:catalog-song-updated', onChange);
       window.removeEventListener(CATALOG_REVISION_EVENT, onChange);
     };
-  }, [subject, token]);
+  }, [subject]);
 }

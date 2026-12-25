@@ -1,43 +1,19 @@
-import { createLyricArtifactStore, LyricArtifactStoreError } from './lyricArtifactStore.js';
-import {
-  fetchLyricsDocumentWithFallback,
-  fetchSourceLyricsDocument,
-} from './lyricSourceLoader.js';
 import { applyLyricOffset } from './lyricResolution.js';
 import { createLyricDocument, projectCanonicalLrc } from '../utils/lyricDocument.js';
 import { computeHash } from '../utils/lyricsParsing.js';
-import { scheduleLyricAssetUpgrade } from './lyricAssetUpgrade.js';
-import { lyricSourceLoaderForDb } from './lyricSourcesConfig.js';
 import { LEGACY_LYRIC_SOURCES, isCustomLyricSourceId, lyricTranslationLanguageMatches, isValidLyricTranslationTarget, storedLyricTranslationLanguage } from '../../../shared/lyricSources.js';
-import { createLyricRequestBudget } from './lyricRequestBudget.js';
-import { lyricLanguageScript, preferredAutomaticDocument } from './lyricAutomaticSelection.js';
-import { LyricSourceError } from './lyricSourceError.js';
+import { lyricLanguageScript } from './lyricAutomaticSelection.js';
 import { isEchoedTranslationLine, meaningfulLyricLines, resolveLyricTranslationNeed, getCurrentLyricTranslationDecision,
   hasCurrentLyricNoTranslationDecision, stripEchoedTranslationLines } from './lyricTranslationPolicy.js';
 export { LYRIC_TRANSLATION_POLICY_VERSION, resolveLyricTranslationNeed, getCurrentLyricTranslationDecision,
   hasCurrentLyricNoTranslationDecision, buildLyricNoTranslationDecision, buildLyricTranslationDecision } from './lyricTranslationPolicy.js';
 
 export const LYRIC_AI_PENDING_FRESH_MS = 195_000;
-export const LYRIC_NOT_FOUND_RETRY_MS = 10 * 60_000;
-export const isProcessedLyricArtifact = artifact => artifact?.status === 'ready'
+const isProcessedLyricArtifact = artifact => artifact?.status === 'ready'
   && (artifact.original?.source === 'manual' || artifact.provenance?.evaluation === 'manual'
     || artifact.provenance?.managedBy === 'lyrics-workbench' && artifact.provenance?.evaluation === 'assessed');
-const storesByBucket = new WeakMap();
 
 const nowIso = (now) => new Date(now).toISOString();
-
-export function lyricArtifactStoreForEnv(env) {
-  const bucket = env?.MEDIA_BUCKET;
-  if (!bucket || (typeof bucket !== 'object' && typeof bucket !== 'function')) {
-    return createLyricArtifactStore(env);
-  }
-  let store = storesByBucket.get(bucket);
-  if (!store) {
-    store = createLyricArtifactStore(env);
-    storesByBucket.set(bucket, store);
-  }
-  return store;
-}
 
 function stripProviderTranslation(line) {
   const { tlyric: _translation, ...original } = line || {};
@@ -178,118 +154,6 @@ export async function buildEditedLyricArtifact(song, lines, {
     artifact.translationDecision = verified.decision;
   }
   return artifact;
-}
-
-export function buildNotFoundLyricArtifact(songId, now = Date.now()) {
-  return {
-    schemaVersion: 1,
-    songId,
-    status: 'not_found',
-    updatedAt: nowIso(now),
-  };
-}
-
-export async function readOrCreateLyricArtifact({
-  env,
-  song,
-  signal,
-  executionContext,
-  store,
-  fetchDocument = fetchSourceLyricsDocument,
-  fetchNativeDocument,
-  requestBudget = createLyricRequestBudget(),
-  songStillExists,
-  now = Date.now,
-}) {
-  if (song?.language === 'instrumental') {
-    return { state: 'not_needed', artifact: null, etag: null };
-  }
-
-  const loader = fetchDocument === fetchSourceLyricsDocument ? await lyricSourceLoaderForDb(env?.DB) : null;
-  const enabledSources = loader?.enabledSources;
-  const upgradeFetcher = loader?.fetchSourceDocument || fetchDocument;
-  if (loader) fetchDocument = loader.cachedDocument;
-  const artifactStore = store || lyricArtifactStoreForEnv(env);
-  const ensureReadable = (read) => {
-    if (read.state === 'found' && read.artifact.status === 'deleting') {
-      throw new LyricArtifactStoreError(
-        'lyric_asset_deleting',
-        'get',
-        'Lyric asset is temporarily unavailable while its song is being deleted',
-      );
-    }
-    return read;
-  };
-  const isTerminalArtifact = (read) => (
-    read.state === 'found' && (read.artifact.status === 'ready'
-      || (read.artifact.status === 'not_found'
-        && Number.isFinite(Date.parse(read.artifact.updatedAt))
-        && now() - Date.parse(read.artifact.updatedAt) < LYRIC_NOT_FOUND_RETRY_MS))
-  );
-
-  const current = ensureReadable(await artifactStore.get(song.id));
-  if (isTerminalArtifact(current)) {
-    scheduleLyricAssetUpgrade({ store: artifactStore, song, read: current, executionContext,
-      buildArtifact: buildReadyLyricArtifact, songStillExists, now, enabledSources, requestBudget,
-      fetchNativeDocument,
-      ...(upgradeFetcher !== fetchSourceLyricsDocument ? { fetchDocument: upgradeFetcher } : {}),
-    });
-    return current;
-  }
-
-  return artifactStore.singleflight(song.id, async ({ signal: sharedSignal = signal } = {}) => {
-    const afterWait = ensureReadable(await artifactStore.get(song.id));
-    if (isTerminalArtifact(afterWait)) return afterWait;
-
-    const options = { signal: sharedSignal, executionContext, enabledSources, requestBudget };
-    const automatic = () => fetchLyricsDocumentWithFallback('auto', song, fetchDocument, options);
-    let document;
-    if (typeof fetchNativeDocument === 'function') {
-      // The exact-resource native document and existing automatic scrapers run
-      // once inside the same asset singleflight. Keep real word/line timing when
-      // it is a better match; native plain lines never receive invented times.
-      const [scraped, native] = await Promise.allSettled([
-        automatic(), Promise.resolve().then(() => fetchNativeDocument(song, options)),
-      ]);
-      sharedSignal?.throwIfAborted();
-      document = scraped.status === 'fulfilled' ? scraped.value : null;
-      let nativeDocument = null;
-      if (native.status === 'fulfilled' && native.value) {
-        nativeDocument = createLyricDocument(native.value);
-        if (nativeDocument.source !== 'youtube') throw new TypeError('Invalid native lyric source');
-      }
-      if (preferredAutomaticDocument(nativeDocument, document)) document = nativeDocument;
-      if (!document && scraped.status === 'rejected') throw scraped.reason;
-      if (!document && native.status === 'rejected') {
-        throw new LyricSourceError('upstream', 'youtube', 'native', 'Native lyric source temporarily unavailable');
-      }
-    } else document = await automatic();
-    const built = document
-      ? await buildReadyLyricArtifact(song, document, { now: now() })
-      : { artifact: buildNotFoundLyricArtifact(song.id, now()) };
-    if (songStillExists && !await songStillExists()) {
-      return { state: 'song_deleted', artifact: null, etag: null };
-    }
-    sharedSignal?.throwIfAborted();
-    const writeOptions = built.artifact.status === 'ready'
-      ? { automation: { checkedAt: nowIso(now()) }, signal: sharedSignal } : { signal: sharedSignal };
-    const written = afterWait.state === 'legacy'
-      || (afterWait.state === 'found' && ['reset', 'not_found'].includes(afterWait.artifact.status))
-      ? await artifactStore.putIfMatch(song.id, built.artifact, afterWait.etag, writeOptions)
-      : await artifactStore.createIfAbsent(song.id, built.artifact, writeOptions);
-    if (written.state === 'created' || written.state === 'updated') {
-      return written;
-    }
-    const winner = ensureReadable(await artifactStore.get(song.id));
-    if (!isTerminalArtifact(winner)) {
-      throw new LyricArtifactStoreError(
-        'lyric_asset_conflict',
-        'put',
-        'Lyric asset changed while it was being rebuilt',
-      );
-    }
-    return winner;
-  }, { signal, executionContext });
 }
 
 export function isFreshLyricAiPending(aiCompletion, now = Date.now()) {

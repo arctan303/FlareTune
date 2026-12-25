@@ -35,7 +35,8 @@ test('artist group HTTP lifecycle: create, rename, members, canonical redirect, 
   assert.equal(created.revision, 1);
   assert.equal(created.group.name, '周杰伦');
   assert.deepEqual(created.group.members.map(item => item.id), [a.id, b.id]);
-  await member('artist-groups', 'POST', { expectedRevision: 1, memberIds: [a.id] }, 409);
+  await member('artist-groups', 'POST', { expectedRevision: 1, memberIds: [a.id] }, 400);
+  await member('artist-groups', 'POST', { expectedRevision: 1, memberIds: [a.id, c.id] }, 409);
 
   const viaMember = await member('artists/' + b.id);
   assert.equal(viaMember.id, b.id);

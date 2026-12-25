@@ -263,7 +263,6 @@ test('freshRouter exposes PUT /api/admin/catalog/tracks/:id/loudness and returns
     Cookie: cookie,
     Origin: origin,
     'X-Requested-With': 'FlareTune',
-    'X-CSRF-Token': loginData.csrfToken,
     'X-FlareTune-Expected-Account': loginData.user.accountId,
     'Content-Type': 'application/json',
   };

@@ -12,9 +12,10 @@ const badCursor = () => new InstanceRequestError('INVALID_REQUEST', 400, 'Invali
 function groupProfileFromState(artist, group, sourceFilter) {
   if (!group) return artist;
   const profile = groupProfile(group);
+  const { photo: _ignoredPhoto, ...artistBase } = artist;
   if (sourceFilter) {
     return {
-      ...artist,
+      ...artistBase,
       ...profile,
       id: artist.id,
       source: artist.source ?? null,
@@ -22,7 +23,7 @@ function groupProfileFromState(artist, group, sourceFilter) {
       coverUrl: profile.coverUrl || artist.coverUrl || null,
     };
   }
-  return { ...artist, ...profile, coverUrl: profile.coverUrl || artist.coverUrl || null };
+  return { ...artistBase, ...profile, coverUrl: profile.coverUrl || artist.coverUrl || null };
 }
 
 export async function withLinkedArtistCards(context, data, sourceFilter, knownState, knownArtists) {
@@ -126,7 +127,7 @@ async function loadGroupMembers(context, group, activeMembers, options, { regist
   const sourceWarnings = [...new Map(warnings.map(item => [item.source + '/' + item.code, item])).values()];
   if (!profiles.length) {
     const error = pages.find(entry => entry.status === 'rejected');
-    if (error && firstPage) {
+    if (error && firstPage && !page.pending) {
       return { tracks: [], albums: [], nextCursor: null, sourceWarnings, total: 0, profileCover: null };
     }
     if (!page.pending) {
@@ -159,13 +160,13 @@ export async function readArtistCatalog(context, id, options, { registry, visit,
       registry, state, requestedId: null, loadRequested,
     });
     const profile = groupProfile(group, { includeMembers: true });
-    const coverUrl = profile.coverUrl || members.find(member => member.coverUrl)?.coverUrl || loaded.profileCover || null;
+    const coverUrl = profile.coverUrl || loaded.profileCover || null;
     return {
       ...profile,
       coverUrl,
       tracks: loaded.tracks,
       albums: loaded.albums,
-      total: loaded.total,
+      ...( !options.cursor && { total: loaded.total }),
       nextCursor: loaded.nextCursor,
       hasMore: Boolean(loaded.nextCursor),
       sourceWarnings: loaded.sourceWarnings,
@@ -182,10 +183,10 @@ export async function readArtistCatalog(context, id, options, { registry, visit,
     registry, state, requestedId: id, loadRequested,
   });
   const profile = groupProfile(group, { includeMembers: true });
-  const coverUrl = profile.coverUrl || group.members.find(member => member.coverUrl)?.coverUrl
-    || loaded.profileCover || null;
+  const coverUrl = profile.coverUrl || loaded.profileCover || null;
+  const { photo: _memberPhoto, ...requestedBase } = requestedMember;
   return {
-    ...requestedMember,
+    ...requestedBase,
     ...profile,
     id,
     source: requestedMember.source ?? null,
@@ -193,7 +194,7 @@ export async function readArtistCatalog(context, id, options, { registry, visit,
     coverUrl,
     tracks: loaded.tracks,
     albums: loaded.albums,
-    total: loaded.total,
+    ...(!options.cursor && { total: loaded.total }),
     nextCursor: loaded.nextCursor,
     hasMore: Boolean(loaded.nextCursor),
     sourceWarnings: loaded.sourceWarnings,

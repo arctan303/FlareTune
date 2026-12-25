@@ -52,13 +52,8 @@ export async function writeFreshSetting(db, session, { key, value, expectedRevis
   const time = new Date(now).toISOString();
   const { results } = await db.prepare(`UPDATE instance_settings
     SET value_json = ?, revision = revision + 1, updated_at = ?, updated_by = ?
-    WHERE key = ? AND revision = ? AND EXISTS (
-      SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
-      JOIN account_credentials c USING (account_id)
-      WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
-        AND s.mode = 'normal' AND a.status = 'active' AND a.role = 'admin' AND c.must_change_password = 0
-    ) RETURNING value_json, revision, updated_at`)
-    .bind(encoded, time, session.account.accountId, key, expectedRevision, session.tokenHash, time).all();
+    WHERE key = ? AND revision = ? RETURNING value_json, revision, updated_at`)
+    .bind(encoded, time, session.account.accountId, key, expectedRevision).all();
   if (!results[0]) throw new InstanceRequestError('CONFLICT', 409, 'Setting or administrator authority changed');
   return { key, ...dto(results[0]) };
 }
@@ -85,15 +80,11 @@ export async function writeFreshLyricSettings(db, session, { value, expectedRevi
   const now = new Date().toISOString();
   const write = db.prepare(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
     SELECT 'lyrics.ai', ?, 1, ?, ? WHERE COALESCE((SELECT revision FROM instance_settings WHERE key = 'lyrics.ai'), 0) = ?
-      AND EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
-        JOIN account_credentials c USING (account_id) WHERE s.token_hash = ? AND s.account_id = ?
-          AND s.revoked_at IS NULL AND s.expires_at > ? AND s.mode = 'normal'
-          AND a.status = 'active' AND a.role = 'admin' AND c.must_change_password = 0)
       AND (? IS NULL OR EXISTS (SELECT 1 FROM ai_model_profiles WHERE id = ? AND purpose = 'lyrics_translation'))
     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, revision = instance_settings.revision + 1,
       updated_at = excluded.updated_at, updated_by = excluded.updated_by
     RETURNING revision`)
-    .bind(JSON.stringify(next), now, session.account.accountId, expectedRevision, session.tokenHash, session.account.accountId, now,
+    .bind(JSON.stringify(next), now, session.account.accountId, expectedRevision,
       next.aiProfileId ?? null, next.aiProfileId ?? null);
   // Invalidate catalog snapshots only after an accepted display change.
   const { results } = next.chineseScript === current.value.chineseScript ? await write.all()

@@ -138,16 +138,21 @@ test('kugou getArtist page 2+ keeps cached name/cover and cross-isolate KV backf
   assert.ok(page1.coverUrl.includes('jay.jpg'));
   assert.equal(page1.nextCursor, '2');
   assert.ok(kvStore.has('kugou:artist:3520'), 'artist page 1 must warm artist metadata KV');
-  assert.ok(kvStore.has('kugou:track:111'), 'artist songs should warm track metadata KV');
+  assert.equal(kvStore.has('kugou:track:111'), false, 'artist page avoids high-frequency track KV warming');
 
-  // A fresh isolate has empty in-memory caches and must recover from KV.
+  // A fresh isolate recovers artist metadata from KV; page 2 backfills artist IDs cleanly in-memory.
   const freshProvider = createKugouSource({ fetcher: fetchWithBody });
   const page2 = await freshProvider.getArtist(ctx, 'art_kugou_3520', { limit: 20, cursor: '2' });
   assert.equal(page2.name, '周杰伦');
   assert.ok(page2.coverUrl.includes('jay.jpg'));
   assert.equal(page2.tracks[0].artistId, 'art_kugou_3520');
-  assert.ok(kvStore.has('kugou:track:222'), 'page 2 songs warm KV with backfilled artist IDs');
+  assert.equal(kvStore.has('kugou:track:222'), false, 'artist page 2 avoids high-frequency track KV warming');
 
+  // Pre-seeded KV track entry still resolves without upstream fetch.
+  kvStore.set('kugou:track:222', JSON.stringify({
+    sourceId: '222', title: 'Song 222', artists: [{ id: '3520', name: '周杰伦' }],
+    hashes: { '128': 'a'.repeat(32) },
+  }));
   const freshTrackProvider = createKugouSource({
     fetcher: async () => { throw new Error('getTrack should resolve from KV without upstream'); },
   });
@@ -338,16 +343,8 @@ test('kugou track KV warming dedupes recent writes, caps each batch and never ov
   await connectProvider(ctx, provider);
 
   await provider.search(ctx, { query: 'Warm', type: 'tracks', limit: 20 });
-  assert.equal(writes.length, 9, 'at most 10 warmed songs and one protected existing complete entry');
-  assert.equal(kvMap.has('kugou:track:111'), false, 'songs beyond the per-batch cap are not written');
+  assert.equal(writes.length, 0, 'search avoids high-frequency track KV warming to protect free-tier quota');
   const protectedEntry = JSON.parse(kvMap.get('kugou:track:101'));
   assert.equal(protectedEntry.title, 'Preset');
   assert.equal(protectedEntry.artists[0].id, '55');
-
-  await provider.search(ctx, { query: 'Warm', type: 'tracks', limit: 20 });
-  assert.deepEqual(writes.slice(9).sort(), ['kugou:track:111', 'kugou:track:112'],
-    'recently warmed keys are skipped while remaining un-warmed keys use the next batch budget');
-  assert.equal(JSON.parse(kvMap.get('kugou:track:101')).title, 'Preset');
-  await provider.search(ctx, { query: 'Warm', type: 'tracks', limit: 20 });
-  assert.equal(writes.length, 11, 'all recently warmed keys are skipped for the dedupe window');
 });

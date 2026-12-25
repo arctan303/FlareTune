@@ -65,10 +65,18 @@ export function groupPhoto(group) {
   return publicArtistPhoto(group.id, group.metadata);
 }
 
+export function resolveGroupArtwork(group, members = group?.members ?? []) {
+  const ownPhoto = groupPhoto(group);
+  if (ownPhoto) return { coverUrl: ownPhoto.url, photo: ownPhoto };
+  const memberWithPhoto = members.find(member => member?.photo?.url);
+  if (memberWithPhoto) return { coverUrl: memberWithPhoto.photo.url, photo: memberWithPhoto.photo };
+  const memberWithCover = members.find(member => member?.coverUrl);
+  if (memberWithCover) return { coverUrl: memberWithCover.coverUrl, photo: null };
+  return { coverUrl: null, photo: null };
+}
+
 export function groupCoverUrl(group, members = []) {
-  return groupPhoto(group)?.url
-    ?? members.find(member => member.coverUrl)?.coverUrl
-    ?? null;
+  return resolveGroupArtwork(group, members).coverUrl;
 }
 
 export function buildGroupFromStateRows(rows) {
@@ -95,8 +103,9 @@ export function buildGroupFromStateRows(rows) {
   for (const group of groups.values()) {
     group.members.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
     group.sources = [...new Set(group.members.map(member => member.source).filter(Boolean))];
-    group.photo = groupPhoto(group);
-    group.coverUrl = groupCoverUrl(group, group.members);
+    const artwork = resolveGroupArtwork(group, group.members);
+    group.photo = artwork.photo;
+    group.coverUrl = artwork.coverUrl;
   }
   return groups;
 }
@@ -114,13 +123,13 @@ function memberRecord(member) {
 }
 
 export function groupProfile(group, { includeMembers = false } = {}) {
-  const photo = publicArtistPhoto(group.id, group.metadata);
+  const { coverUrl, photo } = resolveGroupArtwork(group, group.members);
   return {
     id: group.id,
     source: null,
     sourceId: group.id,
     name: group.name,
-    coverUrl: photo?.url || group.coverUrl || null,
+    coverUrl,
     ...(photo ? { photo } : {}),
     canonicalArtistId: group.id,
     canonicalSource: null,
@@ -132,12 +141,12 @@ export function groupProfile(group, { includeMembers = false } = {}) {
 }
 
 export function groupRecord(group) {
-  const photo = publicArtistPhoto(group.id, group.metadata);
+  const { coverUrl, photo } = resolveGroupArtwork(group, group.members);
   return {
     id: group.id,
     name: group.name,
     aliases: group.metadata?.aliases ?? [],
-    coverUrl: photo?.url || group.coverUrl || null,
+    coverUrl,
     ...(photo ? { photo } : {}),
     sources: group.sources ?? [],
     members: (group.members ?? []).map(memberRecord),
@@ -192,7 +201,8 @@ export async function readArtistGroup(db, id) {
     members,
   };
   group.sources = [...new Set(members.map(member => member.source).filter(Boolean))];
-  group.photo = publicArtistPhoto(group.id, group.metadata);
-  group.coverUrl = groupCoverUrl(group, members);
+  const artwork = resolveGroupArtwork(group, members);
+  group.photo = artwork.photo;
+  group.coverUrl = artwork.coverUrl;
   return group;
 }

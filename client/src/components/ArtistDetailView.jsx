@@ -26,12 +26,12 @@ import SectionHeading from './catalog/SectionHeading.jsx';
 import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 import PageBackButton from './PageBackButton.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
-import ArtistPhotoMenu from './ArtistPhotoMenu.jsx';
-import ArtistPhotoCredit from './ArtistPhotoCredit.jsx';
+import ArtistMoreMenu from './ArtistMoreMenu.jsx';
+import ArtistPhotoCredit, { hasArtistPhotoCredit } from './ArtistPhotoCredit.jsx';
 import ArtistSourceFilterButton from './ArtistSourceFilterButton.jsx';
 import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 import InfiniteSongLoader from './catalog/InfiniteSongLoader.jsx';
-import { libraryEntityReference } from '../personalLibrary.js';
+import { libraryEntityReference, usePersonalLibrary } from '../personalLibrary.js';
 
 export default function ArtistDetailView({
   artist,
@@ -119,7 +119,9 @@ export default function ArtistDetailView({
   const [remoteArtist, setRemoteArtist] = useState(null);
   const matchesRoute = remoteArtist?.key === artistKey || remoteArtist?.data?.id === artistKey;
   const profile = matchesRoute && (!isExternalArtist || remoteArtist.revision === sourceRevision) ? remoteArtist.data : null;
-  const isGroup = isGroupArtistId(artistId) || isGroupArtistId(profile?.canonicalArtistId || '');
+  const isGroup = isGroupArtistId(artistId)
+    || isGroupArtistId(artist?.canonicalArtistId || '')
+    || isGroupArtistId(profile?.canonicalArtistId || '');
   const groupMembers = isGroup && Array.isArray(profile?.members) ? profile.members : [];
   const hasArtistLinks = isGroup || groupMembers.length > 1;
   const primaryArtist = groupMembers.find(member => member.id === profile?.canonicalArtistId);
@@ -132,7 +134,8 @@ export default function ArtistDetailView({
   ].filter(name => name && name !== profile?.name))];
   const groupEntityId = isGroup
     ? (isGroupArtistId(profile?.id || '') ? profile.id
-      : (isGroupArtistId(profile?.canonicalArtistId || '') ? profile.canonicalArtistId : artistId))
+      : (isGroupArtistId(profile?.canonicalArtistId || '') ? profile.canonicalArtistId
+        : (isGroupArtistId(artist?.canonicalArtistId || '') ? artist.canonicalArtistId : artistId)))
     : null;
   // 本地、已入库外源（酷狗等）、合并组统一按实体 ID 管理写真；未合并 YouTube 与原始 yt: 路由不查写真库。
   const canonicalProfileArtistId = !isGroup && hasArtistLinks && profile?.canonicalArtistId ? profile.canonicalArtistId : null;
@@ -164,7 +167,7 @@ export default function ArtistDetailView({
   }, [profileSources, groupMembers]);
   // 冷启动带 ?filter=kugou 时源列表尚未返回，也先按 URL 指定源筛选，避免先拉全部再重拉一次。
   const hasActiveSource = isValidSourceId(selectedSource) && selectedSource !== 'all'
-    && (availableSources.length < 2 || availableSources.includes(selectedSource));
+    && (availableSources.length === 0 || availableSources.includes(selectedSource));
   const activeSourceFilter = hasActiveSource ? selectedSource : 'all';
   const handleSourceFilterChange = (nextSource) => {
     const next = isValidSourceId(nextSource) && nextSource !== 'all' ? nextSource : 'all';
@@ -228,7 +231,7 @@ export default function ArtistDetailView({
     setSongsStatus('loading');
     readArtist(id, {
       signal: controller.signal,
-      visit: !isGroup && !serverSourceFilter,
+      visit: !serverSourceFilter && !isUnmergedYoutube,
       ...(serverSourceFilter ? { source: serverSourceFilter } : {}),
     })
       .then((data) => {
@@ -277,7 +280,23 @@ export default function ArtistDetailView({
         const extra = data.songs.filter(s => { if (seen.has(String(s.id))) return false; seen.add(String(s.id)); return true; });
         return [...previous, ...extra];
       });
-      setArtistPage(previous => ({ hasMore: data.hasMore, nextCursor: data.nextCursor, total: data.total,
+      if (Array.isArray(data.albums) && data.albums.length > 0) {
+        setRemoteArtist(previous => {
+          if (!previous || previous.key !== artistKey || !previous.data) return previous;
+          const existingAlbums = Array.isArray(previous.data.albums) ? previous.data.albums : [];
+          const seenAlbums = new Set(existingAlbums.map(a => String(a.id)));
+          const extraAlbums = data.albums.filter(a => {
+            const key = String(a.id);
+            if (seenAlbums.has(key)) return false;
+            seenAlbums.add(key);
+            return true;
+          });
+          if (!extraAlbums.length) return previous;
+          return { ...previous, data: { ...previous.data, albums: [...existingAlbums, ...extraAlbums] } };
+        });
+      }
+      setArtistPage(previous => ({ hasMore: data.hasMore, nextCursor: data.nextCursor,
+        total: Math.max(previous.total || 0, data.total || 0),
         sourceWarnings: [...(previous.sourceWarnings || []), ...(data.sourceWarnings || [])], loadingMore: false, error: false }));
       return true;
     } catch {
@@ -344,7 +363,6 @@ export default function ArtistDetailView({
   const firstSongCover = songs.length > 0 ? (songs[0].cover_url || songs[0].coverUrl) : '';
   const displayAvatar = fallbackCover || firstSongCover;
   const artistPhoto = profile?.photo || null;
-  const canManagePhotos = Boolean(photoFetchId && session?.user?.accountId);
   const groupId = groupEntityId;
   const groupRecord = isGroup ? {
     id: groupId || artistId,
@@ -355,8 +373,17 @@ export default function ArtistDetailView({
       id: member.id, source: member.source, name: member.name, coverUrl: member.coverUrl ?? null,
     })),
   } : null;
+  const libraryAccountId = session?.authenticated && !session.mustChangePassword ? session.user?.accountId : null;
+  const library = usePersonalLibrary(libraryAccountId);
   const filteredMember = isGroup && activeSourceFilter !== 'all'
-    ? groupMembers.find(member => member.source === activeSourceFilter)
+    ? (() => {
+      const matches = groupMembers.filter(member => member.source === activeSourceFilter);
+      if (matches.length <= 1) return matches[0] || null;
+      const pinnedKeys = new Set((library.data?.items || [])
+        .filter(item => item.kind === 'artist')
+        .map(item => `${item.source || ''}:${item.id}`));
+      return matches.find(member => pinnedKeys.has(`${member.source || ''}:${member.id}`)) || matches[0];
+    })()
     : null;
   const libraryRef = session?.authenticated && !session.mustChangePassword
     ? (filteredMember
@@ -478,7 +505,7 @@ export default function ArtistDetailView({
                 onChange={next => { handleSourceFilterChange(next); setSelectedIds(new Set()); }}
                 onHero={false}
               />
-              <ArtistPhotoMenu
+              <ArtistMoreMenu
                 artist={{ id: photoFetchId, name: artistName, source: artistSource, coverUrl: fallbackCover }}
                 session={session}
                 libraryRef={libraryRef}
@@ -488,7 +515,6 @@ export default function ArtistDetailView({
                 onArtistLinksSaved={onArtistLinksSaved}
                 onGroupSaved={refreshArtistIdentity}
                 onGroupDissolved={onGroupDissolved}
-                canManagePhotos={canManagePhotos}
                 onHero={false}
                 extraItems={[
                   firstPlayableSong && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffleAll },
@@ -618,7 +644,7 @@ export default function ArtistDetailView({
             onChange={handleSourceFilterChange}
             onHero={!barSolid}
           />
-          <ArtistPhotoMenu
+          <ArtistMoreMenu
             artist={{ id: photoFetchId, name: artistName, source: artistSource, coverUrl: fallbackCover }}
             session={session}
             libraryRef={libraryRef}
@@ -628,7 +654,6 @@ export default function ArtistDetailView({
             onArtistLinksSaved={onArtistLinksSaved}
             onGroupSaved={refreshArtistIdentity}
             onGroupDissolved={onGroupDissolved}
-            canManagePhotos={canManagePhotos}
             onHero={!barSolid}
             extraItems={[
               firstPlayableSong && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
@@ -675,7 +700,7 @@ export default function ArtistDetailView({
         <div className="absolute inset-x-0 bottom-0 h-44 sm:h-56 artist-hero-bottom-fade pointer-events-none z-10" />
 
         {/* 写真来源署名与许可（产品要求展示图片 credit/license 及链接） */}
-        {artistPhoto && (
+        {hasArtistPhotoCredit(artistPhoto) && (
           <div className="absolute top-16 right-4 z-20 max-w-[60%] rounded bg-black/45 px-2 py-1 text-right text-[11px] text-white/80 backdrop-blur-sm">
             <ArtistPhotoCredit photo={artistPhoto} className="[&_a]:text-white [&_a]:underline" />
           </div>

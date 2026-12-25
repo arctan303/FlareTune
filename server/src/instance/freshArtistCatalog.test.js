@@ -153,9 +153,24 @@ test('first page of a pure external group degrades source failures into warnings
   assert.equal(degraded.id, groupId);
   assert.deepEqual(degraded.tracks, []);
   assert.deepEqual(degraded.albums, []);
-  assert.equal(degraded.nextCursor, null);
+  assert.ok(degraded.nextCursor, 'pending 4th healthy member keeps cursor alive even when first 3 fail');
   assert.equal(degraded.total, 0);
   assert.deepEqual(degraded.sourceWarnings, [{ source: 'youtube', code: 'SOURCE_DISABLED' }]);
+
+  // When only the first 3 fail and the 4th is healthy, advancing cursor recovers the 4th member.
+  const partialProvider = { async getArtist(_ctx, id) {
+    if (ids.slice(0, 3).includes(id)) throw Object.assign(new Error('Temporarily disabled'), { code: 'SOURCE_DISABLED', status: 503 });
+    return { id, source: 'youtube', tracks: [{ id: id + ':0' }], nextCursor: null };
+  } };
+  const openPartial = (options = {}) => readArtistCatalog(context, groupId, options, {
+    visit: false, registry: { get: () => partialProvider }, loadRequested: async () => null,
+  });
+  const firstPartial = await openPartial();
+  assert.equal(firstPartial.tracks.length, 0);
+  assert.ok(firstPartial.nextCursor);
+  const secondPartial = await openPartial({ cursor: firstPartial.nextCursor });
+  assert.deepEqual(secondPartial.tracks.map(item => item.id), [ids[3] + ':0']);
+  assert.equal(secondPartial.total, undefined, 'page 2+ omits total so page 1 total never regresses');
 
   failing = false;
   const first = await open();
@@ -234,4 +249,36 @@ test('group detail filters members by source with independent cursors and revisi
   const stale = (await open({ source: 'youtube' })).nextCursor;
   sqlite.exec("UPDATE instance_settings SET revision=2 WHERE key='catalog.artistGroups'");
   await assert.rejects(open({ source: 'youtube', cursor: stale }), { status: 409 });
+});
+
+test('group artwork prioritizes group photo, then member photo with attribution, and never mismatches member photo on access', async t => {
+  const { context, sqlite, link } = fixture(t);
+  const kugouId = 'art_kugou_1';
+  sqlite.prepare(`INSERT INTO artists (id, source, source_id, name, cover_ref, metadata_json, created_at, updated_at)
+    VALUES (?, 'kugou', '1', 'KG', 'cover/0123456789abcdef.jpg', '{}', ?, ?)`).run(kugouId, stamp, stamp);
+  const localPhotoMeta = JSON.stringify({
+    artistPhotos: { revision: 2, mode: 'manual', photo: { ref: 'current', source: 'commons', credit: 'Photographer A', license: 'CC BY 4.0', width: 1600, height: 900 } },
+  });
+  sqlite.prepare('UPDATE artists SET metadata_json = ? WHERE id = ?').run(localPhotoMeta, local);
+  const groupId = link([kugouId, local], { revision: 1 });
+  const provider = { async getArtist(_ctx, id) { return { id, source: id === local ? 'local' : 'kugou', tracks: [] }; } };
+  const detail = await readArtistCatalog(context, kugouId, {}, {
+    visit: false, registry: { get: () => provider }, loadRequested: async () => ({ id: kugouId, source: 'kugou', tracks: [] }),
+  });
+  assert.equal(detail.canonicalArtistId, groupId);
+  assert.equal(detail.coverUrl, `/media/artist-photos/${local}?v=2`, 'member fixed photo takes precedence over source avatar');
+  assert.equal(detail.photo?.credit, 'Photographer A', 'CC attribution is preserved on fallback');
+
+  // If group itself has a photo, accessing by member ID must NOT leak member photo onto group cover.
+  const groupPhotoMeta = JSON.stringify({
+    aliases: [],
+    artistPhotos: { revision: 1, mode: 'manual', photo: { ref: 'current', source: 'upload', width: 1600, height: 900 } },
+  });
+  sqlite.prepare('UPDATE artist_groups SET metadata_json = ? WHERE id = ?').run(groupPhotoMeta, groupId);
+  const byLocal = await readArtistCatalog(context, local, {}, {
+    visit: false, registry: { get: () => provider }, loadRequested: async () => ({ id: local, source: 'local', tracks: [] }),
+  });
+  assert.equal(byLocal.coverUrl, `/media/artist-photos/${groupId}?v=1`);
+  assert.equal(byLocal.photo?.source, 'upload');
+  assert.equal(byLocal.photo?.credit, undefined);
 });

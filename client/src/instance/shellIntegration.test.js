@@ -7,9 +7,9 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 test('normal local session is the sole bridge into the business shell', () => {
   const user = { accountId: 'local-admin', username: 'owner', displayName: 'Owner', role: 'admin' };
-  const session = normalizeSession({ authenticated: true, user, csrfToken: 'csrf-token' });
+  const session = normalizeSession({ authenticated: true, user });
   assert.equal(toShellAuthSession(session).user.accountId, 'local-admin');
-  assert.equal(toShellAuthSession(session).csrfToken, 'csrf-token');
+  assert.equal(Object.hasOwn(toShellAuthSession(session), 'csrfToken'), false);
   const gate = read('./InstanceGate.jsx');
   const app = read('../app.jsx');
   assert.match(gate, /current === 'app'[\s\S]*<App validatedSession=\{session\}/);
@@ -18,14 +18,14 @@ test('normal local session is the sole bridge into the business shell', () => {
   assert.doesNotMatch(app, /AuthGateView|clearPlaylist\(\)|readPendingAuthTarget|clearPendingAuthTarget/);
 });
 
-test('account row revalidates local session while account settings signs out with CSRF', () => {
+test('account row revalidates local session while account settings signs out via cookie session', () => {
   const menu = read('../components/AccountMenu.jsx');
   const accountSettings = read('../components/AccountSettings.jsx');
   const gate = read('./InstanceGate.jsx');
   const fetch = read('../services/authenticatedFetch.js');
   const navigation = read('../authNavigation.js');
   assert.match(menu, /getSession\(\)/);
-  assert.match(accountSettings, /logout\(authSession\.csrfToken\)/);
+  assert.match(accountSettings, /logout\(\)/);
   assert.doesNotMatch(menu, /api\/ai\/auth|auth\/start|sso_attempted|yifang_error|sessionStorage/);
   assert.match(fetch, /notifyAuthenticationRequired\(response\)/);
   assert.match(navigation, /response\?\.status !== 401/);

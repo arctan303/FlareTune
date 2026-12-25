@@ -1,4 +1,3 @@
-import { createQueueContinuationRegistry } from './queueContinuation.js';
 import { createListeningSession } from './listeningSession.js';
 import { t } from '../i18n/index.js';
 import { create } from 'zustand';
@@ -125,33 +124,16 @@ export const usePlayerStore = create(
           return true;
       };
 
-      const continuation = createQueueContinuationRegistry();
       let playbackAttempt = 0, cancelledAttempt = 0;
       const revokePendingPlayback = () => { cancelledAttempt = ++playbackAttempt; };
-      let snapshotRevision = 0, lastQueue = null, lastSong = null, lastMode = null, lastReady = null, lastOwner = null;
       const contextOwner = () => {
           const session = useUIStore.getState().authSession;
-          return session?.authenticated ? JSON.stringify([session.user?.accountId, session.user?.role, session.csrfToken]) : '';
+          return session?.authenticated ? JSON.stringify([session.user?.accountId, session.user?.role]) : '';
       };
-      const copy = value => value == null ? null : JSON.parse(JSON.stringify(value));
-      const queueSnapshot = () => {
-          const state = get();
-          const owner = contextOwner();
-          const ready = state.queueContextReady === true && !!owner && state.queueContextOwner === owner;
-          if (state.playlist !== lastQueue || state.currentSong !== lastSong || state.playMode !== lastMode
-              || ready !== lastReady || owner !== lastOwner) {
-              snapshotRevision++; lastQueue = state.playlist; lastSong = state.currentSong;
-              lastMode = state.playMode; lastReady = ready; lastOwner = owner;
-          }
-          return { currentSong: copy(state.currentSong), queue: state.playlist.map(copy),
-              isPlaying: state.isPlaying, playMode: state.playMode, revision: snapshotRevision,
-              ready, waitingForContinuation: continuation.isWaiting() };
-      };
-      const notify = event => continuation.notify(event, queueSnapshot());
 
       return {
       // Runtime-only ownership. A restored/new playback may reuse the same
-      // cached song and audio URL; retired plugin cleanup must distinguish it.
+      // cached song and audio URL; stale async callbacks must distinguish it.
       playbackOwnershipGeneration: 0,
       listeningSession,
       playbackCollectionKey: null,
@@ -160,72 +142,12 @@ export const usePlayerStore = create(
       setQueueContextReady: value => {
           const ready = value === true;
           const owner = ready ? contextOwner() : null;
-          if (!ready) continuation.consumed();
           if (!ready || get().queueContextOwner !== owner) listeningSession.reset();
-          if (get().queueContextReady !== ready || get().queueContextOwner !== owner) snapshotRevision++;
           set({ queueContextReady: ready, queueContextOwner: owner,
               ...(!ready || get().queueContextOwner !== owner ? { playbackCollectionKey: null } : {}),
               ...(ready && (!get().queueContextReady || get().queueContextOwner !== owner)
                   ? { playbackOwnershipGeneration: get().playbackOwnershipGeneration + 1 } : {}) });
       },
-      getQueueSnapshot: queueSnapshot,
-      registerQueueContinuation: (callbacks, isCurrent) => continuation.register(callbacks, isCurrent),
-      setQueueSequence: () => { set({ playMode: 'sequence' }); continuation.prepare(); },
-      trimQueueAfterCurrent: () => {
-          const { playlist, currentSong } = get();
-          const index = playlist.findIndex(song => String(song.id) === String(currentSong?.id));
-          if (index >= 0) {
-              playlist.slice(index + 1).forEach(listeningSession.detach);
-              set({ playlist: playlist.slice(0, index + 1) });
-          }
-          return queueSnapshot();
-      },
-      startQueueContinuation: songs => {
-          const playlist = sanitizePlayableQueue(songs).filter(isPlayableSong);
-          if (!playlist.length) return false;
-          continuation.prepare();
-          return selectSongForPlayback(playlist[0], { playlist, playMode: 'sequence', playbackCollectionKey: null }, { list: playlist });
-      },
-      appendQueueContinuation: (songs, options = {}) => {
-          const snapshot = queueSnapshot();
-          const actualId = snapshot.currentSong?.id == null ? null : String(snapshot.currentSong.id);
-          const expectedId = options.expectedCurrentSongId == null ? null : String(options.expectedCurrentSongId);
-          if ((Object.hasOwn(options, 'expectedCurrentSongId') && actualId !== expectedId)
-              || (options.expectedRevision !== undefined && snapshot.revision !== options.expectedRevision)) {
-              return { added: [], snapshot, stale: true };
-          }
-          const { playlist, currentSong } = get();
-          const currentIndex = playlist.findIndex(song => String(song.id) === actualId);
-          const boundary = currentIndex >= 0 ? currentIndex : continuation.isWaiting() ? playlist.length : 0;
-          const played = playlist.slice(0, boundary), queued = playlist.slice(boundary);
-          const occupied = new Set((options.relocatePlayedDuplicates ? queued : playlist).map(song => String(song.id)));
-          const added = sanitizePlayableQueue(songs).filter(song => {
-              const id = String(song.id); if (occupied.has(id)) return false;
-              occupied.add(id); return true;
-          });
-          const renewed = new Set(added.map(song => String(song.id)));
-          const next = options.relocatePlayedDuplicates
-              ? [...played.filter(song => !renewed.has(String(song.id))), ...queued, ...added]
-              : [...playlist, ...added];
-          const shouldResume = options.resume === true && continuation.canResume();
-          if (added.length) {
-              added.forEach(listeningSession.detach);
-              const playableAdded = added.filter(isPlayableSong);
-              if (!playableAdded.length) {
-                  // 续播批次整批不可播：不消耗续播机会、不抢占当前播放或当前曲状态。
-                  set({ playlist: next });
-              } else {
-                  const waiting = continuation.isWaiting();
-                  continuation.consumed();
-                  if (shouldResume) selectSongForPlayback(playableAdded[0], { playlist: next });
-                  else if (waiting && !currentSong) set({ playlist: next, currentSong: playableAdded[0], isPlaying: false, shouldAutoPlay: false });
-                  else set({ playlist: next });
-              }
-          }
-          return { added: added.map(copy), snapshot: queueSnapshot() };
-      },
-      legacyPluginPreferences: {},
-      getLegacyPluginPreferences: pluginId => copy(get().legacyPluginPreferences?.[pluginId]) || {},
       currentSong: null,
       switchDirection: 'next',
       setCurrentSong: (song) => {
@@ -270,7 +192,6 @@ export const usePlayerStore = create(
               for (const id of affectedSongIds) listeningSession.detach({ id });
           } else listeningSession.clearQueue();
           set({ playlist: nextPlaylist, playbackCollectionKey: null });
-          notify(nextPlaylist.length ? 'onExplicitPlay' : 'onQueueCleared');
       },
       reorderPlaylist: (fromIndex, toIndex) => {
           const { playlist } = get();
@@ -309,7 +230,6 @@ export const usePlayerStore = create(
               lyricOffsetMs: 0,
               lyricInterludes: [],
           });
-          notify('onQueueCleared');
       },
 
       removePlaylistSong: (target) => {
@@ -328,7 +248,6 @@ export const usePlayerStore = create(
           const nextPlaylist = playlist.filter((_, itemIndex) => itemIndex !== index);
           if (nextPlaylist.length === 0) {
               set({ playlist: [], playbackCollectionKey: null, currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
-              notify('onQueueCleared');
               return true;
           }
           if (String(removedSong?.id) !== String(currentSong?.id)) {
@@ -340,12 +259,9 @@ export const usePlayerStore = create(
           const nextSong = nextPlaylist.slice(index).find(isPlayableSong) || null;
           if (nextSong) return selectSongForPlayback(nextSong, { playlist: nextPlaylist });
 
-          // A provider can continue a deleted current tail without replaying
-          // an already played item. An unrelated queue retains old semantics.
           const hadPlayableNext = nextPlaylist.some(isPlayableSong);
           set({ playlist: nextPlaylist, currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
-          const accepted = notify('onQueueEnd');
-          if (!accepted && hadPlayableNext) {
+          if (hadPlayableNext) {
               const fallback = [...nextPlaylist].reverse().find(isPlayableSong);
               return selectSongForPlayback(fallback, { playlist: nextPlaylist });
           }
@@ -543,7 +459,6 @@ export const usePlayerStore = create(
                   set({ isPlaying: true });
                   tryPlay();
               } else {
-                  notify('onPause');
                   audio.pause();
                   set({ isPlaying: false });
               }
@@ -568,18 +483,14 @@ export const usePlayerStore = create(
 
       pause: () => {
           revokePendingPlayback();
-          notify('onPause');
           const { audioRef } = get();
           const audio = audioRef?.current;
           if (audio && !audio.paused) audio.pause();
           set({ isPlaying: false, shouldAutoPlay: false });
       },
 
-      // A user pause revokes pending autoplay even while audio is already
-      // stopped at queue end; late provider results may append but not resume.
       cancelPendingPlayback: () => {
           revokePendingPlayback();
-          notify('onPause');
           set({ isPlaying: false, shouldAutoPlay: false });
       },
 
@@ -602,7 +513,6 @@ export const usePlayerStore = create(
                   });
               }
           }
-          notify('onExplicitPlay');
           return selectSongForPlayback(song, {
               ...(playableList ? { playlist: playableList } : {}),
               playbackCollectionKey: playableList?.length ? options.collectionKey || null : null,
@@ -617,14 +527,12 @@ export const usePlayerStore = create(
           }
           listeningSession.detach(song);
           if (String(currentSong.id) === String(song.id)) {
-              notify('onExplicitPlay');
               return selectSongForPlayback(song, { playbackCollectionKey: null }, { direct: true });
           }
           const insertion = planInsertNext(playlist, currentSong, song);
           const nextQueue = insertion.action === 'queue' || insertion.action === 'play'
               ? insertion.playlist
               : [song, ...playlist.filter((item) => String(item.id) !== String(song.id))];
-          notify('onExplicitPlay');
           return selectSongForPlayback(song, { playlist: nextQueue, playbackCollectionKey: null }, { direct: true });
       },
 
@@ -634,7 +542,6 @@ export const usePlayerStore = create(
           if (!playable.length) return { action: 'reject', count: 0 };
           const { playlist, currentSong } = get();
           if (!currentSong && playlist.length === 0) {
-              notify('onExplicitPlay');
               selectSongForPlayback(playable[0], { playlist: playable, playbackCollectionKey: options.collectionKey || null },
                   { list: playable, origin: options.origin });
               return { action: 'play', count: playable.length };
@@ -665,7 +572,6 @@ export const usePlayerStore = create(
           const insertion = planInsertNext(playlist, currentSong, song);
 
           if (insertion.action === 'play') {
-              notify('onExplicitPlay');
               return selectSongForPlayback(song, { playlist: insertion.playlist }, { list: insertion.playlist });
           }
           if (insertion.action !== 'queue') {
@@ -688,7 +594,6 @@ export const usePlayerStore = create(
               nextMode = PLAYBACK_MODES[nextIndex];
           }
           set({ playMode: nextMode });
-          notify('onModeChange');
           const modeName = PLAYBACK_MODE_NAMES[nextMode];
           showToast(t("已切换为：{p0}", { p0: (modeName) }));
       },
@@ -746,11 +651,6 @@ export const usePlayerStore = create(
           if (afterCurrent !== undefined) {
               applyNext(playlist[afterCurrent]);
           } else {
-              if (playMode === 'sequence' && notify('onQueueEnd')) {
-                  set({ isPlaying: false, progress: 0, shouldAutoPlay: false });
-                  if (audioRef?.current) audioRef.current.currentTime = 0;
-                  return;
-              }
               if (playMode === 'loop' || playMode === 'random') {
                   applyNext(playlist[playableIndices[0]]);
               } else {
@@ -816,7 +716,6 @@ export const usePlayerStore = create(
         volume: state.volume,
         playMode: state.playMode,
         translationEnabled: state.translationEnabled,
-        legacyPluginPreferences: state.legacyPluginPreferences,
       }),
       // IndexedDB 保存跨站播放上下文；Local Storage 保存当前播放器偏好与会话恢复数据。
       merge: (persisted, current) => ({
@@ -835,12 +734,6 @@ export const usePlayerStore = create(
         translationEnabled: typeof persisted?.translationEnabled === 'boolean'
           ? persisted.translationEnabled
           : current.translationEnabled,
-        // One-way migration only: old enabled/request/autoplay state never
-        // authorizes a plugin. Its previous language/batch are passive data.
-        legacyPluginPreferences: persisted?.legacyPluginPreferences || {
-          roam: { language: typeof persisted?.randomRoam?.language === 'string' ? persisted.randomRoam.language : 'all',
-            batchSize: Number.isInteger(persisted?.randomRoam?.batchSize) ? persisted.randomRoam.batchSize : 10 },
-        },
       }),
     }
   )

@@ -129,7 +129,7 @@ const lrcFractionToSeconds = (fraction = '') => {
   return Number(fraction.slice(0, 3).padEnd(3, '0')) / 1_000;
 };
 
-const formatLrcTimestamp = (seconds) => {
+export const formatLrcTimestamp = (seconds) => {
   const totalMilliseconds = Math.max(0, Math.round(seconds * 1_000));
   const minutes = Math.floor(totalMilliseconds / 60_000);
   const remainder = totalMilliseconds % 60_000;
@@ -211,7 +211,7 @@ function coalesceSameTimeLines(lines) {
     if (isStaticTranslationCandidate(previous, current)) {
       const translation = stripTranslationLabel(current.text);
       previous.tlyric = previous.tlyric
-        ? `${previous.tlyric}\n${translation}`
+        ? `${previous.tlyric} / ${translation}`
         : translation;
       continue;
     }

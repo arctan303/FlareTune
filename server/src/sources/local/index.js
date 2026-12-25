@@ -405,40 +405,71 @@ export class LocalSourceProvider {
 
     const safeLimit = clampLimit(limit, 50);
     const decoded = decodeCursor(cursor);
-    const params = [];
     const filter = browseLanguageFilter(language, 't.language');
     const scope = recordingScope(includeExternal);
-    const where = [];
-    if (!includeExternal) where.push("source = 'local'");
+    const memberWhere = [];
+    const memberParams = [];
+    if (!includeExternal) memberWhere.push("a.source = 'local'");
     else if (source && source !== 'all') {
-      where.push('source = ?');
-      params.push(source);
+      memberWhere.push('a.source = ?');
+      memberParams.push(source);
     }
     if (filter.sql) {
-      where.push(`(EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = artists.id
+      memberWhere.push(`(EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = a.id
         AND ${scope} AND t.availability = 'available' AND ${filter.sql})
         OR EXISTS (SELECT 1 FROM track_contributors c JOIN tracks t ON t.id = c.track_id
-          WHERE c.artist_id = artists.id AND ${scope} AND t.availability = 'available' AND ${filter.sql}))`);
-      params.push(...filter.bindings, ...filter.bindings);
+          WHERE c.artist_id = a.id AND ${scope} AND t.availability = 'available' AND ${filter.sql}))`);
+      memberParams.push(...filter.bindings, ...filter.bindings);
     }
-    if (decoded?.nameNorm !== undefined && decoded?.id) {
-      where.push('name_norm >= ?');
-      where.push('(name_norm > ? OR (name_norm = ? AND id > ?))');
-      params.push(decoded.nameNorm, decoded.nameNorm, decoded.nameNorm, decoded.id);
-    }
-
+    const artistClause = memberWhere.length ? `AND ${memberWhere.join(' AND ')}` : '';
+    const groupMemberClause = memberWhere.length ? `AND ${memberWhere.join(' AND ')}` : '';
+    const cursorClause = decoded?.nameNorm !== undefined && decoded?.id
+      ? 'WHERE name_norm >= ? AND (name_norm > ? OR (name_norm = ? AND id > ?))'
+      : '';
+    const cursorParams = cursorClause ? [decoded.nameNorm, decoded.nameNorm, decoded.nameNorm, decoded.id] : [];
+    // Fold artist groups in SQL before ordering and cursor pagination so merged artists
+    // sort under their custom group name and never duplicate across page boundaries.
     const { results = [] } = await db.prepare(`
-      SELECT artists.*, ${artistCardCover('artists')} FROM artists
-      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      WITH entries(id, name_norm, kind, member_id) AS (
+        SELECT a.id, a.name_norm, 'artist', a.id
+        FROM artists a
+        WHERE NOT EXISTS (SELECT 1 FROM artist_group_members gm WHERE gm.artist_id = a.id)
+          ${artistClause}
+        UNION ALL
+        SELECT g.id, g.name_norm, 'group',
+          (SELECT a.id FROM artist_group_members gm JOIN artists a ON a.id = gm.artist_id
+            WHERE gm.group_id = g.id ${groupMemberClause}
+            ORDER BY gm.position, a.id LIMIT 1) AS member_id
+        FROM artist_groups g
+        WHERE EXISTS (SELECT 1 FROM artist_group_members gm JOIN artists a ON a.id = gm.artist_id
+          WHERE gm.group_id = g.id ${groupMemberClause})
+      )
+      SELECT id, name_norm, kind, member_id FROM entries
+      ${cursorClause}
       ORDER BY name_norm ASC, id ASC
       LIMIT ?
-    `).bind(...params, safeLimit + 1).all();
+    `).bind(...memberParams, ...memberParams, ...memberParams, ...cursorParams, safeLimit + 1).all();
 
     const hasMore = results.length > safeLimit;
-    const rows = results.slice(0, safeLimit);
-    const last = rows[rows.length - 1];
+    const pageRows = results.slice(0, safeLimit);
+    const last = pageRows[pageRows.length - 1];
+    const artistIds = pageRows.filter(row => row.kind === 'artist').map(row => row.id);
+    const groupMemberIds = pageRows.filter(row => row.kind === 'group').map(row => row.member_id).filter(Boolean);
+    const fetchIds = [...new Set([...artistIds, ...groupMemberIds])];
+    const byId = new Map();
+    if (fetchIds.length) {
+      const { results: artistRows = [] } = await db.prepare(`
+        SELECT artists.*, ${artistCardCover('artists')} FROM artists
+        WHERE id IN (SELECT value FROM json_each(?))
+      `).bind(JSON.stringify(fetchIds)).all();
+      for (const row of artistRows) byId.set(row.id, formatUnifiedArtist(row));
+    }
+    const artists = pageRows.map(row => {
+      if (row.kind === 'artist') return byId.get(row.id) ?? null;
+      return byId.get(row.member_id) ?? null;
+    }).filter(Boolean);
     return {
-      artists: rows.map(formatUnifiedArtist),
+      artists,
       nextCursor: hasMore && last ? encodeCursor({ nameNorm: last.name_norm, id: last.id }) : null,
     };
   }

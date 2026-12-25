@@ -33,17 +33,9 @@ import { openPinnedEntry } from '../utils/pinnedNavigation.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import { insertNextWithFeedback } from '../services/playerActions.js';
 import { usePlayStatsStore } from '../store/usePlayStatsStore.js';
-import { deriveTopArtists } from '../utils/topArtists.js';
 import { createDailyRecommendationPlaylist } from '../services/dailyRecommendations.js';
-import { usePluginContribution } from '../plugins/contributions.js';
-import { usePluginAvailable } from '../hooks/usePluginAvailable.js';
-
-const inactiveQueueControls = Object.freeze({ available: false, actions: Object.freeze({}) });
-
-const AdminView = React.lazy(() => import('./AdminView.jsx'));
 
 export default function MainContent({ myPlaylists, likedSongs, songsMap, activePage, activeRoute, onNavigate, toggleTheme, themePreference, selectTheme, scrollContainerRef }) {
-    const assistantAvailable = usePluginAvailable('assistant');
     const accountPlaylists = useAccountPlaylists((state) => state.playlists);
     const accountDetails = useAccountPlaylists((state) => state.details);
     const accountShelf = useAccountPlaylists((state) => state.shelf);
@@ -55,13 +47,11 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
         favoriteSongIds: likedSongIdSet,
         toggleFavorite: toggleLikedWithFeedback,
     } = useFavoriteSongAction();
-    const { currentSong, isPlaying, playSong, playlist } = usePlayerStore(useShallow((state) => ({
+    const { currentSong, isPlaying, playSong } = usePlayerStore(useShallow((state) => ({
         currentSong: state.currentSong,
         isPlaying: state.isPlaying,
         playSong: state.playSong,
-        playlist: state.playlist,
     })));
-    const randomRoam = usePluginContribution('roam', 'queue-controls', inactiveQueueControls);
     const viewingPlaylist = useUIStore(s => s.viewingPlaylistData);
 
     const playlistSongs = useUIStore(s => s.playlistSongs);
@@ -69,8 +59,6 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
     const isViewingPlaylist = useUIStore(s => s.isViewingPlaylist);
     const setViewingPlaylist = useUIStore(s => s.setViewingPlaylist);
     const closeViewingPlaylist = useUIStore(s => s.closeViewingPlaylist);
-    const isViewingAdmin = useUIStore(s => s.isViewingAdmin);
-    const setIsViewingAdmin = useUIStore(s => s.setIsViewingAdmin);
     const isArtistDrawerOpen = useUIStore(s => s.isArtistDrawerOpen);
     const setIsArtistDrawerOpen = useUIStore(s => s.setIsArtistDrawerOpen);
     const activeArtistData = useUIStore(s => s.activeArtistData);
@@ -85,7 +73,6 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
             : songsMap?.[song.id] || {};
         return hydrateSong({ ...mapped, ...song, play_count: song.play_count || mapped.play_count || 0 });
     }).filter((song) => song?.title), [songsMap, topSongs]);
-    const topArtists = React.useMemo(() => deriveTopArtists(resolvedTopSongs), [resolvedTopSongs]);
     const backToContent = React.useCallback((fallback = '/home') => {
         returnToOriginRoute(fallback);
     }, []);
@@ -125,10 +112,6 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
             showToast(t(result.message));
         }
     }, [refreshRandomSongs]);
-    const handleStartRandomRoam = React.useCallback(() => {
-        if (!randomRoam.available) return;
-        randomRoam.actions.toggleFromCatalog?.({ songs: randomSongs });
-    }, [randomRoam, randomSongs]);
 
     const requestGuardRef = useRef(null);
     if (!requestGuardRef.current) requestGuardRef.current = createLatestRequestGuard();
@@ -199,7 +182,6 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
         const cover = getPlaylistCoverUrls(viewingPlaylist, songsMap)[0];
         return cover === PLAYLIST_COVER_FALLBACK ? null : cover;
     }, [viewingPlaylist, songsMap]);
-    const isHomeConcealed = isViewingPlaylist || ['skeleton', 'error'].includes(playlistLoadState.status);
     const invalidViewingSongCount = Number(viewingPlaylist?.invalidSongCount) || 0;
     const containerRef = scrollContainerRef;
     const homeScrollPosRef = useRef(0);
@@ -210,8 +192,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
     const viewerKey = authUser?.accountId || '';
     const isIngestActive = activePage === 'settings' && activeRoute?.section === 'admin-add-song'
         && authUser?.role === 'admin';
-    const sessionToken = useUIStore((state) => state.authSession.csrfToken);
-    const searchCache = React.useMemo(() => createSearchPageCache(), [viewerKey, sessionToken]);
+    const searchCache = React.useMemo(() => createSearchPageCache(), [viewerKey]);
     useEffect(() => {
         const update = (event) => {
             if (event.detail?.id) searchCache.updateSong(event.detail);
@@ -513,29 +494,27 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
         </div>
     );
 
-    const isAssistantActive = activeRoute?.pluginId === 'assistant' && ['conversation', 'memory'].includes(activeRoute.pluginPage) && !isViewingAdmin;
     const isLyricsCurrentActive = activePage === 'lyrics'
         && activeRoute?.section === 'current'
-        && !isViewingPlaylist && !isArtistDrawerOpen && !isViewingAdmin;
+        && !isViewingPlaylist && !isArtistDrawerOpen;
     const isLyricsCandidatesActive = activePage === 'lyrics'
         && activeRoute?.section === 'candidates'
-        && !isViewingPlaylist && !isArtistDrawerOpen && !isViewingAdmin;
+        && !isViewingPlaylist && !isArtistDrawerOpen;
     const isHomeActive = activePage === 'home' && (!activeRoute || activeRoute.type === 'page')
-        && !isArtistDrawerOpen && !isViewingAdmin;
+        && !isArtistDrawerOpen;
 
     return (
-        <div className={`collection-scroll h-full w-full ${isAssistantActive || isLyricsCurrentActive || isLyricsCandidatesActive ? 'overflow-hidden' : 'overflow-y-auto'} custom-scrollbar`} ref={containerRef}>
+        <div className={`collection-scroll h-full w-full ${isLyricsCurrentActive || isLyricsCandidatesActive ? 'overflow-hidden' : 'overflow-y-auto'} custom-scrollbar`} ref={containerRef}>
             <div
                 className="collection-page app-content-canvas"
                 data-artist-view={Boolean(isArtistDrawerOpen && activeArtistData)}
-                data-assistant-view={isAssistantActive}
                 data-lyrics-current-view={isLyricsCurrentActive}
                 data-lyrics-candidates-view={isLyricsCandidatesActive}
             >
-            <RetainedPage key={`home:${viewerKey}:${sessionToken}`} active={isHomeActive}>
+            <RetainedPage key={`home:${viewerKey}`} active={isHomeActive}>
                 {renderHome()}
             </RetainedPage>
-            {authUser?.role === 'admin' && <RetainedPage key={`ingest:${viewerKey}:${sessionToken}`} active={isIngestActive}>
+            {authUser?.role === 'admin' && <RetainedPage key={`ingest:${viewerKey}`} active={isIngestActive}>
                 <div className="app-page">
                     <React.Suspense fallback={<p role="status">{t("正在打开歌曲入库…")}</p>}>
                         <AdminSongCreatePage onBack={() => returnToParentRoute(formatPath({ type: 'page', page: 'settings', section: 'admin-catalog' }))} />
@@ -567,8 +546,6 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                 isSongLiked={(song) => likedSongIdSet.has(String(song.id))}
                 onInsertNext={insertNextWithFeedback}
                 onAddToPlaylist={(song, event) => { event?.stopPropagation(); openAddToPlaylist(song); }}
-                onOpenAssistant={() => onNavigate('assistant')}
-                assistantAvailable={assistantAvailable}
                 onOpenSearch={() => onNavigate('search')}
                 onLoadMoreLibrarySongs={handleLoadMoreLibrarySongs}
                 onChangeLibrarySort={handleChangeLibrarySort}
@@ -620,12 +597,6 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                         onInsertNext={insertNextWithFeedback}
                         onAddToPlaylist={openAddToPlaylist}
                     />
-                ) : isViewingAdmin ? (
-                    <div className="collection-admin animate-[fade-in_0.3s_ease-out]" hidden={isHomeConcealed}>
-                        <React.Suspense fallback={<div className="state-panel p-6 text-sm text-[var(--muted)]">{t("正在加载管理控制台…")}</div>}>
-                            <AdminView onBack={() => setIsViewingAdmin(false)} />
-                        </React.Suspense>
-                    </div>
                 ) : activePage === 'history' ? <PlayHistoryView onBack={() => backToContent('/home')}
                     likedSongIdSet={likedSongIdSet} onToggleLiked={toggleLikedWithFeedback}
                     onInsertNext={insertNextWithFeedback} onAddToPlaylist={openAddToPlaylist}
@@ -634,7 +605,7 @@ export default function MainContent({ myPlaylists, likedSongs, songsMap, activeP
                         currentSong={currentSong} isPlaying={isPlaying} onPlaySong={playSong}
                         onInsertNext={insertNextWithFeedback} onAddToPlaylist={(song, event) => { event?.stopPropagation(); openAddToPlaylist(song); }}
                         onToggleLiked={toggleLikedWithFeedback} isSongLiked={(song) => likedSongIdSet.has(String(song.id))} />
-                    : activePage === 'search' ? <SearchView key={`${viewerKey}:${sessionToken}`} cache={searchCache} route={activeRoute} onBack={() => onNavigate('home')} songsMap={songsMap} />
+                    : activePage === 'search' ? <SearchView key={viewerKey} cache={searchCache} route={activeRoute} onBack={() => onNavigate('home')} songsMap={songsMap} />
                         : activePage === 'library' ? renderLibrary()
                             : activePage === 'settings' ? (isIngestActive ? null : <SettingsView route={activeRoute} section={activeRoute?.section} themePreference={themePreference} selectTheme={selectTheme} />)
                                 : activePage === 'lyrics' ? <React.Suspense fallback={<p role="status">{t('正在打开歌词工作台…')}</p>}>

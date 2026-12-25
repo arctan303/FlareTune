@@ -30,16 +30,28 @@ async function automaticCompletion(context, { aiProfileId, thinkingEnabled }) {
   return prepareLyricsAi(context, aiProfileId, { thinkingEnabled }).catch(() => null);
 }
 
-function queueTranslation(context, claimed, published, policy, complete) {
+function shouldReleaseAutomaticClaim(error) {
+  if (!error) return false;
+  if (error.code === 'LYRIC_RESULT_CHANGED' || error.name === 'AbortError' || error.code === 'ABORT_ERR') return true;
+  if (error.code === 'LYRIC_SOURCE_UNAVAILABLE' || error.code === 'LYRICS_UNAVAILABLE') return true;
+  if (error.status === 502 || error.status === 503 || error.status === 504 || error.status === 429) return true;
+  return error.name === 'TimeoutError' || /timeout|timed out|network|fetch failed/iu.test(String(error.message || ''));
+}
+
+function queueTranslation(context, claimed, published, policy, complete, fallbackTranslation = null) {
   const record = { ...claimed, status: 'ready', revision: published.revision, r2_etag: published.etag };
   const work = async () => {
     let result;
     try {
       result = await completePublishedLyric(context, record, published.artifact, policy.targetLanguage,
         { complete, timeoutMs: backgroundCompletionMs });
+      if (!result.translation && fallbackTranslation) {
+        result = { ...result, translation: fallbackTranslation };
+      }
     } catch (error) {
       if (error?.code === 'LYRIC_RESULT_CHANGED') return;
       result = { ...published.artifact,
+        ...(fallbackTranslation ? { translation: fallbackTranslation } : {}),
         aiCompletion: { status: 'failed', errorCode: 'translation_failed', updatedAt: new Date().toISOString() } };
     }
     // A shared save or re-recording can happen during the model request.
@@ -56,14 +68,15 @@ export async function publishAcquiredLyrics(context, record, document, policy, o
   const needsTranslation = resolveLyricTranslationNeed(artifact.original, record, policy).state !== 'not_needed';
   const complete = policy.completionEnabled && policy.automaticCompletionEnabled && !hasTargetTranslation && needsTranslation
     && typeof context.executionContext?.waitUntil === 'function' && await automaticCompletion(context, policy).catch(() => null);
+  const fallbackTranslation = complete ? artifact.translation : null;
   if (complete) {
-    // An incomplete new source layer must not hide the pending completion.
+    // An incomplete new source layer must not hide the pending completion; it is restored if AI fails.
     artifact.translation = null;
     artifact.aiCompletion = { status: 'pending', updatedAt: artifact.updatedAt };
   }
   options.signal?.throwIfAborted();
   const { artifact: saved, ...version } = await publishLyric(context, record, artifact, options);
-  if (complete) queueTranslation(context, record, { artifact: saved, ...version }, policy, complete);
+  if (complete) queueTranslation(context, record, { artifact: saved, ...version }, policy, complete, fallbackTranslation);
   return { artifact: saved, version };
 }
 
@@ -86,11 +99,16 @@ export async function acquireTrackLyrics(context, record, { signal } = {}) {
       if (!document) return { artifact: null, version: lyricRevision(claimed) };
       return await publishAcquiredLyrics(context, claimed, document, policy, { ...lookup, signal: sharedSignal });
     } catch (error) {
-      if (error?.code !== 'LYRIC_RESULT_CHANGED') throw error;
-      // Only release the lease this request obtained. A newer publication is independent.
-      await releaseAutomaticLyricsClaim(context, claimed);
-      const winner = await readLyricTrack(context, record.id, { resolveExternal: false });
-      return { artifact: await readPublishedLyric(context.env, winner), version: lyricRevision(winner) };
+      if (error?.code === 'LYRIC_RESULT_CHANGED') {
+        // Only release the lease this request obtained. A newer publication is independent.
+        await releaseAutomaticLyricsClaim(context, claimed);
+        const winner = await readLyricTrack(context, record.id, { resolveExternal: false });
+        return { artifact: await readPublishedLyric(context.env, winner), version: lyricRevision(winner) };
+      }
+      if (shouldReleaseAutomaticClaim(error)) {
+        await releaseAutomaticLyricsClaim(context, claimed).catch(() => {});
+      }
+      throw error;
     }
   }, { signal, executionContext: context.executionContext });
 }

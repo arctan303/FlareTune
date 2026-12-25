@@ -26,8 +26,8 @@ function fixture(t) {
       VALUES (?, ?, ?, ?, ?, ?)`).run(id, id, id, role, time, time);
     sqlite.prepare(`INSERT INTO account_credentials (account_id, kdf, kdf_iterations, salt, password_hash, updated_at)
       VALUES (?, 'fixture', 1, 'salt', 'hash', ?)`).run(id, time);
-    sqlite.prepare(`INSERT INTO account_sessions (account_id, token_hash, csrf_token, mode, created_at, expires_at)
-      VALUES (?, ?, 'csrf', 'normal', ?, '2099-01-01T00:00:00.000Z')`).run(id, `token-${id}`, time);
+    sqlite.prepare(`INSERT INTO account_sessions (account_id, token_hash, mode, created_at, expires_at)
+      VALUES (?, ?, 'normal', ?, '2099-01-01T00:00:00.000Z')`).run(id, `token-${id}`, time);
   }
   const insert = sqlite.prepare(`INSERT INTO artists (id, source, source_id, name, name_norm, romanized_norm,
       created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -68,6 +68,8 @@ test('matching names stay separate until a member creates a group for the whole 
   assert.equal(created.revision, 1);
   assert.deepEqual(created.group.members.map(item => item.id), [local, youtube]);
   await assert.rejects(createArtistGroup(context(), { expectedRevision: 1, memberIds: [local] }),
+    { code: 'INVALID_REQUEST', status: 400 });
+  await assert.rejects(createArtistGroup(context(), { expectedRevision: 1, memberIds: [local, otherSource] }),
     { code: 'ARTIST_ALREADY_LINKED', status: 409 });
   const after = await findArtistGroupCandidates(context('two'), query);
   assert.deepEqual(after.candidates.map(a => [a.id, a.groupId]), [[local, groupId], [youtube, groupId]]);
@@ -206,18 +208,26 @@ test('creating a group from unlinked members and removing the last member dissol
   assert.deepEqual(created.group.sources.sort(), ['local', 'youtube']);
   assert.match(created.group.coverUrl ?? '', /^$|^\/media\//u);
   await assert.rejects(createArtistGroup(context(), { expectedRevision: 1, memberIds: [local] }),
+    { code: 'INVALID_REQUEST', status: 400 });
+  await assert.rejects(createArtistGroup(context(), { expectedRevision: 1, memberIds: [local, otherSource] }),
     { code: 'ARTIST_ALREADY_LINKED', status: 409 });
-  await assert.rejects(createArtistGroup(context(), { expectedRevision: 1, memberIds: [otherSource], name: '  ' }),
+  await assert.rejects(createArtistGroup(context(), { expectedRevision: 1, memberIds: [otherSource, otherYoutube], name: '  ' }),
     { status: 400 });
+  const createdMeta = JSON.parse(sqlite.prepare('SELECT metadata_json FROM artist_groups WHERE id = ?').get(created.group.id).metadata_json);
+  assert.equal('anchorArtistId' in createdMeta, false);
   const removed = await removeArtistGroupMember(context(), created.group.id, local, { expectedRevision: 1 });
   assert.equal(removed.group.members.length, 1);
   const meta = JSON.parse(sqlite.prepare('SELECT metadata_json FROM artist_groups WHERE id = ?').get(created.group.id).metadata_json);
+  assert.equal('anchorArtistId' in meta, false);
   meta.artistPhotos = { revision: 1, mode: 'manual', photo: { ref: 'current' } };
   sqlite.prepare('UPDATE artist_groups SET metadata_json = ? WHERE id = ?').run(JSON.stringify(meta), created.group.id);
+  sqlite.prepare(`INSERT INTO member_history (account_id, kind, item_id, played_at, event_id, play_count, manual_count)
+    VALUES ('one', 'artist', ?, ?, 'evt-1', 1, 0)`).run(created.group.id, time);
   bucket.objects.add(`media/artist-photos/${created.group.id}`);
   const gone = await removeArtistGroupMember(context(), created.group.id, youtube, { expectedRevision: 2 });
   assert.equal(gone.dissolved, true);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM artist_groups').get().n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM catalog_aliases WHERE entity_id = ?').get(created.group.id).n, 0);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM member_history WHERE kind = 'artist' AND item_id = ?").get(created.group.id).n, 0);
   assert.equal(bucket.objects.has(`media/artist-photos/${created.group.id}`), false);
 });

@@ -238,10 +238,6 @@ html.dark .account-order-item.is-dragging {
   bottom: max(20px, env(safe-area-inset-bottom));
 }
 
-.player-dock--immersive {
-  bottom: 24px;
-}
-
 @media (max-width: 639px) {
   .collection-page {
     padding-bottom: 24px;

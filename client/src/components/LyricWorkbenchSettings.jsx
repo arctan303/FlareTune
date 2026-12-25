@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pencil, Plus, Settings2 } from 'lucide-react';
 import { LYRIC_TRANSLATION_TARGETS, MAX_LYRIC_SOURCES } from '../../../shared/lyricSources.js';
-import { translationTargetLabel } from '../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js';
+import { translationTargetLabel } from '../../../shared/translationLanguages.js';
 import { formatNumber, t, useLocale } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
@@ -11,7 +11,6 @@ import SettingsEditDialog from './SettingsEditDialog.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 import SelectControl from './SelectControl.jsx';
 import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsControls.jsx';
-import { SettingsInput, SettingsTextarea } from './SettingsReadOnly.jsx';
 
 const policyPath = 'admin/lyrics/settings';
 const sourcePath = 'admin/lyrics/sources';
@@ -42,7 +41,7 @@ function LoadError({ retry }) {
 
 export default function LyricWorkbenchSettings({ session, policyResource = null, onManageSources }) {
   const accountId = session.user.accountId;
-  const options = { expectedAccountId: accountId, csrfToken: session.csrfToken };
+  const options = {};
   const hasSharedPolicy = Boolean(policyResource);
   const load = React.useCallback(signal => (
     hasSharedPolicy ? null : instanceRequest(policyPath, { expectedAccountId: accountId, signal })
@@ -133,9 +132,8 @@ export default function LyricWorkbenchSettings({ session, policyResource = null,
   </>;
 }
 
-export function LyricSourcesSettings({ options, onlineEnabled, onManage }) {
-  const accountId = options.expectedAccountId;
-  const load = React.useCallback(signal => instanceRequest(sourcePath, { expectedAccountId: accountId, signal }).then(result => result.setting), [accountId]);
+export function LyricSourcesSettings({ options = {}, onlineEnabled, onManage }) {
+  const load = React.useCallback(signal => instanceRequest(sourcePath, { signal }).then(result => result.setting), []);
   const { data, setData, loading, error: loadError, refresh } = useSettingsResource(load);
   const [editor, setEditor] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
@@ -228,7 +226,7 @@ function SourceFields({ draft, edit, locked }) {
   return <>
     <div className="settings-form-grid">
       <label className="block min-w-0"><span className="settings-field-label">{t('名称')}</span>
-        <SettingsInput className="settings-field" required maxLength={80} disabled={locked} value={draft.name}
+        <input className="settings-field" required maxLength={80} disabled={locked} value={draft.name}
           onChange={event => edit('name', event.target.value)} /></label>
       <div className="min-w-0"><span className="settings-field-label">{t('来源译文语言')}</span>
         <SelectControl className="settings-field" aria-label={t('来源译文语言')} disabled={locked} value={draft.translationLanguage}
@@ -239,10 +237,10 @@ function SourceFields({ draft, edit, locked }) {
     </div>
     {Object.entries({ searchUrl: '搜索接口地址', downloadUrl: '下载接口地址' }).map(([field, label]) =>
       <label key={field} className="block"><span className="settings-field-label">{t(label)}</span>
-        <SettingsInput className="settings-field" type="url" required={draft.enabled} maxLength={2048} disabled={locked}
+        <input className="settings-field" type="url" required={draft.enabled} maxLength={2048} disabled={locked}
           value={draft[field]} onChange={event => edit(field, event.target.value)} /></label>)}
     <label className="block"><span className="settings-field-label">{t('备注')}</span>
-      <SettingsTextarea className="settings-field" rows={2} maxLength={500} disabled={locked} value={draft.note}
+      <textarea className="settings-field" rows={2} maxLength={500} disabled={locked} value={draft.note}
         onChange={event => edit('note', event.target.value)} /></label>
     <div className="settings-form-group">
       <SettingsToggle label={t('启用歌词源')} checked={draft.enabled} disabled={locked}
@@ -290,7 +288,7 @@ export function SourceProbe({ draft, options, disabled, setParentBusy }) {
       <div className="grid gap-3 sm:grid-cols-2">
         {Object.entries({ title: '测试歌名', artist: '测试歌手' }).map(([field, title]) =>
           <label key={field} className="block"><span className="settings-field-label">{t(title)}</span>
-            <SettingsInput className="settings-field" maxLength={300} disabled={lock} value={song[field]}
+            <input className="settings-field" maxLength={300} disabled={lock} value={song[field]}
               onChange={event => setSong(({ title, artist }) => ({ title, artist, [field]: event.target.value }))} /></label>)}
       </div>
       <div className="flex flex-wrap justify-end gap-2">

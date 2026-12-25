@@ -7,7 +7,6 @@ import { identityChanges, identityDraft } from '../utils/catalogIdentity.js';
 import CatalogEntityList, { CatalogIdentity } from './CatalogEntityList.jsx';
 import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsControls.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
-import { SettingsInput, SettingsTextarea } from './SettingsReadOnly.jsx';
 
 function titleFor(kind, create) {
   if (kind === 'artists') return create ? t('新建本地歌手') : t('编辑歌手');
@@ -56,17 +55,17 @@ function EntityForm({ kind, item, initialName, fromPicker, artistId = '', artist
         <CatalogIdentity kind={kind} item={item} />
       </div> : <label className="block">
         <span className="settings-field-label">{artist ? t('歌手名称') : t('专辑名称')}</span>
-        <SettingsInput className="settings-field" required maxLength={256} value={draft.originalName}
+        <input className="settings-field" required maxLength={256} value={draft.originalName}
           onChange={event => update({ originalName: event.target.value })} />
       </label>}
       {!linked && <label className="block">
         <span className="settings-field-label">{t('展示名')}</span>
-        <SettingsInput className="settings-field" maxLength={256} value={draft.displayName}
+        <input className="settings-field" maxLength={256} value={draft.displayName}
           placeholder={draft.originalName} onChange={event => update({ displayName: event.target.value })} />
       </label>}
       <label className="block">
         <span className="settings-field-label">{t('别名，每行一个')}</span>
-        <SettingsTextarea className="settings-field min-h-20 resize-y" rows={3} value={draft.aliases}
+        <textarea className="settings-field min-h-20 resize-y" rows={3} value={draft.aliases}
           onChange={event => update({ aliases: event.target.value })} />
       </label>
       {local && artist && <SettingsToggle label={t('导入时优先匹配这位同名歌手')}
@@ -74,7 +73,7 @@ function EntityForm({ kind, item, initialName, fromPicker, artistId = '', artist
       {!artist && <>
         <label className="block">
           <span className="settings-field-label">{t('发行年份')}</span>
-          <SettingsInput className="settings-field" type="number" inputMode="numeric" min="1000" max="9999"
+          <input className="settings-field" type="number" inputMode="numeric" min="1000" max="9999"
             value={draft.year} onChange={event => update({ year: event.target.value })} />
         </label>
         <div>

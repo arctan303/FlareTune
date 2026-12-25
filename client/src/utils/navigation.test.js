@@ -29,7 +29,6 @@ test('parsePathname resolves standard primary pages', () => {
   assert.deepEqual(parsePathname('/history'), { type: 'page', page: 'history' });
   assert.deepEqual(parsePathname('/search'), { type: 'page', page: 'search' });
   assert.deepEqual(parsePathname('/roam'), { type: 'page', page: 'discover', view: 'overview', language: 'all' });
-  assert.equal(formatPath({ type: 'page', page: 'roam' }), '/discover');
   assert.deepEqual(parsePathname('/library'), { type: 'page', page: 'library' });
   assert.deepEqual(parsePathname('/settings'), { type: 'page', page: 'settings', section: 'appearance' });
   assert.deepEqual(parsePathname('/assistant'), { type: 'page', page: DEFAULT_PAGE });

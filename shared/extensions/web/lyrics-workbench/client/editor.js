@@ -38,6 +38,7 @@ export function validateLyricRows(rows) {
   const errors = {};
   const times = rows.map((row) => row.time.trim() ? parseLyricTime(row.time) : undefined);
   const hasTimedRows = times.some((time) => typeof time === 'number');
+  const lastTimedIndex = times.reduce((last, time, index) => typeof time === 'number' ? index : last, -1);
   const mark = (key, field, source, values) => {
     errors[key] ??= {};
     // Keep validation data independent of the language selected at validation time.
@@ -47,7 +48,7 @@ export function validateLyricRows(rows) {
   rows.forEach((row, index) => {
     if (!row.text.trim()) mark(row.key, 'text', '请填写歌词');
     if (times[index] === null) mark(row.key, 'time', '时间格式应为 mm:ss.mmm');
-    if (times[index] === undefined && (row.originalTime || (hasTimedRows && row.key.startsWith('new-')))) {
+    if (times[index] === undefined && (row.originalTime || index < lastTimedIndex || (hasTimedRows && row.key.startsWith('new-')))) {
       mark(row.key, 'time', '请填写时间');
     }
   });

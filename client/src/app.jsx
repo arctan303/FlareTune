@@ -82,9 +82,6 @@ const closeTopOverlay = (state) => {
         state.closeViewingPlaylist();
         return true;
     }
-    if (state.isViewingAdmin) {
-        state.setIsViewingAdmin(false);
-    }
     return true;
 };
 
@@ -99,8 +96,7 @@ const useOpenedOnce = (isOpen) => {
 export default function App({ validatedSession }) {
     useLayoutEffect(() => {
         const current = useUIStore.getState().authSession;
-        if (current.authenticated && current.user?.accountId === validatedSession.user.accountId
-            && current.csrfToken === validatedSession.csrfToken) return;
+        if (current.authenticated && current.user?.accountId === validatedSession.user.accountId) return;
         useUIStore.getState().setAuthSession(toShellAuthSession(validatedSession));
     }, [validatedSession]);
     const {
@@ -122,7 +118,7 @@ export default function App({ validatedSession }) {
         setVolume: state.setVolume,
     })));
 
-    const { toastMessage, isDarkMode, setIsDarkMode, isFullScreen, setIsFullScreen, isPlaylistOpen, setIsPlaylistOpen, isAccountPlaylistOpen, isArtistDrawerOpen, setIsArtistDrawerOpen, activeArtistData, isAddToPlaylistOpen, quickSongEditId, isViewingAdmin, isViewingPlaylist, closeViewingPlaylist, visualMotionPhase } = useUIStore(useShallow((state) => ({
+    const { toastMessage, isDarkMode, setIsDarkMode, isFullScreen, setIsFullScreen, isPlaylistOpen, setIsPlaylistOpen, isAccountPlaylistOpen, isArtistDrawerOpen, setIsArtistDrawerOpen, activeArtistData, isAddToPlaylistOpen, quickSongEditId, isViewingPlaylist, closeViewingPlaylist, visualMotionPhase } = useUIStore(useShallow((state) => ({
         toastMessage: state.toastMessage,
         isDarkMode: state.isDarkMode,
         setIsDarkMode: state.setIsDarkMode,
@@ -136,7 +132,6 @@ export default function App({ validatedSession }) {
         activeArtistData: state.activeArtistData,
         isAddToPlaylistOpen: state.isAddToPlaylistOpen,
         quickSongEditId: state.quickSongEditId,
-        isViewingAdmin: state.isViewingAdmin,
         isViewingPlaylist: state.isViewingPlaylist,
         closeViewingPlaylist: state.closeViewingPlaylist,
         visualMotionPhase: state.visualMotionPhase,
@@ -182,10 +177,6 @@ export default function App({ validatedSession }) {
         loudnessControllerRef.current = createLoudnessController();
     }
     const playbackVolume = usePlaybackVolume({ volume, setVolume, audioRef });
-    const { outputEnabled, outputError } = playbackVolume;
-    useEffect(() => {
-        if (outputEnabled && outputError) showToast(t(outputError), 6000);
-    }, [outputEnabled, outputError]);
     const hasInitializedPlaylist = useRef(false);
     const initialRouteRef = useRef(null);
     if (!initialRouteRef.current && typeof window !== 'undefined') {
@@ -209,7 +200,6 @@ export default function App({ validatedSession }) {
     const routeNavigationModeRef = useRef('initial');
     const [playbackSessionReady, setPlaybackSessionReady] = useState(false);
     const contentScrollRef = useRef(null);
-    const adminReturnRef = useRef({ entryId: '', top: 0 });
     const lastToastRef = useRef('');
     const {
         isPlayerContextReady,
@@ -228,7 +218,6 @@ export default function App({ validatedSession }) {
         persistSeekPosition,
         restorePosition,
     });
-    const csrfToken = useUIStore((state) => state.authSession.csrfToken);
 
     useEffect(() => {
         if (toastMessage) lastToastRef.current = toastMessage;
@@ -254,20 +243,20 @@ export default function App({ validatedSession }) {
     useLayoutEffect(() => {
         usePlayerStore.getState().setQueueContextReady(isPlayerContextReady);
         return () => usePlayerStore.getState().setQueueContextReady(false);
-    }, [isPlayerContextReady, accountId, csrfToken]);
+    }, [isPlayerContextReady, accountId]);
 
     useLayoutEffect(() => {
         if (authInitialized && authenticated) setPlaybackSessionReady(true);
     }, [authInitialized, authenticated]);
 
-    useCatalogIdentitySync(authenticated ? accountId : null, csrfToken);
+    useCatalogIdentitySync(authenticated ? accountId : null);
     useSourceAvailabilitySync(authenticated);
 
     const browseSyncRef = useRef(null);
     const initializingFallbackQueue = useRef(false);
     useLayoutEffect(() => {
         if (authInitialized) void useListeningPreferences.getState().load(useUIStore.getState().authSession);
-    }, [authInitialized, authenticated, accountId, csrfToken]);
+    }, [authInitialized, authenticated, accountId]);
     useEffect(() => {
         if (!authInitialized) return;
         const subject = authenticated ? accountId : null;
@@ -384,17 +373,13 @@ export default function App({ validatedSession }) {
         const targetPage = SUPPORTED_PAGES.includes(page) ? page : 'home';
         const targetPath = formatPath({ type: 'page', page: targetPage,
             ...(targetPage === 'settings' ? { section } : {}),
-            ...(targetPage === 'assistant' ? { section } : {}),
-            ...(targetPage === 'plugin' ? { section: section || 'list' } : {}),
             ...(targetPage === 'lyrics' ? { section, songId: activeRoute.songId } : {}) });
         const ui = useUIStore.getState();
         if (targetPage === activePage && activeRoute.type === 'page' && formatPath(activeRoute) === targetPath && !ui.isViewingPlaylist && !ui.isArtistDrawerOpen) {
-            if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
             if (contentScrollRef.current) contentScrollRef.current.scrollTop = 0;
             return;
         }
         if (ui.isViewingPlaylist) ui.closeViewingPlaylist();
-        if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
         if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
         syncBrowserHistory(targetPath, { replace: targetPage === 'lyrics' && activePage === 'lyrics' });
     }, [activePage, activeRoute]);
@@ -477,7 +462,6 @@ export default function App({ validatedSession }) {
             setActiveRoute(route);
             if (route.type === 'artist' && route.name) {
                 if (ui.isViewingPlaylist) ui.closeViewingPlaylist();
-                if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
                 const currentData = ui.activeArtistData;
                 const isSameArtist = route.id ? currentData?.id === route.id
                     : !currentData?.id && currentData?.source === route.source && currentData?.name?.toLowerCase() === route.name.toLowerCase();
@@ -489,7 +473,6 @@ export default function App({ validatedSession }) {
             } else if (route.type === 'page') {
                 if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
                 if (ui.isViewingPlaylist) ui.closeViewingPlaylist();
-                if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
                 setActivePage(route.page);
             } else {
                 if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
@@ -523,40 +506,6 @@ export default function App({ validatedSession }) {
         });
         return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
     }, [activeRoute]);
-
-    useEffect(() => useUIStore.subscribe((next, previous) => {
-        if (!previous.isViewingAdmin && next.isViewingAdmin) {
-            adminReturnRef.current = {
-                entryId: routeEntryRef.current,
-                top: contentScrollRef.current?.scrollTop || 0,
-            };
-        }
-    }), []);
-
-    const restorePageScroll = React.useCallback((nextScrollTop) => {
-        const container = contentScrollRef.current;
-        if (!container) return undefined;
-        container.scrollTop = nextScrollTop;
-        let settleFrame = null;
-        const restoreFrame = requestAnimationFrame(() => {
-            container.scrollTop = nextScrollTop;
-            settleFrame = requestAnimationFrame(() => {
-                container.scrollTop = nextScrollTop;
-            });
-        });
-        return () => {
-            cancelAnimationFrame(restoreFrame);
-            if (settleFrame !== null) cancelAnimationFrame(settleFrame);
-        };
-    }, []);
-
-    const previousAdminOpenRef = useRef(isViewingAdmin);
-    useLayoutEffect(() => {
-        const wasOpen = previousAdminOpenRef.current;
-        previousAdminOpenRef.current = isViewingAdmin;
-        if (!wasOpen || isViewingAdmin || adminReturnRef.current.entryId !== routeEntryRef.current) return undefined;
-        return restorePageScroll(adminReturnRef.current.top);
-    }, [activePage, isViewingAdmin, restorePageScroll]);
 
     useEffect(() => {
         if (isPlayerContextReady && !hasInitializedPlaylist.current && likedSongs.length > 0) {
@@ -596,7 +545,6 @@ export default function App({ validatedSession }) {
         if (ui.isAccountPlaylistOpen) ui.setIsAccountPlaylistOpen(false);
         if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
         if (ui.isViewingPlaylist) ui.closeViewingPlaylist();
-        if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
         handleNavigate('search');
         window.dispatchEvent(new CustomEvent('flaretune:focus-search'));
         requestAnimationFrame(() => {
@@ -670,8 +618,8 @@ export default function App({ validatedSession }) {
     const secondaryModalOpen = Boolean(quickSongEditId) || isPlaylistOpen
         || isAccountPlaylistOpen || isAddToPlaylistOpen;
     const modalOpen = isFullScreen || secondaryModalOpen;
-    const anyOpen = modalOpen || isViewingPlaylist || isViewingAdmin;
-    const needsMusicBootstrap = musicOverviewNeedsBootstrap({ activePage, activeRoute, isViewingAdmin, isArtistDrawerOpen });
+    const anyOpen = modalOpen || isViewingPlaylist;
+    const needsMusicBootstrap = musicOverviewNeedsBootstrap({ activePage, activeRoute, isArtistDrawerOpen });
     const hasMusicData = myPlaylists.length > 0;
 
     useEffect(() => {
@@ -698,9 +646,9 @@ export default function App({ validatedSession }) {
         const audio = audioRef.current;
         const controller = loudnessControllerRef.current;
         if (!audio || !controller) return undefined;
-        controller.sync({ audio, song: currentSong, enabled: !outputEnabled });
+        controller.sync({ audio, song: currentSong, enabled: true });
         const handlePlayResume = () => {
-            controller.sync({ audio, song: currentSong, enabled: !outputEnabled });
+            controller.sync({ audio, song: currentSong, enabled: true });
             controller.resumeIfNeeded();
         };
         audio.addEventListener('play', handlePlayResume);
@@ -709,7 +657,7 @@ export default function App({ validatedSession }) {
             audio.removeEventListener('play', handlePlayResume);
             audio.removeEventListener('playing', handlePlayResume);
         };
-    }, [currentSong, outputEnabled]);
+    }, [currentSong]);
     useEffect(() => () => loudnessControllerRef.current?.dispose(), []);
 
     usePlaybackPresentation(currentSong, isPlaying);

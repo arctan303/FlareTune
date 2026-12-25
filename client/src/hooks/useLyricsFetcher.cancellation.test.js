@@ -91,7 +91,7 @@ const response = (text) => ({ status: 200, json: async () => ({ ok: true, data: 
 } }) });
 
 const sourcePayload = (text, resultRef, state = 'pending') => ({ ok: true, data: {
-  version: 2, source: 'plugin:example', sourceId: 'example', resultRef,
+  version: 2, source: 'example', sourceId: 'example', resultRef,
   format: 'lrc', syncMode: 'line', lines: [{ time: 0, text }],
   translation: { supported: true, state, lines: state === 'ready' ? ['Current translation'] : [] },
   translationAvailable: state === 'ready',
@@ -145,7 +145,7 @@ test('playback ownership changes abort old translation polling and poll the newl
   h.render(); h.requests[0].resolve(answer(sourcePayload('Old original', 'old-owner-source')));
   await flush(); h.render(); await clock.advance(2000); await flush();
   const oldPoll = h.requests[1];
-  assert.match(oldPoll.url, /resultRef=old-owner-source$/);
+  assert.doesNotMatch(oldPoll.url, /resultRef=/);
   h.state.playbackOwnershipGeneration++; h.render();
   assert.equal(oldPoll.signal.aborted, true);
   assert.equal(h.requests.length, 3);
@@ -154,73 +154,12 @@ test('playback ownership changes abort old translation polling and poll the newl
   h.requests[2].resolve(answer(sourcePayload('New original', 'new-owner-source')));
   await flush(); h.render(); await clock.advance(2000); await flush();
   const newPoll = h.requests[3];
-  assert.match(newPoll.url, /resultRef=new-owner-source$/);
+  assert.doesNotMatch(newPoll.url, /resultRef=/);
   newPoll.resolve(answer(sourcePayload('New original', 'new-owner-source', 'ready'))); await flush();
   assert.equal(h.state.lyricsResultRef, 'new-owner-source');
   assert.equal(h.state.lyrics[0].text, 'New original');
   assert.equal(h.state.translationState, 'ready');
   h.unmount(); assert.equal(clock.timers.size, 0);
-});
-
-test('playback ownership changes retrigger a retained translation preference without accepting an old completion', async () => {
-  const completions = new Map(), clock = createFakeTimerClock(Date.now());
-  const h = createHarness({ clock, completeTranslation: ref => new Promise(resolve => completions.set(ref, resolve)) });
-  const answer = payload => ({ status: 200, json: async () => payload });
-  h.state.translationEnabled = true;
-  h.render(); h.requests[0].resolve(answer(sourcePayload('Old original', 'old-preference-source', 'idle')));
-  await flush(); h.render(); await flush();
-  assert.deepEqual(h.translationRequests, [{ songId: 'first', ref: 'old-preference-source' }]);
-  h.state.playbackOwnershipGeneration++; h.render();
-  assert.equal(h.requests.length, 2);
-  h.requests[1].resolve(answer(sourcePayload('New original', 'new-preference-source', 'idle')));
-  await flush(); h.render(); await flush();
-  assert.deepEqual(h.translationRequests, [{ songId: 'first', ref: 'old-preference-source' }, { songId: 'first', ref: 'new-preference-source' }]);
-  completions.get('old-preference-source')({ data: { status: 'not_needed' } }); await flush();
-  assert.equal(h.state.lyricsResultRef, 'new-preference-source');
-  assert.equal(h.state.translationState, 'pending');
-  completions.get('new-preference-source')(sourcePayload('New original', 'new-preference-source', 'ready'));
-  await flush();
-  assert.equal(h.state.lyrics[0].text, 'New original');
-  assert.equal(h.state.translationState, 'ready');
-  h.unmount(); assert.equal(clock.timers.size, 0);
-});
-
-test('an active translation submission uses its response without polling the saved lyrics', async () => {
-  const clock = createFakeTimerClock(Date.now());
-  let complete;
-  const h = createHarness({ clock, completeTranslation: () => new Promise(resolve => { complete = resolve; }) });
-  h.state.translationEnabled = true;
-  h.render();
-  h.requests[0].resolve({ status: 200, json: async () => sourcePayload('Original', 'native-translation', 'idle') });
-  await flush(); h.render(); h.render();
-  assert.equal(h.state.translationState, 'pending');
-  await clock.advance(6000); await flush();
-  assert.equal(h.requests.length, 1);
-  assert.deepEqual(h.translationRequests, [{ songId: 'first', ref: 'native-translation' }]);
-  complete(sourcePayload('Original', 'native-translation', 'ready'));
-  await flush();
-  assert.equal(h.state.translationState, 'ready');
-  assert.equal(h.state.lyrics[0].translation, 'Current translation');
-  h.unmount(); assert.equal(clock.timers.size, 0);
-});
-
-test('a retained show-translation preference requests the selected source through its signed result', async () => {
-  const harness = createHarness();
-  harness.state.translationEnabled = true;
-  harness.render();
-  harness.requests[0].resolve({ status: 200, json: async () => ({ ok: true, data: {
-    version: 2, source: 'plugin:example', sourceId: 'example', resultRef: 'opaque-source-result',
-    format: 'lrc', syncMode: 'line', lines: [{ time: 0, text: 'Original lyrics' }],
-    translation: { supported: true, state: 'idle', lines: [] }, translationAvailable: false,
-  } }) });
-  await flush();
-  harness.render();
-  await flush();
-  assert.deepEqual(harness.translationRequests, [{ songId: 'first', ref: 'opaque-source-result' }]);
-  assert.equal(harness.state.translationState, 'pending');
-  harness.render();
-  assert.equal(harness.translationRequests.length, 1);
-  harness.unmount();
 });
 
 test('showing translation does not request a source that declares no capability', async () => {

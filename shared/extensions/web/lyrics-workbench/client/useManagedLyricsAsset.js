@@ -1,5 +1,5 @@
 import React from 'react';
-import { t } from "@flaretune/plugin-sdk";
+import { t } from '../../../../../client/src/i18n/index.js';
 
 export function unwrapManagedLyricsAsset(response) {
   const data = response?.data || null;
@@ -120,29 +120,22 @@ export function useManagedLyricsAsset({ host, api, songId, enabled }) {
       if (!current()) return false;
       const message = isConflict(error) && conflictMessage
         ? conflictMessage : errorMessage(error, '更新歌词文件失败');
-      if (isConflict(error)) await load({ quiet: true });
+      const latest = isConflict(error) ? await load({ quiet: true }) : null;
       if (!current()) return false;
       setState(value => ({ ...value, error: message })); notify(message);
-      return isConflict(error) ? conflictResult : false;
+      if (!isConflict(error)) return false;
+      return typeof conflictResult === 'function' ? conflictResult(latest) : conflictResult;
     } finally {
       owner.saving = false;
       if (current()) setState(value => ({ ...value, saving: false }));
     }
   }, [current, load, notify, owner, refreshPlayback]);
   return { ...state, isAiCompleting, load,
-    updateOffset: offsetMs => runMutation(() => api.updateLyricsOffset(songId, { offsetMs, etag: state.etag }), t('歌词偏移已设为 {p0}ms', { p0: offsetMs })),
-    shiftTimeline: deltaMs => runMutation(() => api.shiftLyricsTimeline(songId, { deltaMs, etag: state.etag }), '已将位移写入当前歌词时间轴'),
-    saveDocument: (lines, baselineEtag = state.etag, aiReceipt = null, translationLanguage = null, options = {}) => runMutation(
-      () => api.saveLyricsDocument(songId, { lines, etag: baselineEtag, aiReceipt, translationLanguage, ...options }),
-      '共享歌词已更新', { conflictResult: 'conflict', conflictMessage: '共享歌词已在别处更新，草稿已保留。' }),
-    importLrc: lrc => runMutation(() => api.importLyricsLrc(songId, { lrc, etag: state.etag }), 'LRC 已导入为当前歌词'),
-    restoreBackup: asset => runMutation(() => api.restoreLyricsBackup(songId, { asset, etag: state.etag }), '歌词备份已恢复'),
-    completeTranslation: async () => {
-      const saved = await runMutation(() => api.completeLyricsTranslation(songId), 'AI 处理已提交', { refreshPlayer: false });
-      if (saved && current()) startPolling();
-      return saved;
-    },
-    clearTranslation: () => runMutation(() => api.clearLyricsTranslation(songId, state.etag), '译文已清除'),
-    reset: () => runMutation(() => api.resetLyrics(songId, state.etag), '歌词文件已重置'),
+    saveTimeline: (deltaMs, baselineEtag = state.etag) => runMutation(
+      () => api.saveLyricsTimeline(songId, { deltaMs, etag: baselineEtag }),
+      '共享歌词已更新', { conflictResult: latest => ({ status: 'conflict', latest }), conflictMessage: '共享歌词已在别处更新，草稿已保留。' }),
+    saveDocument: (lines, baselineEtag = state.etag, translationLanguage = null, options = {}) => runMutation(
+      () => api.saveLyricsDocument(songId, { lines, etag: baselineEtag, translationLanguage, ...options }),
+      '共享歌词已更新', { conflictResult: latest => ({ status: 'conflict', latest }), conflictMessage: '共享歌词已在别处更新，草稿已保留。' }),
   };
 }

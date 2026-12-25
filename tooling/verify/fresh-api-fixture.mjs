@@ -78,7 +78,6 @@ async function login(env, username, password) {
   const { data } = await res.json();
   return {
     cookie,
-    csrfToken: data.csrfToken,
     accountId: data.user.accountId,
     mustChangePassword: data.mustChangePassword,
   };
@@ -89,7 +88,6 @@ function headersFor(session, overrides = {}) {
     Cookie: session.cookie,
     Origin: origin,
     'X-Requested-With': 'FlareTune',
-    'X-CSRF-Token': session.csrfToken,
     'X-FlareTune-Expected-Account': session.accountId,
     'Content-Type': 'application/json',
     ...overrides,

@@ -58,12 +58,14 @@ test('a staged upgrade can be retried around an old client play without replacin
   for (const n of [6, 6, 7, 8]) db.exec(sql.get(n));
   const afterCore = stable();
   assert.deepEqual(afterCore, before);
-  const later = [...sql.keys()].filter(n => n > 8).sort((a, b) => a - b);
+  const later = [...sql.keys()].filter(n => n > 8 && n < 15).sort((a, b) => a - b);
   for (const n of later) db.exec(sql.get(n));
   const afterSeed = stable();
   // Seeding new source extension rows (e.g. 0010 kugou) increments catalog_sync once; re-running must be idempotent.
   for (const n of later) db.exec(sql.get(n));
   assert.deepEqual(stable(), afterSeed);
+  // Apply one-shot schema migration 0015 once and verify upgraded schema matches BASELINE_STATEMENTS.
+  if (sql.has(15)) db.exec(sql.get(15));
   assert.equal(db.prepare('SELECT COUNT(*) n FROM member_history').get().n, 1);
   assert.equal(db.prepare('SELECT SUM(play_count) n FROM member_track_plays').get().n, 3);
   assert.deepEqual(db.prepare(`SELECT name FROM sqlite_schema WHERE name IN ('member_source_connections',

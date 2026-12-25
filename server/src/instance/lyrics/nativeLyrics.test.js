@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { csrfTokenForSession, hashPassword, randomSessionToken, tokenDigest } from '../../auth/local/crypto.js';
+import { hashPassword, randomSessionToken, tokenDigest } from '../../auth/local/crypto.js';
 import { isLyricSourceId } from '../../../../shared/lyricSources.js';
 import { applyTrackLyricCandidate, previewTrackLyrics, readLyricWorkspace, readTrackLyrics,
   rescrapeTrackLyrics, saveTrackLyrics, translateTrackLyrics } from '../freshLyrics.js';
@@ -471,7 +471,8 @@ test('native calibration preserves word precision and wording and rejects stale 
   assert.ok(Math.abs(phrase.words[0].startTime - 1.248456) < 1e-12);
   assert.ok(Math.abs(phrase.words[0].endTime - 2.470678) < 1e-12);
   await assert.rejects(() => saveTrackLyrics(first, trackId, { deltaMs: 100, etag: firstSave.etag }), { code: 'LYRIC_RESULT_CHANGED' });
-  await assert.rejects(() => saveTrackLyrics(first, trackId, { deltaMs: -2000, etag: shifted.etag }), { code: 'LYRIC_TIMELINE_OUT_OF_RANGE' });
+  const clamped = await saveTrackLyrics(first, trackId, { deltaMs: -2000, etag: shifted.etag });
+  assert.equal(clamped.lines[0].time, 0, 'negative shift near 0s clamps safely instead of throwing 422');
 });
 
 test('older YouTube files expose standardized intervals without publication, and manual edits preserve intervals', async t => {
@@ -557,9 +558,8 @@ test('member mutation routes protect the old file and apply the selected candida
   sqlite.prepare("UPDATE tracks SET artist_display = 'Artist', duration_sec = 40 WHERE id = ?").run(trackId);
   first.db.batch = () => { throw new Error('fixture does not use D1 batch writes'); };
   const token = randomSessionToken();
-  const csrf = await csrfTokenForSession(token);
   const original = await saveTrackLyrics(first, trackId, { ...newRevision, lines: timed });
-  sqlite.prepare("UPDATE account_sessions SET token_hash = ?, csrf_token = ? WHERE account_id = 'reader'").run(await tokenDigest(token), csrf);
+  sqlite.prepare("UPDATE account_sessions SET token_hash = ? WHERE account_id = 'reader'").run(await tokenDigest(token));
   const baseline = { expectedRevision: original.revision, recordingVersion: original.recordingVersion, etag: original.etag };
   const candidates = [
     { id: 71, trackName: 'Fixture', artistName: 'Artist', duration: 40, syncedLyrics: '[00:01.00]Highest-ranked lyric' },
@@ -578,10 +578,10 @@ test('member mutation routes protect the old file and apply the selected candida
     }), { ...first.env, DB: first.db });
   }
   const post = (path, body, headers, id = trackId) => request(`/api/tracks/${id}/lyrics/${path}`, headers, body);
-  const session = { Cookie: `__Host-ft_session=${token}`, 'X-CSRF-Token': csrf };
+  const session = { Cookie: `__Host-ft_session=${token}` };
   const selection = { source: 'lrclib', providerLyricId: '72' };
   assert.equal((await post('rescrape', baseline)).status, 401);
-  assert.equal((await post('candidates/apply', { ...baseline, ...selection }, { ...session, 'X-CSRF-Token': 'wrong' })).status, 403);
+  assert.equal((await post('candidates/apply', { ...baseline, ...selection }, { ...session, Origin: 'https://evil.example' })).status, 403);
   const otherTrack = 'trk_youtube_dQw4w9WgXcQ';
   sqlite.prepare(`INSERT INTO tracks (id, source, source_id, recording_version, title, source_verified_at, created_at, updated_at)
     VALUES (?, 'youtube', 'dQw4w9WgXcQ', 'foreign-1', 'Other fixture', ?, ?, ?)` ).run(otherTrack, stamp, stamp, stamp);

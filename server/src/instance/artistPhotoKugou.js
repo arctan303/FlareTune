@@ -116,7 +116,7 @@ export async function findKugouArtistPhotos(fetcher, name, { titles = [], exactA
     const url = kugouImageUrl(photo.file);
     return url ? [{ type: photo.type, url, date: url.pathname.split('/').at(-2) }] : [];
   });
-  if (auto) pictures.sort((a, b) => b.type - a.type || b.date.localeCompare(a.date));
+  pictures.sort((a, b) => b.type - a.type || b.date.localeCompare(a.date));
   const urls = new Map();
   for (const { url } of pictures) {
     urls.set(url.href, url);

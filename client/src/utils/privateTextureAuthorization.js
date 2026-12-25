@@ -1,5 +1,5 @@
 export function isTextureAuthorized(coverUrl, routeRevision, authorization, registry) {
-  if (!registry.isPrivateMediaUrl(coverUrl)) return true;
+  if (!registry.isPrivateMediaUrl(coverUrl) || !registry.shouldLoadPrivately(coverUrl)) return true;
   return authorization?.coverUrl === coverUrl
     && authorization.routeRevision === routeRevision
     && Boolean(authorization.source)

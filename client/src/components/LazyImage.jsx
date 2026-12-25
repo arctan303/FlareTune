@@ -52,10 +52,6 @@ export default function LazyImage({ src, alt = t('专辑封面'), className = ''
 
         const cachedSrc = imageLoadRegistry.getReadySource(requestedSrc, fallback);
         if (cachedSrc === fallback && requestedSrc !== fallback) onSourceError?.(requestedSrc);
-        if (imageLoadRegistry.isPrivateMediaUrl(requestedSrc) && !imageLoadRegistry.shouldLoadPrivately(requestedSrc)) {
-            setImageState({ requestedSrc, displaySrc: null, status: 'loading', reveal: false });
-            return undefined;
-        }
         if (imageLoadRegistry.shouldLoadPrivately(requestedSrc) && !cachedSrc) {
             let cancelled = false;
             setImageState((current) => current.requestedSrc === requestedSrc

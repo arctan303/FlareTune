@@ -7,7 +7,6 @@ import { resolveCoverUrl } from '../utils.js';
 import { entityName, identitySummary, sourceLabel } from '../utils/catalogIdentity.js';
 import PrivateCoverImage from './PrivateCoverImage.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
-import { SettingsInput } from './SettingsReadOnly.jsx';
 import SelectControl from './SelectControl.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 
@@ -125,8 +124,8 @@ export default function CatalogEntityList({ kind, fixedSource = '', sources = nu
   return <div className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center gap-2">
       <form onSubmit={search} className="flex min-w-0 flex-1 basis-52 items-center gap-2">
-        <SettingsInput type="search" className="settings-field min-w-0 flex-1" value={query} maxLength={256}
-          aria-label={searchLabel} placeholder={searchLabel} allowInReadOnly onChange={event => setQuery(event.target.value)} />
+        <input type="search" className="settings-field min-w-0 flex-1" value={query} maxLength={256}
+          aria-label={searchLabel} placeholder={searchLabel} onChange={event => setQuery(event.target.value)} />
         <SettingsButton type="submit" aria-label={t('搜索')} title={t('搜索')}><Search size={16} /></SettingsButton>
       </form>
       {!fixedSource && <SelectControl className="settings-field w-auto max-w-full" aria-label={t('曲库源')}
@@ -141,11 +140,11 @@ export default function CatalogEntityList({ kind, fixedSource = '', sources = nu
         </SettingsButton>
       )}
       {!quickCreate && onCreate && (!page.source || page.source === 'all' || page.source === 'local') &&
-        <SettingsButton readOnlyAction onClick={() => onCreate(query.trim())}>
+        <SettingsButton onClick={() => onCreate(query.trim())}>
         {scopedCreateLabel}
       </SettingsButton>}
       {quickCreate && !trimmedQuery && !inlineCreateOpen && (
-        <SettingsButton readOnlyAction onClick={() => { setInlineCreateOpen(true); setInlineCreateName(''); setCreateError(''); }}>
+        <SettingsButton onClick={() => { setInlineCreateOpen(true); setInlineCreateName(''); setCreateError(''); }}>
           {createLabel}
         </SettingsButton>
       )}
@@ -153,7 +152,7 @@ export default function CatalogEntityList({ kind, fixedSource = '', sources = nu
     {quickCreate && inlineCreateOpen && !trimmedQuery && (
       <form onSubmit={event => { event.preventDefault(); event.stopPropagation(); void handleQuickCreate(inlineCreateName); }}
         className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5">
-        <SettingsInput className="settings-field min-w-0 flex-1" autoFocus maxLength={256}
+        <input className="settings-field min-w-0 flex-1" autoFocus maxLength={256}
           aria-label={kind === 'artists' ? t('歌手名称') : t('专辑名称')}
           placeholder={kind === 'artists' ? t('歌手名称') : t('专辑名称')}
           value={inlineCreateName} disabled={creatingQuick}
@@ -201,7 +200,7 @@ export default function CatalogEntityList({ kind, fixedSource = '', sources = nu
             <CatalogIdentity item={item} kind={kind} disambiguate={(nameCounts.get(key) || 0) > 1} shortSource />
             <ChevronRight size={16} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
           </button>
-          {manageAlbums && <SettingsButton variant="quiet" readOnlyAction
+          {manageAlbums && <SettingsButton variant="quiet"
             onClick={() => onManageAlbums(item)}>{t('管理专辑')}</SettingsButton>}
         </div>;
       })}

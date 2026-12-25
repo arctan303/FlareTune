@@ -28,12 +28,10 @@ export async function resolveSongs(songIds, {
   if (typeof fetchImpl !== 'function') throw new Error('歌曲解析服务不可用');
 
   const resolvedApiBase = apiBase ?? getApiBaseUrl();
-  const csrfToken = useUIStore.getState().authSession?.csrfToken;
   const response = await authenticatedFetch(`${resolvedApiBase}/api/tracks/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'FlareTune',
-      ...(expectedAccountId ? { 'X-FlareTune-Expected-Account': expectedAccountId } : {}),
-      ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) },
+      ...(expectedAccountId ? { 'X-FlareTune-Expected-Account': expectedAccountId } : {}) },
     credentials: 'include',
     body: JSON.stringify({ trackIds: normalizedIds }),
     signal,

@@ -83,7 +83,7 @@ export default function CatalogSourcesSettings({ session, onUpload, onOpenConfig
             </SettingsButton>
           )}
           {(selected === 'all' || selected === 'local') && sources.some(item => item.id === 'local') &&
-            <SettingsButton variant="primary" onClick={onUpload} readOnlyAction>
+            <SettingsButton variant="primary" onClick={onUpload}>
               <Upload size={15} aria-hidden="true" />{t('上传歌曲')}
             </SettingsButton>}
         </SettingsActions>}

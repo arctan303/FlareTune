@@ -18,9 +18,9 @@ test('instance state only opens app after ready and normal authenticated session
   assert.equal(screenFor(ready, normalizeSession({ authenticated: true })), 'login');
 });
 
-test('validated local account maps into shell auth without OAuth fields', () => {
+test('validated local account maps into shell auth without OAuth or CSRF fields', () => {
   const session = normalizeSession({ authenticated: true, mustChangePassword: false, user, csrfToken: 'csrf' });
-  assert.deepEqual(toShellAuthSession(session), { authenticated: true, user: { ...user, uiLanguage: 'auto' }, initialized: true, csrfToken: 'csrf', error: null });
+  assert.deepEqual(toShellAuthSession(session), { authenticated: true, user: { ...user, uiLanguage: 'auto' }, initialized: true, error: null });
   assert.equal(normalizeSession({ authenticated: true, user: { ...user, uiLanguage: 'en' } }).user.uiLanguage, 'en');
   for (const uiLanguage of ['es', 'fr', 'de', 'pt-BR']) {
     assert.equal(normalizeSession({ authenticated: true, user: { ...user, uiLanguage } }).user.uiLanguage, 'en');

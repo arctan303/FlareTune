@@ -22,11 +22,6 @@ export function HistoryImage({ src, isStaged, onReady, onError }) {
 
   React.useEffect(() => {
     if (!visible) return undefined;
-    if (imageLoadRegistry.isPrivateMediaUrl(src) && !imageLoadRegistry.shouldLoadPrivately(src)) {
-      setSource({ requested: src, display: null });
-      if (isStaged) onErrorRef.current?.();
-      return undefined;
-    }
     if (!imageLoadRegistry.shouldLoadPrivately(src)) {
       setSource({ requested: src, display: src });
       return undefined;

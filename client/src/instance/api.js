@@ -1,4 +1,5 @@
 import { runtimeFetch } from '../services/runtimeFetch.js';
+import { buildAuthHeaders } from '../services/apiRequest.js';
 import { normalizeInstanceStatus, normalizeSession } from './state.js';
 import { D1_QUOTA_CODE, observeD1Quota, quotaRetryAt } from '../services/d1Quota.js';
 
@@ -11,17 +12,11 @@ export class InstanceApiError extends Error {
   }
 }
 
-export async function instanceRequest(path, { method = 'GET', body, csrfToken, expectedAccountId, signal,
+export async function instanceRequest(path, { method = 'GET', body, expectedAccountId, signal,
   fetchImpl = runtimeFetch } = {}) {
   const url = `/api/${path}`;
   if (method === 'GET' && quotaRetryAt(url)) throw new InstanceApiError(503, D1_QUOTA_CODE);
-  const headers = { Accept: 'application/json' };
-  if (expectedAccountId) headers['X-FlareTune-Expected-Account'] = expectedAccountId;
-  if (method !== 'GET') {
-    headers['Content-Type'] = 'application/json';
-    headers['X-Requested-With'] = 'FlareTune';
-    if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-  }
+  const headers = buildAuthHeaders({ method, expectedAccountId });
   let response;
   try {
     response = await fetchImpl(url, {
@@ -52,7 +47,7 @@ export async function instanceRequest(path, { method = 'GET', body, csrfToken, e
 }
 
 export const getInstanceStatus = (fetchImpl, signal) => instanceRequest('instance/status', { fetchImpl, signal }).then(normalizeInstanceStatus);
-export const getAdminMigrationStatus = (csrfToken, fetchImpl) => instanceRequest('admin/system/migration', { csrfToken, fetchImpl });
+export const getAdminMigrationStatus = (fetchImpl) => instanceRequest('admin/system/migration', { fetchImpl });
 
 // A probe may refresh the HttpOnly cookie. Abort pending probes when changing credentials.
 let probeController;
@@ -68,7 +63,7 @@ export async function getSession(fetchImpl) {
     const data = await instanceRequest('auth/session', { fetchImpl, signal });
     signal.throwIfAborted();
     const session = normalizeSession(data);
-    if (data?.authenticated !== false && (!session.authenticated || !session.csrfToken)) {
+    if (data?.authenticated !== false && !session.authenticated) {
       throw new InstanceApiError(502, 'invalid_response');
     }
     return session;
@@ -80,25 +75,24 @@ export async function getSession(fetchImpl) {
   }
 }
 
-export const verifySetupSecret = (body, fetchImpl) => instanceRequest('auth/verify-setup', { method: 'POST', body, fetchImpl });
 export const setupInstance = (body, fetchImpl) => instanceRequest('auth/setup', { method: 'POST', body, fetchImpl });
 export const verifyMaintenanceSecret = (body, fetchImpl) => instanceRequest('instance/verify-maintenance', { method: 'POST', body, fetchImpl });
 export const runMaintenanceUpgrade = (body, fetchImpl) => instanceRequest('instance/upgrade', { method: 'POST', body, fetchImpl });
-export const runAdminMigration = (csrfToken, fetchImpl) => instanceRequest('admin/system/migration', {
-  method: 'POST', body: {}, csrfToken, fetchImpl,
+export const runAdminMigration = (fetchImpl) => instanceRequest('admin/system/migration', {
+  method: 'POST', body: {}, fetchImpl,
 });
 function changeCredentials(path, options) {
   cancelSessionProbes();
   return instanceRequest(path, options).finally(cancelSessionProbes);
 }
 export const login = (body, fetchImpl) => changeCredentials('auth/login', { method: 'POST', body, fetchImpl });
-export const logout = (csrfToken, fetchImpl) => changeCredentials('auth/logout', { method: 'POST', body: {}, csrfToken, fetchImpl });
-export const changePassword = (body, csrfToken, fetchImpl) => changeCredentials('auth/change-password', { method: 'POST', body, csrfToken, fetchImpl });
-export const updateOwnProfile = (body, csrfToken, accountId, fetchImpl) => instanceRequest('account/profile', {
-  method: 'PATCH', body, csrfToken, expectedAccountId: accountId, fetchImpl,
+export const logout = (fetchImpl) => changeCredentials('auth/logout', { method: 'POST', body: {}, fetchImpl });
+export const changePassword = (body, fetchImpl) => changeCredentials('auth/change-password', { method: 'POST', body, fetchImpl });
+export const updateOwnProfile = (body, accountId, fetchImpl) => instanceRequest('account/profile', {
+  method: 'PATCH', body, expectedAccountId: accountId, fetchImpl,
 });
-export const updateOwnUiLanguage = (uiLanguage, csrfToken, accountId, fetchImpl) => instanceRequest('account/ui-language', {
-  method: 'PATCH', body: { uiLanguage }, csrfToken, expectedAccountId: accountId, fetchImpl,
+export const updateOwnUiLanguage = (uiLanguage, accountId, fetchImpl) => instanceRequest('account/ui-language', {
+  method: 'PATCH', body: { uiLanguage }, expectedAccountId: accountId, fetchImpl,
 });
 
 export function messageForError(error, context = 'request') {

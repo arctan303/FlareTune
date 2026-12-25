@@ -33,8 +33,8 @@ function fixture(t) {
       VALUES (?, ?, ?, 'member', ?, ?)`).run(id, id, id, stamp, stamp);
     sqlite.prepare(`INSERT INTO account_credentials(account_id, kdf, kdf_iterations, salt, password_hash, updated_at)
       VALUES (?, 'fixture', 1, 'salt', 'hash', ?)`).run(id, stamp);
-    sqlite.prepare(`INSERT INTO account_sessions(token_hash, account_id, csrf_token, mode, created_at, expires_at)
-      VALUES (?, ?, 'csrf', 'normal', ?, '2099-01-01T00:00:00.000Z')`).run(`${id}-key`, id, stamp);
+    sqlite.prepare(`INSERT INTO account_sessions(token_hash, account_id, mode, created_at, expires_at)
+      VALUES (?, ?, 'normal', ?, '2099-01-01T00:00:00.000Z')`).run(`${id}-key`, id, stamp);
     sqlite.prepare(`INSERT INTO member_playlists(id, account_id, kind, name, created_at, updated_at)
       VALUES (?, ?, 'favorite', 'Favorites', ?, ?)`).run(`fav_${id}`, id, stamp, stamp);
   }

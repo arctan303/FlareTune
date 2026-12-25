@@ -36,7 +36,7 @@ function ServiceSettings({ session, sourcesOnly = false, children }) {
       {t('操作未完成，请重试。')}
       <SettingsButton onClick={() => void policyResource.refresh().catch(() => {})}>{t('重试')}</SettingsButton>
     </div>}
-    <LyricSourcesSettings options={{ expectedAccountId: accountId, csrfToken: session.csrfToken }}
+    <LyricSourcesSettings options={{ expectedAccountId: accountId }}
       onlineEnabled={policyResource.data?.value.onlineEnabled === true} />
   </>;
 
@@ -99,7 +99,7 @@ export default function SettingsView({ route, section, themePreference = 'system
     setLanguageBusy(true);
     setLanguageError('');
     try {
-      await updateOwnUiLanguage(nextLanguage, authSession.csrfToken, user.accountId);
+      await updateOwnUiLanguage(nextLanguage, user.accountId);
       if (useUIStore.getState().authSession?.user?.accountId !== user.accountId) return;
       setAuthSession((current) => current.user?.accountId === user.accountId
         ? { ...current, user: { ...current.user, uiLanguage: nextLanguage } } : current);
@@ -136,7 +136,6 @@ export default function SettingsView({ route, section, themePreference = 'system
                   <SelectControl
                     className="max-w-full"
                     aria-label={t("外观模式")}
-                    allowInReadOnly
                     value={themePreference}
                     onChange={(event) => selectTheme?.(event.target.value)}
                   >

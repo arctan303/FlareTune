@@ -1,7 +1,6 @@
 import { createAccountPlaylist, readAccountPlaylist, updateAccountPlaylist } from '../freshLibrary.js';
 import { reject, required } from '../../subsonic/response.js';
 import { audioTrack, subsonicSong } from './catalog.js';
-import { subsonicPlaylistWriteScope } from './credentials.js';
 
 export const playlistEndpoints = new Set([
   'getPlaylists', 'getPlaylist', 'getPlaylist2', 'createPlaylist', 'updatePlaylist', 'deletePlaylist',
@@ -69,7 +68,14 @@ export async function handlePlaylist(method, params, db, account) {
   }
   if (method === 'getPlaylist' || method === 'getPlaylist2') return playlistDetails(db, account, required(params, 'id'));
 
-  const scope = { protocolScope: subsonicPlaylistWriteScope(account) };
+  const scope = {
+    protocolScope: {
+      accountId,
+      predicate: `EXISTS (SELECT 1 FROM accounts a JOIN subsonic_credentials s USING (account_id)
+        WHERE a.account_id = ? AND a.status = 'active' AND s.enabled = 1)`,
+      bindings: () => [accountId],
+    },
+  };
   const session = { account };
   if (method === 'createPlaylist' && !params.has('playlistId')) {
     const ids = await localIds(db, unique(params.getAll('songId')));

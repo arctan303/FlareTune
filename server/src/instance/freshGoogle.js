@@ -1,6 +1,6 @@
-import { csrfTokenForSession, randomSessionToken, tokenDigest, verifyPassword } from '../auth/local/crypto.js';
+import { randomSessionToken, tokenDigest } from '../auth/local/crypto.js';
 import { consumeAuthAttempt } from '../auth/local/rateLimit.js';
-import { clearSessionCookie, NORMAL_SESSION_MS, sessionCookie, tokenFromCookie } from '../auth/local/sessionCookie.js';
+import { NORMAL_SESSION_MS, sessionCookie, tokenFromCookie } from '../auth/local/sessionCookie.js';
 import { isUsableCredentialMaterial, PASSWORD_KDF_MIN_ITERATIONS, PASSWORD_KDF_ROUNDS, PASSWORD_KDF_VERSION } from './credentialFormat.js';
 import { InstanceRequestError } from './freshAuth.js';
 import { readFreshAvatarSlot } from './freshAccountAvatar.js';
@@ -93,13 +93,11 @@ async function limit(request, ctx) {
   if (!result.allowed) throw new InstanceRequestError('RATE_LIMITED', 429, 'Too many attempts');
 }
 
-async function requireCurrentPassword(ctx, body) {
-  if (Object.keys(body).some(key => key !== 'currentPassword')) throw badRequest();
+async function loadCurrentCredential(ctx, body) {
+  if (body && typeof body === 'object' && Object.keys(body).length > 0) throw badRequest();
   const row = await stmt(ctx.db, `SELECT c.* FROM account_credentials c WHERE c.account_id = ? AND ${liveSession}`,
     ctx.session?.account?.accountId ?? '', ...sessionArgs(ctx.session)).first();
-  if (!await verifyPassword(body.currentPassword, passwordMaterial(row))) {
-    throw new InstanceRequestError('UNAUTHORIZED', 401, 'Invalid credentials');
-  }
+  if (!row) throw new InstanceRequestError('UNAUTHORIZED', 401, 'Invalid session');
   return row;
 }
 
@@ -108,7 +106,7 @@ async function createAuthorization(request, ctx, config, mode, { body, challenge
   if ((!config.enabled && mode !== 'bind') || !await googleConfigReady(config, ctx.env, requestOrigin)) throw unavailable();
   if (request.method === 'GET' && !trustedNavigation(request)) throw forbidden();
   await limit(request, { ...ctx, session: mode === 'bind' ? ctx.session : null });
-  const owner = mode === 'bind' ? await requireCurrentPassword(ctx, body) : null;
+  const owner = mode === 'bind' ? await loadCurrentCredential(ctx, body) : null;
   const now = Date.now();
   const state = randomSessionToken(), browser = randomSessionToken(), verifier = randomSessionToken(), nonce = randomSessionToken();
   const [stateHash, browserHash, url] = await Promise.all([tokenDigest(state), tokenDigest(browser), authorizationUrl(config, state, nonce, verifier)]);
@@ -163,14 +161,14 @@ async function activeGoogleAccount(db, sub) {
 
 async function issueSession(ctx, row, config) {
   const token = randomSessionToken();
-  const [hash, csrfToken] = await Promise.all([tokenDigest(token), csrfTokenForSession(token)]);
+  const hash = await tokenDigest(token);
   const now = Date.now(), expiresAt = now + NORMAL_SESSION_MS;
-  const inserted = await stmt(ctx.db, `INSERT INTO account_sessions(token_hash, account_id, csrf_token, mode, created_at, expires_at)
-    SELECT ?, a.account_id, ?, 'normal', ?, ? FROM ${googleAccountJoins}
+  const inserted = await stmt(ctx.db, `INSERT INTO account_sessions(token_hash, account_id, mode, created_at, expires_at)
+    SELECT ?, a.account_id, 'normal', ?, ? FROM ${googleAccountJoins}
     WHERE ${googleAccountGuard} AND ${configurationCurrent} RETURNING account_id`,
-    hash, csrfToken, iso(now), iso(expiresAt), ...masterArgs(row), GOOGLE_SETTING, config.revision).first();
+    hash, iso(now), iso(expiresAt), ...masterArgs(row), GOOGLE_SETTING, config.revision).first();
   if (!inserted) throw failed();
-  return { token, expiresAt, csrfToken, authenticated: true, mustChangePassword: false, user: account(row) };
+  return { token, expiresAt, authenticated: true, mustChangePassword: false, user: account(row) };
 }
 
 async function issueHandoff(request, ctx, config, row, tx, signedIn) {
@@ -261,18 +259,19 @@ async function accountGoogleStatus(request, ctx, config) {
 
 async function unlinkGoogle(request, ctx, success) {
   await limit(request, ctx);
-  const credential = await requireCurrentPassword(ctx, await readBoundedJson(request));
+  const credential = await loadCurrentCredential(ctx, await readBoundedJson(request));
+  if (!isUsableCredentialMaterial(passwordMaterial(credential))) {
+    throw new InstanceRequestError('LOCAL_PASSWORD_REQUIRED', 409, 'A local password is required before unlinking Google');
+  }
   const { accountId } = ctx.session.account;
-  const time = iso();
   const [removed] = await ctx.db.batch([
     stmt(ctx.db, `DELETE FROM account_google_links WHERE account_id = ? AND ${liveSession}
       AND EXISTS (SELECT 1 FROM account_credentials WHERE account_id = ? AND password_hash = ? AND salt = ?)
       RETURNING account_id`, accountId, ...sessionArgs(ctx.session), accountId, credential.password_hash, credential.salt),
-    stmt(ctx.db, `UPDATE account_sessions SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL AND changes() = 1`, time, accountId),
     stmt(ctx.db, 'DELETE FROM google_oauth_states WHERE account_id = ? AND changes() > 0', accountId),
   ]);
   if (!removed?.results?.length) throw conflict();
-  return success({}, 200, { 'Set-Cookie': clearSessionCookie({ secure: secure(request) }) });
+  return success({});
 }
 
 export async function handleFreshGoogle(request, ctx, success) {

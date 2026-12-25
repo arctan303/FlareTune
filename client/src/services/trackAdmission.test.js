@@ -4,7 +4,7 @@ import { createBackgroundModuleHarness } from '../test/fullscreenBackgroundHarne
 
 function load() {
   const state = {
-    session: { authenticated: true, user: { accountId: 'listener' }, csrfToken: 'csrf-token' },
+    session: { authenticated: true, user: { accountId: 'listener' } },
     requests: [],
     fail: false,
   };
@@ -157,7 +157,6 @@ test('admission requests are authenticated, idempotent per account and track, an
   const [path, options] = ui.state.requests[0];
   assert.equal(path, 'tracks/admit');
   assert.equal(options.method, 'POST');
-  assert.equal(options.csrfToken, 'csrf-token');
   assert.equal(options.expectedAccountId, 'listener');
   assert.deepEqual(JSON.parse(JSON.stringify(options.body)), { trackId: song.id });
 
@@ -166,7 +165,7 @@ test('admission requests are authenticated, idempotent per account and track, an
   assert.equal(ui.state.requests.length, 2);
 
   resetTrackAdmissionSession();
-  ui.state.session = { authenticated: true, user: { accountId: 'listener' }, csrfToken: 'csrf-token' };
+  ui.state.session = { authenticated: true, user: { accountId: 'listener' } };
   ui.state.fail = true;
   assert.equal(await requestTrackAdmission(song, { request: ui.state.request }), null);
   ui.state.fail = false;

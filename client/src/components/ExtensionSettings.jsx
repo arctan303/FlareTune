@@ -2,10 +2,7 @@ import React from 'react';
 import { Settings2 } from 'lucide-react';
 import { t, useLocale } from '../i18n/index.js';
 import { YOUTUBE_CONTENT_LOCALES } from '../../../shared/youtubeContentLocales.js';
-import { instanceRequest } from '../instance/api.js';
-import { useSettingsResource } from '../hooks/useSettingsResource.js';
-import { applySourceStatus } from '../services/sourceAvailability.js';
-import { notifyMusicSourcesChanged } from '../services/musicSources.js';
+import { useSourceExtensionSettings } from '../hooks/useSourceExtensionSettings.js';
 import SettingsSection from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsControls.jsx';
@@ -22,62 +19,17 @@ function connectionLabel(status) {
 }
 
 export default function ExtensionSettings({ session, description }) {
-  const accountId = session.user.accountId;
-  const load = React.useCallback(signal => instanceRequest(youtubePath, { expectedAccountId: accountId, signal }), [accountId]);
-  const { data, loading, error: loadError, setData, refresh } = useSettingsResource(load);
-  const denied = loadError?.code === 'ACCOUNT_MISMATCH' || loadError?.status === 401 || loadError?.status === 403;
-  const status = denied ? null : data;
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState('');
   const [dialog, setDialog] = React.useState(null);
-  const inFlight = React.useRef(false);
-  const lastStatus = React.useRef(null);
-  const reload = () => refresh().catch(() => {});
-
-  React.useEffect(() => {
-    if (denied) {
-      lastStatus.current = null;
-      setData(null);
-      setDialog(null);
-      setError('无法读取 YouTube Music 状态。');
-      return;
-    }
-    if (!status) return;
-    applySourceStatus('youtube', status);
-    const previous = lastStatus.current;
-    lastStatus.current = status;
-    if (previous && (previous.epoch !== status.epoch || previous.connected !== status.connected
-      || previous.enabled !== status.enabled || previous.status !== status.status)) {
-      notifyMusicSourcesChanged('youtube-music');
-    }
-  }, [denied, status, setData]);
-
-  async function submit(path, body, method = 'POST', expectedRevision = status?.revision) {
-    if (!status || inFlight.current || loading) return;
-    inFlight.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      const updated = await instanceRequest(youtubePath + path, {
-        method,
-        body: { ...body, expectedRevision },
-        csrfToken: session.csrfToken,
-        expectedAccountId: accountId,
-      });
-      // 同步写入实时源状态，关闭源无需等弹窗保存或页面刷新即可置灰全站歌曲。
-      applySourceStatus('youtube', updated);
-      setData(updated);
-      return updated;
-    } catch (failure) {
-      const needsReload = failure.status === 409 || failure.status >= 500 || failure.status === 0;
-      setError(failure.status === 409 ? '状态已变更，请核对后重试。'
-        : failure.status === 429 ? '请稍后再检查授权。' : '操作暂时无法完成，请稍后重试。');
-      if (needsReload) void reload();
-    } finally {
-      setBusy(false);
-      inFlight.current = false;
-    }
-  }
+  const onDenied = React.useCallback(() => setDialog(null), []);
+  const { status, loading, loadError, denied, busy, error, setError, reload, submit } = useSourceExtensionSettings({
+    sourceId: 'youtube',
+    notifyId: 'youtube-music',
+    statusPath: youtubePath,
+    actionBasePath: youtubePath,
+    session,
+    readErrorMessage: '无法读取 YouTube Music 状态。',
+    onDenied,
+  });
 
   if (!status && loading) return <SettingsSkeleton cards={1} rows={2} />;
   const pending = status?.pending;

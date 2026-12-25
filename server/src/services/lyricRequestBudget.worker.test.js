@@ -10,7 +10,6 @@ test('workerd shares lyric search budgets across adapters and fresh operations o
     import { fetchLyricsDocumentWithFallback } from './server/src/services/lyricSourceLoader.js';
     import { listLyricsResolutionCandidates } from './server/src/services/lyricResolution.js';
     import { inspectLyricCandidates } from './server/src/services/lyricCandidateInspection.js';
-    import { fetchUpgradeDocument } from './server/src/services/lyricAssetUpgrade.js';
     const song = { id: 'budget-song', title: 'Song (feat. Guest)', artist: 'Artist / Singer', duration: 200.6 };
     const sources = Array.from({ length: 8 }, (_, index) => ({
       id: 'lyric_' + String(index + 1).repeat(32), name: 'Source ' + index, note: '',
@@ -26,9 +25,7 @@ test('workerd shares lyric search budgets across adapters and fresh operations o
       if (mode === '/inspect') return Response.json(await inspectLyricCandidates(song,
         sources.map(source => ({ source: source.id, providerLyricId: 'missing' })),
         { createProviderSnapshot: loader.createCandidateInspectionSnapshot }));
-      const task = mode === '/upgrade'
-        ? fetchUpgradeDocument(song, loader.fetchSourceDocument, { enabledSources: loader.enabledSources })
-        : fetchLyricsDocumentWithFallback('auto', song, loader.fetchSourceDocument, { enabledSources: loader.enabledSources });
+      const task = fetchLyricsDocumentWithFallback('auto', song, loader.fetchSourceDocument, { enabledSources: loader.enabledSources });
       ctx.waitUntil(task);
       return Response.json({ source: (await task)?.source });
     } };` }, bundle: true, write: false, format: 'esm', platform: 'browser' });
@@ -45,7 +42,7 @@ test('workerd shares lyric search budgets across adapters and fresh operations o
     },
   }] }));
   try {
-    for (const path of ['/auto', '/candidates', '/inspect', '/upgrade', '/auto']) {
+    for (const path of ['/auto', '/candidates', '/inspect', '/auto']) {
       calls.length = 0;
       const response = await mf.dispatchFetch('https://app.example.com' + path);
       assert.equal(response.status, 200);

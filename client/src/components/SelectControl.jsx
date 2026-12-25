@@ -1,7 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
-import { useSettingsReadOnly } from './SettingsReadOnly.jsx';
 
 const childArray = (children) => (React.Children?.toArray
   ? React.Children.toArray(children)
@@ -49,10 +48,8 @@ export const parseSelectItems = (children) => {
 };
 
 // Keeps the existing select callers and form values while sharing the visible UI.
-export default function SelectControl({ children, value, defaultValue, onChange, disabled, allowInReadOnly = false,
+export default function SelectControl({ children, value, defaultValue, onChange, disabled,
   className = '', name, id, form, menuAnchorRef, 'aria-label': label, 'aria-labelledby': labelledBy }) {
-  const readOnly = useSettingsReadOnly();
-  disabled = disabled || (readOnly && !allowInReadOnly);
   const { items, options } = parseSelectItems(children);
   const [localValue, setLocalValue] = React.useState(defaultValue ?? options[0]?.value ?? '');
   const selectedValue = String(value ?? localValue);

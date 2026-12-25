@@ -2,7 +2,7 @@ import { YouTubeError, safeText } from './core.js';
 import { normalizeNativeCueRange } from './timed-lyrics.js';
 import { isWholeLineMusicNote } from '../../utils/lyricDocument.js';
 import { isValidLyricTranslationTarget } from '../../../../shared/lyricSources.js';
-import { targetScriptEvidence } from '../../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js';
+import { targetScriptEvidence } from '../../../../shared/translationLanguages.js';
 
 export const MUSIC_IOS_PROFILE = Object.freeze({
   clientName: 'IOS_MUSIC',

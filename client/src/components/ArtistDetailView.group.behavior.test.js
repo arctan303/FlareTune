@@ -41,11 +41,18 @@ function groupFixture(options = {}) {
       './LazyImage.jsx': 'image', './TrackRow.jsx': 'track', './catalog/SongColumnShelf.jsx': 'shelf',
       './catalog/AlbumPreviewGrid.jsx': 'albums', './catalog/CatalogSkeleton.jsx': 'skeleton',
       './catalog/CatalogReadState.jsx': 'read-state',
-      './catalog/BatchSongBar.jsx': 'batch-bar', './ArtistPhotoMenu.jsx': 'artist-photo-menu',
+      './catalog/BatchSongBar.jsx': 'batch-bar', './ArtistMoreMenu.jsx': 'artist-photo-menu',
       './ArtistSourceFilterButton.jsx': 'source-filter',
       './catalog/InfiniteSongLoader.jsx': 'infinite-loader',
+      './ArtistPhotoCredit.jsx': {
+        default: 'photo-credit',
+        hasArtistPhotoCredit: photo => Boolean((photo?.source === 'kugou' ? '酷狗音乐' : photo?.credit) || photo?.license || photo?.pageUrl),
+      },
       './catalog/SectionHeading.jsx': 'heading', './PageBackButton.jsx': 'back',
-      '../personalLibrary.js': { libraryEntityReference },
+      '../personalLibrary.js': {
+        libraryEntityReference,
+        usePersonalLibrary: () => ({ data: options.libraryItems ? { items: options.libraryItems } : null }),
+      },
       '../utils.js': { hydrateSong: song => song, isPlayableSong: options.isPlayableSong || (() => true) },
       '../services/playerActions.js': { enqueueWithFeedback() {}, playShuffledWithFeedback() {} },
       '../store/useUIStore.js': { showToast() {}, useUIStore },
@@ -72,7 +79,7 @@ test('a group artist pages each source on the server and pins the filtered membe
   assert.equal(fixture.requests.length, 1);
   assert.equal(fixture.requests[0].key, GROUP_ID);
   assert.equal(fixture.requests[0].options.source, undefined);
-  assert.equal(fixture.requests[0].options.visit, false);
+  assert.equal(fixture.requests[0].options.visit, true);
   fixture.requests[0].resolve(groupProfile([localSong, kugouSong], { hasMore: true, nextCursor: 'all-2', total: 4 }));
   await flushBackgroundAsync();
 
@@ -235,4 +242,59 @@ test('all-unplayable artist songs hide play/shuffle menu entries and disable shu
   await flushBackgroundAsync();
   checkMenus(nodes(songs.render()));
   songs.unmount();
+});
+
+test('unmerged YouTube skips visit=1, 1-source group clears invalid filter, loadMore merges albums, and same-source pin prefers pinned member', async () => {
+  const yt = groupFixture();
+  yt.render({ artist: { id: 'art_youtube_UC1', name: 'YT Artist', source: 'youtube', view: 'overview' } });
+  assert.equal(yt.requests[0].options.visit, false, 'unmerged YouTube never sends visit=1');
+  yt.unmount();
+
+  const singleSourceGroup = groupFixture();
+  singleSourceGroup.render({ artist: { id: GROUP_ID, name: '周杰伦', view: 'overview', sourceFilter: 'kugou' } });
+  singleSourceGroup.requests[0].resolve({
+    ...groupProfile([localSong], { hasMore: false, total: 1 }),
+    sources: ['local'],
+    members: [localMember],
+  });
+  await flushBackgroundAsync();
+  const singleTree = singleSourceGroup.render();
+  assert.equal(nodes(singleTree).find(node => node.type === 'source-filter').props.value, 'all');
+  singleSourceGroup.unmount();
+
+  const memberA = { id: 'art_kugou_a', source: 'kugou', name: 'A', position: 0 };
+  const memberB = { id: 'art_kugou_b', source: 'kugou', name: 'B', position: 1 };
+  const multi = groupFixture({ libraryItems: [{ kind: 'artist', source: 'kugou', id: memberB.id }] });
+  multi.render({ artist: { id: GROUP_ID, name: 'AB', view: 'songs', sourceFilter: 'kugou' } });
+  multi.requests[0].resolve({
+    ...groupProfile([kugouSong], { hasMore: true, nextCursor: 'p2', total: 5, albums: [{ id: 'alb_1', source: 'kugou', title: 'Album 1' }] }),
+    sources: ['kugou'],
+    members: [memberA, memberB],
+  });
+  await flushBackgroundAsync();
+  let multiTree = multi.render();
+  assert.deepEqual({ ...nodes(multiTree).find(node => node.type === 'artist-photo-menu').props.libraryRef },
+    { kind: 'artist', source: 'kugou', id: memberB.id }, 'prefers the already-pinned same-source member');
+
+  const loader = nodes(multiTree).find(node => node.type === 'infinite-loader');
+  const paging = loader.props.onLoadMore();
+  await flushBackgroundAsync();
+  multi.requests[1].resolve({
+    id: GROUP_ID, songs: [kugouSong2], albums: [{ id: 'alb_2', source: 'kugou', title: 'Album 2' }],
+    hasMore: false, nextCursor: null, total: 2,
+  });
+  await paging;
+  await flushBackgroundAsync();
+  multiTree = multi.render();
+  const albums = nodes(multiTree).find(node => node.type === 'artist-photo-menu');
+  assert.ok(albums);
+  multi.unmount();
+
+  const noCredit = groupFixture();
+  noCredit.render({ artist: { id: GROUP_ID, name: '周杰伦', view: 'overview' } });
+  noCredit.requests[0].resolve(groupProfile([localSong], { hasMore: false, total: 1, photo: { source: 'upload', url: '/media/artist-photos/g?v=1' } }));
+  await flushBackgroundAsync();
+  const noCreditTree = noCredit.render();
+  assert.equal(nodes(noCreditTree).some(node => node.type === 'photo-credit'), false, 'upload photo without credit renders no empty capsule');
+  noCredit.unmount();
 });

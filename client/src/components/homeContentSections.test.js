@@ -24,12 +24,8 @@ test('homepage overview renders the four hero cards and preserves playback and n
 test('homepage shelf sections render properly while MainContent retains navigation orchestration', () => {
   const main = readSource('./MainContent.jsx');
   const overview = readSource('./HomeOverview.jsx');
-  const sections = readSource('./HomeCollectionSections.jsx');
 
   assert.match(main, /<HomeOverview/);
   assert.match(overview, /continue-listening-grid/);
-  assert.match(sections, /items\.map/);
-  assert.match(sections, /HorizontalScrollButtons/);
-  assert.match(sections, /ChevronRight/);
-  assert.doesNotMatch(`${overview}\n${sections}`, /\bfetch\s*\(/);
+  assert.doesNotMatch(overview, /\bfetch\s*\(/);
 });

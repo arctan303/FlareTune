@@ -295,3 +295,12 @@ html.dark .music-shell {
 .music-shell[data-motion-phase='drawer-transition'] .theme-drawer .lazy-image__asset.is-revealing {
   animation-play-state: paused !important;
 }
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

@@ -108,3 +108,16 @@ test('song menu opens immediately when a unified artist id is already present an
   assert.equal(failing.opened[0].id, undefined);
   failing.harness.unmount();
 });
+
+test('group artist on a song never inherits the song fallbackSource', async () => {
+  const groupId = 'art_grp_123e4567-e89b-42d3-a456-426614174000';
+  const ctx = fixture();
+  ctx.renderSong({
+    id: 'trk_kugou_9', title: 'Song', artist: '周杰伦', source: 'kugou',
+    artists: [{ id: groupId, name: '周杰伦', source: null }],
+  }).props.onClick({ stopPropagation() {} });
+  assert.equal(ctx.opened.length, 1);
+  assert.equal(ctx.opened[0].id, groupId);
+  assert.equal(ctx.opened[0].source, null);
+  ctx.harness.unmount();
+});

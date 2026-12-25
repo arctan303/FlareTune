@@ -3,8 +3,7 @@
  * 规范化 URL 路径，支持浏览器前进/后退与深层链接 (Deep Linking)
  */
 
-import { approvePluginNavigation } from '../plugins/leaveGuard.js';
-import { compiledPluginManifests } from '../../../shared/plugins/catalog.js';
+import { approveNavigation } from './navigationLeaveGuard.js';
 import { isUnifiedArtistId, isValidSourceId, parseEntitySource } from './musicSource.js';
 export const SUPPORTED_PAGES = ['home', 'discover', 'history', 'stats', 'search', 'library', 'settings', 'lyrics'];
 export const DEFAULT_PAGE = 'home';
@@ -28,17 +27,10 @@ const RESULT_TYPES = new Set(['songs', 'artists', 'albums']);
 const EXPLORE_TYPES = new Set(['songs', 'artists', 'albums']);
 const EXPLORE_LANGUAGES = new Set(['zh', 'en', 'instrumental', 'ja', 'other', 'ko']);
 const LYRICS_SECTIONS = new Set(['current', 'tools', 'candidates']);
-const SIDEBAR_WORKSPACES = new Set(['settings', 'assistant', 'lyrics', 'plugin']);
-// Service tabs share their entry origin; administration keeps the settings scope.
-const sidebarWorkspace = route => {
-  if (route?.page !== 'plugin') return route?.page;
-  if (!route.pluginId || !route.pluginPage || route.pluginPage === 'overview') return 'settings';
-  const page = compiledPluginManifests.find(plugin => plugin.id === route.pluginId)?.pages
-    .find(page => page.id === route.pluginPage);
-  return page?.kind === 'settings' ? 'settings' : `plugin:${route.pluginId}:${page?.group || 'service'}`;
-};
-const isSidebarWorkspace = scope => SIDEBAR_WORKSPACES.has(scope) || scope?.startsWith('plugin:');
-export const isLyricsWorkspaceRoute = route => route?.page === 'lyrics' || (route?.page === 'plugin' && route.pluginId === 'lyrics-workbench' && LYRICS_SECTIONS.has(route.pluginPage));
+const SIDEBAR_WORKSPACES = new Set(['settings', 'lyrics']);
+const sidebarWorkspace = route => route?.page;
+const isSidebarWorkspace = scope => SIDEBAR_WORKSPACES.has(scope);
+export const isLyricsWorkspaceRoute = route => route?.page === 'lyrics';
 
 /**
  * 将当前路径解析为结构化路由对象
@@ -149,7 +141,7 @@ export function parsePathname(pathname = '') {
 
   if (firstSegment === 'lyrics') return { type: 'page', page: DEFAULT_PAGE };
 
-  // 3. 一级主页面: /home, /search, /roam, /library, /settings, /assistant
+  // 3. 一级主页面: /home, /discover, /history, /stats, /search, /library, /settings, /lyrics
   if (SUPPORTED_PAGES.includes(firstSegment)) {
     return { type: 'page', page: firstSegment };
   }
@@ -207,8 +199,7 @@ export function parseAppLocation(location = {}) {
  */
 export function formatPath(route) {
   if (!route) return `/${DEFAULT_PAGE}`;
-  if (route.type === 'page' && (route.page === 'discover' || route.page === 'roam'
-    || route.page === 'plugin' && route.pluginId === 'roam' && route.pluginPage === 'browse')) {
+  if (route.type === 'page' && route.page === 'discover') {
     const base = EXPLORE_TYPES.has(route.view) ? `/discover/${route.view}` : '/discover';
     const params = new URLSearchParams();
     if (route.language && route.language !== 'all' && EXPLORE_LANGUAGES.has(route.language)) {
@@ -220,29 +211,8 @@ export function formatPath(route) {
     return route.tab === 'artists' ? '/stats?tab=artists' : '/stats';
   }
 
-  if (route.type === 'page' && route.page === 'plugin' && route.pluginId) {
-    const params = new URLSearchParams();
-    if (route.pluginId === 'lyrics-workbench' && route.songId) params.set('song', String(route.songId));
-    if ((!route.pluginPage || route.pluginPage === 'overview') && route.catalogSource && route.catalogVersion) {
-      params.set('source', route.catalogSource); params.set('version', route.catalogVersion);
-    }
-    return `/plugins/${encodeURIComponent(route.pluginId)}/${encodeURIComponent(route.pluginPage || 'overview')}${params.size ? '?' + params : ''}`;
-  }
-
-  if (route.type === 'page' && route.page === 'plugin') {
-    return ['sources', 'delivery'].includes(route.section) ? '/plugins/_/delivery' : '/plugins';
-  }
-
   if (route.type === 'page' && route.page === 'settings') {
-    if (route.section === 'admin-assistant') return '/plugins/assistant/configuration';
-    if (['plugins', 'admin-plugins'].includes(route.section) && route.pluginId) {
-      return formatPath({ type: 'page', page: 'plugin', pluginId: route.pluginId, pluginPage: route.pluginSection || 'overview' });
-    }
-    if (['plugins', 'admin-plugins'].includes(route.section)) return '/plugins';
     return SETTINGS_PATHS[route.section] || SETTINGS_PATHS.appearance;
-  }
-  if (route.type === 'page' && route.page === 'assistant') {
-    return `/plugins/assistant/${route.section === 'memory' ? 'memory' : 'conversation'}`;
   }
 
   if (route.type === 'page' && route.page === 'lyrics' && route.songId) {
@@ -310,7 +280,7 @@ export function syncBrowserHistory(url, { replace = false, state = {} } = {}) {
 
   const currentPath = window.location.pathname + window.location.search;
   if (currentPath === url) return;
-  if (!approvePluginNavigation(url)) return;
+  if (!approveNavigation(url)) return;
 
   const targetPage = sidebarWorkspace(parsePathname(url));
   const currentPage = sidebarWorkspace(parsePathname(currentPath));

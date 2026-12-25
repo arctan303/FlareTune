@@ -3,7 +3,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { button, deferred, flushAsync, hookComponent, nodes } from '../test/lyricCandidateHarness.js';
 import * as helpers from '../../../shared/extensions/web/lyrics-workbench/client/candidates.js';
-import * as languages from '../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js';
+import * as languages from '../../../shared/translationLanguages.js';
 
 const hit = id => ({ source: id[0], providerLyricId: id, matchedTitle: id, matchedArtist: 'Artist', durationDelta: 0 });
 const many = Array.from({ length: 52 }, (_, i) => hit('a' + (i + 1)));
@@ -24,9 +24,10 @@ async function panel(t, { inspect = batch => ready(batch), search = () => ({ dat
     file: fileURLToPath(new URL('../../../shared/extensions/web/lyrics-workbench/client/LyricsCandidatePanel.jsx', import.meta.url)),
     modules: {
       'lucide-react': { Loader2: 'loading', Search: 'search' },
-      '@flaretune/plugin-sdk': { t: value => value, useLocale: () => 'zh', SelectControl: 'select' },
+      '../../../../../client/src/i18n/index.js': { t: value => value, useLocale: () => 'zh' },
+      '../../../../../client/src/components/SelectControl.jsx': 'select',
       './candidates.js': helpers,
-      '../shared/translation-languages.js': languages,
+      '../../../../translationLanguages.js': languages,
     },
     globals: { AbortController, setInterval, clearInterval },
   });

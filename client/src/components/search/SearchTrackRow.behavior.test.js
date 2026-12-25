@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { createBackgroundModuleHarness } from '../../test/fullscreenBackgroundHarness.js';
 const nodes = tree => tree && typeof tree === 'object' ? [tree, ...(tree.props?.children || []).flat(Infinity).flatMap(nodes)] : [];
 const translate = (value, args = {}) => value.replace(/\{(\w+)\}/gu, (_, key) => args[key] ?? '');
-const fixture = () => createBackgroundModuleHarness({ file: new URL('./SearchTrackRow.jsx', import.meta.url), exportName: 'SearchTrackRow',
+const fixture = () => createBackgroundModuleHarness({ file: new URL('../TrackRow.jsx', import.meta.url), exportName: 'TrackRow',
   modules: {
-    '../../utils/musicSource.js': {
+    '../utils/musicSource.js': {
       isYouTubeEntity: song => song.source === 'youtube',
       isExternalEntity: song => Boolean(song.source && song.source !== 'local' && song.source !== 'r2'),
       parseEntitySource: song => song?.source || null,
+      listHasMixedSources: () => true,
       artistFromSong: (song, name = song?.artist || '') => {
         const match = (song?.artists || []).find(artist => artist.name === name) || (song?.artists || [])[0];
         return {
@@ -21,8 +22,13 @@ const fixture = () => createBackgroundModuleHarness({ file: new URL('./SearchTra
       SOURCE_SHORT_LABELS: { youtube: 'YT', kugou: 'KG' },
       canReferenceAccountSong: () => true,
     },
-    '../../i18n/index.js': { t: translate, useLocale: () => 'zh' }, 'lucide-react': { MoreHorizontal: 'more', Check: 'check' },
-    '../LazyImage': 'image', '../catalog/SongActionsMenu.jsx': 'menu', './HighlightText': { HighlightText: 'highlight' },
+    '../utils/catalogIdentity.js': { trackSourceLabel: song => song?.source === 'kugou' ? 'KG' : song?.source === 'youtube' ? 'YT' : '' },
+    '../utils.js': { formatDuration: s => String(s), isPlayableSong: () => true },
+    '../i18n/index.js': { t: translate, useLocale: () => 'zh', formatPlayCount: String, localizeUnknownArtist: v => v, localizeUnknownTitle: v => v },
+    'lucide-react': { MoreVertical: 'more', Check: 'check', Loader2: 'loader' },
+    './LazyImage': 'image', './catalog/SongActionsMenu.jsx': 'menu', './search/HighlightText.jsx': { HighlightText: 'highlight' },
+    '../store/usePlayerStore': { usePlayerStore: fn => fn({ isBuffering: false }) },
+    '../hooks/usePageActivity.js': { usePageActivity: () => true },
   }, globals: {} });
 
 test('search renders the provider display title while play and selection receive the untouched song', () => {
@@ -48,7 +54,7 @@ test('missing or empty display names fall back and local songs retain their titl
   const h = fixture();
   for (const song of [{ source: 'youtube', displayTitle: '' }, { source: 'youtube', displayTitle: '  ' },
     { source: 'youtube' }, { source: 'local', displayTitle: 'Should not replace' }]) {
-    const all = nodes(h.render({ song: { id: 'one', title: 'Original', ...song }, songs: [] }));
+    const all = nodes(h.render({ song: { id: 'one', title: 'Original', ...song }, songs: [], onPlay() {} }));
     assert.equal(all.find(n => n.type === 'highlight').props.text, 'Original');
   }
   h.unmount();
@@ -61,7 +67,7 @@ test('search track rows omit language badges for local and external songs', () =
     { id: 'trk_kugou_32100650', source: 'kugou', title: '晴天', artist: '周杰伦', language: 'zh' },
     { id: 'trk_youtube_abc12345678', source: 'youtube', title: 'Idol', artist: 'YOASOBI', language: 'en' },
   ]) {
-    const all = nodes(h.render({ song, songs: [song] }));
+    const all = nodes(h.render({ song, songs: [song], onPlay() {} }));
     assert.equal(
       all.some(n => typeof n.props?.className === 'string' && n.props.className.includes('search-type-badge')),
       false,
@@ -83,9 +89,9 @@ test('search track rows hide the redundant source label when requested', () => {
     };
     return walk(tree);
   };
-  const visible = metaOf(h.render({ song, songs: [song], showSource: true }));
+  const visible = metaOf(h.render({ song, songs: [song], showSource: true, onPlay() {} }));
   assert.equal(plainText(visible).includes('KG'), true);
-  const hidden = metaOf(h.render({ song, songs: [song], showSource: false }));
+  const hidden = metaOf(h.render({ song, songs: [song], showSource: false, onPlay() {} }));
   assert.equal(plainText(hidden).includes('KG'), false);
   const hiddenNodes = nodes(hidden);
   assert.ok(hiddenNodes.some(node => node.type === 'highlight' && node.props.text === '周杰伦'));

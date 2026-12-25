@@ -125,14 +125,6 @@ function seedMemberData(f, accountId, trackId) {
   run("INSERT INTO member_playlist_items (playlist_id, track_id, sort_order, added_at) VALUES (?, ?, 0, ?)",
     `pl_${accountId}`, trackId, now);
   run(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
-    VALUES (?, '"img-1"', 1, ?, ?)`, `account.playlist.slot.pl_${accountId}`, now, accountId);
-  run(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
-    VALUES (?, '"avatar-1"', 1, ?, ?)`, `account.avatar.slot.${accountId}`, now, accountId);
-  run(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
-    VALUES (?, '"ready"', 1, ?, ?)`, `account.avatar.image.${accountId}.11111111-1111-4111-8111-111111111111`, now, accountId);
-  run(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
-    VALUES (?, '"ready"', 1, ?, ?)`, `account.playlist.image.${accountId}.22222222-2222-4222-8222-222222222222`, now, accountId);
-  run(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
     VALUES (?, '"ja"', 1, ?, ?)`, `account.ui_language.${accountId}`, now, accountId);
   run(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
     VALUES (?, '{"songClickAction":"replace"}', 1, ?, ?)`, `account.listening_preferences.${accountId}`, now, accountId);
@@ -148,9 +140,6 @@ function seedMemberData(f, accountId, trackId) {
     VALUES (?, 'link', ?, ?, ?)`, `state-${accountId}`, accountId, now, now);
   run(`INSERT INTO catalog_upload_receipts (client_request_id, track_id, account_id, request_fingerprint, created_at)
     VALUES (?, ?, ?, 'fp', ?)`, `req-${accountId}`, trackId, accountId, now);
-  // Draft/unselected image records must also be cleaned.
-  run(`INSERT INTO instance_settings (key, value_json, revision, updated_at, updated_by)
-    VALUES (?, '"ready"', 1, ?, ?)`, `account.avatar.image.${accountId}.33333333-3333-4333-8333-333333333333`, now, accountId);
 
   const bucketPrefix = `users/${accountId}/`;
   for (let index = 0; index < 8; index++) f.env.MEDIA_BUCKET.objects.add(`${bucketPrefix}avatars/obj-${index}.webp`);
@@ -170,14 +159,6 @@ test('admin can permanently delete a member; private data, sessions and R2 image
   });
   assert.equal(changed.status, 200);
   const bobSession = await f.login('bob', 'bob-final-password-9');
-
-  // Issue an offline device proof for Bob, then leave him signed in on another device too.
-  const proofIssued = await (await f.call('/api/auth/session', {
-    cookie: bobSession.cookie,
-    headers: { 'X-FlareTune-Expected-Account': bob.accountId, 'X-FlareTune-Offline-Device': '1' },
-  })).json();
-  const proofToken = proofIssued.data.offlineDeviceToken;
-  assert.match(proofToken, /^[0-9a-f]{64}$/);
 
   seedMemberData(f, bob.accountId, 'trk_shared_keep');
   const adminSettingsBefore = f.sql.prepare("SELECT key, value_json FROM instance_settings WHERE updated_by = ? AND key = 'instance.name'").all(f.admin.user.accountId).length;
@@ -203,24 +184,15 @@ test('admin can permanently delete a member; private data, sessions and R2 image
   assert.equal(f.sql.prepare('SELECT COUNT(*) AS c FROM member_playlist_items').get().c, 0);
   assert.equal(f.sql.prepare("SELECT COUNT(*) AS c FROM tracks WHERE id = 'trk_shared_keep'").get().c, 1, 'shared catalog track preserved');
   const accountSettingsLeft = f.sql.prepare(`SELECT key FROM instance_settings WHERE key IN (
-    'account.avatar.slot.${bob.accountId}', 'account.ui_language.${bob.accountId}',
-    'account.listening_preferences.${bob.accountId}', 'account.playlist.slot.pl_${bob.accountId}')
-    OR key GLOB 'account.avatar.image.${bob.accountId}.*' OR key GLOB 'account.playlist.image.${bob.accountId}.*'`).all();
+    'account.ui_language.${bob.accountId}', 'account.listening_preferences.${bob.accountId}')`).all();
   assert.deepEqual(accountSettingsLeft, [], 'no per-account instance_settings rows remain');
 
   // Deleted account sessions and credentials are unusable immediately.
   assert.equal((await f.call('/api/account/playlists', { cookie: bobSession.cookie })).status, 401);
   const sessionAfter = await (await f.call('/api/auth/session', { cookie: bobSession.cookie })).json();
   assert.equal(sessionAfter.data.authenticated, false);
+  assert.equal(sessionAfter.data.offlineAccountState, undefined);
   assert.equal(f.sql.prepare("SELECT COUNT(*) AS c FROM accounts WHERE username = 'bob'").get().c, 0);
-
-  // Offline device proof is retained with deleted=1 so Android reports 'deleted', not sign-out.
-  assert.equal(f.sql.prepare('SELECT COUNT(*) AS c FROM offline_device_proofs WHERE account_id = ? AND deleted = 1').get(bob.accountId).c, 1);
-  const observed = await (await f.call('/api/auth/session', {
-    headers: { 'X-FlareTune-Expected-Account': bob.accountId, 'X-FlareTune-Offline-Device': proofToken },
-  })).json();
-  assert.equal(observed.data.authenticated, false);
-  assert.deepEqual(observed.data.offlineAccountState, { accountId: bob.accountId, state: 'deleted' });
 
   // R2 objects under the member prefix (multiple list pages) are removed; others stay untouched.
   assert.deepEqual([...f.env.MEDIA_BUCKET.objects].filter(key => key.startsWith(`users/${bob.accountId}/`)), []);
@@ -232,34 +204,26 @@ test('admin can permanently delete a member; private data, sessions and R2 image
   assert.deepEqual(audit.map(row => ({ ...row })), [{ actor_account_id: f.admin.user.accountId, target_id: bob.accountId }]);
 });
 
-test('delete guards reject self-delete, non-admin, missing CSRF/confirmation and stale revisions without partial side effects', async t => {
+test('delete guards reject self-delete, non-admin, untrusted origin, missing confirmation and stale revisions without partial side effects', async t => {
   const f = await fixture(t);
   const bob = await f.createMember('bob');
   const carol = await f.createMember('carol', 'admin', 'carol-temp-password');
   const limitedBob = await f.login('bob', 'bob-temp-password');
   const changedBob = await f.call('/api/auth/change-password', {
-    method: 'POST', cookie: limitedBob.cookie, csrf: limitedBob.csrf,
+    method: 'POST', cookie: limitedBob.cookie,
     body: { currentPassword: 'bob-temp-password', newPassword: 'bob-final-password-9' },
   });
   assert.equal(changedBob.status, 200);
   const bobSession = await f.login('bob', 'bob-final-password-9');
   seedMemberData(f, bob.accountId, 'trk_keep_guard');
-  await f.call('/api/auth/session', {
-    cookie: bobSession.cookie,
-    headers: { 'X-FlareTune-Expected-Account': bob.accountId, 'X-FlareTune-Offline-Device': '1' },
-  });
-  f.sql.prepare('UPDATE offline_device_proofs SET deleted = 0').run();
 
-  // Non-admin, missing CSRF, untrusted origin, bad body, self-delete, unknown target.
+  // Non-admin, untrusted origin, bad body, self-delete, unknown target.
   assert.equal((await f.call(`/api/admin/accounts/${carol.accountId}`, {
-    method: 'DELETE', cookie: bobSession.cookie, csrf: bobSession.csrf,
+    method: 'DELETE', cookie: bobSession.cookie,
     body: { expectedUpdatedAt: carol.updatedAt, confirmDelete: true },
   })).status, 403);
   assert.equal((await f.call(`/api/admin/accounts/${bob.accountId}`, {
-    method: 'DELETE', cookie: f.admin.cookie, body: { expectedUpdatedAt: bob.updatedAt, confirmDelete: true },
-  })).status, 403);
-  assert.equal((await f.call(`/api/admin/accounts/${bob.accountId}`, {
-    method: 'DELETE', cookie: f.admin.cookie, csrf: f.admin.csrf, headers: { Origin: 'https://evil.test' },
+    method: 'DELETE', cookie: f.admin.cookie, headers: { Origin: 'https://evil.test' },
     body: { expectedUpdatedAt: bob.updatedAt, confirmDelete: true },
   })).status, 403);
   assert.equal((await f.call(`/api/admin/accounts/${bob.accountId}`, {
@@ -289,9 +253,8 @@ test('delete guards reject self-delete, non-admin, missing CSRF/confirmation and
   });
   assert.equal(stale.status, 409);
   assert.equal(memberRowCount(f.sql, 'accounts', bob.accountId), 1);
-  assert.equal(f.sql.prepare('SELECT COUNT(*) AS c FROM instance_settings WHERE key = ?').get(`account.avatar.slot.${bob.accountId}`).c, 1);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS c FROM instance_settings WHERE key = ?').get(`account.ui_language.${bob.accountId}`).c, 1);
   assert.equal(f.sql.prepare('SELECT COUNT(*) AS c FROM google_oauth_states WHERE account_id = ?').get(bob.accountId).c, 1);
-  assert.equal(f.sql.prepare('SELECT COUNT(*) AS c FROM offline_device_proofs WHERE account_id = ? AND deleted = 0').get(bob.accountId).c, 1);
   assert.equal(f.env.MEDIA_BUCKET.objects.size, 8);
   assert.equal(f.sql.prepare("SELECT COUNT(*) AS c FROM audit_events WHERE action = 'account.delete'").get().c, beforeAudit);
 
@@ -323,7 +286,7 @@ test('delete guards reject self-delete, non-admin, missing CSRF/confirmation and
     error => error?.status === 403 && error?.code === 'FORBIDDEN',
   );
   assert.equal(memberRowCount(f.sql, 'accounts', bob.accountId), 1);
-  assert.equal(f.sql.prepare('SELECT COUNT(*) AS c FROM offline_device_proofs WHERE account_id = ? AND deleted = 0').get(bob.accountId).c, 1);
+  assert.equal(f.sql.prepare("SELECT COUNT(*) AS c FROM sqlite_schema WHERE type = 'table' AND name = 'offline_device_proofs'").get().c, 0);
 });
 
 function bobFreshRevision(f) {

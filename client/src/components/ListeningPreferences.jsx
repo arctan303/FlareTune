@@ -69,7 +69,6 @@ export function ListeningPreferenceRows() {
         <SelectControl
           className="max-w-full"
           aria-label={t('点按歌曲时')}
-          allowInReadOnly
           disabled={busy}
           value={preferences.songClickAction}
           onChange={(event) => void change('songClickAction', event.target.value)}
@@ -112,8 +111,7 @@ export function ListeningPreferenceRows() {
             <SelectControl
               className="max-w-full"
               aria-label={t('在线音源音质')}
-              allowInReadOnly
-              value={onlineQuality}
+                  value={onlineQuality}
               onChange={changeOnlineQuality}
             >
               {AUDIO_QUALITY_TIERS.map((tier) => (

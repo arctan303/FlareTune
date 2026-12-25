@@ -92,7 +92,7 @@ export function createTrackAdmissionClock(now = monotonicNow) {
 
 export function requestTrackAdmission(song, { request = instanceRequest } = {}) {
   const session = useUIStore.getState().authSession;
-  if (!session?.authenticated || !session.user?.accountId || !session.csrfToken) return null;
+  if (!session?.authenticated || !session.user?.accountId) return null;
   if (!song || typeof song.id !== 'string' || !/^trk_[A-Za-z0-9_-]{1,256}$/u.test(song.id)) return null;
   if (!isExternalEntity(song)) return null;
   const key = `${session.user.accountId}:${song.id}`;
@@ -100,7 +100,7 @@ export function requestTrackAdmission(song, { request = instanceRequest } = {}) 
   let task;
   task = Promise.resolve().then(() => request('tracks/admit', {
     method: 'POST', body: { trackId: song.id },
-    csrfToken: session.csrfToken, expectedAccountId: session.user.accountId,
+    expectedAccountId: session.user.accountId,
   })).catch(() => {
     if (pendingByTrack.get(key) === task) pendingByTrack.delete(key);
     return null;

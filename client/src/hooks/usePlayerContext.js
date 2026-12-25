@@ -25,7 +25,7 @@ const getQueueIdSignature = (queue) => (
 );
 
 const contextOwner = session => session?.authenticated
-    ? JSON.stringify([session.user?.accountId, session.user?.role, session.csrfToken]) : '';
+    ? JSON.stringify([session.user?.accountId, session.user?.role]) : '';
 
 const normalizeMediaUrl = (value) => {
     try {

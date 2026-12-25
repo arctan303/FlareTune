@@ -102,7 +102,7 @@ export function createPersonalLibraryStore(request = instanceRequest) {
         const current = controller.signal;
         const signal = AbortSignal.any([current, AbortSignal.timeout(20_000)]);
         try {
-          const data = await request(libraryPath, { method: 'PUT', body, expectedAccountId, signal, csrfToken: session.csrfToken });
+          const data = await request(libraryPath, { method: 'PUT', body, expectedAccountId, signal });
           return apply(data, current);
         } catch (error) {
           handleFailure(error, current);

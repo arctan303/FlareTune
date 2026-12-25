@@ -8,13 +8,13 @@ import {
 
 const respond = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
-test('management mutations use local Cookie/CSRF API and never put credentials in URL', async () => {
+test('management mutations use local cookie API without CSRF token and never put credentials in URL', async () => {
   const calls = [];
   const fetchImpl = async (...args) => { calls.push(args); return respond({ ok: true, data: {} }); };
-  await putAdminSetting('instance.name', 'My Tune', 2, 'csrf', fetchImpl);
-  await createManagedAccount({ username: 'member', temporaryPassword: 'secret-password' }, 'csrf', fetchImpl);
-  await patchManagedAccount('account_1', { status: 'disabled', expectedUpdatedAt: 123 }, 'csrf', fetchImpl);
-  await resetManagedPassword('account_1', 'temporary-password', 'csrf', fetchImpl);
+  await putAdminSetting('instance.name', 'My Tune', 2, fetchImpl);
+  await createManagedAccount({ username: 'member', temporaryPassword: 'secret-password' }, fetchImpl);
+  await patchManagedAccount('account_1', { status: 'disabled', expectedUpdatedAt: 123 }, fetchImpl);
+  await resetManagedPassword('account_1', 'temporary-password', fetchImpl);
   assert.deepEqual(calls.map(([url]) => url), [
     '/api/admin/settings', '/api/admin/accounts',
     '/api/admin/accounts/account_1', '/api/admin/accounts/account_1/reset-password',
@@ -22,7 +22,7 @@ test('management mutations use local Cookie/CSRF API and never put credentials i
   assert.deepEqual(calls.map(([, init]) => init.method), ['PUT', 'POST', 'PATCH', 'POST']);
   for (const [, init] of calls) {
     assert.equal(init.credentials, 'same-origin');
-    assert.equal(init.headers['X-CSRF-Token'], 'csrf');
+    assert.equal(init.headers['X-CSRF-Token'], undefined);
     assert.equal(init.headers['X-Requested-With'], 'FlareTune');
   }
   assert.doesNotMatch(JSON.stringify(calls.map(([url]) => url)), /secret-password|temporary-password/);
@@ -67,14 +67,14 @@ test('admin UI removes Admin Key flow and provides conflict feedback', () => {
   assert.match(adminErrorMessage({ status: 409 }), /刷新/);
 });
 
-test('permanent member deletion sends CSRF-authenticated DELETE with revision and confirmation body', async () => {
+test('permanent member deletion sends same-origin DELETE with revision and confirmation body', async () => {
   const calls = [];
   const fetchImpl = async (...args) => { calls.push(args); return respond({ ok: true, data: { deleted: true, accountId: 'account_1' } }); };
-  await deleteManagedAccount('account_1', 123, 'csrf', fetchImpl);
+  await deleteManagedAccount('account_1', 123, fetchImpl);
   assert.equal(calls[0][0], '/api/admin/accounts/account_1');
   assert.equal(calls[0][1].method, 'DELETE');
   assert.equal(calls[0][1].credentials, 'same-origin');
-  assert.equal(calls[0][1].headers['X-CSRF-Token'], 'csrf');
+  assert.equal(calls[0][1].headers['X-CSRF-Token'], undefined);
   assert.equal(calls[0][1].headers['X-Requested-With'], 'FlareTune');
   assert.deepEqual(JSON.parse(calls[0][1].body), { expectedUpdatedAt: 123, confirmDelete: true });
   assert.match(adminErrorMessage({ status: 409, code: 'SELF_DELETE_FORBIDDEN' }), /不能删除当前登录/);

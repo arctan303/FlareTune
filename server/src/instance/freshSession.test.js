@@ -42,7 +42,7 @@ async function fixture(t, limited = false) {
   const cookie = setCookie.split(';')[0];
   const { data } = await login.json();
   const session = extra => call('session', { Cookie: cookie, ...extra });
-  const logout = () => call('logout', { Cookie: cookie, 'X-CSRF-Token': data.csrfToken }, {});
+  const logout = () => call('logout', { Cookie: cookie }, {});
   const expires = () => sql.prepare('SELECT expires_at FROM account_sessions').get().expires_at;
   return { db, sql, data, setCookie, cookie, session, logout, expires };
 }
@@ -53,7 +53,9 @@ test('normal login and returning after a week use a rolling 180-day cookie witho
   assert.equal(f.expires(), iso(start + 180 * day));
   t.mock.timers.tick(8 * day);
   const res = await f.session();
-  assert.equal((await res.json()).data.csrfToken, f.data.csrfToken);
+  const body = (await res.json()).data;
+  assert.equal(body.authenticated, true);
+  assert.equal(body.csrfToken, undefined);
   assert.equal(res.headers.get('Set-Cookie'), f.setCookie);
   assert.equal(f.expires(), iso(start + 188 * day));
   t.mock.timers.tick(day - 1);

@@ -32,23 +32,28 @@ export async function withAssignedRecordings(context, data, options) {
     ? allIdentities.filter(identity => identity.source === options.source) : allIdentities;
   if (!identities.length) return data;
   const remote = identities.some(a => a.source && a.source !== 'local');
-  const offline = Boolean(data.sourceWarnings?.some(w => w.source && w.source !== 'local'));
+  const offlineSources = [...new Set((data.sourceWarnings ?? []).filter(w => w.source && w.source !== 'local').map(w => w.source))];
+  const offlineJson = JSON.stringify(offlineSources);
+  const hasOffline = offlineSources.length > 0;
   const ids = JSON.stringify(identities.map(a => a.id));
   const credits = artist
     ? `SELECT id FROM tracks WHERE artist_id IN (SELECT value FROM json_each(?))
        UNION SELECT track_id FROM track_contributors WHERE artist_id IN (SELECT value FROM json_each(?))`
     : 'SELECT id FROM tracks WHERE album_id = ?';
   const local = remote ? "t.source = 'local' OR" : '';
-  const manual = offline ? '' : `AND json_type(t.metadata_json, '$.catalogOriginal.${artist ? 'artist' : 'album'}') IS NOT NULL`;
+  const manual = hasOffline
+    ? `AND (t.source IN (SELECT value FROM json_each(?)) OR json_type(t.metadata_json, '$.catalogOriginal.${artist ? 'artist' : 'album'}') IS NOT NULL)`
+    : `AND json_type(t.metadata_json, '$.catalogOriginal.${artist ? 'artist' : 'album'}') IS NOT NULL`;
   const { tracks, albums = [] } = await readSourceRows(db, {
     tracks: db.prepare(`WITH linked(id) AS MATERIALIZED (${credits})
       SELECT ${joinedTrackColumns} FROM linked CROSS JOIN tracks t ON t.id = linked.id
       WHERE t.availability = 'available' AND (${local} (${archived} ${manual}))
-      ORDER BY t.album_id, t.disc_number, t.track_number, t.id`).bind(...(artist ? [ids, ids] : [data.id])),
+      ORDER BY t.album_id, t.disc_number, t.track_number, t.id`)
+      .bind(...(artist ? [ids, ids] : [data.id]), ...(hasOffline ? [offlineJson] : [])),
     albums: artist && db.prepare(`SELECT a.* FROM albums a JOIN artists p ON a.artist_id = p.id
       WHERE a.artist_id IN (SELECT value FROM json_each(?))
-      AND (a.source <> p.source OR (a.source <> 'local' AND (? OR json_extract(a.metadata_json, '$.catalogEdits.artist') = 1)))
-      ORDER BY a.year DESC, a.id`).bind(ids, Number(Boolean(offline))),
+      AND (a.source <> p.source OR (a.source <> 'local' AND (a.source IN (SELECT value FROM json_each(?)) OR json_extract(a.metadata_json, '$.catalogEdits.artist') = 1)))
+      ORDER BY a.year DESC, a.id`).bind(ids, offlineJson),
   });
   const existing = new Set(data.tracks?.map(t => t.id));
   const added = tracks.filter(row => !existing.has(row.id));

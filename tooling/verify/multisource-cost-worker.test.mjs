@@ -38,9 +38,8 @@ test('multi-source Worker measures real local D1 costs, mixed lists, history and
     throw new Error('The synthetic library requires no external lookups');
   }, { measureD1: true });
   const call = client(worker);
-  const setup = await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 200);
   const password = 'synthetic-test-setup';
-  await inspect(await call('/api/auth/setup', { method: 'POST', body: { proof: setup.proof, username: 'owner', password } }), 201);
+  await inspect(await call('/api/auth/setup', { method: 'POST', body: { setupSecret, username: 'owner', password } }), 201);
   const session = await signIn(call, 'owner', password);
   const db = await worker.getD1Database('DB');
   const costs = {};

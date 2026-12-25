@@ -21,7 +21,7 @@ test('album background failure retains readable tracks and offers local retry wi
       '../store/usePlayerStore.js': { usePlayerStore: playerStore },
       '../store/usePlayHistoryStore.js': { usePlayHistoryStore: { getState: () => ({ recordCollectionPlay() {} }) } },
       '../store/useUIStore.js': { useUIStore: Object.assign(select => select({ authSession: null }), { getState: () => ({ openArtistDrawer() {} }) }) },
-      '../personalLibrary.js': { libraryEntityReference }, './ArtistPhotoMenu.jsx': 'detail-menu',
+      '../personalLibrary.js': { libraryEntityReference }, './ArtistMoreMenu.jsx': 'detail-menu',
       './catalog/BatchSongBar.jsx': 'batch-bar',
       './catalog/CollectionDetailSkeleton.jsx': 'skeleton', './SettingsControls.jsx': { SettingsButton: 'button' },
       './LazyImage.jsx': 'image', './TrackRow.jsx': 'track', './catalog/CollectionDetailPage.jsx': 'collection', './PageBackButton.jsx': 'back',
@@ -54,7 +54,7 @@ test('unavailable external albums keep the stable reference needed to remove the
       './catalog/CollectionDetailSkeleton.jsx': 'skeleton', './SettingsControls.jsx': { SettingsButton: 'button' },
       './LazyImage.jsx': 'image', './TrackRow.jsx': 'track', './catalog/CollectionDetailPage.jsx': 'collection', './PageBackButton.jsx': 'back',
       '../store/useUIStore.js': { useUIStore: select => select({ authSession: { authenticated: true, user: { accountId: 'member' } } }) },
-      '../personalLibrary.js': { libraryEntityReference }, './ArtistPhotoMenu.jsx': 'detail-menu',
+      '../personalLibrary.js': { libraryEntityReference }, './ArtistMoreMenu.jsx': 'detail-menu',
       '../utils.js': { hydrateSong: value => value, isPlayableSong: () => true, resolveCoverUrl: value => value },
     }, globals: { AbortController } });
   harness.render({ id: 'alb_youtube_MPREb_sample' });
@@ -63,27 +63,6 @@ test('unavailable external albums keep the stable reference needed to remove the
   assert.equal(menu.props.libraryRef.id, 'alb_youtube_MPREb_sample');
   assert.equal(menu.props.libraryRef.source, 'youtube');
   assert.equal(menu.props.libraryRef.kind, 'album');
-  harness.unmount();
-});
-
-test('listening stats fetch on entry, offer a retry after failure, and reset on account switch', async () => {
-  const requests = [];
-  const state = { ownerSubject: 'first', identityReady: true, topSongs: [{ id: 'cached', title: 'Cached partial' }],
-    setDetailViewActive() {}, refreshRemoteStats: () => new Promise(resolve => requests.push(resolve)) };
-  const usePlayStatsStore = selector => selector(state); usePlayStatsStore.getState = () => state;
-  const harness = createBackgroundModuleHarness({ file: new URL('./PlayStatsDetailView.jsx', import.meta.url),
-    modules: { 'lucide-react': { RefreshCw: 'refresh' }, '../i18n/index.js': { t: value => value },
-      '../utils': { hydrateSong: value => value }, '../store/usePlayStatsStore.js': { usePlayStatsStore },
-      './PageBackButton.jsx': 'back', './TrackRow.jsx': 'track', './catalog/CatalogSkeleton.jsx': 'skeleton' }, globals: {} });
-  let tree = harness.render({ songsMap: {} }); assert.equal(flatten(tree).some(node => node.type === 'skeleton'), true);
-  assert.equal(flatten(tree).some(node => node.type === 'track'), false, 'persisted partial stats are not treated as an authoritative first view');
-  requests[0]({ ok: false }); await flushBackgroundAsync(); tree = harness.render();
-  assert.equal(flatten(tree).some(node => node.props?.role === 'alert'), true);
-  flatten(tree).find(node => node.type === 'button').props.onClick();
-  state.topSongs = [{ id: 'one', title: 'Remote' }]; requests[1]({ ok: true }); await flushBackgroundAsync();
-  tree = harness.render(); assert.equal(flatten(tree).filter(node => node.type === 'track').length, 1);
-  assert.equal(flatten(tree).some(node => node.type === 'button'), false, 'the retry disappears after a successful read');
-  state.ownerSubject = 'second'; tree = harness.render(); assert.equal(flatten(tree).some(node => node.type === 'track'), false, 'account switches do not inherit the old verified list');
   harness.unmount();
 });
 
@@ -111,7 +90,6 @@ test('queue exposes keyboard-activatable songs and bounded arrow-key reordering 
       './QualityBadge': 'quality', './LazyImage': 'image', 'zustand/react/shallow': { useShallow: selector => selector },
       '../hooks/useVerticalReorderDrag.js': () => ({ clearDrag() {}, getRowStyle: () => ({}) }),
       './drawers/DrawerFrame': 'drawer', './drawers/useDrawerTransition': { useDrawerTransition: () => ({ mounted: true, visible: true }) },
-      '../plugins/contributions.js': { usePluginContribution: () => ({ available: false }) },
     }, globals: { ...scheduler, document: { activeElement: null }, window: { addEventListener() {}, removeEventListener() {} }, HTMLElement: class {} } });
   const tree = harness.render(); const buttons = flatten(tree).filter(node => node.type === 'button');
   const song = buttons.find(node => node.props['aria-label'] === '播放 Two - Artist');
@@ -125,8 +103,8 @@ test('queue exposes keyboard-activatable songs and bounded arrow-key reordering 
   harness.unmount();
 });
 
-test('empty personal playlist routes to search when the optional assistant is unavailable', () => {
-  let searches = 0, assistants = 0;
+test('empty personal playlist routes to search', () => {
+  let searches = 0;
   const harness = createBackgroundModuleHarness({ file: new URL('./PlaylistDetailView.jsx', import.meta.url),
     modules: { '../i18n/index.js': { t: value => value }, 'lucide-react': {},
       '../hooks/usePlaylistEditor.js': () => ({ isEditing: false }), './LazyImage': 'image', './PlaylistEditableTracks.jsx': 'editor',
@@ -142,13 +120,11 @@ test('empty personal playlist routes to search when the optional assistant is un
       '../utils.js': { isPlayableSong: () => true },
       '../constants/roamLanguages.js': { localizeLibraryPlaylist: (playlist, info) => ({ playlist, info }) } }, globals: {} });
   const props = { isViewingPlaylist: true, playlist: { id: 'empty', kind: 'regular', name: 'Empty' }, playlistInfo: {},
-    playlistSongs: [], isPersonalPlaylist: true, onOpenSearch: () => searches++, onOpenAssistant: () => assistants++ };
-  let tree = harness.render(props);
+    playlistSongs: [], isPersonalPlaylist: true, onOpenSearch: () => searches++ };
+  const tree = harness.render(props);
   flatten(tree).find(node => node.type === 'button' && node.props.className.includes('local-playlist-empty__action')).props.onClick();
-  assert.equal(searches, 1); assert.equal(assistants, 0);
-  tree = harness.render({ ...props, assistantAvailable: true });
-  flatten(tree).find(node => node.type === 'button' && node.props.className.includes('local-playlist-empty__action')).props.onClick();
-  assert.equal(assistants, 1); harness.unmount();
+  assert.equal(searches, 1);
+  harness.unmount();
 });
 
 test('library cold load has structure, and create failures preserve correctly labelled inputs and associated error text', async () => {

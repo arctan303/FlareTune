@@ -4,7 +4,6 @@ import {
   LYRIC_ARTIFACT_SCHEMA_VERSION,
   LyricArtifactStoreError,
   LyricArtifactValidationError,
-  buildLyricArtifactMarker,
   createLyricArtifactStore,
   validateLyricArtifact,
 } from './lyricArtifactStore.js';
@@ -12,17 +11,6 @@ import {
 const HASH_A = 'a'.repeat(64);
 const HASH_B = 'b'.repeat(64);
 const NOW = '2026-09-10T12:00:00.000Z';
-
-const legacyLyricPayload = (overrides = {}) => ({
-  success: true,
-  data: {
-    source: 'CustomLrc',
-    type: 'synced',
-    lyrics: '[00:01.00]Legacy lyric',
-    translated_lyrics: '[00:01.00]旧译文',
-  },
-  ...overrides,
-});
 
 const readyArtifact = (overrides = {}) => ({
   schemaVersion: LYRIC_ARTIFACT_SCHEMA_VERSION,
@@ -188,28 +176,6 @@ test('current six-flag processing keys survive real storage CAS and invalid arit
   }
 });
 
-test('reset and deleting markers use a minimal strict public schema', async () => {
-  const bucket = new MemoryR2Bucket();
-  const store = createLyricArtifactStore({ MEDIA_BUCKET: bucket });
-  const reset = buildLyricArtifactMarker('song-1', 'reset', {
-    now: Date.parse(NOW),
-  });
-  const deleting = buildLyricArtifactMarker('song-2', 'deleting', {
-    now: Date.parse(NOW),
-    operationId: 'delete-operation_1',
-  });
-  assert.equal((await store.createIfAbsent('song-1', reset)).state, 'created');
-  assert.equal((await store.createIfAbsent('song-2', deleting)).state, 'created');
-  assert.deepEqual((await store.get('song-1')).artifact, reset);
-  assert.deepEqual((await store.get('song-2')).artifact, deleting);
-  assert.equal(validateLyricArtifact({ ...reset, reason: 'private' }).valid, false);
-  assert.equal(validateLyricArtifact({ ...deleting, operationId: '../unsafe' }).valid, false);
-  assert.throws(
-    () => buildLyricArtifactMarker('song-1', 'deleting', { now: Date.parse(NOW) }),
-    LyricArtifactValidationError,
-  );
-});
-
 test('strict schema rejects private fields, foreign song ids, unsafe values, and non-canonical lyrics', () => {
   const cases = [
     readyArtifact({ accesskey: 'secret' }),
@@ -281,67 +247,6 @@ test('ETag conditional put updates only the version that was read', async () => 
   assert.throws(() => store.putIfMatch('song-1', readyArtifact(), ''), LyricArtifactValidationError);
 });
 
-test('known pre-Phase-72 lyric payloads retain exact bytes as explicit legacy state', async () => {
-  const payloads = [
-    legacyLyricPayload(),
-    legacyLyricPayload({
-      data: {
-        source: 'LRCLib',
-        type: 'plain',
-        lyrics: 'Legacy plain lyric',
-        translated_lyrics: '',
-      },
-    }),
-    legacyLyricPayload({
-      success: false,
-      data: { source: '', type: 'plain', lyrics: '', translated_lyrics: '' },
-    }),
-  ];
-
-  for (const [index, payload] of payloads.entries()) {
-    const bucket = new MemoryR2Bucket();
-    const legacyText = JSON.stringify(payload, null, 2);
-    bucket.objects.set('media/lyrics/song-1.json', {
-      text: legacyText,
-      etag: `legacy-etag-${index}`,
-    });
-    const store = createLyricArtifactStore({ MEDIA_BUCKET: bucket });
-    assert.deepEqual(await store.get('song-1'), {
-      state: 'legacy',
-      key: 'media/lyrics/song-1.json',
-      artifact: null,
-      etag: `legacy-etag-${index}`,
-      legacyText,
-    });
-  }
-});
-
-test('legacy restoration is exact, validated, and scoped to the deleting marker ETag', async () => {
-  const key = 'media/lyrics/song-1.json';
-  const legacyText = JSON.stringify(legacyLyricPayload(), null, 2);
-  const bucket = new MemoryR2Bucket();
-  bucket.objects.set(key, { text: legacyText, etag: 'legacy-etag' });
-  const store = createLyricArtifactStore({ MEDIA_BUCKET: bucket });
-  const previous = await store.get('song-1');
-  const deleting = buildLyricArtifactMarker('song-1', 'deleting', {
-    now: Date.parse(NOW),
-    operationId: 'delete-legacy-1',
-  });
-  const prepared = await store.putIfMatch('song-1', deleting, previous.etag);
-
-  assert.equal((await store.restoreLegacyIfMatch('song-1', legacyText, previous.etag)).state, 'conflict');
-  assert.equal((await store.restoreLegacyIfMatch('song-1', legacyText, prepared.etag)).state, 'updated');
-  assert.equal(bucket.objects.get(key).text, legacyText);
-  await assert.rejects(
-    store.restoreLegacyIfMatch(
-      'song-1',
-      JSON.stringify(legacyLyricPayload({ accesskey: 'must-not-be-restored' })),
-      bucket.objects.get(key).etag,
-    ),
-    LyricArtifactValidationError,
-  );
-});
-
 test('invalid stored data and R2 read failures are typed errors, not misses', async () => {
   const malformedBucket = new MemoryR2Bucket();
   malformedBucket.objects.set('media/lyrics/song-1.json', { text: '{bad json', etag: 'bad-1' });
@@ -353,7 +258,7 @@ test('invalid stored data and R2 read failures are typed errors, not misses', as
 
   const unknownShapeBucket = new MemoryR2Bucket();
   unknownShapeBucket.objects.set('media/lyrics/song-1.json', {
-    text: JSON.stringify(legacyLyricPayload({ accesskey: 'must-not-be-migrated' })),
+    text: JSON.stringify({ success: true, data: { source: 'CustomLrc', type: 'synced', lyrics: '[00:01.00]Legacy', translated_lyrics: '' } }),
     etag: 'unknown-1',
   });
   const unknownShapeStore = createLyricArtifactStore({ MEDIA_BUCKET: unknownShapeBucket });

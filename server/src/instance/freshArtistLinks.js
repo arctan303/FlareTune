@@ -129,6 +129,8 @@ function deleteGroupStatements(db, groupId, nextRevision, claim) {
       .bind(groupId, GROUP_REVISION_KEY, nextRevision, claim),
     db.prepare(`DELETE FROM catalog_aliases WHERE kind = 'artist' AND entity_id = ? AND ${guarded}`)
       .bind(groupId, GROUP_REVISION_KEY, nextRevision, claim),
+    db.prepare(`DELETE FROM member_history WHERE kind = 'artist' AND item_id = ? AND ${guarded}`)
+      .bind(groupId, GROUP_REVISION_KEY, nextRevision, claim),
   ];
 }
 
@@ -165,30 +167,44 @@ async function mutationResult(context, groupId, revision) {
 // ---------------------------------------------------------------------------
 export async function ensureGroupArtist(context, artistId) {
   const { db } = context;
-  const found = await db.prepare('SELECT 1 AS found FROM artists WHERE id = ?').bind(artistId).first();
-  if (found?.found) return;
+  const found = await db.prepare('SELECT cover_ref FROM artists WHERE id = ?').bind(artistId).first();
+  if (found?.cover_ref) return;
   const match = resolveRegistry(context).resolveById(artistId, 'artist');
   const provider = match?.provider;
-  if (!provider?.isExternal) throw missing();
+  if (!provider?.isExternal) {
+    if (found) return;
+    throw missing();
+  }
   let state;
-  try { state = await provider.getStatus(context); } catch { throw missing(); }
-  if (!state?.enabled || state.status !== 'ready' || !state.epoch || state.connected === false) throw missing();
+  try { state = await provider.getStatus(context); } catch {
+    if (found) return;
+    throw missing();
+  }
+  if (!state?.enabled || state.status !== 'ready' || !state.epoch || state.connected === false) {
+    if (found) return;
+    throw missing();
+  }
   const signal = context.signal
     ? AbortSignal.any([context.signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000);
   let profile;
   try {
     profile = await provider.getArtist(context, artistId, { limit: 1, signal });
   } catch (error) {
+    if (found) return;
     if (error?.status >= 500 || error?.status === 401 || error?.status === 403) {
       throw new InstanceRequestError('SOURCE_UNAVAILABLE', 503, 'Artist source is unavailable');
     }
     throw missing();
   }
-  if (!profile || profile.id !== artistId || (profile.source && profile.source !== provider.id)) throw missing();
+  if (!profile || profile.id !== artistId || (profile.source && profile.source !== provider.id)) {
+    if (found) return;
+    throw missing();
+  }
   await registerVisitedExternalArtist(context, {
     ...profile, id: artistId, source: provider.id,
     sourceId: profile.sourceId ?? match.sourceId, coverUrl: profile.coverUrl ?? null,
   }, state.epoch);
+  if (found) return;
   const saved = await db.prepare('SELECT 1 AS found FROM artists WHERE id = ?').bind(artistId).first();
   if (!saved?.found) throw missing();
 }
@@ -259,24 +275,30 @@ export async function createArtistGroup(context, body) {
   if (Object.keys(body).some(key => !['memberIds', 'name', 'aliases', 'expectedRevision'].includes(key))) throw invalid();
   const expectedRevision = revisionOf(body);
   const { memberIds } = body;
-  if (!Array.isArray(memberIds) || !memberIds.length || memberIds.length > MAX_GROUP_MEMBERS
-    || memberIds.some(id => !isArtistId(id)) || new Set(memberIds).size !== memberIds.length) throw invalid();
+  if (!Array.isArray(memberIds) || memberIds.length < 2 || memberIds.length > MAX_GROUP_MEMBERS
+    || memberIds.some(id => !isArtistId(id)) || new Set(memberIds).size !== memberIds.length) {
+    throw new InstanceRequestError('INVALID_REQUEST', 400, 'At least 2 members are required to create an artist group');
+  }
   const aliases = validateAliases(body.aliases);
   const requestedName = body.name === undefined ? null : label(body.name);
+  await verifyActiveSession(context, expectedRevision);
   const { db } = context;
-  const before = await artistRows(db, memberIds);
-  for (const id of memberIds) if (!before.has(id)) await ensureGroupArtist(context, id);
-  const rows = before.size === memberIds.length ? before : await artistRows(db, memberIds);
-  if (rows.size !== memberIds.length) throw missing();
   const state = await readArtistLinksState(db);
   if (memberIds.some(id => state.links[id])) throw alreadyLinked();
+  const before = await artistRows(db, memberIds);
+  for (const id of memberIds) {
+    const existing = before.get(id);
+    if (!existing || !existing.cover_ref) await ensureGroupArtist(context, id);
+  }
+  const rows = before.size === memberIds.length ? before : await artistRows(db, memberIds);
+  if (rows.size !== memberIds.length) throw missing();
   const first = rows.get(memberIds[0]);
   const metadata = parseGroupMetadata(first?.metadata_json);
   const fallbackName = metadata.displayName || first?.name || '';
   const fields = groupSearchFields(requestedName ?? fallbackName);
   if (!fields.name) throw invalid();
   const id = newGroupId();
-  const meta = { aliases, anchorArtistId: memberIds[0] };
+  const meta = { aliases };
   const result = await commitGroupMutation(context, expectedRevision, ({ now, nextRevision, claim }) => [
     insertGroupStatement(db, id, fields, meta, nextRevision, now, claim),
     insertMembersStatement(db, id, memberIds, 0, nextRevision, now, claim),
@@ -333,9 +355,10 @@ export async function addArtistGroupMember(context, groupId, body) {
   if (current.members.length >= MAX_GROUP_MEMBERS) {
     throw new InstanceRequestError('GROUP_MEMBER_LIMIT_REACHED', 409, 'Artist group member limit reached');
   }
-  await ensureGroupArtist(context, body.artistId);
+  await verifyActiveSession(context, expectedRevision);
   const state = await readArtistLinksState(db);
   if (state.links[body.artistId] && state.links[body.artistId] !== groupId) throw alreadyLinked();
+  await ensureGroupArtist(context, body.artistId);
   const result = await commitGroupMutation(context, expectedRevision, ({ now, nextRevision, claim }) => [
     addMemberStatement(db, groupId, body.artistId, nextRevision, now, claim),
     db.prepare(`UPDATE artist_groups SET updated_at = ? WHERE id = ? AND ${guarded}`)
@@ -357,8 +380,8 @@ export async function removeArtistGroupMember(context, groupId, artistId, body) 
   const result = await commitGroupMutation(context, expectedRevision, ({ now, nextRevision, claim }) => [
     db.prepare(`DELETE FROM artist_group_members WHERE group_id = ? AND artist_id = ? AND ${guarded}`)
       .bind(groupId, artistId, GROUP_REVISION_KEY, nextRevision, claim),
-    db.prepare(`UPDATE artist_groups SET metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.anchorArtistId', ?), updated_at = ? WHERE id = ? AND ${guarded}`)
-      .bind(remaining[0].id, now, groupId, GROUP_REVISION_KEY, nextRevision, claim),
+    db.prepare(`UPDATE artist_groups SET updated_at = ? WHERE id = ? AND ${guarded}`)
+      .bind(now, groupId, GROUP_REVISION_KEY, nextRevision, claim),
   ]);
   const payload = await mutationResult(context, groupId, result.revision);
   return { ...payload, dissolved: false };

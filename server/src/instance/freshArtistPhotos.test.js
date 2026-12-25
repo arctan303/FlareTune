@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  acquireVisitedArtistPhoto, listArtistPhotoCandidates, readArtistPhotoWorkspace, selectArtistPhoto,
-  serveArtistPhoto, uploadArtistPhoto,
+  acquireVisitedArtistPhoto, listArtistPhotoCandidates, readArtistPhotoWorkspace, resolveArtistIdentity,
+  selectArtistPhoto, serveArtistPhoto, uploadArtistPhoto,
 } from './freshArtistPhotos.js';
 import { isGroupArtistId } from './artistGroups.js';
 
@@ -142,14 +142,18 @@ test('registered KuGou artist auto-stores one landscape photo in fixed R2 key an
   assert.equal(calls.authorExtend, 1, 'second read is served from DB metadata without network lookup');
   assert.equal(calls.download, firstDownloads, 'second read does not download again');
 
-  const response = await serveArtistPhoto(context, new Request(`https://local${fixedPath}`), id);
+  const response = await serveArtistPhoto(context, new Request(`https://local${fixedPath}?v=1`), id);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Content-Type'), 'image/jpeg');
   assert.match(response.headers.get('Cache-Control'), /immutable/u);
   assert.equal((await response.arrayBuffer()).byteLength, jpegBytes(1920, 1080).byteLength);
 
+  const unversioned = await serveArtistPhoto(context, new Request(`https://local${fixedPath}`), id);
+  assert.equal(unversioned.status, 200);
+  assert.equal(unversioned.headers.get('Cache-Control'), 'private, no-cache');
+
   const etag = response.headers.get('ETag');
-  const cached = await serveArtistPhoto(context, new Request(`https://local${fixedPath}`, { headers: { 'If-None-Match': etag } }), id);
+  const cached = await serveArtistPhoto(context, new Request(`https://local${fixedPath}?v=1`, { headers: { 'If-None-Match': etag } }), id);
   assert.equal(cached.status, 304);
 });
 
@@ -187,7 +191,7 @@ test('manual candidates and upload overwrite the same fixed R2 file without orph
   const candidates = await listArtistPhotoCandidates(context, id, {});
   assert.ok(candidates.candidates.length >= 1, 'manual scrape returns official portraits even for names with homonyms');
   const selected = await selectArtistPhoto(context, id, {
-    candidateId: candidates.candidates[0].id, expectedRevision: 2,
+    candidate: candidates.candidates[0], expectedRevision: 2,
   });
   assert.equal(selected.photo.url, `/media/artist-photos/${id}?v=3`);
   assert.equal(bucket.objects.size, 1);
@@ -290,4 +294,151 @@ test('late background auto-match never overwrites a manual upload that finished 
   assert.equal(workspace.revision, 1);
   assert.equal(workspace.photo.source, 'upload');
   assert.deepEqual(bucket.objects.get(`media/artist-photos/${id}`).bytes, manualBytes);
+});
+
+test('unmerged youtube artist skips automatic retryAfter write on visit', async () => {
+  const id = 'art_youtube_UCtest123';
+  const db = createDb();
+  insertArtist(db, { id, source: 'youtube', sourceId: 'UCtest123', name: 'YT Only' });
+  const { context, calls } = makeContext({ db, onFetch: async () => { throw new Error('no network expected'); } });
+  const result = await acquireVisitedArtistPhoto(context, id);
+  assert.equal(result, null);
+  assert.equal(calls.authorExtend + calls.commons + calls.download, 0);
+  const meta = JSON.parse(db.prepare('SELECT metadata_json FROM artists WHERE id = ?').get(id).metadata_json);
+  assert.equal(meta.artistPhotos, undefined);
+});
+
+test('selectArtistPhoto validates source allowlist directly without SETUP_SECRET', async () => {
+  const id = 'art_kugou_91412';
+  const db = createDb();
+  insertArtist(db, { id, source: 'kugou', sourceId: '91412', name: 'BESTie' });
+  const wideUrl = 'https://singerimg.kugou.com/v2/singer_portrait/20260502/wide.jpg';
+  const { context } = makeContext({
+    db,
+    onFetch: async url => {
+      if (url.hostname === 'openapicdnretry.kugou.com') {
+        return Response.json({ status: 1, data: [{ base: { author_id: 91412, author_name: 'BESTie' },
+          imgs: [{ type: 3, file: wideUrl }] }] });
+      }
+      const bytes = jpegBytes(1920, 1080);
+      return new Response(bytes, { headers: { 'Content-Type': 'image/jpeg', 'Content-Length': String(bytes.length) } });
+    },
+  });
+  const list = await listArtistPhotoCandidates(context, id, {});
+  assert.ok(list.candidates.length >= 1);
+  const noSecretContext = { ...context, env: { ...context.env, SETUP_SECRET: undefined } };
+  const selected = await selectArtistPhoto(noSecretContext, id, { candidate: list.candidates[0], expectedRevision: 0 });
+  assert.equal(selected.photo.url, `/media/artist-photos/${id}?v=1`);
+  await assert.rejects(
+    selectArtistPhoto(noSecretContext, id, { candidate: { source: 'kugou', url: 'https://evil.example/a.jpg' }, expectedRevision: 1 }),
+    { code: 'INVALID_REQUEST', status: 400 },
+  );
+  await assert.rejects(
+    selectArtistPhoto(noSecretContext, id, { candidateId: 'legacy-token', expectedRevision: 1 }),
+    { code: 'INVALID_REQUEST', status: 400 },
+  );
+});
+
+test('group gatherCandidates expands local member tracks and local album covers', async () => {
+  const groupId = 'art_grp_00000000-0000-4000-8000-000000000099';
+  const localMember = 'art_loc_groupmember';
+  const db = createDb();
+  db.exec(`
+    ALTER TABLE artists ADD COLUMN name_norm TEXT;
+    ALTER TABLE tracks ADD COLUMN album_id TEXT;
+    CREATE TABLE albums (id TEXT PRIMARY KEY, artist_id TEXT, title TEXT, cover_ref TEXT, source TEXT);
+    CREATE TABLE catalog_aliases (kind TEXT, entity_id TEXT, name TEXT, normalized TEXT);
+  `);
+  const coverRef = 'cover/0123456789abcdef.jpg';
+  db.prepare('INSERT INTO artist_groups (id, name, metadata_json) VALUES (?, ?, ?)')
+    .run(groupId, 'Local Group', JSON.stringify({ aliases: [] }));
+  db.prepare('INSERT INTO artists (id, source, source_id, name, name_norm, metadata_json) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(localMember, 'local', 'groupmember', 'Old Name', 'old name', '{}');
+  db.prepare('INSERT INTO artist_group_members (group_id, artist_id, position) VALUES (?, ?, 0)').run(groupId, localMember);
+  db.prepare('INSERT INTO albums (id, artist_id, title, cover_ref, source) VALUES (?, ?, ?, ?, ?)')
+    .run('alb_loc_1', localMember, 'Wide Album', coverRef, 'local');
+  db.prepare('INSERT INTO tracks (id, artist_id, album_id, title, album_display, availability, source) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run('trk_loc_1', localMember, 'alb_loc_1', 'Song One', 'Wide Album', 'available', 'local');
+  const bucket = fakeBucket();
+  await bucket.put(`media/${coverRef}`, jpegBytes(1920, 1080), { httpMetadata: { contentType: 'image/jpeg' } });
+  const { context } = makeContext({
+    db, bucket,
+    onFetch: async () => Response.json({ status: 1, data: [] }),
+  });
+  const candidates = await listArtistPhotoCandidates(context, groupId, {});
+  assert.ok(candidates.candidates.some(c => c.source === 'local_album' && c.albumTitle === 'Wide Album'));
+});
+
+test('resolveArtistIdentity resolves renamed artist groups and aliases', async () => {
+  const db = createDb();
+  db.exec(`
+    ALTER TABLE artists ADD COLUMN name_norm TEXT;
+    ALTER TABLE artist_groups ADD COLUMN name_norm TEXT;
+    CREATE TABLE catalog_aliases (kind TEXT, entity_id TEXT, name TEXT, normalized TEXT);
+  `);
+  const groupId = 'art_grp_00000000-0000-4000-8000-000000000077';
+  const localId = 'art_loc_member1';
+  db.prepare('INSERT INTO artist_groups (id, name, name_norm, metadata_json) VALUES (?, ?, ?, ?)')
+    .run(groupId, 'Renamed Group', 'renamed group', '{}');
+  db.prepare('INSERT INTO artists (id, source, source_id, name, name_norm, metadata_json) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(localId, 'local', 'member1', 'Orig Member', 'orig member', '{}');
+  db.prepare('INSERT INTO artist_group_members (group_id, artist_id, position) VALUES (?, ?, 0)').run(groupId, localId);
+  db.prepare('INSERT INTO catalog_aliases (kind, entity_id, name, normalized) VALUES (?, ?, ?, ?)')
+    .run('artist', groupId, 'Alias Name', 'alias name');
+  const { context } = makeContext({ db, onFetch: async () => { throw new Error('unused'); } });
+  assert.deepEqual(await resolveArtistIdentity(context, new URLSearchParams({ name: 'Renamed Group' })),
+    { artist: { id: groupId, name: 'Renamed Group', source: null, merged: true }, status: 'found' });
+  assert.deepEqual(await resolveArtistIdentity(context, new URLSearchParams({ name: 'Alias Name' })),
+    { artist: { id: groupId, name: 'Renamed Group', source: null, merged: true }, status: 'found' });
+  assert.deepEqual(await resolveArtistIdentity(context, new URLSearchParams({ name: 'Orig Member' })),
+    { artist: { id: groupId, name: 'Renamed Group', source: null, merged: true }, status: 'found' });
+});
+
+test('selectArtistPhoto rejects unsafe pageUrl and licenseUrl schemes and foreign hosts', async () => {
+  const id = 'art_kugou_91412';
+  const db = createDb();
+  insertArtist(db, { id, source: 'kugou', sourceId: '91412', name: 'Safe Check' });
+  const { context } = makeContext({
+    db,
+    onFetch: async () => new Response(jpegBytes(800, 600), { status: 200, headers: { 'Content-Type': 'image/jpeg' } }),
+  });
+  context.services.artistPhotoFetch = async () => new Response(jpegBytes(800, 600), {
+    status: 200,
+    headers: { 'Content-Type': 'image/jpeg' },
+  });
+  const baseCommons = { source: 'commons', url: 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Photo.jpg', credit: 'Author' };
+  const baseKugou = { source: 'kugou', url: 'https://singerimg.kugou.com/v2/singer_portrait/20260502/wide.jpg' };
+  const cases = [
+    { ...baseCommons, pageUrl: 'javascript:alert(1)' },
+    { ...baseCommons, pageUrl: 'https://evil.example/wiki/File:X.jpg' },
+    { ...baseCommons, pageUrl: 'https://commons.wikimedia.org/not-wiki/File:X.jpg' },
+    { ...baseCommons, pageUrl: 'https://user:pass@commons.wikimedia.org/wiki/File:X.jpg' },
+    { ...baseCommons, pageUrl: 'https://commons.wikimedia.org:8443/wiki/File:X.jpg' },
+    { ...baseCommons, licenseUrl: 'javascript:alert(1)' },
+    { ...baseCommons, licenseUrl: 'https://evil.example/licenses/by/4.0/' },
+    { ...baseCommons, licenseUrl: 'https://creativecommons.org/about/' },
+    { ...baseKugou, pageUrl: 'javascript:alert(1)' },
+    { ...baseKugou, pageUrl: 'https://evil.example/yueku/v9/singer/home/1.html' },
+    { ...baseKugou, licenseUrl: 'https://creativecommons.org/licenses/by/4.0/' },
+    { source: 'local_album', albumRef: 'cover/00000000-0000-4000-8000-000000000001', pageUrl: 'https://commons.wikimedia.org/wiki/File:X.jpg' },
+    { source: 'local_album', albumRef: 'cover/00000000-0000-4000-8000-000000000001', licenseUrl: 'https://creativecommons.org/licenses/by/4.0/' },
+  ];
+  for (const candidate of cases) {
+    await assert.rejects(
+      selectArtistPhoto(context, id, { expectedRevision: 0, candidate }),
+      { status: 400 },
+      `expected rejection for ${JSON.stringify(candidate)}`,
+    );
+  }
+  const accepted = await selectArtistPhoto(context, id, {
+    expectedRevision: 0,
+    candidate: {
+      ...baseCommons,
+      pageUrl: 'https://commons.wikimedia.org/wiki/File:Safe.jpg',
+      license: 'CC BY 4.0',
+      licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    },
+  });
+  assert.equal(accepted.photo.pageUrl, 'https://commons.wikimedia.org/wiki/File:Safe.jpg');
+  assert.equal(accepted.photo.licenseUrl, 'https://creativecommons.org/licenses/by/4.0/');
 });

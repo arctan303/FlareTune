@@ -4,11 +4,10 @@ import { usePrivateMediaRouteRevision } from './usePrivateMediaRouteRevision.js'
 import { visibleImageSource } from '../utils/privateImageVisibility.js';
 import { usePageActivity } from './usePageActivity.js';
 
-const currentSource = (src) => imageLoadRegistry.isPrivateMediaUrl(src)
-  ? (imageLoadRegistry.shouldLoadPrivately(src) ? imageLoadRegistry.getReadySource(src) : null) : src;
+const currentSource = (src) => imageLoadRegistry.shouldLoadPrivately(src)
+  ? imageLoadRegistry.getReadySource(src) : src;
 
-// Preserve existing <img> layout and animation while resolving private media
-// through the same session-scoped Blob URL as LazyImage.
+// Preserve existing <img> layout and animation while resolving media sources.
 export function usePrivateMediaImage(src) {
   const visible = usePageActivity();
   const route = usePrivateMediaRouteRevision();
@@ -19,11 +18,7 @@ export function usePrivateMediaImage(src) {
 
   React.useEffect(() => {
     if (!visible) return undefined;
-    if (imageLoadRegistry.isPrivateMediaUrl(src) && !imageLoadRegistry.shouldLoadPrivately(src)) {
-      setResolved({ src, route, url: null });
-      return undefined;
-    }
-    if (!imageLoadRegistry.isPrivateMediaUrl(src)) {
+    if (!imageLoadRegistry.shouldLoadPrivately(src)) {
       setResolved({ src, route, url: src });
       return undefined;
     }

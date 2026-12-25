@@ -9,7 +9,6 @@ import {
 import { useUIStore } from './store/useUIStore.js';
 
 test('song resolver preserves ids and hydrates trusted song data', async () => {
-  useUIStore.setState((state) => ({ authSession: { ...state.authSession, csrfToken: 'resolver-csrf' } }));
   let receivedBody;
   const result = await resolveSongs(['two', 'one', 'two', 'missing'], {
     apiBase: 'https://api.example.test',
@@ -18,7 +17,7 @@ test('song resolver preserves ids and hydrates trusted song data', async () => {
       assert.equal(url, 'https://api.example.test/api/tracks/resolve');
       assert.equal(options.credentials, 'include');
       assert.equal(options.headers['X-Requested-With'], 'FlareTune');
-      assert.equal(options.headers['X-CSRF-Token'], 'resolver-csrf');
+      assert.equal(options.headers['X-CSRF-Token'], undefined);
       receivedBody = JSON.parse(options.body);
       return new Response(JSON.stringify({
         ok: true,

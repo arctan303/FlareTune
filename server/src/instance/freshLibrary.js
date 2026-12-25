@@ -1,7 +1,7 @@
 import { joinedTrackColumns } from '../sources/catalogRows.js';
 import { formatCoverUrl, formatUnifiedTrack } from '../sources/registry.js';
 import { admissionStatements, assertRegistrationSourceCurrent, completeAdmissionArtwork, prepareTrackAdmission, trackReferenceScope } from './externalTrackRegistration.js';
-import { freshAccountImageUrl, playlistCoverSlotPrefix } from './freshAccountAvatar.js';
+import { isAccountImageId, freshAccountImageUrl } from './freshAccountAvatar.js';
 import { InstanceRequestError, liveNormalSession } from './freshAuth.js';
 import { resolveUnavailableStates } from './sourceContext.js';
 
@@ -10,9 +10,8 @@ const invalid = message => new InstanceRequestError('INVALID_REQUEST', 400, mess
 const notFound = () => new InstanceRequestError('PLAYLIST_NOT_FOUND', 404, 'Playlist not found');
 const conflict = () => new InstanceRequestError('REVISION_CONFLICT', 409, 'Playlist changed');
 
-const coverFields = `json_extract(cover.value_json, '$') AS cover_image_id, cover.revision AS cover_revision`;
-const joinCover = `LEFT JOIN instance_settings cover ON cover.key = '${playlistCoverSlotPrefix}' || l.id
-  AND cover.updated_by = l.account_id AND l.kind = 'regular'`;
+const coverFields = `l.cover_ref AS cover_image_id`;
+const joinCover = ``;
 
 function trackIds(value, { min = 0, max = maxPlaylistTracks } = {}) {
   if (!Array.isArray(value) || value.length < min || value.length > max || new Set(value).size !== value.length
@@ -48,7 +47,9 @@ function writeAuthority(session, protocolScope) {
 }
 
 export function playlistSummary(row, previewCoverUrl = formatCoverUrl(row.preview_cover_ref)) {
-  const coverUrl = row.cover_revision == null ? row.cover_ref : freshAccountImageUrl(row.cover_image_id);
+  const customImageId = row.kind === 'regular' && isAccountImageId(row.cover_ref) ? row.cover_ref : null;
+  const coverRevision = customImageId ? (Date.parse(row.updated_at) || 0) : 0;
+  const coverUrl = customImageId ? freshAccountImageUrl(customImageId, coverRevision) : row.cover_ref;
   return {
     id: row.id,
     kind: row.kind,
@@ -59,8 +60,8 @@ export function playlistSummary(row, previewCoverUrl = formatCoverUrl(row.previe
     createdAt: Date.parse(row.created_at),
     updatedAt: Date.parse(row.updated_at),
     coverUrl,
-    customCoverUrl: row.kind === 'regular' && coverUrl?.startsWith('/api/account/images/') ? coverUrl : null,
-    coverRevision: row.cover_revision ?? 0,
+    customCoverUrl: customImageId ? coverUrl : null,
+    coverRevision,
     previewCovers: row.kind === 'regular' && previewCoverUrl ? [previewCoverUrl] : [],
   };
 }
@@ -237,13 +238,16 @@ export async function updateAccountPlaylist(db, session, id, mode, body, { proto
   if (mode === 'delete') {
     const [deleted] = await db.batch([
       db.prepare(`DELETE FROM member_playlists
-        WHERE ${scope} AND kind = 'regular' AND ${authority.predicate} RETURNING id`)
+        WHERE ${scope} AND kind = 'regular' AND ${authority.predicate} RETURNING id, cover_ref`)
         .bind(...owner, ...authority.bindings(new Date().toISOString())),
-      db.prepare(`DELETE FROM instance_settings WHERE key = ? AND updated_by = ?
-        AND NOT EXISTS (SELECT 1 FROM member_playlists WHERE id = ?)`)
-        .bind(playlistCoverSlotPrefix + id, accountId, id),
     ]);
     if (!deleted.results[0]) throw conflict();
+    const coverRef = deleted.results[0].cover_ref;
+    if (isAccountImageId(coverRef) && sourceContext?.env?.MEDIA_BUCKET?.delete) {
+      await sourceContext.env.MEDIA_BUCKET.delete(
+        `users/${encodeURIComponent(accountId)}/playlist-covers/${coverRef}.webp`,
+      ).catch(() => {});
+    }
     return { outcome: 'applied', deletedPlaylistId: id };
   }
   if (!changedOrder && name === playlist.name && description === playlist.description) {

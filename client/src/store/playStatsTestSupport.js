@@ -21,10 +21,11 @@ globalThis.document = {
   dispatch: (name) => documentListeners.get(name)?.(),
 };
 
-const { usePlayStatsStore, resetSyncBackoff } = await import('./usePlayStatsStore.js');
+const { usePlayStatsStore, resetSyncBackoff, clearPendingPlayEventsForTests } = await import('./usePlayStatsStore.js');
 const { useUIStore } = await import('./useUIStore.js');
 
 function resetStats(overrides = {}) {
+  clearPendingPlayEventsForTests();
   for (const key of [...memoryStore.keys()]) {
     if (key.startsWith('music-play-stats-pending-v1:')) memoryStore.delete(key);
   }
@@ -36,8 +37,6 @@ function resetStats(overrides = {}) {
     identityReady: false,
     playCounts: {},
     pendingQueue: [],
-    pendingBySubject: {},
-    legacyMigrationComplete: true,
     songMetaMap: {},
     topSongs: [],
     listeningPreview: [],
@@ -48,11 +47,6 @@ function resetStats(overrides = {}) {
     lastSyncedAt: 0,
     ...overrides,
   });
-  if (overrides.ownerSubject) {
-    for (const event of overrides.pendingQueue || []) {
-      memoryStore.set(`music-play-stats-pending-v1:${overrides.ownerSubject}:${event.event_id}`, JSON.stringify(event));
-    }
-  }
 }
 
 

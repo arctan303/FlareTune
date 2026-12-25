@@ -1,7 +1,7 @@
 import { LYRIC_DOCUMENT_LIMITS, createLyricDocument, isSingableLineText } from '../utils/lyricDocument.js';
 import { LEGACY_LYRIC_SOURCES, isCustomLyricSourceId, isValidLyricTranslationTarget } from '../../../shared/lyricSources.js';
 import { isValidSongLanguage } from '../utils/songLanguage.js';
-import { mediaObjectKey, mediaPrefix } from './adminMusicMedia.js';
+import { mediaObjectKey, mediaPrefix } from '../utils/mediaObjectKey.js';
 import { createRequestSingleFlight } from '../utils/sharedRequestTask.js';
 
 export const LYRIC_ARTIFACT_SCHEMA_VERSION = 1;
@@ -21,8 +21,6 @@ const READY_FIELDS = Object.freeze([
   'translationDecision',
 ]);
 const NOT_FOUND_FIELDS = Object.freeze(['schemaVersion', 'songId', 'status', 'updatedAt']);
-const RESET_MARKER_FIELDS = Object.freeze(['schemaVersion', 'songId', 'status', 'updatedAt']);
-const DELETING_MARKER_FIELDS = Object.freeze(['schemaVersion', 'songId', 'status', 'operationId', 'updatedAt']);
 const ORIGINAL_FIELDS = Object.freeze(['source', 'format', 'syncMode', 'lines']);
 const TRANSLATION_FIELDS = Object.freeze(['source', 'originalTextHash', 'lines', 'updatedAt', 'language', 'kind']);
 const AI_COMPLETION_FIELDS = Object.freeze(['status', 'errorCode', 'candidateIndices', 'reviewAccountId', 'processingKey', 'updatedAt']);
@@ -38,7 +36,6 @@ const WORD_FIELDS = Object.freeze(['text', 'startTime', 'endTime']);
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
 const ERROR_CODE_PATTERN = /^[a-z0-9][a-z0-9_]{0,63}$/;
 const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
-const OPERATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/u;
 
 export class LyricArtifactValidationError extends Error {
@@ -66,39 +63,6 @@ function isPlainObject(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-function hasExactFields(value, fields) {
-  if (!isPlainObject(value)) return false;
-  const keys = Object.keys(value);
-  return keys.length === fields.length && keys.every((field) => fields.includes(field));
-}
-
-function isLegacyLyricPayload(value) {
-  if (!hasExactFields(value, ['success', 'data']) || typeof value.success !== 'boolean') return false;
-  if (!hasExactFields(value.data, ['source', 'type', 'lyrics', 'translated_lyrics'])) return false;
-  const { source, type, lyrics, translated_lyrics: translatedLyrics } = value.data;
-  if (![source, type, lyrics, translatedLyrics].every((field) => typeof field === 'string')) return false;
-  if (!['plain', 'synced'].includes(type)) return false;
-  if (value.success) {
-    return ['Netease', 'CustomLrc', 'LRCLib'].includes(source) && Boolean(lyrics.trim());
-  }
-  return source === '' && type === 'plain' && lyrics === '' && translatedLyrics === '';
-}
-
-function validateLegacyLyricText(value, maxBytes) {
-  if (typeof value !== 'string') validationError('legacy lyric artifact must be serialized JSON text');
-  if (new TextEncoder().encode(value).byteLength > maxBytes) {
-    validationError(`legacy lyric artifact exceeds ${maxBytes} byte limit`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
-    validationError('legacy lyric artifact must be valid JSON');
-  }
-  if (!isLegacyLyricPayload(parsed)) validationError('legacy lyric artifact does not match the known schema');
-  return value;
 }
 
 function assertPlainObject(value, label) {
@@ -404,53 +368,12 @@ function normalizeNotFoundArtifact(value, expectedSongId) {
   };
 }
 
-function normalizeLifecycleMarker(value, expectedSongId) {
-  const deleting = value.status === 'deleting';
-  if (!deleting && value.status !== 'reset') {
-    validationError('lyric artifact status must be ready, not_found, reset, or deleting');
-  }
-  const fields = deleting ? DELETING_MARKER_FIELDS : RESET_MARKER_FIELDS;
-  assertExactFields(value, fields, fields, 'lyric artifact marker');
-  const songId = normalizeLyricArtifactSongId(value.songId);
-  if (expectedSongId !== undefined && songId !== expectedSongId) {
-    validationError('lyric artifact songId does not match its object key');
-  }
-  if (value.schemaVersion !== LYRIC_ARTIFACT_SCHEMA_VERSION) {
-    validationError(`schemaVersion must be ${LYRIC_ARTIFACT_SCHEMA_VERSION}`);
-  }
-  if (deleting && (typeof value.operationId !== 'string' || !OPERATION_ID_PATTERN.test(value.operationId))) {
-    validationError('deleting marker operationId must be a safe non-empty token of at most 128 characters');
-  }
-  return {
-    schemaVersion: LYRIC_ARTIFACT_SCHEMA_VERSION,
-    songId,
-    status: value.status,
-    ...(deleting ? { operationId: value.operationId } : {}),
-    updatedAt: normalizeIsoTimestamp(value.updatedAt, 'updatedAt'),
-  };
-}
-
-export function buildLyricArtifactMarker(songId, status, {
-  now = Date.now(),
-  operationId,
-} = {}) {
-  const updatedAt = new Date(now).toISOString();
-  return normalizeLifecycleMarker({
-    schemaVersion: LYRIC_ARTIFACT_SCHEMA_VERSION,
-    songId,
-    status,
-    ...(status === 'deleting' ? { operationId } : {}),
-    updatedAt,
-  }, songId);
-}
-
 function serializeArtifact(value, { expectedSongId, maxBytes }) {
   assertPlainObject(value, 'lyric artifact');
-  const artifact = value.status === 'ready'
-    ? normalizeReadyArtifact(value, expectedSongId)
-    : value.status === 'not_found'
-      ? normalizeNotFoundArtifact(value, expectedSongId)
-      : normalizeLifecycleMarker(value, expectedSongId);
+  let artifact;
+  if (value.status === 'ready') artifact = normalizeReadyArtifact(value, expectedSongId);
+  else if (value.status === 'not_found') artifact = normalizeNotFoundArtifact(value, expectedSongId);
+  else validationError('lyric artifact status must be ready or not_found');
   const json = JSON.stringify(artifact);
   const byteLength = new TextEncoder().encode(json).byteLength;
   if (byteLength > maxBytes) validationError(`lyric artifact exceeds ${maxBytes} byte limit`);
@@ -549,15 +472,6 @@ export function createLyricArtifactStore(env, { maxBytes = MAX_LYRIC_ARTIFACT_BY
     const etag = etagFromObject(object);
     const validated = validateLyricArtifact(parsed, { expectedSongId: normalizedSongId, maxBytes });
     if (!validated.valid) {
-      if (etag && isLegacyLyricPayload(parsed)) {
-        return {
-          state: 'legacy',
-          key: objectKey,
-          artifact: null,
-          etag,
-          legacyText: text,
-        };
-      }
       throw storeFailure('invalid_stored_artifact', 'get', validated.errors[0]);
     }
     if (!etag) throw storeFailure('invalid_stored_artifact', 'get', 'Stored lyric artifact has no valid ETag');
@@ -613,32 +527,6 @@ export function createLyricArtifactStore(env, { maxBytes = MAX_LYRIC_ARTIFACT_BY
     return conditionalPut(songId, artifact, { etagMatches: normalizedEtag }, 'updated', options);
   };
 
-  const restoreLegacyIfMatch = async (songId, legacyText, etag) => {
-    const normalizedSongId = normalizeLyricArtifactSongId(songId);
-    const objectKey = key(normalizedSongId);
-    const normalizedEtag = etagFromObject({ etag });
-    if (!normalizedEtag) validationError('etag must be a non-empty safe R2 ETag');
-    const validatedText = validateLegacyLyricText(legacyText, maxBytes);
-    let result;
-    try {
-      result = await bucket.put(objectKey, validatedText, {
-        onlyIf: { etagMatches: normalizedEtag },
-        httpMetadata: { contentType: 'application/json; charset=utf-8' },
-      });
-    } catch (error) {
-      if (isPreconditionFailure(error)) {
-        return { state: 'conflict', key: objectKey, artifact: null, etag: null };
-      }
-      throw storeFailure('r2_write_failed', 'put', 'Failed to restore legacy lyric artifact to R2', error);
-    }
-    if (result === null || result === undefined) {
-      return { state: 'conflict', key: objectKey, artifact: null, etag: null };
-    }
-    const restoredEtag = etagFromObject(result);
-    if (!restoredEtag) throw storeFailure('r2_write_failed', 'put', 'R2 write returned no valid ETag');
-    return { state: 'updated', key: objectKey, artifact: null, etag: restoredEtag };
-  };
-
   const remove = async (songId) => {
     const objectKey = key(songId);
     try {
@@ -660,7 +548,6 @@ export function createLyricArtifactStore(env, { maxBytes = MAX_LYRIC_ARTIFACT_BY
     get,
     createIfAbsent,
     putIfMatch,
-    restoreLegacyIfMatch,
     delete: remove,
     singleflight,
   });

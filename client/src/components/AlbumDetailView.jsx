@@ -19,7 +19,7 @@ import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 import PageBackButton from './PageBackButton.jsx';
 import { isPlayableSong, resolveCoverUrl } from '../utils.js';
 import { libraryEntityReference } from '../personalLibrary.js';
-import CatalogDetailMenu from './ArtistPhotoMenu.jsx';
+import CatalogDetailMenu from './ArtistMoreMenu.jsx';
 
 export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, onPlaySong, onInsertNext, onAddToPlaylist, onToggleLiked, isSongLiked }) {
   const session = useUIStore(state => state.authSession);

@@ -8,7 +8,6 @@ import { projectCatalog } from './catalogProjection.js';
 import { resolveRegistry } from './sourceContext.js';
 
 const libraryPath = '/api/account/library';
-const shelfPath = '/api/account/playlist-shelf';
 const maxPins = 100;
 const maxItems = maxPins + 51;
 const layout = "ref_type = 'layout' AND ref_id = 'personal'";
@@ -157,10 +156,6 @@ async function storeLayout({ db, accountId, session }, current, items, pin, link
     SELECT ?, 'layout', 'personal', ?, ?, ?
     WHERE COALESCE((SELECT sort_order FROM member_library_refs WHERE account_id = ? AND ${layout}), 0) = ?
       AND COALESCE((SELECT revision FROM instance_settings WHERE key = '${GROUP_REVISION_KEY}'), 0) = ?
-      AND EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
-        JOIN account_credentials c USING (account_id) WHERE s.token_hash = ? AND s.account_id = ?
-          AND s.revoked_at IS NULL AND s.expires_at > ? AND s.mode = 'normal'
-          AND a.status = 'active' AND c.must_change_password = 0)
       AND (SELECT COUNT(*) FROM member_playlists WHERE account_id = ?) = ?
       AND NOT EXISTS (SELECT id FROM member_playlists WHERE account_id = ? EXCEPT SELECT value FROM json_each(?))
       AND (? IS NULL OR EXISTS (SELECT 1 FROM extensions WHERE id = ? AND kind = 'source'
@@ -170,43 +165,26 @@ async function storeLayout({ db, accountId, session }, current, items, pin, link
       sort_order = excluded.sort_order, metadata_json = excluded.metadata_json, created_at = excluded.created_at
     RETURNING sort_order`)
     .bind(accountId, current.revision + 1, JSON.stringify(stored), now, accountId, current.revision, linkRevision,
-      session.tokenHash, accountId, now, accountId, playlistIds.length, accountId, JSON.stringify(playlistIds),
+      accountId, playlistIds.length, accountId, JSON.stringify(playlistIds),
       pin?.epoch ?? null, pin?.sourceId ?? null, pin?.epoch ?? null, pin?.sourceVersion ?? null,
       ...(pin?.localTable ? [pin.item.id] : [])).first();
   return result ? { items, revision: result.sort_order, updatedAt: Date.parse(now) } : null;
 }
 
-function reorder(received, current, shelfOnly) {
-  const previous = shelfOnly ? current.filter(isPlaylist) : current;
-  const byKey = new Map(previous.map(item => [key(item), item]));
-  const wanted = received.map(key);
-  if (new Set(wanted).size !== wanted.length) throw invalid();
-  if (wanted.length !== byKey.size || wanted.some(ref => !byKey.has(ref))) throw conflict();
-  const ordered = wanted.map(ref => byKey.get(ref));
-  if (!shelfOnly) return ordered;
-  let index = 0;
-  return current.map(item => isPlaylist(item) ? ordered[index++] : item);
-}
-
-const shelfProjection = ({ revision, updatedAt, items }) => ({
-  shelf: { revision, updatedAt, items: items.filter(isPlaylist).map(({ id }) => ({ kind: 'member', id })) },
-});
-
 export async function handleFreshPersonalLibrary(request, url, context, registryOrYoutube, success) {
-  const shelfOnly = url.pathname === shelfPath;
-  if (!shelfOnly && url.pathname !== libraryPath) return null;
+  if (url.pathname !== libraryPath) return null;
   if (url.search) throw invalid();
   const registry = typeof registryOrYoutube?.resolveById === 'function'
     ? registryOrYoutube
     : resolveRegistry(registryOrYoutube ? { ...context, youtube: registryOrYoutube } : context);
   const state = await readArtistLinksState(context.db);
   const { links, revision: linkRevision } = state;
-  const respond = async data => success(shelfOnly ? shelfProjection(data) : await visibleLibrary(context.db, data, state));
+  const respond = async data => success(await visibleLibrary(context.db, data, state));
   if (request.method === 'GET') return respond(await readLayout(context, state));
   if (request.method !== 'GET' && request.method !== 'PUT') throw new InstanceRequestError('METHOD_NOT_ALLOWED', 405, 'Use GET or PUT');
   const body = await readBoundedJson(request, 64 * 1024);
   if (Object.keys(body).length !== 2) throw invalid();
-  if (!shelfOnly && Object.hasOwn(body, 'action')) {
+  if (Object.hasOwn(body, 'action')) {
     if (!['add', 'remove'].includes(body.action)) throw invalid();
     const ref = readReference(body.item, false, registry);
     const add = body.action === 'add';
@@ -231,24 +209,16 @@ export async function handleFreshPersonalLibrary(request, url, context, registry
     throw conflict();
   }
   if (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0
-    || !Array.isArray(body.items) || body.items.length > (shelfOnly ? 51 : maxItems)) throw invalid();
-  const requested = body.items.map(item => {
-    if (!shelfOnly) return readReference(item, true, registry);
-    if (item?.kind !== 'member' || Object.keys(item).length !== 2) throw invalid();
-    return readReference(playlistRef(item.id), true, registry);
-  });
+    || !Array.isArray(body.items) || body.items.length > maxItems) throw invalid();
+  const requested = body.items.map(item => readReference(item, true, registry));
   const current = await readLayout(context, state);
   if (current.revision !== body.expectedRevision) throw conflict();
-  let items;
-  if (shelfOnly) items = reorder(requested, current.items, true);
-  else {
-    const byKey = new Map(current.items.map(item => [key(item), item]));
-    const wanted = requested.map(key);
-    if (new Set(wanted).size !== wanted.length) throw invalid();
-    if (wanted.length !== byKey.size || wanted.some(id => !byKey.has(id))) throw conflict();
-    if (wanted.every((id, i) => id === key(current.items[i]))) return respond(current);
-    items = wanted.map(id => byKey.get(id));
-  }
+  const byKey = new Map(current.items.map(item => [key(item), item]));
+  const wanted = requested.map(key);
+  if (new Set(wanted).size !== wanted.length) throw invalid();
+  if (wanted.length !== byKey.size || wanted.some(id => !byKey.has(id))) throw conflict();
+  if (wanted.every((id, i) => id === key(current.items[i]))) return respond(current);
+  const items = wanted.map(id => byKey.get(id));
   if (items.every((item, index) => item === current.items[index])) return respond(current);
   const saved = await storeLayout(context, current, items, null, linkRevision);
   if (!saved) throw conflict();

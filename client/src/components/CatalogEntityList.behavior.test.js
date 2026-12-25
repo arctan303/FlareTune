@@ -38,7 +38,6 @@ function loadList({ data = { albums: [], artists: [] } } = {}) {
       },
       './PrivateCoverImage.jsx': 'image',
       './SettingsControls.jsx': { SettingsActions: 'div', SettingsButton: 'button' },
-      './SettingsReadOnly.jsx': { SettingsInput: 'input' },
       './SelectControl.jsx': 'select',
       './SettingsSkeleton.jsx': 'skeleton',
     },

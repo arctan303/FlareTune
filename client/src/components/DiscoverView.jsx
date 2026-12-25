@@ -7,7 +7,7 @@ import { useEnabledSearchSources, buildSourceWarningMap } from './search/SearchS
 import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
 import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 import InfiniteSongLoader from './catalog/InfiniteSongLoader.jsx';
-import { formatSearchSourceWarning } from '../utils/musicSource.js';
+import { formatSearchSourceWarning, isGroupArtistId } from '../utils/musicSource.js';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
 import TrackRow from './TrackRow.jsx';
@@ -127,6 +127,7 @@ export default function DiscoverView({
     ...artist,
     name: artist.name,
     coverUrl: artist.coverUrl,
+    ...(activeSourceParam && isGroupArtistId(artist.id) ? { sourceFilter: activeSourceParam } : {}),
   });
   const openAlbum = (album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }));
 

@@ -1,4 +1,4 @@
-import { chineseScriptSql } from './policy.js';
+import { chineseScriptSql, targetLanguageSql } from './policy.js';
 import { getCurrentLyricTranslationDecision } from '../../services/lyricTranslationPolicy.js';
 import { createLyricArtifactStore, validateLyricArtifact } from '../../services/lyricArtifactStore.js';
 import { resolveColdLyricTrack } from '../externalTrackRegistration.js';
@@ -67,12 +67,12 @@ export async function assertLyricDraftCurrent(context, record) {
   if (!match) throw conflict();
 }
 
-async function readColdChineseScript(context) {
-  const row = await context.db.prepare(`SELECT ${chineseScriptSql} AS chineseScript`).first();
-  return row?.chineseScript ?? null;
+async function readColdLyricPrefs(context) {
+  const row = await context.db.prepare(`SELECT ${chineseScriptSql} AS chineseScript, ${targetLanguageSql} AS targetLanguage`).first();
+  return { chineseScript: row?.chineseScript ?? null, targetLanguage: row?.targetLanguage ?? 'zh' };
 }
 
-function coldRecord(match, lyric, snapshot, sourceEpoch, chineseScript) {
+function coldRecord(match, lyric, snapshot, sourceEpoch, prefs) {
   const lyricRow = lyric ?? {};
   return {
     id: snapshot?.id ?? `${match.provider.idPrefixes?.track ?? 'trk_' + match.provider.id + '_'}${match.sourceId}`,
@@ -96,7 +96,7 @@ function coldRecord(match, lyric, snapshot, sourceEpoch, chineseScript) {
     verified: 1,
     tracks_backed: false,
     source_epoch: sourceEpoch ?? null,
-    ...(chineseScript !== undefined ? { chineseScript } : {}),
+    ...(prefs !== undefined ? { chineseScript: prefs.chineseScript, targetLanguage: prefs.targetLanguage } : {}),
   };
 }
 
@@ -106,7 +106,8 @@ export async function readLyricTrack(context, trackId, { signal = context.signal
       t.duration_sec AS duration, t.language, t.media_type, t.recording_version AS current_recording_version,
       l.recording_version, l.status, l.source AS lyric_source, l.r2_key, l.r2_etag, l.retry_after, COALESCE(l.revision, 0) AS revision,
       ${verifiedTrack} AS verified${includeScript ? `,
-      ${chineseScriptSql} AS chineseScript` : ''}
+      ${chineseScriptSql} AS chineseScript,
+      ${targetLanguageSql} AS targetLanguage` : ''}
     FROM tracks t LEFT JOIN lyric_records l ON l.track_id = t.id
     WHERE t.id = ?`).bind(trackId).first();
   const record = await read();
@@ -132,14 +133,14 @@ export async function readLyricTrack(context, trackId, { signal = context.signal
         // A saved legal lyric stays readable when its source is offline.
       }
     }
-    const chineseScript = includeScript ? await readColdChineseScript(context) : undefined;
-    return coldRecord(match, lyric, resolved?.snapshot ?? null, resolved?.epoch ?? null, chineseScript);
+    const prefs = includeScript ? await readColdLyricPrefs(context) : undefined;
+    return coldRecord(match, lyric, resolved?.snapshot ?? null, resolved?.epoch ?? null, prefs);
   }
   if (!resolveExternal) throw noTrack();
   const resolved = await resolveColdLyricTrack(context, trackId, { signal });
   if (!resolved) throw noTrack();
-  const chineseScript = includeScript ? await readColdChineseScript(context) : undefined;
-  return coldRecord(match, null, resolved.snapshot ?? null, resolved.epoch ?? null, chineseScript);
+  const prefs = includeScript ? await readColdLyricPrefs(context) : undefined;
+  return coldRecord(match, null, resolved.snapshot ?? null, resolved.epoch ?? null, prefs);
 }
 
 export function lyricRevision(record) {

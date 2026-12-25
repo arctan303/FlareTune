@@ -1,4 +1,4 @@
-import { normalizeTranslationTarget } from '../shared/translation-languages.js';
+import { normalizeTranslationTarget } from '../../../../translationLanguages.js';
 
 const PROVIDER_WARNING_LABELS = Object.freeze({
   circuit_open: '暂时熔断',

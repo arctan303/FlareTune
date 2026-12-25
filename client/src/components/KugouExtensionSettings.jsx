@@ -2,9 +2,7 @@ import React from 'react';
 import { QrCode, RefreshCw, Settings2 } from 'lucide-react';
 import { t, useLocale } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
-import { useSettingsResource } from '../hooks/useSettingsResource.js';
-import { applySourceStatus } from '../services/sourceAvailability.js';
-import { notifyMusicSourcesChanged } from '../services/musicSources.js';
+import { useSourceExtensionSettings } from '../hooks/useSourceExtensionSettings.js';
 import SettingsSection from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsControls.jsx';
@@ -41,27 +39,13 @@ function qrStateMessage(state) {
 export default function KugouExtensionSettings({ session, description }) {
   useLocale();
   const accountId = session.user.accountId;
-  const load = React.useCallback(
-    signal => instanceRequest(`${KUGOU_BASE_PATH}/status`, { expectedAccountId: accountId, signal }),
-    [accountId],
-  );
-  const { data, loading, error: loadError, setData, refresh } = useSettingsResource(load);
-  const denied = loadError?.code === 'ACCOUNT_MISMATCH' || loadError?.status === 401 || loadError?.status === 403;
-  const status = denied ? null : data;
-
-  const [busy, setBusy] = React.useState(false);
   const [qrLoading, setQrLoading] = React.useState(false);
-  const [error, setError] = React.useState('');
   const [dialog, setDialog] = React.useState(null);
   const [qr, setQr] = React.useState(null);
 
-  const inFlight = React.useRef(false);
   const pollTimer = React.useRef(null);
   const pollInFlight = React.useRef(false);
   const mountedRef = React.useRef(true);
-  const lastStatus = React.useRef(null);
-
-  const reload = React.useCallback(() => refresh().catch(() => {}), [refresh]);
 
   const stopPolling = React.useCallback(() => {
     if (pollTimer.current !== null) {
@@ -71,6 +55,22 @@ export default function KugouExtensionSettings({ session, description }) {
     pollInFlight.current = false;
   }, []);
 
+  const onDenied = React.useCallback(() => {
+    stopPolling();
+    setDialog(null);
+    setQr(null);
+  }, [stopPolling]);
+  const isConnected = React.useCallback(item => Boolean(item?.account?.connected), []);
+  const { status, loading, loadError, denied, busy, error, setError, setData, refresh, reload, submit } = useSourceExtensionSettings({
+    sourceId: 'kugou',
+    statusPath: `${KUGOU_BASE_PATH}/status`,
+    actionBasePath: KUGOU_BASE_PATH,
+    session,
+    readErrorMessage: '无法读取酷狗音乐状态。',
+    isConnected,
+    onDenied,
+  });
+
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -79,64 +79,12 @@ export default function KugouExtensionSettings({ session, description }) {
     };
   }, [stopPolling]);
 
-  React.useEffect(() => {
-    if (denied) {
-      lastStatus.current = null;
-      stopPolling();
-      setData(null);
-      setDialog(null);
-      setQr(null);
-      setError('无法读取酷狗音乐状态。');
-      return;
-    }
-    if (!status) return;
-    applySourceStatus('kugou', status);
-    const previous = lastStatus.current;
-    lastStatus.current = status;
-    if (previous && (
-      previous.epoch !== status.epoch
-      || Boolean(previous.account?.connected) !== Boolean(status.account?.connected)
-      || previous.enabled !== status.enabled
-      || previous.status !== status.status
-    )) {
-      notifyMusicSourcesChanged('kugou');
-    }
-  }, [denied, status, setData, stopPolling]);
-
   const closeDialog = React.useCallback(() => {
     stopPolling();
     setQr(null);
     setDialog(null);
     setError('');
-  }, [stopPolling]);
-
-  async function submit(path, body, method = 'POST', expectedRevision = status?.revision) {
-    if (!status || inFlight.current || loading) return null;
-    inFlight.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      const updated = await instanceRequest(`${KUGOU_BASE_PATH}${path}`, {
-        method,
-        body: { ...body, expectedRevision },
-        csrfToken: session.csrfToken,
-        expectedAccountId: accountId,
-      });
-      applySourceStatus('kugou', updated);
-      if (mountedRef.current) setData(updated);
-      return updated;
-    } catch (failure) {
-      const needsReload = failure.status === 409 || failure.status >= 500 || failure.status === 0;
-      if (mountedRef.current) {
-        setError(failure.status === 409 ? '状态已变更，请核对后重试。' : '操作暂时无法完成，请稍后重试。');
-      }
-      if (needsReload) void reload();
-      return null;
-    } finally {
-      if (mountedRef.current) setBusy(false);
-      inFlight.current = false;
-    }
-  }
+  }, [stopPolling, setError]);
 
   async function startQrLogin() {
     if (qrLoading || busy) return;
@@ -147,8 +95,6 @@ export default function KugouExtensionSettings({ session, description }) {
       const started = await instanceRequest(`${KUGOU_BASE_PATH}/qr/start`, {
         method: 'POST',
         body: {},
-        csrfToken: session.csrfToken,
-        expectedAccountId: accountId,
       });
       if (!mountedRef.current) return;
       if (started.status && typeof started.status === 'object') {
@@ -186,8 +132,6 @@ export default function KugouExtensionSettings({ session, description }) {
         const result = await instanceRequest(`${KUGOU_BASE_PATH}/qr/poll`, {
           method: 'POST',
           body: { key: activeQrKey },
-          csrfToken: session.csrfToken,
-          expectedAccountId: accountId,
         });
         if (cancelled || !mountedRef.current) return;
         const nextState = result?.state || 'waiting';
@@ -230,7 +174,7 @@ export default function KugouExtensionSettings({ session, description }) {
       cancelled = true;
       stopPolling();
     };
-  }, [activeQrKey, dialogOpen, accountId, session.csrfToken, refresh, setData, stopPolling]);
+  }, [activeQrKey, dialogOpen, refresh, setData, stopPolling]);
 
   if (!status && loading) return <SettingsSkeleton cards={1} rows={2} />;
 

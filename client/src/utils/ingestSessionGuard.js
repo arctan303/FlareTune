@@ -4,7 +4,7 @@ export function createIngestSessionGuard(owner, getSession) {
     const current = getSession();
     if (controller.signal.aborted || !owner?.authenticated || !owner.user?.accountId
       || !current?.authenticated || current.user?.role !== 'admin'
-      || current.user?.accountId !== owner.user.accountId || current.csrfToken !== owner.csrfToken) {
+      || current.user?.accountId !== owner.user.accountId) {
       controller.abort();
       throw new DOMException('入库会话已结束。', 'AbortError');
     }

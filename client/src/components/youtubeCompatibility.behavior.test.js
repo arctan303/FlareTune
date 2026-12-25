@@ -20,8 +20,6 @@ test('YouTube menus allow account actions, and only admitted songs expose catalo
       '../../utils.js':{isPlayableSong:()=>true,localizeUnknownArtist:v=>v||'',localizeUnknownTitle:v=>v||''},
       './FloatingTrackMenu.jsx':{default:'menu',TrackMenuGroup:'submenu'},
       './SongInfoMenuItems.jsx':'song-info',
-      '../../hooks/usePluginMenu.js':{usePluginMenu:()=>({entries:[],selection:null})},
-      '../PluginActionDialog.jsx':'dialog',
     },globals:{window:{addEventListener(){},removeEventListener(){}}},
   });
   const props={song:ytSong,anchorRef:{current:{focus(){}}},onClose(){},onToggleLiked:()=>calls.push('favorite'),
@@ -63,10 +61,11 @@ function artistFixture() {
       './LazyImage.jsx':'image','./TrackRow.jsx':'track','./catalog/SongColumnShelf.jsx':'shelf',
       './catalog/AlbumPreviewGrid.jsx':'albums','./catalog/CatalogSkeleton.jsx':'skeleton',
       './catalog/CatalogReadState.jsx':'read-state',
-      './catalog/BatchSongBar.jsx':'batch-bar','./ArtistPhotoMenu.jsx':'artist-photo-menu',
+      './catalog/BatchSongBar.jsx':'batch-bar','./ArtistMoreMenu.jsx':'artist-photo-menu',
       './ArtistSourceFilterButton.jsx':'source-filter','./catalog/InfiniteSongLoader.jsx':'infinite-loader',
+      './ArtistPhotoCredit.jsx': { default: 'photo-credit', hasArtistPhotoCredit: photo => Boolean(photo?.credit || photo?.license || photo?.pageUrl) },
       './catalog/SectionHeading.jsx':'heading','./PageBackButton.jsx':'back',
-      '../personalLibrary.js': { libraryEntityReference },
+      '../personalLibrary.js': { libraryEntityReference, usePersonalLibrary: () => ({ data: null }) },
       '../utils.js':{hydrateSong:song=>song,isPlayableSong:()=>true},
       '../services/playerActions.js':{enqueueWithFeedback(){},playShuffledWithFeedback(){}},
       '../store/useUIStore.js':{showToast(){},useUIStore},
@@ -89,7 +88,7 @@ test('YouTube artist deep links load their browse identity and render upstream n
   const props={artist:{id:'yt:artist:UCone',name:'yt:artist:UCone',source:'youtube'},onPlaySong(){},onBack(){}};
   fixture.render(props);
   assert.equal(fixture.requests[0].key,'yt:artist:UCone');
-  assert.equal(fixture.requests[0].options.visit, true);
+  assert.equal(fixture.requests[0].options.visit, false);
   assert.equal(fixture.catalogCalls[0].options.enabled,false);
   fixture.requests[0].resolve({name:'Actual Artist',songs:[ytSong],albums:[{id:'yt:album:MPREb_a',title:'Album'}],coverUrl:'/media/youtube/image?url=x',hasMore:false,total:1});
   await flushBackgroundAsync();
@@ -115,7 +114,7 @@ test('a cold legacy artist URL resolves once and keeps the current tab on the st
   assert.deepEqual(fixture.navigations,[{...resolved,view:'songs'}]);
   assert.deepEqual(fixture.replacements,[{route:{type:'artist',...resolved,view:'songs'},options:{replace:true}}]);
   assert.equal(fixture.requests[0].key,resolved.id);
-  assert.equal(fixture.requests[0].options.visit, true);
+  assert.equal(fixture.requests[0].options.visit, false);
   fixture.requests[0].resolve({name:'周杰伦',songs:[ytSong],albums:[],hasMore:false,total:1});
   await flushBackgroundAsync();
   const track=nodes(fixture.render()).find(node=>node.type==='track');
@@ -168,7 +167,6 @@ test('source disconnect retires the visible YouTube artist data and prevents old
   assert.equal(nodes(view).filter(node=>node.type==='track').length,0);
   const pinMenu = nodes(view).find(node => node.type === 'artist-photo-menu');
   assert.deepEqual(pinMenu.props.libraryRef, { kind: 'artist', id: 'art_youtube_UCbinding', source: 'youtube' });
-  assert.equal(pinMenu.props.canManagePhotos, false);
   assert.equal(fixture.requests.length,2);
   fixture.requests[1].resolve({name:'Disconnected',songs:[],albums:[],hasMore:false,total:0});
   await flushBackgroundAsync();assert.equal(nodes(fixture.render()).filter(node=>node.type==='track').length,0);
@@ -189,7 +187,6 @@ test('a merged member page reads its cover and photo attribution from the canoni
   const tree = fixture.render();
   const menu = nodes(tree).find(node => node.type === 'artist-photo-menu');
   assert.equal(menu.props.artist.id, GROUP);
-  assert.equal(menu.props.canManagePhotos, true);
   assert.equal(menu.props.group.id, GROUP);
   fixture.unmount();
 });

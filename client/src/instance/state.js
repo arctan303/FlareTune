@@ -14,10 +14,10 @@ export function normalizeInstanceStatus(value) {
 }
 
 export function normalizeSession(value) {
-  if (!value || value.authenticated !== true) return { authenticated: false, mustChangePassword: false, user: null, csrfToken: null };
+  if (!value || value.authenticated !== true) return { authenticated: false, mustChangePassword: false, user: null };
   const user = value.user;
   if (typeof user?.accountId !== 'string' || !user.accountId || typeof user.username !== 'string' || !user.username) {
-    return { authenticated: false, mustChangePassword: false, user: null, csrfToken: null };
+    return { authenticated: false, mustChangePassword: false, user: null };
   }
   return {
     authenticated: true,
@@ -30,7 +30,6 @@ export function normalizeSession(value) {
       uiLanguage: normalizeUiLanguage(user.uiLanguage),
       ...(user.avatar ? { avatar: user.avatar } : {}),
     },
-    csrfToken: typeof value.csrfToken === 'string' && value.csrfToken.length > 0 ? value.csrfToken : null,
   };
 }
 
@@ -39,7 +38,6 @@ export function toShellAuthSession(session) {
     authenticated: session?.authenticated === true && session.mustChangePassword !== true && Boolean(session.user?.accountId),
     user: session?.authenticated === true && session.mustChangePassword !== true ? session.user : null,
     initialized: true,
-    csrfToken: session?.csrfToken || null,
     error: null,
   };
 }

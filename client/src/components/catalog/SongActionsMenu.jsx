@@ -1,15 +1,13 @@
 import { canEditCatalogSong, canReferenceAccountSong } from '../../utils/musicSource.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
-import { FolderPlus, Info, ListEnd, ListPlus, Puzzle, Star, Trash2 } from 'lucide-react';
+import { FolderPlus, Info, ListEnd, ListPlus, Star, Trash2 } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore.js';
 import { enqueueWithFeedback } from '../../services/playerActions.js';
 import { isPlayableSong } from '../../utils.js';
 import { useSourceAvailabilityRevision } from '../../services/sourceAvailability.js';
 import FloatingTrackMenu, { TrackMenuGroup } from './FloatingTrackMenu.jsx';
 import SongInfoMenuItems from './SongInfoMenuItems.jsx';
-import { usePluginMenu } from '../../hooks/usePluginMenu.js';
-import PluginActionDialog from '../PluginActionDialog.jsx';
 
 export default function SongActionsMenu({
   song,
@@ -26,7 +24,6 @@ export default function SongActionsMenu({
   autoFocusFirstItem = true,
 }) {
   const isAdmin = useUIStore((state) => state.authSession?.user?.role === 'admin');
-  const pluginMenu = usePluginMenu('menu.song', { song });
   const openQuickSongEdit = useUIStore((state) => state.openQuickSongEdit);
   useSourceAvailabilityRevision();
   const playable = isPlayableSong(song);
@@ -54,8 +51,6 @@ export default function SongActionsMenu({
     if (onEnqueue) onEnqueue(song, event);
     else enqueueWithFeedback(song, event);
   };
-
-  if (pluginMenu.selection) return <PluginActionDialog selection={pluginMenu.selection} onClose={dismiss} />;
 
   return (
     <FloatingTrackMenu
@@ -102,24 +97,6 @@ export default function SongActionsMenu({
           onEditSongInfo={isAdmin && canEditCatalogSong(song) ? () => openQuickSongEdit(song, anchorRef.current) : undefined}
         />
       </TrackMenuGroup>
-      {pluginMenu.entries.map((entry) => {
-        const Icon = entry.icon || Puzzle;
-        return (
-          <button
-            key={`${entry.pluginId}:${entry.id}`}
-            type="button"
-            role="menuitem"
-            className="track-row__menu-item"
-            onClick={(event) => {
-              event.stopPropagation();
-              pluginMenu.open(entry);
-            }}
-          >
-            <Icon size={16} aria-hidden="true" />
-            <span>{entry.labelKey ? entry.label : t(entry.label)}</span>
-          </button>
-        );
-      })}
       {onRemove && (
         <button type="button" role="menuitem" className="track-row__menu-item text-[var(--danger)]" onClick={run(onRemove)}>
           <Trash2 size={16} aria-hidden="true" />

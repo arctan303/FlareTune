@@ -16,8 +16,8 @@ function fixture(t) {
       VALUES (?, ?, ?, 'member', ?, ?)`).run(id, id, id, originalTimestamp, originalTimestamp);
     sqlite.prepare(`INSERT INTO account_credentials (account_id, kdf, kdf_iterations, salt, password_hash, updated_at)
       VALUES (?, 'fixture', 1, '?', '?', ?)`).run(id, originalTimestamp);
-    sqlite.prepare(`INSERT INTO account_sessions (account_id, token_hash, csrf_token, mode, created_at, expires_at)
-      VALUES (?, ?, 'csrf', 'normal', ?, '2099-01-01T00:00:00.000Z')`).run(id, `session-${id}`, originalTimestamp);
+    sqlite.prepare(`INSERT INTO account_sessions (account_id, token_hash, mode, created_at, expires_at)
+      VALUES (?, ?, 'normal', ?, '2099-01-01T00:00:00.000Z')`).run(id, `session-${id}`, originalTimestamp);
   }
   const db = { prepare: sql => ({ bind: (...args) => ({
     async first() { return sqlite.prepare(sql).get(...args) ?? null; },

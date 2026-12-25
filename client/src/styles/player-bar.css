@@ -256,7 +256,7 @@ html.dark .player-console__lyric {
     width: 100%;
   }
 
-  .player-dock:not(.player-dock--immersive) {
+  .player-dock {
     position: relative;
     bottom: auto;
     left: auto;
@@ -271,17 +271,17 @@ html.dark .player-console__lyric {
     transform: none;
   }
 
-  .player-dock:not(.player-dock--immersive)[aria-hidden='true'] {
+  .player-dock[aria-hidden='true'] {
     display: none;
   }
 
   /* The mobile drawer must use the full workspace height, including the dock slot. */
-  .music-shell:has(.app-sidebar.is-mobile-open) .player-dock:not(.player-dock--immersive) {
+  .music-shell:has(.app-sidebar.is-mobile-open) .player-dock {
     display: none;
   }
 
-  .player-dock:not(.player-dock--immersive) .player-console,
-  .player-dock:not(.player-dock--immersive) .player-console:hover {
+  .player-dock .player-console,
+  .player-dock .player-console:hover {
     border: 0;
     border-radius: 0;
     background: transparent;
@@ -290,18 +290,18 @@ html.dark .player-console__lyric {
     -webkit-backdrop-filter: none;
   }
 
-  .player-dock:not(.player-dock--immersive) .player-console::before,
-  .player-dock:not(.player-dock--immersive) .player-console::after {
+  .player-dock .player-console::before,
+  .player-dock .player-console::after {
     display: none;
   }
 
-  .player-dock:not(.player-dock--immersive) .player-console__progress {
+  .player-dock .player-console__progress {
     border-radius: 0;
   }
 
   .player-console__icon--nav,
-  .player-dock:not(.player-dock--immersive) button[aria-label='上一首'],
-  .player-dock:not(.player-dock--immersive) button[aria-label='下一首'] {
+  .player-dock button[aria-label='上一首'],
+  .player-dock button[aria-label='下一首'] {
     display: none !important;
   }
 }

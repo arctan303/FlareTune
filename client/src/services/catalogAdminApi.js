@@ -136,7 +136,7 @@ export async function uploadCatalogMedia(kind, file, fetchImpl, onProgress, sign
   }
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
   const session = useUIStore.getState().authSession;
-  if (session?.user?.role !== 'admin' || !session.csrfToken) throw new CatalogAdminError('需要管理员登录。', { status: 403 });
+  if (session?.user?.role !== 'admin') throw new CatalogAdminError('需要管理员登录。', { status: 403 });
   const url = `${getApiBaseUrl()}/api/admin/catalog/media/${kind}/${id}.${extension}`;
   const init = {
     method: 'PUT', credentials: 'include', cache: 'no-store', body: file, signal,
@@ -144,7 +144,6 @@ export async function uploadCatalogMedia(kind, file, fetchImpl, onProgress, sign
       'Content-Type': mediaTypes[extension],
       'X-FlareTune-Media-Size': String(file.size),
       'X-Requested-With': 'FlareTune',
-      'X-CSRF-Token': session.csrfToken,
       'X-FlareTune-Expected-Account': session.user.accountId,
     },
   };

@@ -99,7 +99,8 @@ export async function projectCatalog(db, data, { links: knownLinks, groups: know
     const saved = people.get(id);
     if (!saved) return a;
     const source = a.source ?? saved.source;
-    return { ...a, name: saved.name, canonicalArtistId: id, canonicalSource: saved.source ?? null,
+    const { photo: _oldPhoto, ...base } = a;
+    return { ...base, name: saved.name, canonicalArtistId: id, canonicalSource: saved.source ?? null,
       ...(saved.photo && { photo: saved.photo }),
       ...(linkedOwners.has(id) ? { merged: true } : {}),
       ...(pins ? { source, coverUrl: saved.coverUrl ?? (saved.source === 'local' ? null : a.coverUrl) }

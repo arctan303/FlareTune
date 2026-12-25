@@ -1,19 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2 } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { instanceRequest, InstanceApiError } from '../instance/api.js';
-import { runtimeFetch } from '../services/runtimeFetch.js';
+import { apiRequest } from '../services/apiRequest.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
 import { decodeUserImage, encodeUserImage, IMAGE_INPUT_LIMIT } from '../services/imageProcessing.js';
 import { getCatalogEntity, updateCatalogEntity } from '../services/catalogAdminApi.js';
 import { publishArtistPhotoUpdate } from '../utils/artistPhotoEvents.js';
 import { invalidateArtistCatalog } from '../hooks/useCatalogPage.js';
 import { isGroupArtistId } from '../utils/musicSource.js';
-import { sourceLabel } from '../utils/catalogIdentity.js';
-import PrivateCoverImage from './PrivateCoverImage.jsx';
-import ArtistPhotoCredit from './ArtistPhotoCredit.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
+import ArtistIdentityPanel from './artist-manage/ArtistIdentityPanel.jsx';
+import ArtistPhotoPanel from './artist-manage/ArtistPhotoPanel.jsx';
+import ArtistMergePanel from './artist-manage/ArtistMergePanel.jsx';
 
 const GROUPS_PATH = 'artist-groups';
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -37,25 +36,11 @@ function sameList(a, b) {
 
 function photoSourceText(photo) {
   if (!photo) return '';
-  if (photo.temporary) return t('源封面兜底');
   if (photo.source === 'upload') return t('上传的图片');
   if (photo.source === 'kugou') return t('酷狗写真');
   if (photo.source === 'commons') return t('网络写真');
   if (photo.source === 'local_album') return t('专辑封面');
-  return t('挂削写真');
-}
-
-function renderArtistLine(item, right) {
-  return <div key={item?.id} className="flex items-center justify-between gap-3 py-2">
-    <div className="flex min-w-0 items-center gap-2.5">
-      <PrivateCoverImage alt="" src={item?.coverUrl || ''} className="h-8 w-8 shrink-0 rounded-full object-cover" />
-      <div className="min-w-0">
-        <p className="truncate text-sm text-[var(--ink)]">{item?.name}</p>
-        {item?.source && <p className="truncate text-xs text-[var(--muted)]">{sourceLabel(item.source)}</p>}
-      </div>
-    </div>
-    {right}
-  </div>;
+  return t('刮削写真');
 }
 
 export default function ArtistManageDialog({
@@ -86,13 +71,38 @@ export default function ArtistManageDialog({
 
   const [query, setQuery] = useState(() => artist?.name || '');
   const [searchResult, setSearchResult] = useState(null);
+  const [groupSearching, setGroupSearching] = useState(false);
   const [confirmDissolve, setConfirmDissolve] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 639px)').matches
+      : false
+  ));
+  const [activeTab, setActiveTab] = useState('identity');
+  const [tabDirection, setTabDirection] = useState('forward');
   const [working, setWorking] = useState('init');
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const update = event => setIsCompactViewport(event.matches);
+    setIsCompactViewport(mq.matches);
+    mq.addEventListener?.('change', update);
+    return () => mq.removeEventListener?.('change', update);
+  }, []);
+
+  const TAB_ORDER = ['identity', 'photo', 'members'];
+  const switchMobileTab = (next) => {
+    if (next === activeTab) return;
+    setTabDirection(TAB_ORDER.indexOf(next) > TAB_ORDER.indexOf(activeTab) ? 'forward' : 'backward');
+    setActiveTab(next);
+  };
   const [errorText, setErrorText] = useState('');
   const [noticeText, setNoticeText] = useState('');
   const [initFailed, setInitFailed] = useState(false);
 
   const lifetime = useRef(null);
+  const initialPreferredGroupIdRef = useRef(groupId || initialGroup?.id || (isGroupArtistId(artist?.id) ? artist.id : null));
   const pending = useRef(false);
   const linksRevisionRef = useRef(null);
   const groupRef = useRef(group);
@@ -104,7 +114,7 @@ export default function ArtistManageDialog({
   const fileInputRef = useRef(null);
   const accountId = session.user.accountId;
   const isAdmin = session?.user?.role === 'admin' && !session?.mustChangePassword;
-  const auth = { expectedAccountId: accountId, csrfToken: session.csrfToken };
+  const auth = { expectedAccountId: accountId };
 
   const photoTargetId = group?.id || artist?.id || '';
   const photoBase = `artists/${encodeURIComponent(photoTargetId)}/photos`;
@@ -199,17 +209,34 @@ export default function ArtistManageDialog({
   }, [accountId]);
 
   // Initial mount: only stored group metadata (no online search).
+  // Keyed on accountId only so redirecting an outer route from member id to art_grp_*
+  // after merge never aborts in-flight dialog operations or resets unsaved edits.
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
     setWorking('init');
-    loadGroupsState(controller.signal, groupId || initialGroup?.id || (isGroupArtistId(artist?.id) ? artist.id : null))
+    loadGroupsState(controller.signal, initialPreferredGroupIdRef.current)
       .then(() => { if (!controller.signal.aborted) setInitFailed(false); })
       .catch(() => { if (!controller.signal.aborted) { setInitFailed(true); setErrorText(t('无法读取歌手关联，请重试。')); } })
       .finally(() => { if (!controller.signal.aborted) setWorking(null); });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [artist?.id, accountId]);
+  }, [accountId]);
+
+  const retryInit = () => {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted || pending.current) return;
+    pending.current = true;
+    setWorking('init');
+    setErrorText('');
+    void loadGroupsState(signal, groupRef.current?.id || initialPreferredGroupIdRef.current)
+      .then(() => { if (!signal.aborted) setInitFailed(false); })
+      .catch(() => { if (!signal.aborted) { setInitFailed(true); setErrorText(t('无法读取歌手关联，请重试。')); } })
+      .finally(() => {
+        pending.current = false;
+        if (!signal.aborted) setWorking(null);
+      });
+  };
 
   // Load photo workspace whenever the active entity (single artist vs group) changes.
   useEffect(() => {
@@ -239,10 +266,13 @@ export default function ArtistManageDialog({
         if (error?.status === 409 && conflictReload) {
           try { await loadGroupsState(signal, groupRef.current?.id); } catch { /* keep message */ }
           setErrorText(t('合并信息刚有变动，已同步最新状态，请重试。'));
+        } else if (error?.status === 409) {
+          try { await loadPhotoWorkspace(photoTargetId, signal); } catch { /* keep message */ }
+          setErrorText(t('写真已被更新，请重试。'));
         } else {
           setErrorText(error?.message && error instanceof Error && !error.status
             ? error.message
-            : t(error?.status === 409 ? '写真已被更新，请重试。' : '操作未完成，请重试。'));
+            : t('操作未完成，请重试。'));
         }
       }
       return false;
@@ -279,12 +309,18 @@ export default function ArtistManageDialog({
     });
     if (signal.aborted) return;
     if (result.outcome === 'no_match') {
-      setNoticeText(t('没有找到合适的高清横图，可尝试挂削挑选或上传。'));
+      setNoticeText(t('没有找到合适的高清横图，可尝试刮削挑选或上传。'));
+      return;
+    }
+    if (result.outcome === 'unchanged') {
+      setPhotoWorkspace({ revision: result.revision, managed: result.managed !== false, photo: result.photo ?? null, mode: result.mode ?? null });
+      setPhotoManaged(result.managed !== false);
+      setNoticeText(t('当前写真已是最新。'));
       return;
     }
     applyPhotoResult(result, photoTargetId);
     setNoticeText(t('写真已更新。'));
-  });
+  }, { conflictReload: false });
 
   const searchPhotos = event => {
     event?.preventDefault();
@@ -296,21 +332,21 @@ export default function ArtistManageDialog({
       if (signal.aborted) return;
       setCandidates(result.candidates || []);
       setPhotoSearched(true);
-    });
+    }, { conflictReload: false });
   };
 
   const chooseCandidate = photo => {
-    if (!photo?.id) return;
-    setSelectedCandidateId(photo.id);
+    if (!photo?.url && !photo?.id) return;
+    setSelectedCandidateId(photo.id || photo.url);
     void act('photo-select', async signal => {
       const ws = await freshPhotoWorkspace(signal);
       const result = await instanceRequest(photoBase, {
-        ...auth, method: 'PUT', signal, body: { candidateId: photo.id, expectedRevision: ws.revision },
+        ...auth, method: 'PUT', signal, body: { candidate: photo, expectedRevision: ws.revision },
       });
       if (signal.aborted) return;
       applyPhotoResult(result, photoTargetId);
       setNoticeText(t('写真已更新。'));
-    });
+    }, { conflictReload: false });
   };
 
   const uploadFile = event => {
@@ -328,20 +364,22 @@ export default function ArtistManageDialog({
       finally { image.close(); }
       if (signal.aborted) return;
       const ws = await freshPhotoWorkspace(signal);
-      const response = await runtimeFetch(`${getApiBaseUrl()}/api/${photoBase}/upload?expectedRevision=${ws.revision}`, {
-        method: 'PUT', body: encoded, credentials: 'same-origin', cache: 'no-store', signal,
+      const { response, payload } = await apiRequest(`${photoBase}/upload?expectedRevision=${ws.revision}`, {
+        base: getApiBaseUrl(),
+        method: 'PUT',
+        expectedAccountId: accountId,
+        rawBody: encoded,
+        signal,
         headers: {
-          'Content-Type': encoded.type || 'image/webp', 'X-FlareTune-Media-Size': String(encoded.size),
-          'X-Requested-With': 'FlareTune', 'X-CSRF-Token': session.csrfToken,
-          'X-FlareTune-Expected-Account': accountId,
+          'Content-Type': encoded.type || 'image/webp',
+          'X-FlareTune-Media-Size': String(encoded.size),
         },
       });
-      const payload = await response.json().catch(() => null);
       if (!response.ok || payload?.ok !== true) throw new InstanceApiError(response.status, payload?.error);
       if (signal.aborted) return;
       applyPhotoResult(payload.data, photoTargetId);
       setNoticeText(t('写真已更新。'));
-    });
+    }, { conflictReload: false });
   };
 
   const runGroupSearch = event => {
@@ -351,6 +389,7 @@ export default function ArtistManageDialog({
     if (!keyword || !signal || signal.aborted) return;
     const seq = ++groupSearchSeq.current;
     setErrorText('');
+    setGroupSearching(true);
     void (async () => {
       try {
         const data = await instanceRequest(`${GROUPS_PATH}/candidates?q=${encodeURIComponent(keyword)}&online=1`, {
@@ -360,16 +399,21 @@ export default function ArtistManageDialog({
         setSearchResult({ candidates: data.candidates || [] });
       } catch {
         if (!signal.aborted && seq === groupSearchSeq.current) setErrorText(t('无法读取歌手关联，请重试。'));
+      } finally {
+        if (!signal.aborted && seq === groupSearchSeq.current) setGroupSearching(false);
       }
     })();
   };
 
   const mergeCandidate = item => {
     if (!item?.id || group || isGroupArtistId(artist?.id)) return;
+    const memberIds = [...new Set([artist?.id, item.id].filter(Boolean))];
+    const existingGroupId = linksRef.current?.[artist?.id];
+    if (!existingGroupId && memberIds.length < 2) return;
     void act('merge', async signal => {
       const desiredName = name.trim();
+      const customName = desiredName && desiredName !== (artist?.name || '').trim() ? desiredName : undefined;
       let created;
-      const existingGroupId = linksRef.current?.[artist.id];
       try {
         created = existingGroupId
           ? await instanceRequest(`${GROUPS_PATH}/${existingGroupId}/members`, {
@@ -378,7 +422,7 @@ export default function ArtistManageDialog({
           })
           : await instanceRequest(GROUPS_PATH, {
             ...auth, method: 'POST', signal,
-            body: { expectedRevision: linksRevisionRef.current, memberIds: [artist.id, item.id] },
+            body: { expectedRevision: linksRevisionRef.current, memberIds, ...(customName ? { name: customName } : {}) },
           });
       } catch (error) {
         if (error?.status !== 409 || error?.code !== 'ARTIST_ALREADY_LINKED') throw error;
@@ -484,7 +528,7 @@ export default function ArtistManageDialog({
       if (signal.aborted) return;
       if (data?.dissolved || !data?.group) {
         removeStoredGroup(removingGroup.id, data?.revision);
-        onDissolved?.(remaining);
+        onDissolved?.(remaining.length ? remaining : [member]);
         return;
       }
       applyGroupResult(data);
@@ -514,26 +558,25 @@ export default function ArtistManageDialog({
     setAliasDraft('');
   };
 
-  const identityDirty = group
-    ? (name.trim() !== group.name || !sameList(aliases, group.aliases))
-    : Boolean(isAdmin && photoManaged && name.trim() !== (artist?.name || ''));
-
   // Returns true when safe to close.
-  const saveDirtyIdentity = async signal => {
+  const saveDirtyIdentity = async (signal, effectiveAliases = aliases) => {
     if (group && !name.trim()) {
       if (!signal.aborted) setErrorText(t('名称不能为空，请输入名称。'));
       return false;
     }
     if (group) {
-      if (!identityDirty) return true;
-      const bodyBase = { name: name.trim(), aliases };
+      const dedupedAliases = [...new Set(effectiveAliases.map(item => String(item || '').trim()).filter(item => item && item !== name.trim()))].slice(0, 64);
+      const dirty = name.trim() !== group.name || !sameList(dedupedAliases, group.aliases);
+      if (!dirty) return true;
+      const bodyBase = { name: name.trim(), aliases: dedupedAliases };
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const data = await instanceRequest(`${GROUPS_PATH}/${group.id}`, {
             ...auth, method: 'PATCH', signal,
             body: { ...bodyBase, expectedRevision: linksRevisionRef.current },
           });
-          applyGroupResult(data);
+          const savedGroup = applyGroupResult(data);
+          if (savedGroup) setAliases([...new Set(savedGroup.aliases)]);
           onUpdated?.({ group: groupRef.current });
           return true;
         } catch (error) {
@@ -564,16 +607,28 @@ export default function ArtistManageDialog({
   };
 
   const finish = () => {
-    if (working) return;
+    if (pending.current || working) return;
     const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted) return;
+    let nextAliases = aliases;
+    const pendingAlias = aliasDraft.trim();
+    if (group && pendingAlias) {
+      const deduped = [...new Set(aliases.map(item => String(item || '').trim()).filter(Boolean))];
+      nextAliases = !deduped.includes(pendingAlias) && pendingAlias !== name.trim() && deduped.length < 64
+        ? [...deduped, pendingAlias]
+        : deduped;
+      setAliases(nextAliases);
+      setAliasDraft('');
+    }
+    pending.current = true;
     void (async () => {
-      if (!signal || signal.aborted) return;
       setWorking('finish');
       setErrorText('');
       try {
-        const ok = await saveDirtyIdentity(signal);
+        const ok = await saveDirtyIdentity(signal, nextAliases);
         if (ok && !signal.aborted) onClose();
       } finally {
+        pending.current = false;
         if (!signal.aborted) setWorking(null);
       }
     })();
@@ -587,7 +642,7 @@ export default function ArtistManageDialog({
     return rows.filter(item => {
       if (!item?.id || isGroupArtistId(item.id) || seen.has(item.id)) return false;
       seen.add(item.id);
-      if (item.groupId) return false;
+      if (links[item.id]) return false;
       if (group) return !memberIds.has(item.id);
       return item.id !== artist?.id;
     });
@@ -600,194 +655,122 @@ export default function ArtistManageDialog({
     || artist?.coverUrl
     || '';
   const previewCaption = previewPhoto
-    ? `${photoSourceText(previewPhoto)}${!previewPhoto.temporary && previewPhoto.url?.includes('/media/artist-photos/') ? ` · ${t('已固定 R2')}` : ''}`
-    : (photoManaged === false ? t('现场挂削写真 · 未入库不固定') : (previewSrc ? t('当前展示封面 · 尚未固定写真') : t('暂无写真')));
+    ? `${photoSourceText(previewPhoto)}${previewPhoto.url?.includes('/media/artist-photos/') ? ` · ${t('已固定 R2')}` : ''}`
+    : (photoManaged === false ? t('未入库 · 暂不可固定写真') : (previewSrc ? t('当前展示封面 · 尚未固定写真') : t('暂无写真')));
 
   const busy = Boolean(working);
   const linkBusy = Boolean(working) || linksRevision === null;
 
+  const identityPanel = (
+    <ArtistIdentityPanel
+      group={group}
+      isAdmin={isAdmin}
+      photoManaged={photoManaged}
+      linkBusy={linkBusy}
+      name={name}
+      setName={setName}
+      aliases={aliases}
+      setAliases={setAliases}
+      aliasDraft={aliasDraft}
+      setAliasDraft={setAliasDraft}
+      addAlias={addAlias}
+    />
+  );
+
+  const photoPanel = (
+    <ArtistPhotoPanel
+      artistName={artist?.name}
+      name={name}
+      previewSrc={previewSrc}
+      previewPhoto={previewPhoto}
+      previewCaption={previewCaption}
+      photoManaged={photoManaged}
+      busy={busy}
+      working={working}
+      noticeText={noticeText}
+      pickerOpen={pickerOpen}
+      setPickerOpen={setPickerOpen}
+      fileInputRef={fileInputRef}
+      imageTypes={imageTypes}
+      runAutomatic={runAutomatic}
+      uploadFile={uploadFile}
+      photoQuery={photoQuery}
+      setPhotoQuery={setPhotoQuery}
+      searchPhotos={searchPhotos}
+      photoSearched={photoSearched}
+      candidates={candidates}
+      selectedCandidateId={selectedCandidateId}
+      chooseCandidate={chooseCandidate}
+    />
+  );
+
+  const mergePanel = (
+    <ArtistMergePanel
+      group={group}
+      groupMembers={groupMembers}
+      linkBusy={linkBusy}
+      query={query}
+      setQuery={setQuery}
+      groupSearching={groupSearching}
+      runGroupSearch={runGroupSearch}
+      searchResult={searchResult}
+      candidatesForMerge={candidatesForMerge}
+      addMember={addMember}
+      removeMember={removeMember}
+      mergeCandidate={mergeCandidate}
+    />
+  );
+
   return <SettingsEditDialog
     title={t('歌手管理')}
-    size="large"
+    size="wide"
     busy={Boolean(working)}
     onClose={onClose}
     message={errorText || undefined}
     messageTone="error"
   >
-    <div className="space-y-6">
+    <div className="space-y-5">
       {initFailed && <div className="flex items-center gap-3 text-xs text-[var(--muted)]">
         <span>{t('歌手关联读取失败')}</span>
-        <button type="button" className="text-[var(--ink)] underline-offset-4 hover:underline" onClick={() => {
-          const signal = lifetime.current?.signal;
-          if (!signal) return;
-          void loadGroupsState(signal, groupId).then(() => setInitFailed(false)).catch(() => {});
-        }}>{t('重试')}</button>
+        <button type="button" className="text-[var(--ink)] underline-offset-4 hover:underline disabled:opacity-40"
+          disabled={Boolean(working)} onClick={retryInit}>{t('重试')}</button>
       </div>}
 
-      {/* 1. 名称 / 别名 */}
-      <section>
-        <h3 className="text-xs font-medium text-[var(--muted)]">{t('名称')}</h3>
-        <input
-          className="settings-field mt-2 w-full text-sm"
-          maxLength={256}
-          value={name}
-          aria-label={t('名称')}
-          disabled={group ? linkBusy : !(isAdmin && photoManaged) || linkBusy}
-          onChange={event => setName(event.target.value)}
-        />
-        {group && <>
-          <h3 className="mt-4 text-xs font-medium text-[var(--muted)]">{t('别名')}</h3>
-          {aliases.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">
-            {aliases.map(alias => <span key={alias} className="inline-flex items-center gap-1 rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--ink)]">
-              <span>{alias}</span>
-              <button type="button" aria-label={alias} className="text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-40"
-                disabled={linkBusy} onClick={() => setAliases(previous => previous.filter(item => item !== alias))}>×</button>
-            </span>)}
-          </div>}
-          <input
-            className="settings-field mt-2 w-full text-xs"
-            maxLength={128}
-            value={aliasDraft}
-            placeholder={t('输入别名后回车添加')}
-            aria-label={t('添加别名')}
-            disabled={linkBusy}
-            onChange={event => setAliasDraft(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === 'Enter') { event.preventDefault(); addAlias(); }
-            }}
-            onBlur={() => { if (aliasDraft.trim()) addAlias(); }}
-          />
-        </>}
-      </section>
-
-      {/* 2. 写真 */}
-      <section className="border-t border-[var(--line)] pt-5">
-        <h3 className="text-xs font-medium text-[var(--muted)]">{t('写真')}</h3>
-        <div className="mt-3 flex items-start gap-4">
-          <div className="aspect-video w-40 shrink-0 overflow-hidden rounded-lg bg-[var(--surface)] sm:w-48">
-            {previewSrc ? (
-              <PrivateCoverImage alt={t('写真')} src={previewSrc} fallback={previewSrc}
-                className="h-full w-full object-cover" />
-            ) : null}
+      {isCompactViewport ? (
+        <div>
+          <div
+            className="artist-manage__tabs"
+            role="tablist"
+            style={{ '--tab-index': Math.max(0, TAB_ORDER.indexOf(activeTab)) }}
+          >
+            <span className="artist-manage__tab-indicator" aria-hidden="true" />
+            <button type="button" role="tab" aria-selected={activeTab === 'identity'}
+              className={`artist-manage__tab ${activeTab === 'identity' ? 'is-active' : ''}`}
+              onClick={() => switchMobileTab('identity')}>{t('名称')}</button>
+            <button type="button" role="tab" aria-selected={activeTab === 'photo'}
+              className={`artist-manage__tab ${activeTab === 'photo' ? 'is-active' : ''}`}
+              onClick={() => switchMobileTab('photo')}>{t('写真')}</button>
+            <button type="button" role="tab" aria-selected={activeTab === 'members'}
+              className={`artist-manage__tab ${activeTab === 'members' ? 'is-active' : ''}`}
+              onClick={() => switchMobileTab('members')}>
+              {group ? `${t('来源')} (${groupMembers.length})` : t('来源')}
+            </button>
           </div>
-          <div className="min-w-0 flex-1 pt-0.5">
-            <p className="text-xs text-[var(--muted)]">{previewCaption}</p>
-            {previewPhoto && <ArtistPhotoCredit photo={previewPhoto} className="mt-1 block break-words text-xs text-[var(--muted)]" />}
-            {photoManaged === true ? (
-              <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-                <button type="button" className="font-medium text-[var(--ink)] hover:text-[var(--accent)] disabled:opacity-40"
-                  disabled={busy} onClick={runAutomatic}>
-                  {t(working === 'auto' ? '正在匹配…' : '自动匹配')}
-                </button>
-                <button type="button" className="font-medium text-[var(--ink)] hover:text-[var(--accent)] disabled:opacity-40"
-                  disabled={busy} onClick={() => setPickerOpen(open => !open)}>
-                  {t('挂削挑选')}
-                </button>
-                <button type="button" className="font-medium text-[var(--ink)] hover:text-[var(--accent)] disabled:opacity-40"
-                  disabled={busy} onClick={() => fileInputRef.current?.click()}>
-                  {t(working === 'upload' ? '正在上传…' : '上传图片')}
-                </button>
-              </div>
-            ) : photoManaged === false ? (
-              <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">{t('临时歌手仅现场展示写真；入库或合并后即可固定保存。')}</p>
-            ) : null}
-            {working && working !== 'finish' && working !== 'photo-search' && working !== 'init' && (
-              <p role="status" className="mt-2 inline-flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                <Loader2 size={12} className="animate-spin" aria-hidden="true" />{t('正在处理…')}
-              </p>
-            )}
-            {noticeText && !working && <p role="status" className="mt-2 text-xs text-[var(--muted)]">{noticeText}</p>}
+          <div key={activeTab} className="artist-manage__tab-panel" data-dir={tabDirection}>
+            {activeTab === 'identity' ? identityPanel : activeTab === 'photo' ? photoPanel : mergePanel}
           </div>
         </div>
-        <input ref={fileInputRef} type="file" accept={imageTypes.join(',')} className="hidden" onChange={uploadFile} />
-
-        {pickerOpen && photoManaged === true && <div className="mt-4">
-          <form onSubmit={searchPhotos} className="flex items-center gap-3">
-            <input
-              className="settings-field min-w-0 flex-1 text-xs"
-              maxLength={100}
-              value={photoQuery}
-              placeholder={artist?.name || t('写真关键词')}
-              aria-label={t('写真关键词')}
-              onChange={event => setPhotoQuery(event.target.value)}
-            />
-            <button type="submit" disabled={Boolean(working)}
-              className="shrink-0 text-xs font-medium text-[var(--ink)] hover:text-[var(--accent)] disabled:opacity-40">
-              {t(working === 'photo-search' ? '查找中…' : '搜索')}
-            </button>
-          </form>
-          {!photoSearched && working !== 'photo-search' && (
-            <p className="mt-2 text-xs text-[var(--muted)]">{t('输入关键词回车查找写真')}</p>
-          )}
-          {photoSearched && candidates?.length === 0 && working !== 'photo-search' && (
-            <p role="status" className="mt-2 text-xs text-[var(--muted)]">{t('没有找到可用的写真。')}</p>
-          )}
-          {!!candidates?.length && <>
-            <div className="mt-3 grid grid-cols-3 gap-2.5" role="group" aria-label={t('候选照片')}>
-              {candidates.map(photo => (
-                <button key={photo.id} type="button" disabled={busy} onClick={() => chooseCandidate(photo)}
-                  title={photo.description || photo.entityName || name}
-                  className={`aspect-video w-full overflow-hidden rounded-md bg-[var(--surface)] transition-opacity disabled:opacity-60 ${selectedCandidateId === photo.id ? 'ring-2 ring-[var(--accent)]' : 'hover:opacity-85'}`}>
-                  <img alt="" src={photo.url} referrerPolicy="no-referrer" loading="lazy" className="h-full w-full object-cover" />
-                </button>
-              ))}
-            </div>
-            <p className="mt-2 text-xs text-[var(--muted)]">{t('点击缩略图立即设为当前写真')}</p>
-          </>}
-        </div>}
-      </section>
-
-      {/* 3. 合并来源 / 来源 */}
-      <section className="border-t border-[var(--line)] pt-5">
-        <h3 className="text-xs font-medium text-[var(--muted)]">{t(group ? '来源' : '合并来源')}</h3>
-        {group ? <>
-          <div className="mt-1 divide-y divide-[var(--line)]">
-            {groupMembers.map(member => renderArtistLine(member,
-              <button type="button" className="shrink-0 text-xs text-[var(--muted)] hover:text-[var(--danger)] disabled:opacity-40"
-                disabled={linkBusy} onClick={() => removeMember(member)}>{t('移出')}</button>
-            ))}
+      ) : (
+        <div className="artist-manage__split">
+          <div className="artist-manage__col">
+            {photoPanel}
+            {identityPanel}
           </div>
-          <form onSubmit={runGroupSearch} className="mt-3 flex items-center gap-3">
-            <input
-              className="settings-field min-w-0 flex-1 text-xs"
-              maxLength={256}
-              value={query}
-              placeholder={t('搜索要加入的歌手（回车搜索）')}
-              aria-label={t('搜索要加入的歌手')}
-              onChange={event => setQuery(event.target.value)}
-            />
-            <button type="submit" disabled={linkBusy || !query.trim()}
-              className="shrink-0 text-xs font-medium text-[var(--ink)] hover:text-[var(--accent)] disabled:opacity-40">{t('搜索')}</button>
-          </form>
-        </> : <>
-          <p className="mt-1.5 text-xs text-[var(--muted)]">{t('合并同名或别名的其他来源，统一展示歌曲、名称与写真。')}</p>
-          <form onSubmit={runGroupSearch} className="mt-3 flex items-center gap-3">
-            <input
-              className="settings-field min-w-0 flex-1 text-xs"
-              maxLength={256}
-              value={query}
-              placeholder={t('搜索其他来源的歌手（回车搜索）')}
-              aria-label={t('搜索其他来源的歌手')}
-              onChange={event => setQuery(event.target.value)}
-            />
-            <button type="submit" disabled={linkBusy || !query.trim()}
-              className="shrink-0 text-xs font-medium text-[var(--ink)] hover:text-[var(--accent)] disabled:opacity-40">{t('搜索')}</button>
-          </form>
-        </>}
-
-        {searchResult && <div className="mt-2">
-          {candidatesForMerge.length === 0
-            ? <p role="status" className="py-2 text-xs text-[var(--muted)]">{t('没有可合并的结果，请换个名称试试。')}</p>
-            : <div className="max-h-56 divide-y divide-[var(--line)] overflow-y-auto">
-                {candidatesForMerge.map(item => renderArtistLine(item,
-                  <button type="button" className="shrink-0 text-xs font-medium text-[var(--accent)] hover:underline disabled:opacity-40"
-                    disabled={linkBusy} onClick={() => (group ? addMember(item) : mergeCandidate(item))}>
-                    {t(group ? '加入' : '合并')}
-                  </button>
-                ))}
-              </div>}
-        </div>}
-      </section>
+          <div className="artist-manage__col artist-manage__col--right">
+            {mergePanel}
+          </div>
+        </div>
+      )}
 
       <SettingsActions className="settings-actions--footer">
         {group && (confirmDissolve ? (

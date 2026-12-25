@@ -60,6 +60,7 @@ test('KugouExtensionSettings supports QR login polling, safe SVG img rendering, 
       'lucide-react': new Proxy({}, { get: () => 'icon' }),
       '../i18n/index.js': { t: value => value, useLocale: () => 'zh' },
       '../services/musicSources.js': { notifyMusicSourcesChanged() { notified += 1; } },
+      '../services/sourceAvailability.js': { applySourceStatus() {} },
       './SettingsSection.jsx': 'section',
       './SettingsEditDialog.jsx': 'dialog',
       './SettingsSkeleton.jsx': 'skeleton',
@@ -151,7 +152,6 @@ test('KugouExtensionSettings supports QR login polling, safe SVG img rendering, 
     path: 'admin/extensions/kugou/config',
     method: 'PUT',
     body: { config: { lyricsEnabled: true }, expectedRevision: 3 },
-    account: 'admin-1',
   });
 
   view.unmount();

@@ -1,37 +1,28 @@
-import { SettingsInput, SettingsTextarea, SettingsWriteButton } from './SettingsReadOnly.jsx';
 import SelectControl from './SelectControl.jsx';
 import { t } from '../i18n/index.js';
 import React from 'react';
-import { RefreshCw, Check, Copy, UserPlus, X, Edit3, Globe, Bot, Languages, RotateCcw, Sliders } from 'lucide-react';
+import { RefreshCw, UserPlus, Edit3, Globe } from 'lucide-react';
 import { useUIStore } from '../store/useUIStore.js';
 import { getInstanceStatus } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
 import { validLocalPassword } from '../instance/state.js';
-import PageBackButton from './PageBackButton.jsx';
 import Section from './SettingsSection.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
-import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsControls.jsx';
+import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import AccountRow from './AdminAccountRow.jsx';
 import { Field, inputClass, buttonClass } from './AdminSettingsFields.jsx';
 import { GoogleAdminSettings } from './GoogleLogin.jsx';
-import { ALL_LANGUAGES, getLanguageLabel } from '../constants/language.js';
 import {
   adminErrorMessage, createManagedAccount, getAdminSettings, getManagedAccounts, parseExactHttpsOrigins,
   putAdminSetting,
 } from '../instance/adminApi.js';
 
-const tabs = [
-  ['general', '常规'], ['access', '访问'],
-  ['accounts', '账号'], ['system', '系统'],
-];
-export default function AdminView({ onBack, embeddedTab, onTabChange }) {
+export default function AdminView({ embeddedTab = 'system' }) {
   const authSession = useUIStore((state) => state.authSession);
-  const csrfToken = authSession.csrfToken;
   const accountId = authSession.user?.accountId;
   const isAdmin = authSession.user?.role === 'admin';
-  const [selectedTab, setTab] = React.useState('general');
-  const tab = embeddedTab || selectedTab;
+  const tab = embeddedTab === 'accounts' ? 'accounts' : 'system';
   const resource = tab === 'accounts' ? 'accounts' : 'settings';
   const showStatus = tab === 'system';
   const load = React.useCallback(signal => {
@@ -52,11 +43,6 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
   editorState.current = { nameEditorOpen, originsEditorOpen };
   const settingRevision = React.useRef({});
 
-  const handleTabChange = (nextTab) => {
-    setTab(nextTab);
-    onTabChange?.(nextTab);
-  };
-
   const refresh = () => {
     setMessage('');
     void reload().catch(() => {});
@@ -72,7 +58,6 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
     })));
   }, [overview]);
 
-
   async function saveSetting(event, key, override) {
     event.preventDefault();
     setBusy(true);
@@ -80,7 +65,7 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
     try {
       const value = override !== undefined ? override : key === 'cors.allowed_origins' ? parseExactHttpsOrigins(draft[key] || '') : draft[key];
       const expectedRevision = settingRevision.current[key] ?? overview.settings[key].revision;
-      const result = await putAdminSetting(key, value, expectedRevision, csrfToken);
+      const result = await putAdminSetting(key, value, expectedRevision);
       setOverview((current) => ({ ...current, settings: { ...current.settings, [key]: result } }));
       setMessage(t("设置已成功保存。"));
       if (key === 'instance.name') setNameEditorOpen(false);
@@ -103,7 +88,7 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
       const result = await createManagedAccount({
         username: data.get('username'), displayName: data.get('displayName'),
         role: data.get('role'), temporaryPassword: data.get('temporaryPassword'),
-      }, csrfToken);
+      });
       form.reset();
       setIsCreatingAccount(false);
       setOverview((current) => ({ ...current, accounts: [...current.accounts, result.account] }));
@@ -116,14 +101,14 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
     <form onSubmit={(event) => saveSetting(event, key)} className="space-y-4">
       <Field label={label} hint={hint}>
         {multiline ? (
-          <SettingsTextarea
+          <textarea
             className={`${inputClass} min-h-28 font-mono`}
             value={draft[key] || ''}
             onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))}
             spellCheck={false}
           />
         ) : (
-          <SettingsInput
+          <input
             className={inputClass}
             value={draft[key] || ''}
             onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))}
@@ -138,30 +123,8 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
     </form>
   );
 
-  const isEmbedded = Boolean(embeddedTab);
-
   return (
-    <div className={`admin-view space-y-6 pb-24 text-[var(--ink)] ${!isEmbedded ? 'mx-auto max-w-5xl' : ''}`}>
-      {/* 独立查看时的顶栏与刷新按钮 */}
-      {!isEmbedded && (
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            {onBack && (
-              <PageBackButton onClick={onBack} className="mb-4" />
-            )}
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[var(--ink)]">{t("系统管理")}</h1>
-          </div>
-          <SettingsButton
-            type="button"
-            onClick={() => void refresh()}
-            disabled={loading || busy}
-            >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />{t("刷新数据")}</SettingsButton>
-        </div>
-      )}
-
-
-
+    <div className="admin-view space-y-6 pb-24 text-[var(--ink)]">
       {message && (
         <div role="status" className="rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] p-4 text-xs">
           {t(message)}
@@ -179,79 +142,6 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
         </Section>
       ) : (
         <>
-          {/* 独立展示时的横排 Tab 栏（嵌入设置页时由左侧二级侧栏接管导航，但保留 tabs 保证结构与契约完整） */}
-          {!isEmbedded && (
-            <nav aria-label={t("系统管理分类")} className="flex flex-wrap gap-1.5 border-b border-[var(--line)] pb-3">
-              {tabs.map(([id, label]) => (
-                <button
-                  type="button"
-                  key={id}
-                  aria-current={tab === id ? 'page' : undefined}
-                  onClick={() => handleTabChange(id)}
-                  className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
-                    tab === id
-                      ? 'bg-[var(--surface-raised)] font-bold text-[var(--accent)] border border-[var(--line)] shadow-2xs'
-                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {t(label)}
-                </button>
-              ))}
-            </nav>
-          )}
-
-          {/* 常规 */}
-          {(tab === 'general' || tab === 'instance') && (
-            <div className="space-y-6">
-              <Section
-                title={t("实例名称")}
-                action={
-                  <button
-                    type="button"
-                    onClick={() => void refresh()}
-                    disabled={loading || busy}
-                    aria-label={t("刷新数据")}
-                    title={t("刷新数据")}
-                    className="inline-flex items-center justify-center h-8 w-8 rounded-xl border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-raised)] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer transition-all shadow-2xs disabled:opacity-50"
-                  >
-                    <RefreshCw size={13} className={loading ? 'animate-spin text-[var(--accent)]' : ''} />
-                  </button>
-                }
-              >
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <strong className="text-base text-[var(--ink)]">{overview.settings['instance.name']?.value || t("未命名实例")}</strong>
-                  <SettingsButton type="button" onClick={() => { setMessage(''); settingRevision.current['instance.name'] = overview.settings['instance.name'].revision; setNameEditorOpen(true); }} className="inline-flex items-center gap-1.5">
-                    <Edit3 size={13} className="shrink-0" />
-                    <span>{t("修改名称")}</span>
-                  </SettingsButton>
-                </div>
-              </Section>
-              {nameEditorOpen && <SettingsEditDialog title={t("修改实例名称")} size="small" message={message} busy={busy} onClose={() => { setDraft((current) => ({ ...current, 'instance.name': overview.settings['instance.name']?.value || '' })); setNameEditorOpen(false); }}>
-                {setting('instance.name', t("名称"), t("最多 80 个字符。"))}
-              </SettingsEditDialog>}
-            </div>
-          )}
-
-          {/* 访问 */}
-          {(tab === 'access' || tab === 'instance') && (
-            <div className="space-y-6">
-              <Section title={t("附加允许来源")}>
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 text-sm text-[var(--ink)]">{overview.settings['cors.allowed_origins']?.value?.length ? <><strong>{overview.settings['cors.allowed_origins'].value.length}{' '}{t("个来源")}</strong><p className="mt-1 break-all text-xs text-[var(--muted)]">{overview.settings['cors.allowed_origins'].value.slice(0, 2).join(' · ')}</p></> : <span className="text-[var(--muted)]">{t("没有附加来源")}</span>}</div>
-                  <SettingsButton type="button" onClick={() => { setMessage(''); settingRevision.current['cors.allowed_origins'] = overview.settings['cors.allowed_origins'].revision; setOriginsEditorOpen(true); }} className="inline-flex items-center gap-1.5">
-                    <Globe size={13} className="shrink-0" />
-                    <span>{t("管理来源")}</span>
-                  </SettingsButton>
-                </div>
-              </Section>
-              {originsEditorOpen && <SettingsEditDialog title={t("管理附加允许来源")} message={message} busy={busy} onClose={() => { setDraft((current) => ({ ...current, 'cors.allowed_origins': (overview.settings['cors.allowed_origins']?.value || []).join('\n') })); setOriginsEditorOpen(false); }}>
-                {setting('cors.allowed_origins', t("精确 HTTPS Origin（每行一个）"), t("例如 https://music.example.com；不接受通配符、路径或末尾斜杠。"), true)}
-              </SettingsEditDialog>}
-            </div>
-          )}
-
-          {/* 曲库 */}
-
           {/* 账号 */}
           {tab === 'accounts' && (
             <div>
@@ -293,10 +183,10 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
                   <form onSubmit={createAccount} className="space-y-4">
                     <div className="settings-form-grid">
                       <Field label={t("用户名")}>
-                        <SettingsInput className={inputClass} name="username" pattern={'[a-z0-9_.\\-]{3,64}'} minLength={3} maxLength={64} autoComplete="off" required placeholder={t("如 alex_turner")} />
+                        <input className={inputClass} name="username" pattern={'[a-z0-9_.\\-]{3,64}'} minLength={3} maxLength={64} autoComplete="off" required placeholder={t("如 alex_turner")} />
                       </Field>
                       <Field label={t("显示名称")}>
-                        <SettingsInput className={inputClass} name="displayName" maxLength={80} autoComplete="off" placeholder={t("用户昵称")} />
+                        <input className={inputClass} name="displayName" maxLength={80} autoComplete="off" placeholder={t("用户昵称")} />
                       </Field>
                       <Field label={t("角色")}>
                         <SelectControl aria-label={t("角色")} className={inputClass} name="role">
@@ -305,12 +195,12 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
                         </SelectControl>
                       </Field>
                       <Field label={t("一次性临时密码")}>
-                        <SettingsInput className={inputClass} type="password" name="temporaryPassword" autoComplete="new-password" minLength={8} maxLength={1024} required placeholder={t("初始临时密码（至少 8 位）")} />
+                        <input className={inputClass} type="password" name="temporaryPassword" autoComplete="new-password" minLength={8} maxLength={1024} required placeholder={t("初始临时密码（至少 8 位）")} />
                       </Field>
                     </div>
                     <SettingsActions className="settings-actions--footer">
                       <SettingsButton closeDialog variant="quiet" disabled={busy}>{t("取消")}</SettingsButton>
-                      <SettingsWriteButton className={buttonClass} type="submit" disabled={busy}>{t("确认创建账号")}</SettingsWriteButton>
+                      <button className={buttonClass} type="submit" disabled={busy}>{t("确认创建账号")}</button>
                     </SettingsActions>
                   </form>
                 </SettingsEditDialog>
@@ -324,7 +214,6 @@ export default function AdminView({ onBack, embeddedTab, onTabChange }) {
                       key={`${account.accountId}:${account.updatedAt}`}
                       account={account}
                       currentAccountId={accountId}
-                      csrfToken={csrfToken}
                       busy={busy}
                       setBusy={setBusy}
                       onMessage={setMessage}

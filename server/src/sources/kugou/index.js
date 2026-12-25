@@ -1,5 +1,6 @@
 import { lyricTranslationLanguageMatches } from '../../../../shared/lyricSources.js';
 import { decodeKrcPayload } from '../../utils/krcDecoder.js';
+import { parseKrcLines } from '../../utils/krcParser.js';
 import { parseKrcTranslationLines } from '../../utils/krcTranslation.js';
 import { createLyricDocument, LYRIC_DOCUMENT_LIMITS } from '../../utils/lyricDocument.js';
 import {
@@ -103,41 +104,9 @@ function toUnifiedTrack(song, availability) {
 }
 
 function parseKrcToDocument(krcText, track, { targetLanguage } = {}) {
-  const text = String(krcText || '').replace(/\r\n?/gu, '\n');
-  const globalOffsetMatch = text.match(/^\[offset:([-+]?\d+)\]/mi);
-  const globalOffsetMs = globalOffsetMatch ? Number(globalOffsetMatch[1]) : 0;
-  const lines = [];
-
-  for (const rawLine of text.split('\n')) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || /^\[[A-Za-z][\w-]*:/u.test(trimmed)) continue;
-    const match = rawLine.trimStart().match(/^\[(\d+),(\d+)\](.*)$/u);
-    if (!match) continue;
-    const rawStartMs = Number(match[1]) + globalOffsetMs;
-    const lineDurationMs = Number(match[2]);
-    if (lineDurationMs < 0) continue;
-    const lineStartMs = Math.max(0, rawStartMs);
-    const payload = match[3];
-    const words = [];
-    const tags = [...payload.matchAll(/<(\d+),(\d+),\d+>/gu)];
-    for (let i = 0; i < tags.length; i += 1) {
-      const tag = tags[i];
-      const nextIndex = tags[i + 1]?.index ?? payload.length;
-      const wordText = payload.slice(tag.index + tag[0].length, nextIndex);
-      const startTime = (lineStartMs + Number(tag[1])) / 1000;
-      const endTime = startTime + Number(tag[2]) / 1000;
-      words.push({ text: wordText, startTime, endTime });
-    }
-    const lineText = tags.length > 0 ? words.map((w) => w.text).join('') : payload;
-    lines.push({
-      time: lineStartMs / 1000,
-      endTime: (lineStartMs + lineDurationMs) / 1000,
-      text: lineText,
-      ...(words.length > 0 ? { words } : {}),
-    });
-  }
-
-  if (lines.length === 0) return null;
+  const { lines: parsedLines, globalOffsetMs, text } = parseKrcLines(krcText, { strict: false });
+  if (parsedLines.length === 0) return null;
+  const lines = parsedLines.map(({ words, ...line }) => (words?.length ? { ...line, words } : line));
   const translations = parseKrcTranslationLines(text, lines.length);
   const includeKrcTranslation = Boolean(translations)
     && (!targetLanguage || lyricTranslationLanguageMatches('zh', targetLanguage));
@@ -694,7 +663,7 @@ export function createKugouSource(factoryOptions = {}) {
         cacheTrack(song);
         tracks.push(toUnifiedTrack(song, availability));
       }
-      await warmTrackKvCache(ctx, songsRes?.songs || []);
+      // Skip high-frequency KV pre-warming on search; in-memory LRU caches results cleanly.
       const artists = artistsRes?.artists || [];
       const albums = albumsRes?.albums || [];
       const hasMore = Boolean(songsRes?.hasMore || artistsRes?.hasMore || albumsRes?.hasMore);
@@ -786,7 +755,7 @@ export function createKugouSource(factoryOptions = {}) {
         cacheTrack(song);
         tracks.push(toUnifiedTrack(song, availability));
       }
-      await warmTrackKvCache(ctx, hydratedSongs);
+      // Skip high-frequency KV pre-warming on artist pages; keep KV writes strictly on-demand.
 
       return {
         id: `${ARTIST_ID_PREFIX}${authorId}`,

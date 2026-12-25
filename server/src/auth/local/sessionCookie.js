@@ -13,8 +13,9 @@ export function sessionCookie(token, { secure = true, mode = 'normal', sameSite 
   return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${Math.floor(remaining / 1000)}${secure ? '; Secure' : ''}`;
 }
 
-export function clearSessionCookie({ secure = true } = {}) {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`;
+export function clearSessionCookie({ secure = true, sameSite = 'Strict' } = {}) {
+  if (!['Strict', 'None'].includes(sameSite) || (sameSite === 'None' && !secure)) throw invalidInput();
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=0${secure ? '; Secure' : ''}`;
 }
 
 export function tokenFromCookie(cookieHeader) {

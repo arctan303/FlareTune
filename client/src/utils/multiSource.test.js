@@ -23,7 +23,6 @@ import { deriveTopArtists } from './topArtists.js';
 import { songAssignmentDraft, createQuickSongPatch } from './quickSongEditPatch.js';
 import { saveRecentSearchEntity, loadRecentSearchEntities, removeRecentSearchEntity } from './searchHistory.js';
 import { libraryEntityReference } from '../personalLibrary.js';
-import { isValidMusicInitData } from '../musicDataCache.js';
 
 test('parseEntitySource and predicates handle local, youtube, legacy yt:, and arbitrary external sources', () => {
   assert.equal(parseEntitySource('trk_mocksrc_song1'), 'mocksrc');
@@ -167,11 +166,6 @@ test('navigation, artist identity, top artists, quick edit, personal library, ca
   assert.deepEqual(libraryEntityReference('album', { id: 'alb_mocksrc_7' }), {
     kind: 'album', source: 'mocksrc', id: 'alb_mocksrc_7',
   });
-
-  assert.equal(isValidMusicInitData({
-    default_playlist: { id: 'favorite', songs: [mockSong] },
-    other_playlists: [],
-  }), true);
 
   const before = globalThis.localStorage;
   const store = new Map();

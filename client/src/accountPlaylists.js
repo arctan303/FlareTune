@@ -180,9 +180,16 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase, 
       },
       async refreshShelf() {
         return run(async (current) => {
-          const data = await jsonRequest(current, '/api/account/playlist-shelf');
-          if (isCurrent(current.subject, current.generation)) set({ shelf: data.shelf || null });
-          return data;
+          const data = await jsonRequest(current, '/api/account/library');
+          const shelf = {
+            revision: data.revision,
+            updatedAt: data.updatedAt,
+            items: (Array.isArray(data.items) ? data.items : [])
+              .filter(item => item.kind === 'playlist')
+              .map(({ id }) => ({ kind: 'member', id })),
+          };
+          if (isCurrent(current.subject, current.generation)) set({ shelf });
+          return { shelf };
         });
       },
       refresh({ afterCurrent = false } = {}) {
@@ -353,9 +360,28 @@ export function createAccountPlaylistStore({ fetchImpl = runtimeFetch, apiBase, 
       },
       async updateShelfOrder(items, expectedRevision) {
         return run(async (current) => {
-          const data = await jsonRequest(current, '/api/account/playlist-shelf', { method: 'PUT', body: JSON.stringify({ items, expectedRevision }) });
-          if (isCurrent(current.subject, current.generation)) set({ shelf: data.shelf });
-          return data;
+          const library = await jsonRequest(current, '/api/account/library');
+          const currentItems = Array.isArray(library.items) ? library.items : [];
+          const playlistById = new Map(currentItems.filter(item => item.kind === 'playlist').map(item => [item.id, item]));
+          const wanted = items.map(item => playlistById.get(item.id)).filter(Boolean);
+          let cursor = 0;
+          const reordered = currentItems.map(item => item.kind === 'playlist'
+            ? (wanted[cursor++] || item)
+            : item);
+          const refs = reordered.map(({ kind, source, id }) => ({ kind, source, id }));
+          const saved = await jsonRequest(current, '/api/account/library', {
+            method: 'PUT',
+            body: JSON.stringify({ items: refs, expectedRevision }),
+          });
+          const shelf = {
+            revision: saved.revision,
+            updatedAt: saved.updatedAt,
+            items: (Array.isArray(saved.items) ? saved.items : [])
+              .filter(item => item.kind === 'playlist')
+              .map(({ id }) => ({ kind: 'member', id })),
+          };
+          if (isCurrent(current.subject, current.generation)) set({ shelf });
+          return { shelf };
         });
       },
     };

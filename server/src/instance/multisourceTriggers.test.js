@@ -95,3 +95,50 @@ test('lyric_records is independent of tracks and 0011 preserves stored lyric row
   assert.equal(legacy.prepare('SELECT COUNT(*) n FROM tracks').get().n, 0);
   assert.deepEqual(legacy.prepare('PRAGMA foreign_key_check').all(), []);
 });
+
+test('0013 drops retired artistLinks sync triggers and unused member_play_event_ranges table', t => {
+  const sqlite = createDb(t);
+  assert.equal(sqlite.prepare(`SELECT COUNT(*) n FROM sqlite_schema
+    WHERE type = 'trigger' AND name IN (
+      'trg_catalog_sync_artist_links_insert',
+      'trg_catalog_sync_artist_links_update',
+      'trg_catalog_sync_artist_links_delete'
+    )`).get().n, 0);
+  assert.equal(sqlite.prepare(`SELECT COUNT(*) n FROM sqlite_schema
+    WHERE type = 'table' AND name = 'member_play_event_ranges'`).get().n, 0);
+});
+
+test('0014 triggers bump catalog_sync on same-dimension photo overwrite and ignore group visit leases', t => {
+  const sqlite = createDb(t);
+  const rev = () => sqlite.prepare('SELECT revision FROM catalog_sync WHERE id = 1').get().revision;
+  sqlite.prepare(`INSERT INTO artists (id, source, source_id, name, name_norm, metadata_json, created_at, updated_at)
+    VALUES ('art_loc_p1', 'local', 'p1', 'Artist P1', 'artist p1', ?, ?, ?)`)
+    .run(JSON.stringify({ artistPhotos: { revision: 1, mode: 'manual', photo: { ref: 'current', width: 2048, height: 1152 } } }), stamp, stamp);
+  const afterArtistInsert = rev();
+  // Same photo dimensions/JSON with incremented revision MUST bump catalog_sync.
+  sqlite.prepare('UPDATE artists SET metadata_json = ? WHERE id = ?')
+    .run(JSON.stringify({ artistPhotos: { revision: 2, mode: 'manual', photo: { ref: 'current', width: 2048, height: 1152 } } }), 'art_loc_p1');
+  assert.equal(rev(), afterArtistInsert + 1);
+  // Updating only retryAfter / autoMatchVersion on artist MUST NOT bump catalog_sync.
+  sqlite.prepare('UPDATE artists SET metadata_json = ? WHERE id = ?')
+    .run(JSON.stringify({ artistPhotos: { revision: 2, mode: 'manual', photo: { ref: 'current', width: 2048, height: 1152 }, retryAfter: 99999, autoMatchVersion: 5 } }), 'art_loc_p1');
+  assert.equal(rev(), afterArtistInsert + 1);
+
+  const gid = 'art_grp_00000000-0000-4000-8000-000000000123';
+  sqlite.prepare(`INSERT INTO artist_groups (id, name, name_norm, romanized_norm, search_grams, metadata_json, created_at, updated_at)
+    VALUES (?, 'Group P1', 'group p1', '', '', ?, ?, ?)`)
+    .run(gid, JSON.stringify({ aliases: [] }), stamp, stamp);
+  const afterGroupInsert = rev();
+  // Visit lease write (retryAfter/autoMatchVersion) on artist_groups MUST NOT bump catalog_sync.
+  sqlite.prepare('UPDATE artist_groups SET metadata_json = ? WHERE id = ?')
+    .run(JSON.stringify({ aliases: [], artistPhotos: { revision: 0, autoMatchVersion: 5, retryAfter: 99999 } }), gid);
+  assert.equal(rev(), afterGroupInsert);
+  // Publishing a group photo MUST bump catalog_sync.
+  sqlite.prepare('UPDATE artist_groups SET metadata_json = ? WHERE id = ?')
+    .run(JSON.stringify({ aliases: [], artistPhotos: { revision: 1, mode: 'manual', photo: { ref: 'current', width: 2048, height: 1152 } } }), gid);
+  assert.equal(rev(), afterGroupInsert + 1);
+  // Same-dimension overwrite bumping revision MUST also bump catalog_sync.
+  sqlite.prepare('UPDATE artist_groups SET metadata_json = ? WHERE id = ?')
+    .run(JSON.stringify({ aliases: [], artistPhotos: { revision: 2, mode: 'manual', photo: { ref: 'current', width: 2048, height: 1152 } } }), gid);
+  assert.equal(rev(), afterGroupInsert + 2);
+});

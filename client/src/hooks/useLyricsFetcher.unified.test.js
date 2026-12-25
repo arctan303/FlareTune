@@ -31,7 +31,7 @@ import {
 } from './useLyricsFetcher.test-fixtures.js';
 
 test('new lyric responses declare translation capability independently from content and source', () => {
-  const payload = canonicalPayload({ source: 'plugin:third-party-lyrics', translation: null });
+  const payload = canonicalPayload({ source: 'third-party-lyrics', translation: null });
   payload.data.sourceId = 'third-party-lyrics';
   payload.data.resultRef = 'signed-provider-result';
   payload.data.translation = { supported: true, state: 'idle', lines: [] };
@@ -177,15 +177,15 @@ test('an earlier account playback cannot publish a lyric result for the same son
   assert.equal(harness.state.lyrics[0].text, 'Current account lyrics');
 });
 
-test('a polling read sends the signed source reference without changing the song identity', async () => {
+test('a polling read omits legacy resultRef query parameters', async () => {
   const originalFetch = globalThis.fetch;
   let requestUrl;
   try {
     globalThis.fetch = async url => { requestUrl = url; return makeResponse(canonicalPayload()); };
-    await fetchLyricsAsset({ id: 'yt:WqkrwFSFeAE' }, { resultRef: 'signed.source/result' });
+    await fetchLyricsAsset({ id: 'trk_youtube_WqkrwFSFeAE' }, { resultRef: 'signed.source/result' });
     const request = new URL(requestUrl, 'https://example.test');
-    assert.equal(request.pathname, '/api/tracks/yt%3AWqkrwFSFeAE/lyrics');
-    assert.equal(request.searchParams.get('resultRef'), 'signed.source/result');
+    assert.equal(request.pathname, '/api/tracks/trk_youtube_WqkrwFSFeAE/lyrics');
+    assert.equal(request.searchParams.get('resultRef'), null);
   } finally { globalThis.fetch = originalFetch; }
 });
 

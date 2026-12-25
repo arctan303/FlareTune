@@ -164,18 +164,9 @@ export async function assertExtensionReady(ctx, { requireCredentials = false } =
 export async function assertEpochCurrent(ctx, expectedEpoch) {
   const { db } = resolveCtx(ctx);
   requireDb(db);
-  const session = ctx?.session;
-  const sessionCheck = session ? `EXISTS (
-    SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id) JOIN account_credentials c USING (account_id)
-    WHERE s.token_hash = ? AND s.account_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
-      AND s.mode = 'normal' AND a.status = 'active' AND c.must_change_password = 0
-  )` : '1';
-  const bindings = session ? [session.tokenHash, session.account.accountId, new Date().toISOString()] : [];
-  const row = await db.prepare(`SELECT enabled, status, epoch, ${sessionCheck} AS session_active FROM extensions WHERE id = ?`)
-    .bind(...bindings, YOUTUBE_EXTENSION_ID).first();
-  if (session && row?.session_active !== 1) {
-    throw new YouTubeError('UNAUTHORIZED', 401, 'The session is no longer active');
-  }
+  // Router middleware has already verified the session; only verify source epoch here.
+  const row = await db.prepare('SELECT enabled, status, epoch FROM extensions WHERE id = ?')
+    .bind(YOUTUBE_EXTENSION_ID).first();
   if (!row || !row.enabled || row.status === 'disabled' || !row.epoch) {
     throw new YouTubeError('SOURCE_DISABLED', 503, 'YouTube Music source was disabled during request');
   }

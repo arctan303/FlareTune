@@ -1,9 +1,7 @@
-import { consumeSetupVerificationAttempt, issueSetupProof, verifySetupProof } from './setupProof.js';
 import { AUTH_REQUEST_HEADER, AUTH_REQUEST_VALUE, isTrustedMutationRequest, readBoundedJson, RequestBodyError } from './httpSecurity.js';
 import { sessionCookie, clearSessionCookie, tokenFromCookie } from '../auth/local/sessionCookie.js';
-import { verifyCsrfToken } from '../auth/local/crypto.js';
+import { setupSecretMatches } from '../auth/local/crypto.js';
 import { consumeAuthAttempt } from '../auth/local/rateLimit.js';
-import { offlineDeviceSession } from '../auth/local/offlineDevice.js';
 import { handleLocalCatalogMediaRoute } from '../routes/localCatalogMedia.js';
 import { streamLocalMedia } from '../sources/local/mediaStream.js';
 import { MAX_LYRIC_ARTIFACT_BYTES } from '../services/lyricArtifactStore.js';
@@ -15,21 +13,19 @@ import { createAccountPlaylist, readAccountPlaylist, readAccountPlaylists, updat
 import { handleFreshPersonalLibrary } from './freshPersonalLibrary.js';
 import { applyTrackLyricCandidate, inspectTrackLyricCandidates, listTrackLyricCandidates, previewTrackLyrics, readLyricWorkspace,
   readTrackLyrics, readTrackLyricsSources, rescrapeTrackLyrics, saveTrackLyrics, translateTrackLyrics } from './freshLyrics.js';
-import { createAiProfile, createAiProvider, deleteAiProfile, deleteAiProvider,
-  listAiProfiles, listAiProviderModels, listAiProviders, updateAiProfile, updateAiProvider,
-  createAiPlan, deleteAiPlan, listAiPlanModels, listAiPlans, updateAiPlan } from './freshAi.js';
+import { createAiPlan, deleteAiPlan, listAiPlanModels, listAiPlans, updateAiPlan } from './freshAi.js';
 import { readLyricSourceSettings, testLyricSourceSettings, writeLyricSourceSettings } from './lyrics/settings.js';
 import { handleListeningHistory } from './freshHistory.js';
 import { readPlaybackEvents, recordPlaybackEvents } from './freshPlayEvents.js';
 import { readArtistCatalog, withLinkedArtistCards } from './freshArtistCatalog.js';
 import {
   addArtistGroupMember, createArtistGroup, dissolveArtistGroup, findArtistGroupCandidates,
-  listArtistGroups, removeArtistGroupMember, updateArtistGroup,
+  listArtistGroups, readArtistLinksState, removeArtistGroupMember, updateArtistGroup,
 } from './freshArtistLinks.js';
 import { isD1ReadQuotaError, isTransientD1Error, retryAfterDailyD1Reset } from './freshD1Errors.js';
 import { readFreshSyncState } from './freshSyncState.js';
 import { deletePlaybackCheckpoint, readPlaybackCheckpoint, readPlaybackCheckpointSummary, writePlaybackCheckpoint } from './freshPlaybackCheckpoint.js';
-import { resolveUncachedExternalTracks, unresolvedExternalTrackIds } from './freshTrackResolution.js';
+import { loadStoredTracksByIds, resolveUncachedExternalTracks, unresolvedExternalTrackIds } from './freshTrackResolution.js';
 import { searchCatalog } from './catalogSearch.js';
 import { projectCatalog } from './catalogProjection.js';
 import { readStoredDetail, withAssignedRecordings } from './catalogDetails.js';
@@ -58,6 +54,23 @@ const apiResponseHeaders = {
   'X-Frame-Options': 'DENY',
 };
 
+const setupAttempts = new Map();
+function consumeSetupAttempt(request, now = Date.now()) {
+  const windowMs = 15 * 60 * 1000;
+  if (setupAttempts.size > 4096) {
+    for (const [key, value] of setupAttempts) if (value.until <= now) setupAttempts.delete(key);
+    if (setupAttempts.size > 4096) setupAttempts.clear();
+  }
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const key = ip.length <= 45 && !ip.includes(',') ? ip : 'unknown';
+  const entry = setupAttempts.get(key);
+  const next = entry && entry.until > now ? entry : { count: 0, until: now + windowMs };
+  next.count += 1;
+  setupAttempts.set(key, next);
+  return { allowed: next.count <= (key === 'unknown' ? 3 : 5),
+    retryAfterSeconds: Math.max(1, Math.ceil((next.until - now) / 1000)) };
+}
+
 function respond(body, status, extraHeaders) {
   return Response.json(body, { status, headers: { ...apiResponseHeaders, ...extraHeaders } });
 }
@@ -84,7 +97,6 @@ async function sessionPayload(db, session) {
     authenticated: true,
     mustChangePassword: session.mode === 'must_change_password',
     user: { ...session.account, uiLanguage, avatar, avatarUrl: avatar?.url ?? null },
-    csrfToken: session.csrfToken,
   };
 }
 
@@ -184,8 +196,13 @@ async function handleCatalog(request, url, context) {
   }
   if (request.method === 'GET' && path === '/api/artists') {
     const source = readSourceFilter(url, registry);
-    const list = await local.listArtists(context, { ...options, language, source, includeExternal: true });
-    return catalog(await withLinkedArtistCards(context, list, source));
+    const [list, groupState] = await Promise.all([
+      local.listArtists(context, { ...options, language, source, includeExternal: true }),
+      readArtistLinksState(context.db),
+    ]);
+    return catalog(await withLinkedArtistCards(context, list, source, groupState), {
+      links: groupState.links, groups: groupState.groups,
+    });
   }
   if (request.method === 'GET' && path === '/api/albums') {
     return catalog(await local.listAlbums(context, { ...options, language, source: readSourceFilter(url, registry),
@@ -198,17 +215,7 @@ async function handleCatalog(request, url, context) {
       return failure('INVALID_REQUEST', 400, 'Invalid track IDs');
     }
     const ids = [...new Set(trackIds)];
-    const rows = new Map();
-    for (let start = 0; start < ids.length; start += 90) {
-      const batch = ids.slice(start, start + 90);
-      const { results } = await context.db.prepare(`SELECT t.*, e.enabled AS extension_enabled, e.status AS extension_status
-        FROM tracks t LEFT JOIN extensions e ON e.id = t.source AND e.kind = 'source'
-        WHERE t.id IN (${batch.map(() => '?').join(',')}) AND (t.source = 'local' OR t.source_verified_at IS NOT NULL)`)
-        .bind(...batch).all();
-      for (const row of results) rows.set(row.id, formatUnifiedTrack(row, row.source === 'local' ? undefined : {
-        enabled: row.extension_enabled === 1, status: row.extension_status,
-      }));
-    }
+    const rows = await loadStoredTracksByIds(context.db, ids);
     const remoteIds = unresolvedExternalTrackIds(ids, rows, registry);
     const sourceWarnings = [];
     const remoteBySource = new Map();
@@ -321,10 +328,6 @@ async function handleAdmin(request, url, context, session) {
       return provider.handleAdminRoute(request, extAdmin[2] || '', context, { success, failure, readBoundedJson });
     }
   }
-  const aiProviderModelList = /^\/api\/admin\/ai\/providers\/([A-Za-z0-9_-]+)\/models$/u.exec(path)?.[1];
-  if (aiProviderModelList && request.method === 'POST') {
-    return success(await listAiProviderModels(context, aiProviderModelList, await readBoundedJson(request), { signal: request.signal }));
-  }
   if (path === '/api/admin/ai/plans/models' && request.method === 'POST') {
     return success(await listAiPlanModels(context, await readBoundedJson(request, 16 * 1024), { signal: request.signal }));
   }
@@ -335,18 +338,6 @@ async function handleAdmin(request, url, context, session) {
   const aiPlan = /^\/api\/admin\/ai\/plans\/([A-Za-z0-9_-]+)$/u.exec(path)?.[1];
   if (aiPlan && request.method === 'PATCH') return success(await updateAiPlan(context, aiPlan, await readBoundedJson(request, 16 * 1024)));
   if (aiPlan && request.method === 'DELETE') return success(await deleteAiPlan(context, aiPlan, await readBoundedJson(request)));
-  const aiTarget = /^\/api\/admin\/ai\/(providers|profiles)(?:\/([A-Za-z0-9_-]+))?$/u.exec(path);
-  if (aiTarget) {
-    const [, group, id] = aiTarget;
-    const api = group === 'providers'
-      ? { list: listAiProviders, create: createAiProvider, update: updateAiProvider, remove: deleteAiProvider }
-      : { list: listAiProfiles, create: createAiProfile, update: updateAiProfile, remove: deleteAiProfile };
-    if (request.method === 'GET' && !id) return success({ [group]: await api.list(context) });
-    if (request.method === 'POST' && !id) return success(await api.create(context, await readBoundedJson(request, 16 * 1024)), 201);
-    if (request.method === 'PATCH' && id) return success(await api.update(context, id, await readBoundedJson(request, 16 * 1024)));
-    if (request.method === 'DELETE' && id) return success(await api.remove(context, id, await readBoundedJson(request)));
-    return failure('NOT_FOUND', 404, 'Unknown AI configuration endpoint');
-  }
   if (path === '/api/admin/accounts' && request.method === 'GET') return success(await listFreshAccounts(db));
   if (path === '/api/admin/settings' && request.method === 'GET') return success(await readFreshSettings(db));
   if (path === '/api/admin/settings' && request.method === 'PUT') {
@@ -480,7 +471,7 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
       'Cache-Control': 'no-store',
       ...(cors ? {
         'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With, X-CSRF-Token, X-FlareTune-Expected-Account, X-FlareTune-Offline-Device, X-FlareTune-Media-Size',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With, X-FlareTune-Expected-Account, X-FlareTune-Media-Size',
       } : {}),
     } });
     const instance = await readFreshInstance(db);
@@ -492,20 +483,17 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
         ? failure('INTERNAL_ERROR', 503, 'Instance unavailable') : success({ state: instance.state });
     }
     const isMutation = !['GET', 'HEAD'].includes(method);
-    const isSetup = method === 'POST' && ['/api/auth/verify-setup', '/api/auth/setup'].includes(path);
+    const isSetup = method === 'POST' && path === '/api/auth/setup';
     if (isSetup) {
       if (!isTrustedMutationRequest(request)) return failure('FORBIDDEN', 403, 'Untrusted request origin');
       if (instance.state === 'ready') return failure('CONFLICT', 409, 'The instance has already been claimed');
       if (instance.state !== 'setup_required') return failure('INTERNAL_ERROR', 503, 'Instance unavailable');
+      // A brand-new D1 has no tables yet; throttle setup with an isolate-local bucket.
+      const limit = consumeSetupAttempt(request);
+      if (!limit.allowed) return failure('RATE_LIMITED', 429, 'Too many attempts', { 'Retry-After': String(limit.retryAfterSeconds) });
       const body = await readBoundedJson(request);
-      if (path === '/api/auth/verify-setup') {
-        const limit = consumeSetupVerificationAttempt(request);
-        if (!limit.allowed) return failure('RATE_LIMITED', 429, 'Too many attempts', { 'Retry-After': String(limit.retryAfterSeconds) });
-        const proof = await issueSetupProof(env.SETUP_SECRET, body.setupSecret, url.origin);
-        return proof ? success({ proof, expiresInSeconds: 600 }) : failure('FORBIDDEN', 403, 'Invalid setup secret');
-      }
-      if (!await verifySetupProof(env.SETUP_SECRET, body.proof, url.origin)) {
-        return failure('FORBIDDEN', 403, 'Invalid setup proof');
+      if (!await setupSecretMatches(env.SETUP_SECRET, body.setupSecret)) {
+        return failure('FORBIDDEN', 403, 'Invalid setup secret');
       }
       return success(await claimFreshInstance(db, instance, body), 201);
     }
@@ -534,23 +522,20 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
       const origin = request.headers.get('Origin');
       const trusted = cors || (origin ? origin === url.origin : request.headers.get('Sec-Fetch-Site') !== 'cross-site');
       const current = trusted ? await renewFreshSession(db, session, token) : session;
-      const [offline, payload] = await Promise.all([offlineDeviceSession(db, request, current, token), sessionPayload(db, current)]);
+      const payload = await sessionPayload(db, current);
       // Sync the remaining lifetime even when a previous renewal response was lost.
-      return success({ ...payload, ...offline }, 200, trusted && current?.mode === 'normal' ? {
+      return success(payload, 200, trusted && current?.mode === 'normal' ? {
         'Set-Cookie': sessionCookie(token, { expiresAt: current.expiresAt, sameSite: cors ? 'None' : 'Strict' }),
       } : {});
     }
     if (!session) return failure('UNAUTHORIZED', 401, 'Sign in first');
-    if (isMutation && !await verifyCsrfToken(token, request.headers.get('X-CSRF-Token'))) {
-      return failure('FORBIDDEN', 403, 'Invalid CSRF token');
-    }
     if (method === 'POST' && path === '/api/auth/logout') {
       await revokeFreshSession(db, session);
-      return success({}, 200, { 'Set-Cookie': clearSessionCookie() });
+      return success({}, 200, { 'Set-Cookie': clearSessionCookie({ sameSite: cors ? 'None' : 'Strict' }) });
     }
     if (method === 'POST' && path === '/api/auth/change-password') {
       await changeFreshPassword(db, session, await readBoundedJson(request));
-      return success({}, 200, { 'Set-Cookie': clearSessionCookie() });
+      return success({}, 200, { 'Set-Cookie': clearSessionCookie({ sameSite: cors ? 'None' : 'Strict' }) });
     }
     if (session.mode !== 'normal') return failure('FORBIDDEN', 403, 'Change the temporary password first');
     const youtube = registry.get('youtube');
@@ -577,7 +562,8 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
     if (method === 'PATCH' && ['/api/account/profile', '/api/account/ui-language'].includes(path)) {
       return await handleFreshProfile(request, url, context, success);
     }
-    if (path.startsWith('/api/account/images/')) {
+    if (path.startsWith('/api/account/images/') || path === '/api/account/avatar'
+      || /^\/api\/account\/playlists\/[A-Za-z0-9_-]{1,160}\/cover$/u.test(path)) {
       const image = await handleFreshAccountAvatar(request, url, context, success);
       if (image) return image;
     }
@@ -593,7 +579,7 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
       if (method === 'GET') return success(await readFreshSubsonicSettings(db, session, env));
       if (method === 'PUT') return success(await writeFreshSubsonicSettings(db, session, await readBoundedJson(request), env, request));
     }
-    if (path === '/api/account/library' || path === '/api/account/playlist-shelf') {
+    if (path === '/api/account/library') {
       return await handleFreshPersonalLibrary(request, url, context, registry, success);
     }
     if (path.startsWith('/api/account/playlists')) {
@@ -626,14 +612,9 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
         if (!localRow?.found) return failure('TRACK_NOT_FOUND', 404, 'Track not found');
         return success({ trackIds: [trackId], admitted: [], alreadyAdmitted: [trackId] });
       }
-      const time = new Date().toISOString();
-      const activeSession = `EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
-        JOIN account_credentials c USING (account_id) WHERE s.token_hash = ? AND s.account_id = ?
-        AND s.mode = 'normal' AND s.revoked_at IS NULL AND s.expires_at > ?
-        AND a.status = 'active' AND c.must_change_password = 0)`;
       return success(await admitExternalTracks(context, [trackId], {
         requireAll: true,
-        operation: { predicate: activeSession, bindings: [session.tokenHash, context.accountId, time] },
+        operation: { predicate: '1', bindings: [] },
       }));
     }
     if (method === 'GET' && path === '/api/sources') {

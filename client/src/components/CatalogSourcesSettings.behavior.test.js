@@ -13,7 +13,6 @@ const shared = {
   'lucide-react': {},
   './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button' },
   './SettingsEditDialog.jsx': 'dialog', './SettingsSkeleton.jsx': 'skeleton',
-  './SettingsReadOnly.jsx': { SettingsInput: 'input', SettingsTextarea: 'textarea' },
   './SelectControl.jsx': 'select', './PrivateCoverImage.jsx': 'image',
   '../constants/language.js': {
     ALL_LANGUAGES: [],
@@ -245,7 +244,6 @@ test('browser upload is available without an importer and recovers when every qu
     modules: { ...shared,
       './PageBackButton.jsx': 'back',
       'react-dom': { createPortal: content => content },
-      './SettingsReadOnly.jsx': { SettingsInput: 'input', useSettingsReadOnly: () => false },
       '../store/useUIStore.js': { useUIStore: { getState: () => ({ authSession: account }), subscribe: () => () => {} } },
       '../hooks/usePageActivity.js': { usePageActivity: () => true },
       '../hooks/useModalFocus.js': { useModalFocus() {} },
@@ -294,7 +292,6 @@ test('SelectControl preserves optgroup headers while keeping flat option indices
     modules: {
       'react-dom': { createPortal: (node) => node },
       'lucide-react': { Check: 'check', ChevronDown: 'down' },
-      './SettingsReadOnly.jsx': { useSettingsReadOnly: () => false },
     },
     globals: {},
   });

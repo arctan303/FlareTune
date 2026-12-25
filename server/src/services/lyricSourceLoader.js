@@ -8,6 +8,7 @@ import {
   parseLrcDocument,
 } from '../utils/lyricDocument.js';
 import { decodeKrcPayload, KrcDecodeError } from '../utils/krcDecoder.js';
+import { parseKrcLines } from '../utils/krcParser.js';
 import { parseKrcTranslationLines } from '../utils/krcTranslation.js';
 import {
   buildCustomKrcDurationMsCandidates, buildCustomKrcSearchKeywords, candidateValue, createAuditCandidateDto, createProviderMeta,
@@ -138,78 +139,10 @@ export async function decodeKrcContent(encodedContent) {
 }
 
 export function parseKrcLyrics(krcText, { providerMeta, kugou = false } = {}) {
-  const text = String(krcText || '').replace(/\r\n?/g, '\n');
-  if (!text.trim() || text.length > MAX_KRC_DECOMPRESSED_BYTES) {
-    throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC text is empty or exceeds safe size');
-  }
-  const globalOffsetMatch = text.match(/^\[offset:([-+]?\d+)]/mi);
-  const globalOffsetMs = globalOffsetMatch ? Number(globalOffsetMatch[1]) : 0;
-  const lines = [];
-  let wordCount = 0;
-  for (const rawLine of text.split('\n')) {
-    const trimmedLine = rawLine.trim();
-    if (!trimmedLine || /^\[[A-Za-z][\w-]*:/u.test(trimmedLine)) continue;
-    const structuralLine = rawLine.trimStart();
-    const lineMatch = structuralLine.match(/^\[([^,\]]+),([^\]]+)\](.*)$/u);
-    const looksTimed = /^\[[^\]]*,/u.test(trimmedLine) || /^\[\s*[-+]?\d/u.test(trimmedLine);
-    if (!lineMatch) {
-      if (looksTimed) throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC contains a malformed timed line');
-      continue;
-    }
-    if (!/^\d+$/u.test(lineMatch[1]) || !/^\d+$/u.test(lineMatch[2])) {
-      throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC contains an invalid timed line');
-    }
-    const lineStartMs = Number(lineMatch[1]) + globalOffsetMs;
-    const lineDurationMs = Number(lineMatch[2]);
-    const payload = lineMatch[3];
-    if (!Number.isSafeInteger(lineStartMs) || lineStartMs < 0
-      || !Number.isSafeInteger(lineDurationMs) || lineDurationMs < 0) {
-      throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC timed line is outside the valid range');
-    }
-
-    const words = [];
-    const tags = [...payload.matchAll(/<([^>]*)>/gu)];
-    if ((payload.includes('<') || payload.includes('>')) && tags.length === 0) {
-      throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC contains a malformed word tag');
-    }
-    if (tags.length > 0 && payload.slice(0, tags[0].index).length > 0) {
-      throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC word timing does not cover the line prefix');
-    }
-    for (let index = 0; index < tags.length; index += 1) {
-      const match = tags[index];
-      const fields = match[1].split(',');
-      if (fields.length !== 3 || !/^\d+$/u.test(fields[0]) || !/^\d+$/u.test(fields[1]) || fields[2] !== '0') {
-        throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC contains an invalid word tag');
-      }
-      const nextTagIndex = tags[index + 1]?.index ?? payload.length;
-      const wordText = payload.slice(match.index + match[0].length, nextTagIndex);
-      if (wordText.includes('<') || wordText.includes('>')) {
-        throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC contains a malformed word boundary');
-      }
-      const startTime = (lineStartMs + Number(fields[0])) / 1_000;
-      const endTime = startTime + (Number(fields[1]) / 1_000);
-      words.push({ text: wordText, startTime, endTime });
-      wordCount += 1;
-      if (wordCount > LYRIC_DOCUMENT_LIMITS.maxWords) {
-        throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC exceeds safe word count');
-      }
-    }
-    const lineText = tags.length > 0
-      ? words.map((word) => word.text).join('')
-      : payload;
-    lines.push({
-      time: lineStartMs / 1_000,
-      endTime: (lineStartMs + lineDurationMs) / 1_000,
-      text: lineText,
-      words,
-    });
-    if (lines.length > LYRIC_DOCUMENT_LIMITS.maxLines) {
-      throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC exceeds safe line count');
-    }
-  }
-  if (lines.length === 0) {
-    throw new LyricSourceError('invalid', 'custom_krc', 'parse-krc', 'KRC contains no timed lyric lines');
-  }
+  const { lines, globalOffsetMs, text } = parseKrcLines(krcText, {
+    strict: true,
+    onError: message => new LyricSourceError('invalid', 'custom_krc', 'parse-krc', message),
+  });
   const translations = parseKrcTranslationLines(text, lines.length, {
     maximumBytes: MAX_KRC_DECOMPRESSED_BYTES,
     maximumLineLength: LYRIC_DOCUMENT_LIMITS.maxLineTextLength,

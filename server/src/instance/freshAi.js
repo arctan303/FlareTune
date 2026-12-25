@@ -1,6 +1,6 @@
 import {
   AI_PROTOCOLS, AI_SOURCES, effectiveAiBaseUrl, normalizeGenerationOptions, validateAiBaseUrl,
-} from '../../../shared/extensions/web/ai-gateway/shared/aiProtocols.js';
+} from '../../../shared/aiProtocols.js';
 import { openProviderKey, sealProviderKey } from './ai/credentials.js';
 import { fetchProviderModels, requestProviderText } from './ai/transport.js';
 import { InstanceRequestError } from './freshAuth.js';
@@ -11,13 +11,9 @@ const liveAdmin = `EXISTS (SELECT 1 FROM account_sessions s
   JOIN accounts a USING (account_id) JOIN account_credentials c USING (account_id)
   WHERE s.token_hash = ? AND a.account_id = ? AND s.mode = 'normal' AND s.revoked_at IS NULL AND s.expires_at > ?
     AND a.status = 'active' AND a.role = 'admin' AND c.must_change_password = 0)`;
-const providerColumns = `id, name, kind, base_url, config_json, enabled, updated_at,
-  (api_key_enc IS NOT NULL AND api_key_iv IS NOT NULL) AS has_key`;
-const providerWithKey = `${providerColumns}, api_key_enc, api_key_iv`;
+const providerWithKey = `id, name, kind, base_url, config_json, enabled, updated_at,
+  (api_key_enc IS NOT NULL AND api_key_iv IS NOT NULL) AS has_key, api_key_enc, api_key_iv`;
 const profileColumns = 'id, provider_id, model, purpose, config_json, is_default, updated_at';
-const providerFields = new Set(['name', 'kind', 'protocol', 'baseUrl', 'apiKey', 'enabled', 'expectedUpdatedAt']);
-const profileFields = new Set(['providerId', 'model', 'purpose', 'generationOptions', 'enableThinking', 'isDefault', 'expectedUpdatedAt']);
-const versionFields = new Set(['expectedUpdatedAt']);
 const planVersionFields = new Set(['expectedUpdatedAt', 'expectedProviderUpdatedAt']);
 const planDestinationFields = ['kind', 'protocol', 'baseUrl', 'apiKey'];
 const planFields = new Set(['name', ...planDestinationFields, 'enabled', 'model', 'generationOptions', 'enableThinking', ...planVersionFields]);
@@ -48,13 +44,6 @@ function guardArgs(session) {
 async function requireAdmin({ db, session }) {
   const authorization = await db.prepare(`SELECT ${liveAdmin} AS allowed`).bind(...guardArgs(session)).first();
   if (authorization?.allowed !== 1) throw forbidden();
-}
-
-async function listAdminRows({ db, session }, table, columns, order, format) {
-  const { results } = await db.prepare(`SELECT ${columns}, auth.allowed FROM (SELECT ${liveAdmin} AS allowed) auth
-    LEFT JOIN ${table} ON auth.allowed = 1 ORDER BY ${order}`).bind(...guardArgs(session)).all();
-  if (results[0]?.allowed !== 1) throw forbidden();
-  return Promise.all(results.filter(row => row.id !== null).map(format));
 }
 
 function validBody(body, allowed) {
@@ -155,160 +144,6 @@ function validateApiKey(value) {
     throw invalid('A valid AI API key is required');
   }
   return value;
-}
-
-async function readProvider(db, id) {
-  const row = await db.prepare(`SELECT ${providerColumns} FROM ai_providers WHERE id = ?`).bind(validId(id)).first();
-  if (!row) throw notFound();
-  return providerDto(row);
-}
-
-async function readProfile(db, id) {
-  const row = await db.prepare(`SELECT ${profileColumns} FROM ai_model_profiles WHERE id = ?`).bind(validId(id)).first();
-  if (!row) throw notFound();
-  return profileDto(row);
-}
-
-export const listAiProviders = ctx => listAdminRows(ctx, 'ai_providers', providerWithKey, 'name, id', row => maskProvider(row, ctx.env));
-
-export async function createAiProvider(ctx, body) {
-  await requireAdmin(ctx);
-  validBody(body, providerFields);
-  const id = `aip_${crypto.randomUUID()}`;
-  const provider = { id, ...providerConfig(body) };
-  const { cipher, iv } = await sealProviderKey(ctx.env, provider, validateApiKey(body.apiKey));
-  const row = await ctx.db.prepare(`INSERT INTO ai_providers (id, name, kind, base_url, api_key_enc,
-    api_key_iv, config_json, enabled, updated_at)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${liveAdmin} RETURNING ${providerWithKey}`)
-    .bind(id, provider.name, provider.kind, provider.baseUrl, cipher, iv, JSON.stringify({ protocol: provider.protocol }),
-      Number(provider.enabled), updatedStamp(), ...guardArgs(ctx.session)).first();
-  if (!row) throw conflict();
-  return maskProvider(row, ctx.env);
-}
-
-export async function updateAiProvider(ctx, id, body) {
-  await requireAdmin(ctx);
-  validBody(body, providerFields);
-  const expected = expectedStamp(body);
-  const previous = await readProvider(ctx.db, id);
-  if (previous.updatedAt !== expected) throw conflict();
-  const provider = { id, ...providerConfig(body, previous) };
-  const changedProtocol = provider.protocol !== previous.protocol;
-  if (changedProtocol && await ctx.db.prepare('SELECT 1 FROM ai_model_profiles WHERE provider_id = ? LIMIT 1').bind(id).first()) {
-    throw new InstanceRequestError('CONFLICT', 409, 'Reassign existing model profiles before changing the provider protocol');
-  }
-  const changedBinding = provider.kind !== previous.kind || changedProtocol || provider.baseUrl !== previous.baseUrl;
-  const apiKey = body.apiKey === '' && !changedBinding ? undefined : body.apiKey;
-  const sealed = apiKey !== undefined || changedBinding || !previous.hasKey
-    ? await sealProviderKey(ctx.env, provider, validateApiKey(apiKey)) : {};
-  const row = await ctx.db.prepare(`UPDATE ai_providers SET name = ?, kind = ?, base_url = ?,
-    api_key_enc = COALESCE(?, api_key_enc), api_key_iv = COALESCE(?, api_key_iv), config_json = ?, enabled = ?, updated_at = ?
-    WHERE id = ? AND updated_at = ? AND ${liveAdmin}
-      AND (? = 0 OR NOT EXISTS (SELECT 1 FROM ai_model_profiles WHERE provider_id = ?)) RETURNING ${providerWithKey}`)
-    .bind(provider.name, provider.kind, provider.baseUrl, sealed.cipher ?? null, sealed.iv ?? null,
-      JSON.stringify({ protocol: provider.protocol }), Number(provider.enabled), updatedStamp(expected), id, expected,
-      ...guardArgs(ctx.session), Number(changedProtocol), id).first();
-  if (!row) throw conflict();
-  return maskProvider(row, ctx.env);
-}
-
-async function deleteAiRow(ctx, table, id, body) {
-  await requireAdmin(ctx);
-  validBody(body, versionFields);
-  const isProvider = table === 'ai_providers';
-  const referenced = 'EXISTS (SELECT 1 FROM ai_model_profiles WHERE provider_id = ai_providers.id)';
-  validId(id);
-  const expected = expectedStamp(body);
-  const inUse = isProvider ? referenced : selectedPlan('ai_model_profiles.id');
-  const removed = await ctx.db.prepare(`DELETE FROM ${table} WHERE id = ? AND updated_at = ? AND ${liveAdmin}
-    AND NOT ${inUse} RETURNING id`).bind(id, expected, ...guardArgs(ctx.session)).first();
-  if (!removed) {
-    if (await ctx.db.prepare(`SELECT 1 FROM ${table} WHERE id = ? AND updated_at = ? AND ${liveAdmin}
-      AND ${inUse}`).bind(id, expected, ...guardArgs(ctx.session)).first()) {
-      if (!isProvider) throw planInUse();
-      throw new InstanceRequestError('AI_PROVIDER_IN_USE', 409, 'Reassign or remove this provider’s model profiles first');
-    }
-    throw conflict();
-  }
-  return { id: removed.id, deleted: true };
-}
-
-export const deleteAiProvider = (ctx, id, body) => deleteAiRow(ctx, 'ai_providers', id, body);
-export const deleteAiProfile = (ctx, id, body) => deleteAiRow(ctx, 'ai_model_profiles', id, body);
-
-export async function listAiProviderModels(ctx, id, body, { signal } = {}) {
-  await requireAdmin(ctx);
-  validBody(body, versionFields);
-  const expected = expectedStamp(body);
-  const row = await ctx.db.prepare(`SELECT ${providerWithKey} FROM ai_providers
-    WHERE id = ? AND updated_at = ? AND ${liveAdmin}`).bind(validId(id), expected, ...guardArgs(ctx.session)).first();
-  if (!row) throw conflict();
-  if (row.enabled !== 1 || row.has_key !== 1) {
-    throw new InstanceRequestError('AI_NOT_CONFIGURED', 503, 'AI provider is disabled or missing credentials');
-  }
-  const provider = { id, ...providerConfig(providerDto(row)) };
-  const apiKey = await openProviderKey(ctx.env, provider, row.api_key_enc, row.api_key_iv);
-  const models = await fetchProviderModels(provider, apiKey, { signal, fetcher: ctx.services?.fetchAi });
-  const current = await ctx.db.prepare(`SELECT 1 FROM ai_providers
-    WHERE id = ? AND updated_at = ? AND ${liveAdmin}`).bind(id, expected, ...guardArgs(ctx.session)).first();
-  if (!current) throw conflict();
-  signal?.throwIfAborted();
-  return models;
-}
-
-export const listAiProfiles = ctx => listAdminRows(ctx, 'ai_model_profiles', profileColumns, 'purpose, is_default DESC, model, id', profileDto);
-
-function selectDefault(db, current, stamp) {
-  return db.prepare(`UPDATE ai_model_profiles SET is_default = 0,
-    updated_at = CASE WHEN updated_at >= ? THEN strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds') ELSE ? END
-    WHERE changes() = 1 AND purpose = ? AND id <> ? AND is_default = 1`)
-    .bind(stamp, stamp, current.purpose, current.id);
-}
-
-async function commitProfile(db, write, profile, stamp) {
-  const statements = [write];
-  if (profile.isDefault) statements.push(selectDefault(db, profile, stamp));
-  const [{ results }] = await db.batch(statements);
-  if (!results[0]) throw conflict();
-  return profileDto(results[0]);
-}
-
-export async function createAiProfile(ctx, body) {
-  await requireAdmin(ctx);
-  validBody(body, profileFields);
-  const { db } = ctx;
-  const provider = await readProvider(db, body.providerId);
-  const profile = { id: `aim_${crypto.randomUUID()}`, ...profileConfig(body, provider) };
-  const stamp = updatedStamp();
-  const write = db.prepare(`INSERT INTO ai_model_profiles (id, provider_id, model, purpose, config_json, is_default, updated_at)
-    SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${liveAdmin} AND EXISTS (SELECT 1 FROM ai_providers WHERE id = ? AND updated_at = ?)
-    RETURNING ${profileColumns}`)
-    .bind(profile.id, provider.id, profile.model, profile.purpose,
-      JSON.stringify({ generationOptions: profile.generationOptions, enableThinking: profile.enableThinking }),
-      Number(profile.isDefault), stamp, ...guardArgs(ctx.session), provider.id, provider.updatedAt);
-  return commitProfile(db, write, profile, stamp);
-}
-
-export async function updateAiProfile(ctx, id, body) {
-  await requireAdmin(ctx);
-  validBody(body, profileFields);
-  const { db } = ctx;
-  const expected = expectedStamp(body);
-  const previous = await readProfile(db, id);
-  if (previous.updatedAt !== expected) throw conflict();
-  const provider = await readProvider(db, body.providerId ?? previous.providerId);
-  const profile = { id, ...profileConfig(body, provider, previous) };
-  const stamp = updatedStamp(expected);
-  const encoded = JSON.stringify({ generationOptions: profile.generationOptions, enableThinking: profile.enableThinking });
-  const write = db.prepare(`UPDATE ai_model_profiles SET provider_id = ?, model = ?, purpose = ?,
-    config_json = CASE WHEN json_type(config_json, '$.planName') = 'text'
-      THEN json_set(?, '$.planName', json_extract(config_json, '$.planName')) ELSE ? END,
-    is_default = ?, updated_at = ?
-    WHERE id = ? AND updated_at = ? AND ${liveAdmin}
-    AND EXISTS (SELECT 1 FROM ai_providers WHERE id = ? AND updated_at = ?) RETURNING ${profileColumns}`)
-    .bind(provider.id, profile.model, profile.purpose, encoded, encoded,
-      Number(profile.isDefault), stamp, id, expected, ...guardArgs(ctx.session), provider.id, provider.updatedAt);
-  return commitProfile(db, write, profile, stamp);
 }
 
 function joinedProfile(row) {

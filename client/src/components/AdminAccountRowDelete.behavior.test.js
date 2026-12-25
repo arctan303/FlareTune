@@ -15,7 +15,6 @@ function rowFixture(request) {
   const props = {
     account: { accountId: 'member-a', username: 'alex', displayName: 'Alex', role: 'member', status: 'active', updatedAt: 49 },
     currentAccountId: 'admin-1',
-    csrfToken: 'fixture-csrf',
     onDeleted: value => deleted.push(value),
     onMessage: value => messages.push(value),
     busy,
@@ -26,7 +25,6 @@ function rowFixture(request) {
     modules: {
       '../i18n/index.js': { t: (key, values = {}) => key.replace(/\{([^}]+)\}/g, (_, name) => values[name] ?? name) },
       'lucide-react': { Edit3: 'icon', KeyRound: 'icon', Trash2: 'icon' },
-      './SettingsReadOnly.jsx': { SettingsInput: 'input', SettingsWriteButton: 'button' },
       './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button' },
       './SettingsEditDialog.jsx': 'dialog',
       './SelectControl.jsx': 'select',
@@ -94,7 +92,6 @@ test('permanent delete hides itself on the signed-in row and keeps failed deleti
   for (const call of f.requests) {
     assert.equal(call.path, 'admin/accounts/member-a');
     assert.equal(call.options.method, 'DELETE');
-    assert.equal(call.options.csrfToken, 'fixture-csrf');
     assert.equal(call.options.body.expectedUpdatedAt, 49);
     assert.equal(call.options.body.confirmDelete, true);
   }

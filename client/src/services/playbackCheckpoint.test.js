@@ -57,7 +57,7 @@ test('buildPlaybackCheckpointPayload caps queue to 50 tracks and checkpointFinge
   assert.notEqual(fpBase, fpDifferentQueue);
 });
 
-test('putPlaybackCheckpoint sends CSRF, X-Requested-With, X-FlareTune-Expected-Account, and keepalive', async () => {
+test('putPlaybackCheckpoint sends X-Requested-With, X-FlareTune-Expected-Account, and keepalive without CSRF token', async () => {
   const requests = [];
   const fetchImpl = async (url, init) => {
     requests.push({ url, init });
@@ -72,14 +72,14 @@ test('putPlaybackCheckpoint sends CSRF, X-Requested-With, X-FlareTune-Expected-A
       base: '',
       fetchImpl,
       keepalive: true,
-      authSession: { authenticated: true, csrfToken: 'csrf-xyz', user: { accountId: 'acc-1' } },
+      authSession: { authenticated: true, user: { accountId: 'acc-1' } },
     },
   );
   assert.deepEqual(saved, { trackId: 't1', revision: 2 });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].init.method, 'PUT');
   assert.equal(requests[0].init.keepalive, true);
-  assert.equal(requests[0].init.headers['X-CSRF-Token'], 'csrf-xyz');
+  assert.equal(requests[0].init.headers['X-CSRF-Token'], undefined);
   assert.equal(requests[0].init.headers['X-Requested-With'], 'FlareTune');
   assert.equal(requests[0].init.headers['X-FlareTune-Expected-Account'], 'acc-1');
 });

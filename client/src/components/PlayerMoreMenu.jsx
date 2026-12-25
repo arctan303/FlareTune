@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, FileText, FolderPlus, Info, Languages, MoreVertical, Puzzle, RefreshCw, Sparkles, Star, Timer } from 'lucide-react';
+import { Check, FileText, FolderPlus, Info, Languages, MoreVertical, RefreshCw, Sparkles, Star, Timer } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { showToast, useUIStore } from '../store/useUIStore';
@@ -7,11 +7,9 @@ import { formatSleepTimerRemaining, SLEEP_TIMER_PRESET_MINUTES, useSleepTimerSto
 import { canReferenceAccountSong, canEditCatalogSong } from '../utils/musicSource.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import { usePlayerInteractionLock } from '../hooks/usePlayerAutoHide.js';
-import { usePluginMenu } from '../hooks/usePluginMenu.js';
 import { applyPublishedLyricsToPlayback } from '../hooks/useLyricsFetcher.js';
 import { beginPlayerLyricAction, loadPlayerLyricAction } from '../instance/lyrics/playerLyricActions.js';
 import { createNativeLyricsWorkspaceApi } from '../instance/lyrics/workspaceApi.js';
-import PluginActionDialog from './PluginActionDialog.jsx';
 import FloatingTrackMenu, { TrackMenuGroup } from './catalog/FloatingTrackMenu.jsx';
 import SongInfoMenuItems from './catalog/SongInfoMenuItems.jsx';
 
@@ -101,7 +99,6 @@ export default function PlayerMoreMenu({ direction = 'up' }) {
   const openQuickSongEdit = useUIStore((state) => state.openQuickSongEdit);
   const openLyricsWorkspace = useUIStore((state) => state.openLyricsWorkspace);
   const { isFavorite, toggleFavorite, pendingSongIds } = useFavoriteSongAction();
-  const pluginMenu = usePluginMenu('menu.player');
   usePlayerInteractionLock(isOpen);
 
   const closeMenu = React.useCallback((restoreFocus = true) => {
@@ -113,12 +110,12 @@ export default function PlayerMoreMenu({ direction = 'up' }) {
     if (lyricAction || !currentSong?.id) return;
     const session = useUIStore.getState().authSession;
     const { playbackOwnershipGeneration, lyricsRefreshRevision, lyricsResultRef } = usePlayerStore.getState();
-    if (!session?.authenticated || session.mustChangePassword || !session.user?.accountId || !session.csrfToken) return;
+    if (!session?.authenticated || session.mustChangePassword || !session.user?.accountId) return;
     const isCurrent = () => {
       const active = useUIStore.getState().authSession;
       const player = usePlayerStore.getState();
       return active?.authenticated && !active.mustChangePassword && active.user?.accountId === session.user.accountId
-        && active.csrfToken === session.csrfToken && player.currentSong === currentSong
+        && player.currentSong === currentSong
         && player.playbackOwnershipGeneration === playbackOwnershipGeneration
         && player.lyricsRefreshRevision === lyricsRefreshRevision;
     };
@@ -190,12 +187,6 @@ export default function PlayerMoreMenu({ direction = 'up' }) {
           onOpenWorkspace={() => { closeMenu(false); openLyricsWorkspace(currentSong); }} />
       </TrackMenuGroup>}
       <SleepTimerMenu closeMenu={closeMenu} />
-      {pluginMenu.entries.map(entry => <PlayerAction key={entry.pluginId + ':' + entry.id} icon={entry.icon || Puzzle}
-        onClick={() => { closeMenu(false); pluginMenu.open(entry); }}>
-        {entry.labelKey ? entry.label : t(entry.label)}
-      </PlayerAction>)}
     </FloatingTrackMenu>}
-    {pluginMenu.selection && <PluginActionDialog selection={pluginMenu.selection}
-      onClose={() => { pluginMenu.close(); moreButtonRef.current?.focus({ preventScroll: true }); }} />}
   </div>;
 }

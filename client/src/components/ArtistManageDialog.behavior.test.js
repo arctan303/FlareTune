@@ -13,8 +13,11 @@ const groupRecord = (members, extra = {}) => ({
   sources: [...new Set(members.map(member => member.source))], members, ...extra,
 });
 
-const descendants = node => node && typeof node === 'object'
-  ? [node, ...(node.props?.children || []).flat(Infinity).flatMap(descendants)] : [];
+const descendants = node => {
+  if (!node || typeof node !== 'object') return [];
+  const expanded = typeof node.type === 'function' ? node.type(node.props || {}) : null;
+  return [node, ...(expanded ? descendants(expanded) : []), ...(node.props?.children || []).flat(Infinity).flatMap(descendants)];
+};
 const text = node => typeof node === 'string' ? node
   : (node?.props?.children || []).flat(Infinity).filter(child => child != null).map(text).join('');
 
@@ -52,10 +55,31 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
   const harness = createBackgroundModuleHarness({
     file: new URL('./ArtistManageDialog.jsx', import.meta.url),
     modules: {
-      'lucide-react': { Loader2: 'loader' },
+      'lucide-react': {
+        Loader2: 'loader',
+        Image: 'icon-image',
+        Info: 'icon-info',
+        Minus: 'icon-minus',
+        Plus: 'icon-plus',
+        Search: 'icon-search',
+        Sparkles: 'icon-sparkles',
+        Upload: 'icon-upload',
+        X: 'icon-x',
+      },
       '../i18n/index.js': { t: value => value },
+      '../../i18n/index.js': { t: value => value },
+      '../../utils/catalogIdentity.js': { sourceLabel: s => s },
+      '../PrivateCoverImage.jsx': 'cover',
+      '../ArtistPhotoCredit.jsx': 'credit',
       '../instance/api.js': { instanceRequest, InstanceApiError: class extends Error {} },
       '../services/runtimeFetch.js': { runtimeFetch },
+      '../services/apiRequest.js': {
+        apiRequest: async (path, options = {}) => {
+          const response = await runtimeFetch(`${''}/api/${path}`, options);
+          const payload = await response.json().catch(() => null);
+          return { response, payload };
+        },
+      },
       '../services/apiBase.js': { getApiBaseUrl: () => '' },
       '../services/imageProcessing.js': {
         IMAGE_INPUT_LIMIT: 5 * 1024 * 1024,
@@ -67,9 +91,10 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
         updateCatalogEntity: async (kind, item, changes) => { updated.push({ catalogPatch: changes }); return { ...item, ...changes }; },
       },
       '../utils/artistPhotoEvents.js': { publishArtistPhotoUpdate: (id, photo) => published.push({ id, photo }) },
+      '../hooks/useCatalogPage.js': { invalidateArtistCatalog() {} },
       '../utils/musicSource.js': { isGroupArtistId: id => String(id || '').startsWith('art_grp_') },
       '../utils/catalogIdentity.js': { sourceLabel: s => s },
-      './PrivateCoverImage.jsx': 'cover', './SettingsEditDialog.jsx': 'dialog',
+      './PrivateCoverImage.jsx': 'cover', './ArtistPhotoCredit.jsx': 'credit', './SettingsEditDialog.jsx': 'dialog',
       './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'settings-button' },
     },
     globals: { AbortController },
@@ -133,7 +158,7 @@ test('photo picker searches on submit and clicking a thumbnail immediately write
   await flushBackgroundAsync();
   fx.render();
 
-  fx.findButton('挂削挑选').props.onClick();
+  fx.findButton('刮削挑选').props.onClick();
   fx.render();
   assert.equal(fx.calls.some(c => c.path.endsWith('/candidates')), false, 'opening picker does not fetch candidates yet');
 
@@ -154,7 +179,7 @@ test('photo picker searches on submit and clicking a thumbnail immediately write
   fx.render();
 
   assert.equal(photoWrites.length, 1);
-  assert.equal(photoWrites[0].candidateId, 'cand-2');
+  assert.equal(photoWrites[0].candidate.id, 'cand-2');
   assert.equal(photoWrites[0].expectedRevision, 0);
   assert.equal(fx.published.at(-1).id, bestie.id);
   assert.equal(fx.published.at(-1).photo.url, `/media/artist-photos/${bestie.id}?v=1`);
@@ -380,5 +405,207 @@ test('empty group name with dirty aliases blocks 完成 with explicit error inst
   assert.equal(patches.length, 0, 'no PATCH sent for empty name');
   assert.equal(fx.find(node => node.type === 'dialog').props.message, '名称不能为空，请输入名称。');
   assert.equal(fx.closed(), 0);
+  fx.harness.unmount();
+});
+
+test('photo 409 refreshes only photoWorkspace, CANDIDATE_EXPIRED surfaces clear copy, and unchanged avoids false positive', async () => {
+  let groupReads = 0;
+  let mode = 'conflict';
+  const fx = fixture({
+    artist: { id: GROUP_ID, name: '凤凰传奇' },
+    initialGroup: groupRecord([local, kugou]),
+    groupId: GROUP_ID,
+    handler: (path, options) => {
+      if (path === 'artist-groups' && !options.method) {
+        groupReads += 1;
+        return undefined;
+      }
+      if (path === `artists/${GROUP_ID}/photos` && !options.method) {
+        return { revision: 3, managed: true, photo: { url: '/media/artist-photos/g?v=3', source: 'upload' }, mode: 'manual' };
+      }
+      if (path === `artists/${GROUP_ID}/photos/automatic` && options.method === 'POST') {
+        if (mode === 'conflict') throw Object.assign(new Error('changed'), { status: 409, code: 'ARTIST_PHOTO_CHANGED' });
+        if (mode === 'expired') throw Object.assign(new Error('expired'), { status: 409, code: 'CANDIDATE_EXPIRED' });
+        return { outcome: 'unchanged', revision: 3, managed: true, photo: { url: '/media/artist-photos/g?v=3', source: 'upload' }, mode: 'auto' };
+      }
+      return undefined;
+    },
+  });
+  await flushBackgroundAsync();
+  fx.render();
+  const initialGroupReads = groupReads;
+
+  fx.find(node => node.props['aria-label'] === '名称').props.onChange({ target: { value: '未保存草稿名' } });
+  fx.render();
+
+  // 1) photo 409 does not reload groups or wipe unsaved name draft
+  fx.findButton('自动匹配').props.onClick();
+  await flushBackgroundAsync();
+  fx.render();
+  assert.equal(groupReads, initialGroupReads, 'photo 409 must not reload artist groups');
+  assert.equal(fx.find(node => node.props['aria-label'] === '名称').props.value, '未保存草稿名');
+  assert.equal(fx.find(node => node.type === 'dialog').props.message, '写真已被更新，请重试。');
+
+  // 2) CANDIDATE_EXPIRED is retired in Wave 3; 409 refreshes only photoWorkspace
+  mode = 'expired';
+  fx.findButton('自动匹配').props.onClick();
+  await flushBackgroundAsync();
+  fx.render();
+  assert.equal(fx.find(node => node.type === 'dialog').props.message, '写真已被更新，请重试。');
+
+  // 3) unchanged outcome does not publish or claim photo updated
+  mode = 'unchanged';
+  fx.findButton('自动匹配').props.onClick();
+  await flushBackgroundAsync();
+  fx.render();
+  assert.equal(fx.published.length, 0, 'unchanged does not publish photo update');
+  assert.ok(fx.all(node => node.props?.role === 'status' && text(node) === '当前写真已是最新。').length > 0);
+  fx.harness.unmount();
+});
+
+test('merge sends custom name in POST, last-member dissolve passes member, and finish flushes aliasDraft', async () => {
+  const createdBodies = [];
+  const merged = groupRecord([bestie, local], { name: '一次命名组', aliases: [] });
+  const fx = fixture({
+    artist: bestie,
+    handler: (path, options, state) => {
+      if (path.includes('artist-groups/candidates?') && !options.method) {
+        return { revision: state.revision, candidates: [bestie, local] };
+      }
+      if (path === 'artist-groups' && options.method === 'POST') {
+        createdBodies.push(options.body);
+        state.revision = 6;
+        state.groups = [merged];
+        return { revision: 6, group: merged };
+      }
+      if (path.startsWith('artists/') && path.endsWith('/photos') && !options.method) return emptyWorkspace;
+      if (path === `artist-groups/${GROUP_ID}/members/${local.id}` && options.method === 'DELETE') {
+        return { revision: 7, dissolved: true, group: null };
+      }
+      return undefined;
+    },
+  });
+  await flushBackgroundAsync();
+  fx.render();
+
+  fx.find(node => node.props['aria-label'] === '名称').props.onChange({ target: { value: '一次命名组' } });
+  fx.render();
+  fx.all(node => node.type === 'form').at(-1).props.onSubmit({ preventDefault() {} });
+  await flushBackgroundAsync();
+  fx.render();
+  await fx.findButton('合并').props.onClick();
+  await flushBackgroundAsync();
+  fx.render();
+  assert.equal(createdBodies.length, 1);
+  assert.equal(createdBodies[0].name, '一次命名组', 'custom name sent in initial POST');
+
+  // Outer route redirects artist.id to GROUP_ID — dialog keeps state and does not abort.
+  fx.render({ artist: { id: GROUP_ID, name: '一次命名组' }, groupId: GROUP_ID });
+  await flushBackgroundAsync();
+  fx.render();
+  assert.equal(fx.find(node => node.props['aria-label'] === '名称').props.value, '一次命名组');
+
+  // Dissolving via removing member when server returns dissolved:true passes non-empty fallback list.
+  const removeButtons = fx.all(node => node.type === 'button' && text(node) === '移出');
+  await removeButtons[1].props.onClick();
+  await flushBackgroundAsync();
+  assert.equal(fx.dissolved.length, 1);
+  assert.equal(fx.dissolved[0].length, 1);
+  assert.equal(fx.dissolved[0][0].id, bestie.id);
+  fx.harness.unmount();
+
+  // Finish flushes uncommitted aliasDraft and deduplicates aliases.
+  const patches = [];
+  const fx2 = fixture({
+    artist: { id: GROUP_ID, name: '凤凰传奇' },
+    initialGroup: groupRecord([local, kugou], { aliases: ['凤凰'] }),
+    groupId: GROUP_ID,
+    handler: (path, options, state) => {
+      if (path.endsWith('/photos') && !options.method) return emptyWorkspace;
+      if (path === `artist-groups/${GROUP_ID}` && options.method === 'PATCH') {
+        patches.push(options.body);
+        const next = groupRecord([local, kugou], { name: options.body.name, aliases: options.body.aliases });
+        return { revision: state.revision + 1, group: next };
+      }
+      return undefined;
+    },
+  });
+  await flushBackgroundAsync();
+  fx2.render();
+  fx2.find(node => node.props['aria-label'] === '添加别名').props.onChange({ target: { value: '曾毅' } });
+  fx2.render();
+  await fx2.findButton('完成').props.onClick();
+  await flushBackgroundAsync();
+  assert.equal(patches.length, 1);
+  assert.deepEqual([...patches[0].aliases], ['凤凰', '曾毅']);
+  assert.equal(fx2.closed(), 1);
+  fx2.harness.unmount();
+});
+
+test('preview cover omits unsafe fallback and removed member reappears in merge candidates even with stale groupId', async () => {
+  const fx = fixture({
+    artist: { id: GROUP_ID, name: '凤凰传奇' },
+    initialGroup: groupRecord([local, kugou]),
+    groupId: GROUP_ID,
+    handler: (path, options, state) => {
+      if (path.endsWith('/photos') && !options.method) {
+        return { revision: 1, managed: true, photo: { url: '/media/artist-photos/g?v=1', source: 'upload' }, mode: 'manual' };
+      }
+      if (path.includes('artist-groups/candidates?') && !options.method) {
+        return { revision: state.revision, candidates: [{ ...kugou, groupId: GROUP_ID }] };
+      }
+      if (path === `artist-groups/${GROUP_ID}/members/${kugou.id}` && options.method === 'DELETE') {
+        const next = groupRecord([local], { name: '凤凰传奇' });
+        state.revision = 6;
+        state.groups = [next];
+        return { revision: 6, dissolved: false, group: next };
+      }
+      return undefined;
+    },
+  });
+  await flushBackgroundAsync();
+  fx.render();
+
+  const cover = fx.find(node => node.type === 'cover');
+  assert.equal(cover.props.fallback, undefined, 'preview PrivateCoverImage must not bypass auth via fallback={previewSrc}');
+
+  fx.all(node => node.type === 'form').at(-1).props.onSubmit({ preventDefault() {} });
+  await flushBackgroundAsync();
+  fx.render();
+  assert.equal(fx.findButton('加入'), undefined, 'linked member hidden while in group');
+
+  fx.findAll?.();
+  const removeButtons = fx.all(node => node.type === 'button' && text(node) === '移出');
+  await removeButtons[1].props.onClick();
+  await flushBackgroundAsync();
+  fx.render();
+  assert.ok(fx.findButton('加入'), 'removed member reappears using latest links state');
+  fx.harness.unmount();
+});
+
+test('artist manage photo mutations and upload bind expectedAccountId to the captured dialog session', async () => {
+  const fx = fixture({
+    sessionValue: { user: { accountId: 'captured-owner', role: 'admin' } },
+    handler: (path, options) => {
+      if (path === `artists/${bestie.id}/photos` && !options.method) return emptyWorkspace;
+      if (path === `artists/${bestie.id}/photos/automatic` && options.method === 'POST') {
+        return { outcome: 'no_match', revision: 0, managed: true, photo: null, mode: null };
+      }
+      return undefined;
+    },
+  });
+  await flushBackgroundAsync();
+  fx.render();
+
+  fx.findButton('自动匹配').props.onClick();
+  await flushBackgroundAsync();
+  const autoCall = fx.calls.find(call => call.path === `artists/${bestie.id}/photos/automatic`);
+  assert.equal(autoCall.options.expectedAccountId, 'captured-owner');
+
+  const input = fx.find(node => node.type === 'input' && node.props.type === 'file');
+  await input.props.onChange({ target: { files: [{ type: 'image/webp', size: 1024 }], value: 'a.webp' } });
+  await flushBackgroundAsync();
+  assert.equal(fx.uploads.length, 1);
+  assert.equal(fx.uploads[0].options.expectedAccountId, 'captured-owner');
   fx.harness.unmount();
 });

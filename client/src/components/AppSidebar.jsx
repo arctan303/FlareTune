@@ -1,4 +1,4 @@
-import { t, useLocale } from '../i18n/index.js';
+import { t } from '../i18n/index.js';
 import React from 'react';
 import {
   Activity,
@@ -8,17 +8,13 @@ import {
   Library,
   Languages,
   Menu,
-  MessageCircle,
-  Brain,
   PictureInPicture,
   PictureInPicture2,
-  Puzzle,
   Palette,
   Search,
   Settings,
   SlidersHorizontal,
   FileText,
-  Trash2,
   UserRound,
   Users,
   X,
@@ -30,11 +26,7 @@ import PageBackButton from './PageBackButton.jsx';
 import { useCompactPlayerPlacement } from '../hooks/useCompactPlayerPlacement.js';
 import { useSidebarNavigationMotion } from '../hooks/useSidebarNavigationMotion.js';
 import { useUIStore } from '../store/useUIStore.js';
-import { formatPath, syncBrowserHistory, returnFromSidebarWorkspace, returnToParentRoute } from '../utils/navigation.js';
-import { getPlugin, getPluginPages, getPluginPage, getPluginEntryRoute, getPrimaryPluginSettingsPageId, localizePlugin } from '../plugins/registry.js';
-import { usePluginStore } from '../store/usePluginStore.js';
-import { usePluginMenu } from '../hooks/usePluginMenu.js';
-import PluginActionDialog from './PluginActionDialog.jsx';
+import { returnFromSidebarWorkspace } from '../utils/navigation.js';
 
 const PRIMARY_ITEMS = [
   { id: 'home', label: '主页', icon: Home, order: 10 },
@@ -61,14 +53,7 @@ const LYRICS_SECTIONS = [
 ];
 
 export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
-  const locale = useLocale();
   const [isMobileOpen, setIsMobileOpen] = React.useState(false);
-  const primaryPluginMenu = usePluginMenu('sidebar.primary');
-  const primaryItems = [...PRIMARY_ITEMS, ...primaryPluginMenu.entries.filter(entry => entry.pluginId !== 'roam')
-    .map(entry => ({ ...entry, pluginEntry: true }))]
-    .sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
-  const adminPluginMenu = usePluginMenu('sidebar.settings.admin');
-  const secondaryPluginMenu = usePluginMenu('sidebar.secondary');
   const { placement, transition, isPageOverride } = useCompactPlayerPlacement(activePage, activeRoute);
   const isFullScreen = useUIStore((state) => state.isFullScreen);
   const settingsActiveSection = activeRoute?.type === 'page' && activeRoute.page === 'settings'
@@ -83,50 +68,7 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
             : activeRoute.section || 'appearance')
     : null;
   const lyricsActiveSection = activeRoute?.page === 'lyrics' ? activeRoute.section || 'current' : 'current';
-  const assistantActiveSection = activeRoute?.page === 'assistant' ? activeRoute.section || 'conversation' : 'conversation';
   const isAdmin = useUIStore((state) => state.authSession?.authenticated && state.authSession?.user?.role === 'admin');
-  const authenticated = useUIStore((state) => !!state.authSession?.authenticated);
-  const installedIds = usePluginStore((state) => state.installedIds);
-  const availabilityById = usePluginStore((state) => state.availabilityById);
-  const pluginContext = { isAdmin, authenticated, installedIds, availabilityById };
-  const plugin = activePage === 'plugin' || (activePage === 'settings' && ['plugins', 'admin-plugins'].includes(settingsActiveSection)
-    && (settingsActiveSection !== 'admin-plugins' || isAdmin)) ? localizePlugin(getPlugin(activeRoute?.pluginId), locale) : null;
-  const pluginPageId = activeRoute?.pluginPage || activeRoute?.pluginSection || 'overview';
-  const currentPluginPage = getPluginPage(plugin, pluginPageId);
-  const serviceWorkspace = currentPluginPage?.kind === 'service';
-  const primarySettingsPageId = plugin ? getPrimaryPluginSettingsPageId(plugin) : null;
-  const pluginNavigationTitle = plugin && serviceWorkspace
-    ? plugin.supportedLocales?.length ? plugin.name : t(plugin.name)
-    : t('插件设置');
-  const pluginPages = plugin ? getPluginPages(plugin, pluginContext) : [];
-  const secondaryEntries = plugin ? secondaryPluginMenu.entries.filter(entry => entry.pluginId === plugin.id
-    && (entry.group || plugin.id) === (currentPluginPage?.group || plugin.id)) : [];
-  if (plugin) secondaryEntries.unshift(...primaryPluginMenu.entries.filter(entry => entry.pluginId === plugin.id)
-    .filter(entry => entry.page && (getPluginPage(plugin, entry.page)?.group || plugin.id) === (currentPluginPage?.group || plugin.id)));
-  const pluginSections = pluginPages.filter(page => serviceWorkspace
-    ? page.kind === 'service' && (page.group || plugin.id) === (currentPluginPage.group || plugin.id)
-      && (!plugin.entries.some(entry => entry.page === page.id && ['sidebar.primary', 'sidebar.secondary'].includes(entry.slot))
-        || secondaryEntries.some(entry => entry.page === page.id))
-    : page.id === 'overview' || page.kind === 'settings')
-    .map(page => ({ ...page, targetPage: page.id,
-      ...(!serviceWorkspace && page.id === primarySettingsPageId ? { label: '设置', labelKey: undefined } : {}) }));
-  for (const entry of secondaryEntries) {
-    if (entry.page && (getPluginPage(plugin, entry.page)?.kind === 'service') !== serviceWorkspace) continue;
-    const existing = entry.page ? pluginSections.find(page => page.targetPage === entry.page) : null;
-    if (existing && serviceWorkspace) Object.assign(existing, entry, { targetPage: entry.page });
-    else if (!existing) pluginSections.push({ ...entry, targetPage: entry.page });
-  }
-  const selectPluginRoute = route => {
-    if (route.pluginId === activeRoute?.pluginId && activeRoute?.songId) route = { ...route, songId: activeRoute.songId };
-    syncBrowserHistory(formatPath(route));
-    setIsMobileOpen(false);
-  };
-  const selectPluginSection = targetPage => selectPluginRoute({ type: 'page', page: 'plugin', pluginId: plugin.id, pluginPage: targetPage });
-  const openPluginEntry = entry => {
-    const menus = { 'sidebar.primary': primaryPluginMenu, 'sidebar.settings.admin': adminPluginMenu, 'sidebar.secondary': secondaryPluginMenu };
-    menus[entry.slot]?.open(entry);
-    setIsMobileOpen(false);
-  };
   const setCompactPlayerPlacement = useUIStore((state) => state.setCompactPlayerPlacement);
   const sidebarRef = React.useRef(null);
   const navigationRef = useSidebarNavigationMotion(activePage, activeRoute);
@@ -192,20 +134,6 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
       <span>{t(label)}</span>
     </button>
   );
-  const renderPluginEntry = entry => {
-    const route = getPluginEntryRoute(entry);
-    const Icon = entry.icon || Puzzle;
-    return <button key={`${entry.pluginId}:${entry.id}`} type="button" className="app-nav-item"
-      onClick={() => route ? selectPluginRoute(route) : openPluginEntry(entry)} data-tooltip={entry.labelKey ? entry.label : t(entry.label)}>
-      <Icon size={19} strokeWidth={1.8} aria-hidden="true" /><span>{entry.labelKey ? entry.label : t(entry.label)}</span>
-    </button>;
-  };
-  const renderPluginSection = ({ id, targetPage, label, icon: Icon = Puzzle, ...entry }) => <button key={`${entry.slot || 'page'}:${id}`} type="button"
-    className={`app-nav-item ${pluginPageId === targetPage ? 'is-active' : ''}`}
-    aria-current={pluginPageId === targetPage ? 'page' : undefined}
-    onClick={() => entry.action ? openPluginEntry({ ...entry, id, label, icon: Icon }) : selectPluginSection(targetPage)} data-tooltip={entry.labelKey ? label : t(label)}>
-    <Icon size={19} strokeWidth={1.8} aria-hidden="true" /><span>{entry.labelKey ? label : t(label)}</span>
-  </button>;
 
   const returnFromLyrics = () => {
     if (!useUIStore.getState().approveLyricsWorkspaceExit()) return;
@@ -267,19 +195,8 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
           </button>
         </div>
 
-        <nav ref={navigationRef} className="app-sidebar__nav" aria-label={plugin ? pluginNavigationTitle : ['settings', 'plugin'].includes(activePage) ? t("设置分类") : activePage === 'lyrics' ? t("歌词工作台分区") : activePage === 'assistant' ? t("助手分区") : t("主要页面")}>
-          {plugin ? <>
-            <PageBackButton label={t('返回')} className="app-nav-item app-sidebar__back"
-              onClick={() => {
-                if (serviceWorkspace) returnFromSidebarWorkspace('/home');
-                else returnToParentRoute('/plugins');
-                setIsMobileOpen(false);
-              }} />
-            <div className="app-sidebar__nav-group" aria-label={pluginNavigationTitle}>
-              <p className="app-sidebar__group-label">{pluginNavigationTitle}</p>
-              {pluginSections.map(renderPluginSection)}
-            </div>
-          </> : activePage === 'lyrics' ? (
+        <nav ref={navigationRef} className="app-sidebar__nav" aria-label={activePage === 'settings' ? t("设置分类") : activePage === 'lyrics' ? t("歌词工作台分区") : t("主要页面")}>
+          {activePage === 'lyrics' ? (
             <>
               <PageBackButton label={t('返回')} className="app-nav-item app-sidebar__back" onClick={returnFromLyrics} />
               {LYRICS_SECTIONS.map(({ id, label, icon: Icon }) => <button key={id} type="button"
@@ -289,7 +206,7 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
                 <Icon size={19} strokeWidth={1.8} aria-hidden="true" /><span>{t(label)}</span>
               </button>)}
             </>
-          ) : ['settings', 'plugin'].includes(activePage) ? (
+          ) : activePage === 'settings' ? (
             <>
               <PageBackButton label={t("返回")} className="app-nav-item app-sidebar__back" onClick={returnFromSecondarySidebar} />
               <div className="app-sidebar__nav-group" aria-label={t("个人偏好")}>
@@ -304,8 +221,7 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
               )}
             </>
           ) : <>
-          {primaryItems.map(({ id, label, icon: Icon, pluginEntry, ...entry }) => pluginEntry
-            ? renderPluginEntry({ ...entry, id, label, icon: Icon }) : (
+          {PRIMARY_ITEMS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
@@ -377,8 +293,6 @@ export default function AppSidebar({ activePage, activeRoute, onNavigate }) {
           );
         })()}
       </aside>
-      {[primaryPluginMenu, adminPluginMenu, secondaryPluginMenu].map((menu, index) => menu.selection
-        ? <PluginActionDialog key={index} selection={menu.selection} onClose={menu.close} /> : null)}
     </>
   );
 }

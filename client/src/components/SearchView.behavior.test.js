@@ -107,7 +107,7 @@ function searchViewFixture({ songs, view = 'overview' }) {
       },
       '../services/songApi.js': { fetchSongById: async () => null },
       './search/HighlightText.jsx': { HighlightText: 'highlight' },
-      './search/SearchTrackRow.jsx': { SearchTrackRow: 'track' },
+      './TrackRow.jsx': { TrackRow: 'track' },
       './search/SearchSongsHeader.jsx': 'songs-header',
       './search/RecentSearchCard.jsx': 'recent-card',
       './search/SearchSourceFilterBar.jsx': {

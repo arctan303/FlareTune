@@ -3,27 +3,27 @@ import { instanceRequest } from './api.js';
 export const getAdminSettings = options => instanceRequest('admin/settings', options);
 export const getManagedAccounts = options => instanceRequest('admin/accounts', options);
 
-export const putAdminSetting = (key, value, expectedRevision, csrfToken, fetchImpl) =>
+export const putAdminSetting = (key, value, expectedRevision, fetchImpl) =>
   instanceRequest('admin/settings', {
-    method: 'PUT', body: { key, value, expectedRevision }, csrfToken, fetchImpl,
+    method: 'PUT', body: { key, value, expectedRevision }, fetchImpl,
   });
 
-export const createManagedAccount = (body, csrfToken, fetchImpl) =>
-  instanceRequest('admin/accounts', { method: 'POST', body, csrfToken, fetchImpl });
+export const createManagedAccount = (body, fetchImpl) =>
+  instanceRequest('admin/accounts', { method: 'POST', body, fetchImpl });
 
-export const patchManagedAccount = (accountId, body, csrfToken, fetchImpl) =>
+export const patchManagedAccount = (accountId, body, fetchImpl) =>
   instanceRequest(`admin/accounts/${encodeURIComponent(accountId)}`, {
-    method: 'PATCH', body, csrfToken, fetchImpl,
+    method: 'PATCH', body, fetchImpl,
   });
 
-export const resetManagedPassword = (accountId, temporaryPassword, csrfToken, fetchImpl) =>
+export const resetManagedPassword = (accountId, temporaryPassword, fetchImpl) =>
   instanceRequest(`admin/accounts/${encodeURIComponent(accountId)}/reset-password`, {
-    method: 'POST', body: { temporaryPassword }, csrfToken, fetchImpl,
+    method: 'POST', body: { temporaryPassword }, fetchImpl,
   });
 
-export const deleteManagedAccount = (accountId, expectedUpdatedAt, csrfToken, fetchImpl) =>
+export const deleteManagedAccount = (accountId, expectedUpdatedAt, fetchImpl) =>
   instanceRequest(`admin/accounts/${encodeURIComponent(accountId)}`, {
-    method: 'DELETE', body: { expectedUpdatedAt, confirmDelete: true }, csrfToken, fetchImpl,
+    method: 'DELETE', body: { expectedUpdatedAt, confirmDelete: true }, fetchImpl,
   });
 
 export function parseExactHttpsOrigins(text) {

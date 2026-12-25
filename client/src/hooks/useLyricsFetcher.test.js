@@ -114,12 +114,12 @@ test('not-found asset becomes a stable unavailable result', () => {
   assert.equal(result.lyrics[0].text, '暂无歌词');
 });
 
-test('song-not-found remains an error while lyrics-not-found remains a stable empty state', () => {
+test('404 lyric responses reject as errors while HTTP 200 not_found stays a stable empty state', () => {
   assert.throws(
     () => createLyricsResultFromResponse({ code: 404, reason: 'song_not_found' }, 404),
     (error) => error.status === 404 && error.reason === 'song_not_found',
   );
-  const result = createLyricsResultFromResponse({ code: 404, reason: 'lyrics_not_found' }, 404);
+  const result = createLyricsResultFromResponse({ ok: true, data: { status: 'not_found' } }, 200);
   assert.equal(result.status, 'unavailable');
   assert.equal(result.lyrics[0].text, '暂无歌词');
 });
@@ -749,7 +749,7 @@ test('a confirmed lyric miss does not retry', async () => {
     getPlayerState: harness.getPlayerState,
     fetchLyrics: async () => {
       fetchCount += 1;
-      return createLyricsResultFromResponse({ code: 404, reason: 'lyrics_not_found' }, 404);
+      return createLyricsResultFromResponse({ ok: true, data: { status: 'not_found' } }, 200);
     },
     waitBeforeRetry: async () => { throw new Error('Unexpected retry'); },
   });

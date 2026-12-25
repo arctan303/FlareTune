@@ -162,28 +162,3 @@ test('natural queue end on sequence without continuation resets progress and cur
   assert.equal(usePlayerStore.getState().progress, 0);
   assert.equal(audio.currentTime, 0);
 });
-
-test('appendQueueContinuation skips grey head, does not consume resume on all-grey batch, and plays first playable', () => {
-  const l1 = local('cont1');
-  setupQueue([l1], l1);
-  applySourceStatus('youtube', { enabled: false });
-  usePlayerStore.setState({ playMode: 'sequence', isPlaying: false, shouldAutoPlay: false });
-
-  const unregister = usePlayerStore.getState().registerQueueContinuation({ onQueueEnd: () => true });
-  try {
-    // prepare() 让 continuation.canResume() 为 true（模拟自动续播待恢复窗口）。
-    usePlayerStore.getState().setQueueSequence();
-    const greyA = yt('contGreyA'), greyB = yt('contGreyB');
-    const allGrey = usePlayerStore.getState().appendQueueContinuation([greyA, greyB], { resume: true });
-    assert.equal(allGrey.added.length, 2, 'grey tracks may still be appended to queue structure');
-    assert.equal(usePlayerStore.getState().currentSong.id, l1.id, 'all-grey continuation does not replace currentSong');
-
-    const l2 = local('cont2');
-    usePlayerStore.getState().appendQueueContinuation([greyA], { resume: true });
-    // 若上一批消费了 continuation，下面这次带可播歌的 resume 就不会自动恢复播放。
-    usePlayerStore.getState().appendQueueContinuation([l2], { resume: true });
-    assert.equal(usePlayerStore.getState().currentSong.id, l2.id, 'unconsumed continuation resumes on first playable song');
-  } finally {
-    unregister();
-  }
-});

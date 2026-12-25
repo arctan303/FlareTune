@@ -7,9 +7,9 @@ const respond = (data, status = 200) => new Response(JSON.stringify({ ok: status
   status, headers: { 'Content-Type': 'application/json' },
 });
 
-test('catalog mutations use the new admin namespace and local-account CSRF', async () => {
+test('catalog mutations use the new admin namespace and expected account header without CSRF token', async () => {
   useUIStore.setState({ authSession: { authenticated: true,
-    user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+    user: { accountId: 'admin-1', role: 'admin' } } });
   const calls = [];
   const fetchImpl = async (url, init) => { calls.push({ url, init }); return respond({}); };
   await createCatalogSong({ id: 's1', title: 'One', audio_url: 'audio/abc123.mp3' }, fetchImpl);
@@ -17,7 +17,8 @@ test('catalog mutations use the new admin namespace and local-account CSRF', asy
   assert.deepEqual(calls.map(({ url, init }) => [url, init.method]), [
     ['/api/admin/catalog/tracks', 'POST'], ['/api/admin/catalog/tracks/s1', 'DELETE'],
   ]);
-  assert.equal(calls[0].init.headers['X-CSRF-Token'], 'csrf-1');
+  assert.equal(calls[0].init.headers['X-CSRF-Token'], undefined);
+  assert.equal(calls[0].init.headers['X-Requested-With'], 'FlareTune');
   assert.equal(calls[0].init.headers['X-FlareTune-Expected-Account'], 'admin-1');
   assert.deepEqual(JSON.parse(calls[0].init.body), { clientRequestId: 's1', title: 'One', mediaRef: 'audio/abc123.mp3', coverRef: null });
   assert.deepEqual(JSON.parse(calls[1].init.body), { expectedUpdatedAt: 'v1', confirmDelete: true });
@@ -25,7 +26,7 @@ test('catalog mutations use the new admin namespace and local-account CSRF', asy
 
 test('editing only a track album does not erase the track cover or other credits', async () => {
   useUIStore.setState({ authSession: { authenticated: true,
-    user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+    user: { accountId: 'admin-1', role: 'admin' } } });
   const writes = [];
   const save = patch => updateCatalogSong('song', { ...patch, expectedVersion: 12 }, async (url, init) => {
     assert.equal(url, '/api/admin/catalog/tracks/song');
@@ -53,7 +54,7 @@ test('editing only a track album does not erase the track cover or other credits
 
 test('browser media upload declares file size and never uses a retired admin key', async () => {
   useUIStore.setState({ authSession: { authenticated: true,
-    user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+    user: { accountId: 'admin-1', role: 'admin' } } });
   const file = new File([Uint8Array.of(0xff, 0xd8, 0xff, 0x00)], 'cover.jpg', { type: 'image/jpeg' });
   let seen;
   const result = await uploadCatalogMedia('cover', file, async (url, init) => {
@@ -63,13 +64,14 @@ test('browser media upload declares file size and never uses a retired admin key
   assert.equal(result.url, '/media/cover/test.jpg');
   assert.match(seen.url, /^\/api\/admin\/catalog\/media\/cover\/[0-9a-f]{16}\.jpg$/);
   assert.equal(seen.init.headers['X-FlareTune-Media-Size'], '4');
-  assert.equal(seen.init.headers['X-CSRF-Token'], 'csrf-1');
+  assert.equal(seen.init.headers['X-Requested-With'], 'FlareTune');
+  assert.equal(seen.init.headers['X-CSRF-Token'], undefined);
   assert.equal(seen.init.headers['x-admin-api-key'], undefined);
 });
 
 test('media upload reports actual transferred bytes through XMLHttpRequest', async () => {
   useUIStore.setState({ authSession: { authenticated: true,
-    user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+    user: { accountId: 'admin-1', role: 'admin' } } });
   const original = globalThis.XMLHttpRequest;
   let request;
   class FakeUploadRequest {
@@ -95,7 +97,8 @@ test('media upload reports actual transferred bytes through XMLHttpRequest', asy
     assert.equal(result.url, '/media/audio/test.mp3');
     assert.deepEqual(progress, [[2, 4]]);
     assert.equal(request.withCredentials, true);
-    assert.equal(request.headers['X-CSRF-Token'], 'csrf-1');
+    assert.equal(request.headers['X-Requested-With'], 'FlareTune');
+    assert.equal(request.headers['X-CSRF-Token'], undefined);
     assert.equal(request.headers['X-FlareTune-Media-Size'], '4');
     assert.equal(request.body, file);
   } finally {
@@ -105,7 +108,7 @@ test('media upload reports actual transferred bytes through XMLHttpRequest', asy
 
 test('progress upload keeps the server error when the Worker rejects media', async () => {
   useUIStore.setState({ authSession: { authenticated: true,
-    user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+    user: { accountId: 'admin-1', role: 'admin' } } });
   const original = globalThis.XMLHttpRequest;
   class RejectedUploadRequest {
     upload = {};
@@ -129,7 +132,7 @@ test('progress upload keeps the server error when the Worker rejects media', asy
 
 test('song search is encoded in the admin request', async () => {
   useUIStore.setState({ authSession: { authenticated: true,
-    user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+    user: { accountId: 'admin-1', role: 'admin' } } });
   let requestedUrl;
   const result = await listCatalogSongs({ cursor: 'cursor/2', q: 'Morning & jazz' }, async (url) => {
     requestedUrl = url;
@@ -150,7 +153,7 @@ test('the admin list explicitly opts into the exact filtered count', async () =>
 });
 
 test('catalog identity edits use revision checks and only read the selected source', async () => {
-  useUIStore.setState({ authSession: { authenticated: true, user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+  useUIStore.setState({ authSession: { authenticated: true, user: { accountId: 'admin-1', role: 'admin' } } });
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url, ...init });
@@ -165,14 +168,15 @@ test('catalog identity edits use revision checks and only read the selected sour
   assert.equal(calls[2].url, '/api/admin/catalog/albums/alb_loc_1');
   assert.equal(calls[2].method, 'PATCH');
   assert.deepEqual(JSON.parse(calls[2].body), { displayName: '', artistId: null, expectedUpdatedAt: 'rev' });
-  assert.equal(calls[2].headers['X-CSRF-Token'], 'csrf-1');
+  assert.equal(calls[2].headers['X-Requested-With'], 'FlareTune');
+  assert.equal(calls[2].headers['X-CSRF-Token'], undefined);
   assert.equal(calls[3].url, '/api/admin/catalog/tracks?limit=30&source=youtube');
   assert.ok(calls.every(call => call.headers['X-FlareTune-Expected-Account'] === 'admin-1'));
 });
 
 test('mixed-source administration requests the selected scope and edits only the chosen external fields', async () => {
   useUIStore.setState({ authSession: { authenticated: true,
-    user: { accountId: 'admin-1', role: 'admin' }, csrfToken: 'csrf-1' } });
+    user: { accountId: 'admin-1', role: 'admin' } } });
   const calls = [], track = { id: 'trk_youtube_1', source: 'youtube', cataloged: true, title: 'Song', updatedAt: 30,
     customCover: true, albumSource: 'local', coverUrl: 'https://example.org/song.jpg' };
   const fetch = async (path, init) => {

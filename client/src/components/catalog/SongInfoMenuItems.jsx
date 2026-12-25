@@ -46,17 +46,22 @@ function extractSongArtists(song) {
   const fallbackSource = parseEntitySource(song);
   const rows = Array.isArray(song?.artists) ? song.artists : [];
   const normalized = rows
-    .map((item) => ({
-      id: hasStableArtistId(item?.id) ? item.id
-        : (rows.length === 1 && hasStableArtistId(song?.artistId) ? song.artistId : undefined),
-      name: String(item?.name || '').trim(),
-      source: item?.source || parseEntitySource(item?.id) || fallbackSource,
-    }))
+    .map((item) => {
+      const id = hasStableArtistId(item?.id) ? item.id
+        : (rows.length === 1 && hasStableArtistId(song?.artistId) ? song.artistId : undefined);
+      const isGroup = isGroupArtistId(id);
+      return {
+        id,
+        name: String(item?.name || '').trim(),
+        source: isGroup ? null : (item?.source || parseEntitySource(id) || fallbackSource),
+      };
+    })
     .filter((item) => item.name && item.name !== '未知艺术家');
   if (normalized.length > 0) return normalized;
   const fallback = artistFromSong(song);
   if (fallback?.name && fallback.name !== '未知艺术家') {
-    return [{ ...fallback, source: fallback.source || fallbackSource }];
+    const isGroup = isGroupArtistId(fallback.id);
+    return [{ ...fallback, source: isGroup ? null : (fallback.source || fallbackSource) }];
   }
   return [];
 }

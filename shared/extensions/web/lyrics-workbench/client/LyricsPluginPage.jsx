@@ -1,16 +1,20 @@
-import { t, useLocale, lyricSourceLabel, SettingsInput, SettingsToggle, useSettingsReadOnly, findActiveLyricLineIndex, SyncedLyricText, ProgressBar, PageBackButton } from "@flaretune/plugin-sdk";
 import React from 'react';
 import { Check, ChevronDown, ChevronUp, Download, FileUp, Languages, Loader2,
   Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { t, useLocale } from '../../../../../client/src/i18n/index.js';
+import { lyricSourceLabel } from '../../../../lyricSources.js';
+import { SettingsToggle } from '../../../../../client/src/components/SettingsControls.jsx';
+import { findActiveLyricLineIndex } from '../../../../../client/src/utils/lyricTimeline.js';
+import SyncedLyricText from '../../../../../client/src/components/lyrics/SyncedLyricText.jsx';
+import ProgressBar from '../../../../../client/src/components/playerbar/ProgressBar.jsx';
+import PageBackButton from '../../../../../client/src/components/PageBackButton.jsx';
 import { useManagedLyricsAsset } from "./useManagedLyricsAsset.js";
-import { createLyricsWorkspaceApi } from "./api.js";
 import { useHostPlayer } from "./useHostPlayer.js";
 import LyricsCandidatePanel from "./LyricsCandidatePanel.jsx";
 import { insertLyricRow, parseLyricTime, serializeLyricEditorRows, validateLyricRows } from "./editor.js";
 import { centeredLyricScrollTop } from "./previewScroll.js";
 import { projectInterludeShift, projectTimelineShift, stepTimelineShift, timelineShiftAtY } from "./timelineShift.js";
 import "./workspace.css";
-import LyricsSettings from "./LyricsSettings.jsx";
 import { workbenchMessage } from '../shared/messages.js';
 
 const MODES = { word: '逐字', line: '逐行', none: '无时间轴' };
@@ -182,11 +186,9 @@ function TimelineShiftRail({ value, onChange, saving }) {
   </div>;
 }
 export default function LyricsPluginPage(props) {
-  if (props.pageId === 'configuration') return <LyricsSettings host={props.host} />;
   return <LyricsWorkspaceContent {...props} />;
 }
 function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
-  const readOnly = useSettingsReadOnly();
   const locale = useLocale();
   const tr = key => workbenchMessage(key, locale);
   const route = context.route || {};
@@ -202,7 +204,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   const compactPlayerPlacement = context.playerPlacement || 'inherit';
   const currentTime = playback.currentTime || 0;
   const duration = playback.duration || 0;
-  const lyricsWorkspaceApi = React.useMemo(() => workspaceApi || createLyricsWorkspaceApi(host), [host, workspaceApi]);
+  const lyricsWorkspaceApi = workspaceApi;
   const showToast = React.useCallback(message => { if (host.isCurrent()) host.notify(message); }, [host]);
   const managed = useManagedLyricsAsset({ host, api: lyricsWorkspaceApi, songId: baseSong?.id, enabled: Boolean(baseSong?.id) && authenticated });
   const song = managed.song ? { ...baseSong, ...managed.song } : baseSong;
@@ -217,9 +219,10 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   const [draftCleanup, setDraftCleanup] = React.useState(false);
   const [draftReplaced, setDraftReplaced] = React.useState(false);
   const [draftReset, setDraftReset] = React.useState(false);
+  const [saveConflict, setSaveConflict] = React.useState(null);
   const draftRequestRef = React.useRef(0);
+  const draftAiAbortRef = React.useRef(null);
   const draftEditVersionRef = React.useRef(0);
-  const draftReceiptRef = React.useRef(null);
   const draftTranslationLanguageRef = React.useRef(null);
   const draftRestoreAssetRef = React.useRef(null);
   const fileRef = React.useRef(null);
@@ -232,7 +235,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   const baselineReady = !workspaceApi || (managed.loaded && Number.isSafeInteger(managed.revision) && typeof managed.recordingVersion === 'string');
   const hasAsset = managed.asset?.status === 'ready';
   const hasTimeline = hasAsset && ['line', 'word'].includes(managed.asset?.original?.syncMode);
-  const canClearExisting = canEdit && !readOnly && baselineReady && hasAsset && !draftReset
+  const canClearExisting = canEdit && baselineReady && hasAsset && !draftReset
     && !managed.saving && !draftAiBusy && !draftLoadBusy;
   const draftMode = rows.some((row) => row.words?.length) ? 'word'
     : rows.some((row) => row.time) ? 'line' : 'none';
@@ -246,11 +249,13 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     return !hasDraftChanges || window.confirm(t('歌词有未保存的修改或位移草稿，确定放弃吗？'));
   };
   closeGuardRef.current = canDiscardEdits;
-  const discardEdits = () => {
-    if (!canDiscardEdits()) return false;
+  const discardEdits = ({ confirm = true } = {}) => {
+    if (confirm && !canDiscardEdits()) return false;
     draftRequestRef.current += 1;
-    draftReceiptRef.current = null;
+    draftAiAbortRef.current?.abort();
+    draftAiAbortRef.current = null;
     draftRestoreAssetRef.current = null;
+    setSaveConflict(null);
     setDraftAiBusy(false);
     setDraftLoadBusy(false);
     setEditing(false);
@@ -268,12 +273,19 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
 
   React.useEffect(() => {
     setEditing(false); setActiveCell(null); setShift(0);
-    draftRequestRef.current += 1; setDraftAiBusy(false); setDraftLoadBusy(false);
-    draftReceiptRef.current = null;
+    draftRequestRef.current += 1;
+    draftAiAbortRef.current?.abort();
+    draftAiAbortRef.current = null;
+    setSaveConflict(null);
+    setDraftAiBusy(false); setDraftLoadBusy(false);
     draftRestoreAssetRef.current = null;
     setDraftCleanup(false);
     setDraftReplaced(false); setDraftReset(false);
   }, [song?.id]);
+  React.useEffect(() => () => {
+    draftAiAbortRef.current?.abort();
+    draftAiAbortRef.current = null;
+  }, []);
   React.useEffect(() => {
     return host.beforeLeave.register(() => closeGuardRef.current());
   }, [host]);
@@ -294,11 +306,11 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     const nextRows = makeRows({ asset: managed.asset, lyrics: managed.lyrics, translation: managed.asset?.translation });
     initialRowsRef.current = nextRows;
     editingVersionRef.current = { etag: managed.etag, expectedRevision: managed.revision, recordingVersion: managed.recordingVersion };
-    draftOffsetRef.current = managed.asset?.offsetMs;
+    draftOffsetRef.current = managed.asset?.offsetMs ?? 0;
     draftInterludesRef.current = managed.asset?.original?.interludes || [];
-    draftReceiptRef.current = null;
     draftTranslationLanguageRef.current = managed.asset?.translation?.language || null;
     draftRestoreAssetRef.current = null;
+    setSaveConflict(null);
     setRows(nextRows);
     setActiveCell(null);
     setShift(0);
@@ -311,14 +323,17 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   const replaceDraft = (value, { restoreAsset = null } = {}) => {
     const nextRows = makeRows(value);
     if (!nextRows.length) return showToast(t("这份候选没有可导入的歌词"));
+    if (hasDraftChanges && !window.confirm(t('歌词有未保存的修改或位移草稿，导入新内容将覆盖当前草稿，确定继续吗？'))) return;
     beginDraft();
     draftRequestRef.current += 1;
+    draftAiAbortRef.current?.abort();
+    draftAiAbortRef.current = null;
     draftEditVersionRef.current += 1;
-    draftReceiptRef.current = null;
     draftRestoreAssetRef.current = restoreAsset;
-    draftOffsetRef.current = value.asset?.offsetMs;
+    draftOffsetRef.current = value.asset?.offsetMs ?? 0;
     draftInterludesRef.current = value.asset?.original?.interludes || value.lyrics?.interludes || [];
     draftTranslationLanguageRef.current = value.asset?.translation?.language || value.translation?.language || null;
+    setSaveConflict(null);
     setDraftAiBusy(false);
     setDraftLoadBusy(false);
     setDraftCleanup(false);
@@ -333,20 +348,17 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   const patchRow = (key, patch) => {
     if (managed.saving) return;
     draftEditVersionRef.current += 1;
-    if (patch.text !== undefined) draftReceiptRef.current = null;
     setRows((all) => all.map((row) => row.key === key ? { ...row, ...patch } : row));
   };
   const insertRow = (afterKey, newKey) => {
     if (managed.saving) return;
     draftEditVersionRef.current += 1;
-    draftReceiptRef.current = null;
     setDraftReset(false);
     setRows((all) => insertLyricRow(all, afterKey, newKey));
   };
   const deleteRow = (key) => {
     if (managed.saving) return;
     draftEditVersionRef.current += 1;
-    draftReceiptRef.current = null;
     setRows((all) => all.filter((row) => row.key !== key));
   };
   const changeShift = (value) => {
@@ -366,49 +378,79 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     }
     return serializeLyricEditorRows(draftRows, shift);
   };
-  const saveRows = async () => {
+  const saveRows = async ({ overrideVersion = null } = {}) => {
     if (managed.saving || draftAiBusy || draftLoadBusy) return;
-    const lines = draftReset ? [] : collectDraftLines();
+    const onlyTimelineShift = !draftReset && !draftReplaced && !draftCleanup
+      && shift !== 0 && hasTimeline
+      && JSON.stringify(rows) === JSON.stringify(initialRowsRef.current);
+    const lines = draftReset || onlyTimelineShift ? [] : collectDraftLines();
     if (!lines) return;
-    if (changedWordRows && !window.confirm(t('有 {count} 行修改了逐字内容，保存后这些行会改为逐行同步。继续吗？', { count: changedWordRows }))) return;
-    const { etag, ...version } = editingVersionRef.current;
-    const result = await managed.saveDocument(lines, etag, draftReceiptRef.current,
-      draftTranslationLanguageRef.current, { ...version, offsetMs: draftOffsetRef.current,
-        interludes: workspaceApi ? projectInterludeShift(draftInterludesRef.current, shift) : undefined,
-        restoreAsset: draftRestoreAssetRef.current, reset: draftReset });
+    if (!onlyTimelineShift && changedWordRows && !window.confirm(t('有 {count} 行修改了逐字内容，保存后这些行会改为逐行同步。继续吗？', { count: changedWordRows }))) return;
+    const { etag, ...version } = overrideVersion || editingVersionRef.current;
+    const result = onlyTimelineShift && typeof managed.saveTimeline === 'function' && workspaceApi?.saveLyricsTimeline
+      ? await managed.saveTimeline(shift, etag)
+      : await managed.saveDocument(lines, etag,
+        draftTranslationLanguageRef.current, { ...version, offsetMs: draftOffsetRef.current,
+          interludes: workspaceApi ? projectInterludeShift(draftInterludesRef.current, shift) : undefined,
+          restoreAsset: draftRestoreAssetRef.current, reset: draftReset });
     if (result === true) {
       draftRequestRef.current += 1;
-      draftReceiptRef.current = null; draftRestoreAssetRef.current = null;
+      draftRestoreAssetRef.current = null;
+      setSaveConflict(null);
       setEditing(false); setActiveCell(null); setShift(0); setDraftCleanup(false);
       setDraftReplaced(false); setDraftReset(false);
+    } else if (result === 'conflict' || result?.status === 'conflict') {
+      const latest = result?.latest;
+      setSaveConflict({
+        etag: latest?.etag ?? null,
+        expectedRevision: latest?.revision,
+        recordingVersion: latest?.recordingVersion,
+      });
     }
     // Failed saves, including 409, leave the complete draft and baseline intact.
+  };
+  const overwriteWithDraft = () => {
+    const nextVersion = {
+      etag: managed.etag ?? saveConflict?.etag ?? null,
+      expectedRevision: Number.isSafeInteger(managed.revision) ? managed.revision : saveConflict?.expectedRevision,
+      recordingVersion: typeof managed.recordingVersion === 'string' ? managed.recordingVersion : saveConflict?.recordingVersion,
+    };
+    editingVersionRef.current = nextVersion;
+    setSaveConflict(null);
+    void saveRows({ overrideVersion: nextVersion });
   };
   const completeDraftWithLines = async (lines) => {
     if (draftAiBusy || managed.saving || draftLoadBusy) return;
     if (!lines) return;
     const requestId = ++draftRequestRef.current;
     const editVersion = draftEditVersionRef.current;
+    const appliedShift = shift;
     const cleanDirtyLyrics = draftCleanup;
+    const controller = new AbortController();
+    draftAiAbortRef.current?.abort();
+    draftAiAbortRef.current = controller;
     setDraftAiBusy(true);
     try {
       const response = await lyricsWorkspaceApi.completeDraftLyrics(song.id,
-        { lines, ...editingVersionRef.current, translationLanguage: draftTranslationLanguageRef.current, cleanDirtyLyrics });
+        { lines, ...editingVersionRef.current, translationLanguage: draftTranslationLanguageRef.current, cleanDirtyLyrics },
+        { signal: controller.signal });
       if (!host.isCurrent() || draftRequestRef.current !== requestId) return;
       if (draftEditVersionRef.current !== editVersion) {
         showToast(t("AI 处理期间草稿已修改，保留当前修改；需要时可重新补全"));
         return;
       }
       const completed = response.data;
-      draftReceiptRef.current = completed.receipt || null;
       draftTranslationLanguageRef.current = completed.translationLanguage || null;
+      draftInterludesRef.current = projectInterludeShift(draftInterludesRef.current, appliedShift);
       setRows(makeRows({ lines: completed.lines }));
       setShift(0);
       setActiveCell(null);
       showToast(tr(cleanDirtyLyrics ? 'draftCleaned' : 'draftCompleted'));
     } catch (error) {
+      if (error?.name === 'AbortError') return;
       if (host.isCurrent() && draftRequestRef.current === requestId) showToast(t(error?.message || '草稿 AI 补全失败'));
     } finally {
+      if (draftAiAbortRef.current === controller) draftAiAbortRef.current = null;
       if (draftRequestRef.current === requestId) { setDraftAiBusy(false); setDraftCleanup(false); }
     }
   };
@@ -418,13 +460,14 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     const currentRows = beginDraft();
     draftEditVersionRef.current += 1;
     setRows(currentRows.map(row => ({ ...row, translation: '' })));
+    showToast(t('已清除草稿译文，保存后生效'));
   };
   const clearExistingDraft = () => {
     if (!canClearExisting || !canDiscardEdits()) return;
     beginDraft();
     draftRequestRef.current += 1;
     draftEditVersionRef.current += 1;
-    draftReceiptRef.current = null; draftRestoreAssetRef.current = null;
+    draftRestoreAssetRef.current = null;
     draftTranslationLanguageRef.current = null;
     setRows([]); setActiveCell(null); setShift(0);
     setDraftAiBusy(false); setDraftLoadBusy(false); setDraftCleanup(false);
@@ -501,12 +544,17 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
           disabled={!baselineReady || draftAiBusy || draftLoadBusy || managed.saving || (!editing && (!hasAsset || managed.isAiCompleting)) || (editing && !rows.length)}
           onClick={() => void completeDraft()}>
           {draftAiBusy || managed.isAiCompleting ? t("AI 补全中…") : t("AI 补全")}</button>}
-        {canEdit && hasAsset && !editing && <button type="button" disabled={readOnly || !baselineReady || managed.saving || draftLoadBusy} onClick={beginDraft}>{t("编辑歌词")}</button>}</>}
+        {canEdit && hasAsset && !editing && <button type="button" disabled={!baselineReady || managed.saving || draftLoadBusy} onClick={beginDraft}>{t("编辑歌词")}</button>}</>}
         {editing && <><button type="button" disabled={managed.saving} onClick={discardEdits}>{t("取消")}</button>
-          <button type="button" className="is-primary" disabled={readOnly || managed.saving || draftAiBusy || draftLoadBusy} onClick={() => void saveRows()}><Check size={15} />{t("保存")}</button></>}
+          <button type="button" className="is-primary" disabled={managed.saving || draftAiBusy || draftLoadBusy} onClick={() => void saveRows()}><Check size={15} />{t("保存")}</button></>}
       </div>}
       <PageBackButton className="lyric-studio__back" onClick={leaveWorkspace} />
     </header>
+    {editing && saveConflict && <div className="lyric-studio__notice lyric-studio__conflict" role="alert">
+      <span>{t('共享歌词已在别处更新，草稿已保留。')}</span>
+      <button type="button" disabled={managed.saving || !baselineReady} onClick={overwriteWithDraft}>{t('以当前草稿覆盖最新版')}</button>
+      <button type="button" disabled={managed.saving} onClick={() => discardEdits({ confirm: false })}>{t('载入最新版')}</button>
+    </div>}
     {draftReset && <p className="lyric-studio__warning" role="status">{t("保存后将清除这首歌的共享歌词。")}</p>}
     {playingSong?.id && !followsPlayback && <div className="lyric-studio__notice">{t('播放器已切换；仍在查看《{title}》。', { title: song.title })}
       <button type="button" onClick={() => {
@@ -517,7 +565,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
       {section === 'current' && <section className="lyric-studio__main" aria-label={t("当前歌词")}>
         {editing && !draftReset && canEdit && managed.aiCompletionEnabled && <div className="mb-3">
           <SettingsToggle label={tr('cleanupWithDraft')} checked={draftCleanup}
-            disabled={readOnly || draftAiBusy || managed.saving}
+            disabled={draftAiBusy || managed.saving}
             onChange={event => { draftEditVersionRef.current += 1; setDraftCleanup(event.target.checked); }} />
         </div>}
         {managed.loading && <div className="lyric-studio__empty"><Loader2 className="animate-spin" />{t("正在读取歌词…")}</div>}
@@ -544,12 +592,12 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
           <section className="lyric-studio__card"><div><strong>{t("文件")}</strong>
             <p>{t("LRC 可用于其他播放器；JSON 备份保留逐字时间。")}</p></div>
             <div className="lyric-studio__file-actions">
-              {canEdit && <><SettingsInput ref={fileRef} type="file" accept=".lrc,.txt,text/plain"
+              {canEdit && <><input ref={fileRef} type="file" accept=".lrc,.txt,text/plain"
                 className="lyric-studio__file-input" aria-label={t("导入 LRC 文件")} onChange={(event) => void importFile(event)} />
-                <button type="button" disabled={readOnly || !baselineReady || managed.saving || draftLoadBusy} onClick={() => fileRef.current?.click()}><FileUp size={16} />{t("导入 LRC")}</button></>}
-              {canEdit && <><SettingsInput ref={backupRef} type="file" accept=".json,application/json"
+                <button type="button" disabled={!baselineReady || managed.saving || draftLoadBusy} onClick={() => fileRef.current?.click()}><FileUp size={16} />{t("导入 LRC")}</button></>}
+              {canEdit && <><input ref={backupRef} type="file" accept=".json,application/json"
                 className="lyric-studio__file-input" aria-label={t("导入歌词备份")} onChange={(event) => void restoreFile(event)} />
-                <button type="button" disabled={readOnly || !baselineReady || managed.saving || draftLoadBusy} onClick={() => backupRef.current?.click()}><FileUp size={16} />{t("导入备份")}</button></>}
+                <button type="button" disabled={!baselineReady || managed.saving || draftLoadBusy} onClick={() => backupRef.current?.click()}><FileUp size={16} />{t("导入备份")}</button></>}
               <button type="button" disabled={!hasAsset} onClick={() => exportFile('original')}><Download size={16} />{t("导出 LRC")}</button>
               <button type="button" disabled={!managed.asset?.translation} onClick={() => exportFile('translation')}><Download size={16} />{t("导出译文")}</button>
               <button type="button" disabled={!hasAsset} onClick={() => exportFile('backup')}><Download size={16} />{t("完整备份")}</button>
@@ -557,7 +605,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
           {canEdit && <section className="lyric-studio__card"><div><strong>{t("歌词管理")}</strong>
             </div>
             <div className="lyric-studio__file-actions">
-              <button type="button" disabled={readOnly || !baselineReady || (editing ? !rows.some(row => row.translation) : !managed.asset?.translation) || managed.saving}
+              <button type="button" disabled={!baselineReady || (editing ? !rows.some(row => row.translation) : !managed.asset?.translation) || managed.saving}
                 onClick={clearDraftTranslation}><Trash2 size={16} />{t("清除译文")}</button>
               <button type="button" disabled={!canClearExisting} onClick={clearExistingDraft}><Trash2 size={16} />{t("清除已有歌词")}</button>
             </div></section>}

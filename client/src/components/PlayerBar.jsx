@@ -19,23 +19,6 @@ import { useCompactPlayerPlacement } from '../hooks/useCompactPlayerPlacement.js
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import './fullscreen/player-interactions.css';
 
-const formatTime = (time) => {
-    if (!time || !Number.isFinite(time)) return '00:00';
-    const m = Math.floor(time / 60);
-    const s = Math.floor(time % 60);
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-};
-
-const PlayerBarTimeDisplay = React.memo(function PlayerBarTimeDisplay({ className = '' }) {
-    const progress = usePlayerStore((state) => state.progress);
-    const duration = usePlayerStore((state) => state.duration);
-    return (
-        <span className={className}>
-            {formatTime(progress)} / {formatTime(duration)}
-        </span>
-    );
-});
-
 export default function PlayerBar({ motionProfile = 'full', activePage, activeRoute }) {
     const { placement, transition } = useCompactPlayerPlacement(activeRoute || activePage);
     const { isFavorite, toggleFavorite, pendingSongIds } = useFavoriteSongAction();
@@ -143,7 +126,7 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
         <div
             aria-hidden={isHidden ? true : undefined}
             inert={isHidden ? '' : undefined}
-            className={`player-dock fixed left-1/2 z-[60] flex -translate-x-1/2 justify-center transition-[transform,width,max-width] duration-500 ease-[cubic-bezier(0.25,1,0.5,1)] ${
+            className={`player-dock fixed z-[60] flex -translate-x-1/2 justify-center transition-[transform,width,max-width] duration-500 ease-[cubic-bezier(0.25,1,0.5,1)] ${
                 isHidden ? 'translate-y-12 scale-[0.96] pointer-events-none' : 'translate-y-0 scale-100'
             } w-[95%] md:w-[70%] max-w-3xl`}
             style={{ transitionDuration }}
@@ -249,7 +232,6 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                         <div className="hidden lg:flex items-center gap-0.5">
                             <PlayModeToggle isExpanded={false} />
                         </div>
-                        <PlayerBarTimeDisplay className="hidden md:inline text-[11px] font-medium text-white/50 tracking-wider font-mono mr-1 whitespace-nowrap flex-shrink-0" />
                         {canReferenceAccountSong(currentSong) && <button
                             type="button"
                             aria-label={isInFavorite ? t("移出我的收藏") : t("加入我的收藏")}

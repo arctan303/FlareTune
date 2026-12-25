@@ -56,23 +56,31 @@ export function alignTranslationToLines(lines, tlyricText) {
   const tEntries = parseLrcTimestampEntries(tlyricText);
   if (tEntries.length === 0) return lines;
 
-  return lines.map((line) => {
-    if (line.time === undefined || line.time === null || !Number.isFinite(line.time)) {
-      return line;
+  // Match lyric lines to translation entries 1-to-1 by closest timestamp within 250ms
+  // so YRC/word-timed lyrics align reliably without multiple lines stealing one translation.
+  const pairs = [];
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    if (line.time === undefined || line.time === null || !Number.isFinite(line.time)) continue;
+    for (let entryIndex = 0; entryIndex < tEntries.length; entryIndex += 1) {
+      const delta = Math.abs(tEntries[entryIndex].time - line.time);
+      if (delta <= 0.25) pairs.push({ lineIndex, entryIndex, delta });
     }
-    let bestMatch = null;
-    let minDelta = Number.POSITIVE_INFINITY;
-    for (const entry of tEntries) {
-      const delta = Math.abs(entry.time - line.time);
-      if (delta <= 0.05 && delta < minDelta) {
-        minDelta = delta;
-        bestMatch = entry;
-      }
-    }
-    if (bestMatch && bestMatch.text) {
-      return { ...line, tlyric: bestMatch.text };
-    }
-    return line;
+  }
+  pairs.sort((a, b) => a.delta - b.delta || a.lineIndex - b.lineIndex || a.entryIndex - b.entryIndex);
+  const usedLines = new Set();
+  const usedEntries = new Set();
+  const assigned = new Map();
+  for (const { lineIndex, entryIndex } of pairs) {
+    if (usedLines.has(lineIndex) || usedEntries.has(entryIndex)) continue;
+    usedLines.add(lineIndex);
+    usedEntries.add(entryIndex);
+    assigned.set(lineIndex, tEntries[entryIndex].text);
+  }
+  if (assigned.size === 0) return lines;
+  return lines.map((line, index) => {
+    const text = assigned.get(index);
+    return text ? { ...line, tlyric: text } : line;
   });
 }
 

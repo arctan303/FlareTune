@@ -47,7 +47,7 @@ import { fetchSongById } from '../services/songApi.js';
 import { resolveArtistRouteTarget } from '../services/catalogRead.js';
 
 import { HighlightText } from './search/HighlightText.jsx';
-import { SearchTrackRow } from './search/SearchTrackRow.jsx';
+import { TrackRow } from './TrackRow.jsx';
 import SearchSongsHeader from './search/SearchSongsHeader.jsx';
 import RecentSearchCard from './search/RecentSearchCard.jsx';
 import { useEnabledSearchSources, buildSourceWarningMap } from './search/SearchSourceFilterBar.jsx';
@@ -645,7 +645,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   const showSourceFilterBar = enabledSources.length >= 2 && !exactIdSearch;
   const isSearching = status === 'loading' || isFiltering;
   const renderSearchTrackRow = (song, idx, detail = false) => (
-    <SearchTrackRow
+    <TrackRow
       key={song.id} song={song} songs={filteredSongs} query={query} currentSong={currentSong}
       variant={detail ? 'detail' : 'featured'} index={detail ? idx : undefined}
       isPlaying={isPlaying} isActiveNav={activeIndex === idx} navIndex={idx} /* is-active-nav */
