@@ -13,10 +13,10 @@ test('ArtistDetailView provides full-width hero, photos, playback actions, and t
   assert.match(artist, /onBack/);
   assert.match(artist, /返回/);
 
-  // 歌手写真与标题
+  // 歌手写真与标题（CC 署名已移入歌手管理弹窗，不在 hero 顶部遮挡）
   assert.match(artist, /displayAvatar/);
-  assert.match(artist, /profile\?\.photo/);
-  assert.match(artist, /ArtistPhotoCredit/);
+  assert.doesNotMatch(artist, /ArtistPhotoCredit/);
+  assert.match(readSource('./artist-manage/ArtistPhotoPanel.jsx'), /ArtistPhotoCredit/);
   assert.doesNotMatch(artist, /\/api\/artist-photo|useArtistPhotos|getArtistPhotoApiBase|profile\?\.group|artistAliases/);
   assert.match(artist, /\{artistName\}/);
   assert.doesNotMatch(artist, /已关注歌手/);

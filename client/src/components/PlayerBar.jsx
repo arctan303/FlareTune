@@ -145,13 +145,13 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                 }}
                 className={`relative z-10 w-full transition-[height,padding,border-radius,background-color,box-shadow,opacity] duration-500 ease-[cubic-bezier(0.25,1,0.5,1)] flex flex-col justify-center ${
                     isHidden ? 'opacity-0' : 'opacity-100'
-                } group h-[74px] cursor-pointer p-2 pr-4 player-console`}
+                } group h-[72px] cursor-pointer p-2 pr-4 player-console`}
             >
                 <button type="button"
                     aria-label={t("打开《{p0}》的全屏播放器", { p0: currentSong.title || t("当前歌曲") })}
                     onClick={event => { event.stopPropagation(); setIsFullScreen(true); }}
                     className="absolute inset-0 z-0 rounded-[inherit] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-[var(--accent)]" />
-                <div className="player-console__progress pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[22px]">
+                <div className="player-console__progress pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[20px]">
                     <div className="pointer-events-auto w-full">
                         <ProgressBar />
                     </div>

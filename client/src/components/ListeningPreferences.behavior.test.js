@@ -69,8 +69,8 @@ test('online source audio quality defaults to high, persists only locally, and d
     nodes(select).filter(node => node.type === 'option').map(option => [option.props.value, text(option)]),
     [['standard', '标准'], ['high', '高品质'], ['lossless', '无损']],
   );
-  assert.ok(text(tree).includes('仅保存在当前设备'));
-  assert.ok(text(tree).includes('从下一首生效'));
+  assert.equal(text(tree).includes('仅保存在当前设备'), false);
+  assert.equal(text(tree).includes('从下一首生效'), false);
 
   select.props.onChange({ target: { value: 'lossless' } });
   tree = harness.render();

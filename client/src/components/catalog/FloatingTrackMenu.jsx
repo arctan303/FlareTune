@@ -8,7 +8,7 @@ import { placeSubmenu, pointerAimsAtSubmenu } from '../../utils/submenuPlacement
 
 const MenuContext = React.createContext(null);
 
-export function TrackMenuGroup({ icon: Icon, label, children }) {
+export function TrackMenuGroup({ icon: Icon, label, valueLabel, warning = false, children }) {
   const menu = React.useContext(MenuContext);
   const id = React.useId();
   const trigger = React.useRef(null);
@@ -39,6 +39,8 @@ export function TrackMenuGroup({ icon: Icon, label, children }) {
       }}>
       {Icon && <Icon size={16} aria-hidden="true" />}
       <span>{label}</span>
+      {warning && <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
+      {valueLabel && <span className="max-w-[7rem] shrink-0 truncate text-xs font-normal text-[var(--muted)]">{valueLabel}</span>}
       {expanded && menu.side === 'left' ? <ChevronLeft size={14} aria-hidden="true" />
         : <ChevronRight size={14} aria-hidden="true" />}
     </button>
@@ -113,12 +115,20 @@ export default function FloatingTrackMenu({ anchorRef, onDismiss, label, childre
       const openAbove = direction === 'up' ? above >= 8
         : below + menuBox.height > window.innerHeight - 8 && above >= 8;
       const top = openAbove ? above : Math.max(8, Math.min(below, window.innerHeight - menuBox.height - 8));
-      setPosition({ left, top });
+      setPosition(prev => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
       const branch = submenu?.trigger.current;
       const child = submenuRef.current;
       if (!branch || !child) return;
-      setChildPosition(placeSubmenu({ left, top, right: left + menuBox.width }, branch.getBoundingClientRect(),
-        { width: child.offsetWidth, height: child.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }));
+      const branchTop = top + (menu.clientTop || 0) + branch.offsetTop - menu.scrollTop;
+      const branchBox = {
+        top: branchTop,
+        bottom: branchTop + branch.offsetHeight,
+        left,
+        right: left + menuBox.width,
+      };
+      const nextChild = placeSubmenu({ left, top, right: left + menuBox.width }, branchBox,
+        { width: child.offsetWidth, height: child.offsetHeight }, { width: window.innerWidth, height: window.innerHeight });
+      setChildPosition(prev => (prev && prev.side === nextChild.side && prev.left === nextChild.left && prev.top === nextChild.top ? prev : nextChild));
     };
     update();
     const child = submenuRef.current;
@@ -197,7 +207,7 @@ export default function FloatingTrackMenu({ anchorRef, onDismiss, label, childre
         closeSubmenu(false);
       }}
       style={{ position: 'fixed', right: 'auto', left: position?.left ?? 0, top: position?.top ?? 0,
-        visibility: position && !inline ? 'visible' : 'hidden' }}>
+        visibility: position && !inline ? 'visible' : 'hidden', animation: position ? undefined : 'none' }}>
       {children}
     </div>
     {submenu && <div id={submenu.id} ref={submenuRef} className={panelClassName} role="menu" aria-label={submenu.label}
@@ -214,7 +224,7 @@ export default function FloatingTrackMenu({ anchorRef, onDismiss, label, childre
         } else handlePlayerMenuKeyDown(event, event.currentTarget);
       }}
       style={{ position: 'fixed', right: 'auto', left: childPosition?.left ?? 0, top: childPosition?.top ?? 0,
-        visibility: childPosition ? 'visible' : 'hidden' }}>
+        visibility: childPosition ? 'visible' : 'hidden', animation: childPosition ? undefined : 'none' }}>
       {inline && <button type="button" className="track-row__menu-item" role="menuitem" onClick={() => closeSubmenu(true)}>
         <ChevronLeft size={16} aria-hidden="true" /><span>{t('返回')}</span>
       </button>}

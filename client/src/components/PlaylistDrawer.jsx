@@ -53,6 +53,30 @@ export default function PlaylistDrawer() {
         authenticated: Boolean(state.authSession.authenticated),
         openAddToPlaylist: state.openAddToPlaylist,
     })));
+    const handleRemoveQueueSong = React.useCallback((index) => {
+        const targetSong = playlist[index];
+        if (!targetSong) return;
+        const playerState = usePlayerStore.getState();
+        const wasCurrent = String(currentSong?.id) === String(targetSong.id);
+        const previousProgress = playerState.progress;
+        const wasPlaying = playerState.isPlaying;
+        const removed = removePlaylistSong(index);
+        if (!removed) return;
+        showToast(t('已从播放队列移除《{p0}》', { p0: targetSong.title || t('歌曲') }), 5000, {
+            action: {
+                label: '撤销',
+                onAction: () => {
+                    usePlayerStore.getState().restorePlaylistSong(targetSong, index, {
+                        wasCurrent,
+                        previousProgress,
+                        wasPlaying,
+                    });
+                    showToast(t('已撤销'));
+                },
+            },
+        });
+    }, [currentSong?.id, playlist, removePlaylistSong]);
+
     const { favoriteSongIds, toggleFavorite } = useFavoriteSongAction();
     const [openMenuSongId, setOpenMenuSongId] = React.useState(null);
     const activeMenuAnchorRef = React.useRef(null);
@@ -260,7 +284,7 @@ export default function PlaylistDrawer() {
                     <div className="w-full flex items-center justify-between gap-2">
                         <div className="min-w-0">
                             <h2 id="playlist-drawer-title" className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-                                <ListMusic size={17} aria-hidden="true" />{' '}{t("当前播放")}{' '}<span className="text-xs text-[var(--muted)]">({playlist.length})</span>
+                                <ListMusic size={17} aria-hidden="true" />{' '}{t("当前播放")}{' '}<span className="text-xs text-[var(--muted)] tabular-nums">({playlist.length})</span>
                             </h2>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
@@ -351,9 +375,9 @@ export default function PlaylistDrawer() {
                                                     type="button"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        removePlaylistSong(index);
+                                                        handleRemoveQueueSong(index);
                                                     }}
-                                                    className="queue-row__action queue-row__remove z-[2] p-1.5 rounded-lg text-current/50 hover:text-red-400 hover:bg-current/10 transition-colors flex-shrink-0"
+                                                    className="queue-row__action queue-row__remove relative z-[2] p-1.5 rounded-lg text-current/50 hover:text-red-400 hover:bg-current/10 transition-colors flex-shrink-0"
                                                     title={t("从播放列表移出")}
                                                     aria-label={t("从播放列表移出 {p0}", { p0: (song.title) })}
                                                 >
@@ -393,7 +417,7 @@ export default function PlaylistDrawer() {
                                                             event?.stopPropagation();
                                                             openAddToPlaylist(target);
                                                         }}
-                                                        onRemove={() => removePlaylistSong(index)}
+                                                        onRemove={() => handleRemoveQueueSong(index)}
                                                         removeLabel={t("从播放队列移除")}
                                                     />
                                                 )}
@@ -437,7 +461,7 @@ export default function PlaylistDrawer() {
                                     <label htmlFor="queue-save-playlist-name" className="text-xs font-semibold text-[var(--ink)]">
                                         {t("将当前播放队列存为个人歌单")}
                                     </label>
-                                    <span className="text-[11px] text-[var(--muted)]">
+                                    <span className="text-[11px] text-[var(--muted)] tabular-nums">
                                         {saveableQueue.trackIds.length}
                                     </span>
                                 </div>

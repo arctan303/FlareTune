@@ -6,6 +6,7 @@ import uiRepairs from './uiRepairs.js';
 import desktopListening from './desktopListening.js';
 import catalogIdentity from './catalogIdentity.js';
 import artistGroups from './artistGroups.js';
+import uiPolish from './en.ui-polish.js';
 
 // Chinese source copy is the stable key until every screen has migrated.
 // Feature catalogs share the same Chinese source keys and translation rules.
@@ -983,5 +984,6 @@ export default Object.freeze({
   "高品质": "High quality",
   "无损": "Lossless",
   "仅保存在当前设备，作用于在线音源；遇到不支持的格式会自动向下兼容；切换后从下一首生效，本地曲库始终播放原文件。": "Saved on this device only and applies to online sources. Unsupported formats fall back automatically. Changes take effect from the next track; local library files always play as-is.",
-  "别名：{p0}": "Also known as: {p0}"
+  "别名：{p0}": "Also known as: {p0}",
+  ...uiPolish
 });

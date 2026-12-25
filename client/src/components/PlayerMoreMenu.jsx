@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, FileText, FolderPlus, Info, Languages, MoreVertical, RefreshCw, Sparkles, Star, Timer } from 'lucide-react';
+import { Check, FileText, FolderPlus, Info, Languages, MoreVertical, RefreshCw, Sparkles, Star, Timer, X } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { showToast, useUIStore } from '../store/useUIStore';
@@ -67,7 +67,7 @@ function PlayerLyricMenuItems({ onRefresh, onRescrape, onOpenWorkspace, pending 
     </p>
     <PlayerAction icon={Sparkles} aria-describedby={warningId}
       onClick={onRescrape}>{t('确认重新挂削')}</PlayerAction>
-    <PlayerAction buttonRef={cancelButton} onClick={() => { returnFocus.current = true; setConfirming(false); }}>{t('取消')}</PlayerAction>
+    <PlayerAction icon={X} buttonRef={cancelButton} onClick={() => { returnFocus.current = true; setConfirming(false); }}>{t('取消')}</PlayerAction>
   </>;
 
   return <>

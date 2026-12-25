@@ -287,6 +287,28 @@ test('removePlaylistSong seamlessly supports index, string song id, and song obj
   assert.equal(usePlayerStore.getState().removePlaylistSong(undefined), false);
 });
 
+test('restorePlaylistSong reinserts removed queue track at original index without duplicating', () => {
+  resetStore();
+  const songs = ['s1', 's2', 's3'].map(makeSong);
+  usePlayerStore.setState({ playlist: songs, currentSong: songs[0], isPlaying: true, progress: 12 });
+
+  usePlayerStore.getState().removePlaylistSong(1);
+  assert.deepEqual(usePlayerStore.getState().playlist.map((item) => item.id), ['s1', 's3']);
+
+  assert.equal(usePlayerStore.getState().restorePlaylistSong(songs[1], 1), true);
+  assert.deepEqual(usePlayerStore.getState().playlist.map((item) => item.id), ['s1', 's2', 's3']);
+  assert.equal(usePlayerStore.getState().restorePlaylistSong(songs[1], 1), false);
+
+  // Removing the last track and restoring when currentSong is null recovers playback metadata
+  usePlayerStore.setState({ playlist: [songs[0]], currentSong: songs[0], isPlaying: true, progress: 42 });
+  usePlayerStore.getState().removePlaylistSong(0);
+  assert.equal(usePlayerStore.getState().currentSong, null);
+  assert.equal(usePlayerStore.getState().restorePlaylistSong(songs[0], 0, { wasCurrent: true, previousProgress: 42, wasPlaying: false }), true);
+  assert.equal(usePlayerStore.getState().currentSong.id, 's1');
+  assert.equal(usePlayerStore.getState().progress, 42);
+  assert.equal(usePlayerStore.getState().isPlaying, false);
+});
+
 test('reorderPlaylist updates store playlist order without affecting current playback identity', () => {
   resetStore();
   const songs = ['a', 'b', 'c', 'd'].map(makeSong);

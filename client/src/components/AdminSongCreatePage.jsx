@@ -703,8 +703,14 @@ export default function AdminSongCreatePage({ onBack }) {
         <div className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-xs" onClick={() => setReviewingId(null)} />
         <section ref={reviewModalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('核对重复歌曲：{title}', { title: reviewing.draft.title })}
           className="fixed left-1/2 top-1/2 z-[101] flex max-h-[88dvh] w-[min(94vw,760px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface-raised)] shadow-2xl">
-          <div className="border-b border-[var(--line)] px-5 py-4"><h2 className="font-bold">{t("核对疑似重复")}</h2>
-            <p className="mt-1 text-xs text-[var(--muted)]">{t("按当前歌曲逐首选择；替换保留原歌曲 ID 和歌单引用，旧媒体文件保留。")}</p></div>
+          <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--line)] px-5 py-4">
+            <div className="min-w-0">
+              <h2 className="font-bold">{t("核对疑似重复")}</h2>
+              <p className="mt-1 text-xs text-[var(--muted)]">{t("按当前歌曲逐首选择；替换保留原歌曲 ID 和歌单引用，旧媒体文件保留。")}</p>
+            </div>
+            <button type="button" onClick={() => setReviewingId(null)} aria-label={t("关闭")}
+              className="shrink-0 rounded-lg p-2 text-[var(--muted)] hover:text-[var(--ink)]"><X size={18} aria-hidden="true" /></button>
+          </div>
           <div className="space-y-3 overflow-y-auto p-5 text-sm">
             <div className="rounded-xl border border-[var(--line)] p-3"><strong>{t("本次文件：")}{reviewing.draft.title}</strong>
               <p className="mt-1 text-xs">{reviewing.draft.artist || t("歌手未设置")} · {reviewing.draft.album || t("专辑未设置")} · {reviewing.draft.duration || t("时长未知")}{' '}{t("秒 ·")}{' '}{getLanguageLabel(reviewing.draft.language, t("语言未设置"))}</p>
@@ -798,7 +804,9 @@ export default function AdminSongCreatePage({ onBack }) {
               </div>
             </div>
           </div>
-          <div className="flex shrink-0 justify-end border-t border-[var(--line)] bg-[var(--surface-raised)] px-5 py-4">
+          <div className="flex shrink-0 justify-end gap-2 border-t border-[var(--line)] bg-[var(--surface-raised)] px-5 py-4">
+            <button type="button" disabled={saving} onClick={closeEditor}
+              className="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-medium text-[var(--ink)] hover:bg-[var(--surface)] disabled:opacity-50">{t("取消")}</button>
             <button type="button" onClick={closeEditor}
               className="primary-button rounded-xl px-5 py-2.5 text-sm font-semibold">{t("完成编辑")}</button>
           </div>

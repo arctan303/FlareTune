@@ -3,8 +3,12 @@ import test from 'node:test';
 import { createBackgroundModuleHarness, flushBackgroundAsync } from '../test/fullscreenBackgroundHarness.js';
 import { hydrateSong, isPlayableSong } from '../utils.js';
 
-const flatten = tree => tree && typeof tree === 'object'
-  ? [tree, ...(tree.props?.children || []).flat(Infinity).flatMap(flatten)] : [];
+const flatten = tree => {
+  if (!tree || typeof tree !== 'object') return [];
+  const p = tree.props || {};
+  const extra = [p.topRight, p.cover, p.titleNode, p.subtitleNode, p.metaNode, p.actions, p.mainHeader, p.children];
+  return [tree, ...extra.flat(Infinity).flatMap(flatten)];
+};
 const identity = value => value;
 const asStore = state => Object.assign(select => select(state), { getState: () => state });
 
@@ -28,7 +32,7 @@ function historyView(overrides = {}) {
     file: new URL('./PlayHistoryView.jsx', import.meta.url),
     modules: {
       '../i18n/index.js': { t: identity, useLocale() {}, localizeUnknownArtist: identity, localizeUnknownTitle: identity },
-      'lucide-react': {}, '../utils.js': { hydrateSong, isPlayableSong },
+      'lucide-react': {}, '../utils.js': { hydrateSong, isPlayableSong, resolveCoverUrl: value => value || '' },
       '../store/usePlayerStore.js': { usePlayerStore: asStore(player) },
       '../store/usePlayHistoryStore.js': { usePlayHistoryStore: asStore(state), formatRelativeTime: value => 'at ' + value },
       '../store/usePlayStatsStore.js': { usePlayStatsStore: asStore(stats) },
@@ -38,6 +42,8 @@ function historyView(overrides = {}) {
       '../utils/navigation.js': { formatPath: x => x.type + '/' + x.id, syncBrowserHistory: path => calls.push(path) },
       '../services/playerActions.js': { playFromDiscovery: player.playSong },
       './TrackRow.jsx': 'track', './PageBackButton.jsx': 'back', './LazyImage.jsx': 'image', './catalog/BatchSongBar.jsx': 'batch',
+      './catalog/CollectionDetailPage.jsx': 'collection-detail-page',
+      './catalog/CatalogSkeleton.jsx': 'skeleton',
       './catalog/ActionCircleButton.jsx': 'action-btn',
     },
     globals: { window: { confirm: text => { confirmations.push(text); return true; } } },
@@ -99,11 +105,11 @@ test('a failed refresh shows retry without contradictory empty text or a broken 
   assert.deepEqual(view.calls[0], ['read', true, undefined]);
   view.state.historyError = false;
   view.state.historyLoading = true;
-  assert.equal(view.all('p')[0].children[0], '正在加载…');
+  assert.equal(view.all('skeleton').length, 1);
   view.state.historyLoading = false;
   assert.equal(view.all('p')[0].children[0], '暂无播放历史');
   view.state.history = [{ id: 'gone' }, { id: 'ok', audio_url: '/ok' }];
-  view.all('action-btn').find(btn => btn.label === '播放全部').onClick();
+  view.all('button').find(btn => btn['aria-label'] === '播放全部').onClick();
   assert.deepEqual(view.calls.at(-1), ['play', 'ok', ['ok']]);
   view.unmount();
 });

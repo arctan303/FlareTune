@@ -225,7 +225,9 @@ export const useUIStore = create(
       },
 
       toastMessage: '',
+      toastAction: null,
       setToastMessage: (val) => set({ toastMessage: val }),
+      setToastAction: (val) => set({ toastAction: val }),
     }),
     {
       name: 'musicPlayer_ui',
@@ -241,10 +243,23 @@ export const useUIStore = create(
 );
 
 let toastTimer = null;
-export const showToast = (msg, duration = 3000) => {
-    useUIStore.getState().setToastMessage(t(msg));
+export const dismissToast = () => {
+    if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+    }
+    useUIStore.setState({ toastMessage: '', toastAction: null });
+};
+
+export const showToast = (msg, duration = 3000, options = {}) => {
+    const action = options?.action && typeof options.action.onAction === 'function'
+        ? { label: t(options.action.label || '撤销'), onAction: options.action.onAction }
+        : null;
+    const effectiveDuration = action && duration === 3000 ? 5000 : duration;
+    useUIStore.setState({ toastMessage: t(msg), toastAction: action });
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-        useUIStore.getState().setToastMessage('');
-    }, duration);
+        toastTimer = null;
+        useUIStore.setState({ toastMessage: '', toastAction: null });
+    }, effectiveDuration);
 };

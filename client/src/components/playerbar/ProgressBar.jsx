@@ -124,7 +124,7 @@ export default function ProgressBar() {
 
     return (
         <div 
-            className="player-progress relative flex-1 cursor-pointer group transition-all duration-300 h-[3px] hover:h-[5px] w-full rounded-none"
+            className="player-progress relative flex-1 cursor-pointer group transition-all duration-200 h-[3px] hover:h-[6px] w-full rounded-none"
             onClick={handleSeek}
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
@@ -148,16 +148,21 @@ export default function ProgressBar() {
                 aria-label={t("播放进度")}
             />
             <div 
-                className={`absolute top-0 left-0 h-full transition-[width] duration-100 ease-linear rounded-r-sm`}
+                className="player-progress__fill absolute top-0 left-0 h-full transition-[width] duration-100 ease-linear rounded-r-sm"
                 style={{ 
                     width: `${percentage}%`,
                     backgroundColor: 'var(--accent)'
                 }}
             />
+            <div
+                aria-hidden="true"
+                className="player-progress__thumb"
+                style={{ left: `${percentage}%` }}
+            />
             {hoverPos !== null && (
                 typeof document !== 'undefined' && createPortal(
                     <div
-                        className="fixed -translate-x-1/2 -translate-y-full -mt-2 bg-black/80 backdrop-blur-md text-white/90 text-xs px-2 py-1 rounded shadow-lg pointer-events-none whitespace-nowrap z-[9999] transition-opacity duration-200"
+                        className="fixed -translate-x-1/2 -translate-y-full -mt-2 bg-black/80 backdrop-blur-md text-white/90 text-xs tabular-nums px-2 py-1 rounded shadow-lg pointer-events-none whitespace-nowrap z-[9999] transition-opacity duration-200"
                         style={{
                             left: `${hoverPos.clientX}px`,
                             top: `${hoverPos.clientY}px`,

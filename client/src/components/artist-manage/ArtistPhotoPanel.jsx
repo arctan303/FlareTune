@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Image as ImageIcon, Info, Loader2, Search, Sparkles, Upload } from 'lucide-react';
+import { Eye, Image as ImageIcon, Info, Loader2, Sparkles, Upload } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import PrivateCoverImage from '../PrivateCoverImage.jsx';
 import ArtistPhotoCredit from '../ArtistPhotoCredit.jsx';
+import ArtistPhotoPickerPanel from './ArtistPhotoPickerPanel.jsx';
 
 export default function ArtistPhotoPanel({
   artistName,
@@ -10,12 +11,14 @@ export default function ArtistPhotoPanel({
   previewSrc,
   previewPhoto,
   previewCaption,
+  previewCandidate,
   photoManaged,
   busy,
   working,
   noticeText,
   pickerOpen,
-  setPickerOpen,
+  togglePicker,
+  closePicker,
   fileInputRef,
   imageTypes,
   runAutomatic,
@@ -26,14 +29,19 @@ export default function ArtistPhotoPanel({
   photoSearched,
   candidates,
   selectedCandidateId,
-  chooseCandidate,
+  selectCandidate,
+  applySelectedCandidate,
+  renderInlinePicker = false,
 }) {
   const [creditOpen, setCreditOpen] = useState(false);
+  const isPreviewingCandidate = Boolean(pickerOpen && previewCandidate?.url);
+  const heroSrc = isPreviewingCandidate ? previewCandidate.url : previewSrc;
+
   useEffect(() => {
     setCreditOpen(false);
-  }, [previewSrc]);
+  }, [heroSrc]);
 
-  const showCreditPill = Boolean(previewPhoto || previewCaption);
+  const showCreditPill = !isPreviewingCandidate && Boolean(previewPhoto || previewCaption);
   const pillLabel = previewPhoto?.source === 'kugou'
     ? t('酷狗写真')
     : previewPhoto?.source === 'commons'
@@ -45,10 +53,23 @@ export default function ArtistPhotoPanel({
   return (
     <section className="space-y-3">
       <div className="artist-manage__hero">
-        {previewSrc ? (
-          <PrivateCoverImage alt={t('写真')} src={previewSrc}
+        {isPreviewingCandidate ? (
+          <img
+            alt={t('写真')}
+            src={previewCandidate.url}
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover"
+          />
+        ) : heroSrc ? (
+          <PrivateCoverImage alt={t('写真')} src={heroSrc}
             className="h-full w-full object-cover" />
         ) : null}
+        {isPreviewingCandidate && (
+          <span role="status" className="artist-manage__preview-badge">
+            <Eye size={12} aria-hidden="true" />
+            <span>{t('预览中')}</span>
+          </span>
+        )}
         {showCreditPill && (
           <button
             type="button"
@@ -61,7 +82,7 @@ export default function ArtistPhotoPanel({
             <span>{pillLabel}</span>
           </button>
         )}
-        {creditOpen && (
+        {creditOpen && !isPreviewingCandidate && (
           <div className="artist-manage__credit-popover">
             <p>{previewCaption}</p>
             {previewPhoto && <ArtistPhotoCredit photo={previewPhoto} className="mt-1 block break-words text-[11px] text-white/85" />}
@@ -83,7 +104,7 @@ export default function ArtistPhotoPanel({
               type="button"
               className={`artist-manage__hero-icon ${pickerOpen ? 'is-active' : ''}`}
               disabled={busy}
-              onClick={() => setPickerOpen(open => !open)}
+              onClick={togglePicker}
               title={t('刮削挑选')}
             >
               <ImageIcon size={15} aria-hidden="true" />
@@ -115,44 +136,25 @@ export default function ArtistPhotoPanel({
 
       <input ref={fileInputRef} type="file" accept={imageTypes.join(',')} className="hidden" onChange={uploadFile} />
 
-      {pickerOpen && photoManaged === true && <div className="artist-manage__drawer">
-        <form onSubmit={searchPhotos} className="artist-manage__search-box" style={{ background: 'var(--surface-raised)' }}>
-          <input
-            maxLength={100}
-            value={photoQuery}
-            placeholder={artistName || t('写真关键词')}
-            aria-label={t('写真关键词')}
-            onChange={event => setPhotoQuery(event.target.value)}
-          />
-          <button
-            type="submit"
-            disabled={Boolean(working)}
-            className="artist-manage__search-btn"
-            title={t(working === 'photo-search' ? '查找中…' : '搜索')}
-          >
-            {working === 'photo-search' ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Search size={13} aria-hidden="true" />}
-            <span className="sr-only">{t(working === 'photo-search' ? '查找中…' : '搜索')}</span>
-          </button>
-        </form>
-        {!photoSearched && working !== 'photo-search' && (
-          <p className="text-xs text-[var(--muted)]">{t('输入关键词回车查找写真')}</p>
-        )}
-        {photoSearched && candidates?.length === 0 && working !== 'photo-search' && (
-          <p role="status" className="text-xs text-[var(--muted)]">{t('没有找到可用的写真。')}</p>
-        )}
-        {!!candidates?.length && <>
-          <div className="grid grid-cols-3 gap-2" role="group" aria-label={t('候选照片')}>
-            {candidates.map(photo => (
-              <button key={photo.id || photo.url} type="button" disabled={busy} onClick={() => chooseCandidate(photo)}
-                title={photo.description || photo.entityName || name}
-                className={`aspect-video w-full overflow-hidden rounded-md bg-[var(--surface)] transition-opacity disabled:opacity-60 ${selectedCandidateId === (photo.id || photo.url) ? 'ring-2 ring-[var(--ink)]' : 'hover:opacity-85'}`}>
-                <img alt="" src={photo.url} referrerPolicy="no-referrer" loading="lazy" className="h-full w-full object-cover" />
-              </button>
-            ))}
-          </div>
-          <p className="text-xs text-[var(--muted)]">{t('点击缩略图立即设为当前写真')}</p>
-        </>}
-      </div>}
+      {renderInlinePicker && pickerOpen && photoManaged === true && (
+        <ArtistPhotoPickerPanel
+          artistName={artistName}
+          name={name}
+          photoQuery={photoQuery}
+          setPhotoQuery={setPhotoQuery}
+          searchPhotos={searchPhotos}
+          photoSearched={photoSearched}
+          candidates={candidates}
+          selectedCandidateId={selectedCandidateId}
+          previewCandidate={previewCandidate}
+          selectCandidate={selectCandidate}
+          applySelectedCandidate={applySelectedCandidate}
+          closePicker={closePicker}
+          busy={busy}
+          working={working}
+          compact
+        />
+      )}
     </section>
   );
 }

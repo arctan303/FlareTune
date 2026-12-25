@@ -27,9 +27,7 @@ import { hasPreviewOverflow } from './catalog/previewVisibility.js';
 import PageBackButton from './PageBackButton.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import ArtistMoreMenu from './ArtistMoreMenu.jsx';
-import ArtistPhotoCredit, { hasArtistPhotoCredit } from './ArtistPhotoCredit.jsx';
 import ArtistSourceFilterButton from './ArtistSourceFilterButton.jsx';
-import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 import InfiniteSongLoader from './catalog/InfiniteSongLoader.jsx';
 import { libraryEntityReference, usePersonalLibrary } from '../personalLibrary.js';
 
@@ -359,10 +357,9 @@ export default function ArtistDetailView({
     return () => window.removeEventListener('flaretune:artist-photo', onPhotoUpdate);
   }, [artistId, photoFetchId]);
 
-  // 服务端 coverUrl 始终是展示图（固定写真或来源封面兜底），photo 仅用于署名。
+  // 服务端 coverUrl 始终是展示图（固定写真或来源封面兜底）；CC 署名仅在管理弹窗的写真面板展示。
   const firstSongCover = songs.length > 0 ? (songs[0].cover_url || songs[0].coverUrl) : '';
   const displayAvatar = fallbackCover || firstSongCover;
-  const artistPhoto = profile?.photo || null;
   const groupId = groupEntityId;
   const groupRecord = isGroup ? {
     id: groupId || artistId,
@@ -482,23 +479,6 @@ export default function ArtistDetailView({
           <div className="detail-page-topbar">
             <PageBackButton onClick={() => navigateSubView('overview')} />
             <div className="detail-page-topbar__right action-btn-group">
-              <ActionCircleButton
-                icon={CheckSquare}
-                label={isSelecting ? t('退出多选') : t('多选')}
-                active={isSelecting}
-                pressed={isSelecting}
-                disabled={filteredSongs.length === 0}
-                onClick={() => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); }}
-              />
-              <ActionCircleButton
-                label={isCurrentArtistPlaying ? t('暂停') : t('播放全部')}
-                onClick={handlePrimaryPlay}
-                disabled={!firstPlayableSong}
-              >
-                {isCurrentArtistPlaying
-                  ? <Pause size={16} fill="currentColor" aria-hidden="true" />
-                  : <Play size={16} fill="currentColor" className="ml-0.5" aria-hidden="true" />}
-              </ActionCircleButton>
               <ArtistSourceFilterButton
                 sources={availableSources}
                 value={activeSourceFilter}
@@ -517,7 +497,9 @@ export default function ArtistDetailView({
                 onGroupDissolved={onGroupDissolved}
                 onHero={false}
                 extraItems={[
+                  firstPlayableSong && { key: 'play', label: isCurrentArtistPlaying ? t('暂停') : t('播放全部'), icon: isCurrentArtistPlaying ? Pause : Play, onClick: handlePrimaryPlay },
                   firstPlayableSong && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffleAll },
+                  filteredSongs.length > 0 && { key: 'select', label: isSelecting ? t('退出多选') : t('多选'), icon: CheckSquare, onClick: () => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); } },
                   filteredSongs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: handleQueueAll },
                   filteredSongs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: handleAddAllToPlaylist },
                 ]}
@@ -614,7 +596,16 @@ export default function ArtistDetailView({
           {!artistId && songsStatus === 'error' ? songFailure : (!partialSources || filteredAlbums.length > 0) && <CatalogReadState resource={filteredAlbumResults} type="albums" emptyLabel={t('该歌手暂无收录专辑')}>
             <>
               <AlbumPreviewGrid albums={filteredAlbums} maxRows={Infinity} onOpen={openAlbum} showSource={showSourceLabels} />
-              {filteredAlbumResults.hasMore && <button type="button" className="secondary-button mt-6 px-4 py-2" onClick={albumResults.loadMore} disabled={albumResults.loadingMore || albumResults.refreshing}>{albumResults.loadingMore ? t("加载中…") : t("加载更多")}</button>}
+              <InfiniteSongLoader
+                enabled={albumResults.status === 'ready'}
+                hasMore={filteredAlbumResults.hasMore}
+                loadingMore={Boolean(albumResults.loadingMore || albumResults.refreshing)}
+                onLoadMore={async () => {
+                  const res = await albumResults.loadMore?.();
+                  return res !== false;
+                }}
+                resetKey={`${artistKey}:${activeSourceFilter}:albums`}
+              />
             </>
           </CatalogReadState>}
         </div>
@@ -696,15 +687,9 @@ export default function ArtistDetailView({
         {/* 顶部微弱暗角：保证未滚动时的返回按钮随时高对比度可读 */}
         <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/70 via-black/30 to-transparent pointer-events-none z-10" />
 
-        {/* 底部自然环境消融羽化：精准融入当前主题的 --page 底色，彻底告别死黑与脏色断层 */}
+        {/* 底部自然环境消融羽化：精准融入当前主题的 --page 底色，再加一层柔和暗晕确保浅色模式下白字艺人名依然清晰可读 */}
+        <div className="absolute inset-x-0 bottom-0 h-56 sm:h-64 bg-gradient-to-t from-black/55 via-black/30 to-transparent pointer-events-none z-10" />
         <div className="absolute inset-x-0 bottom-0 h-44 sm:h-56 artist-hero-bottom-fade pointer-events-none z-10" />
-
-        {/* 写真来源署名与许可（产品要求展示图片 credit/license 及链接） */}
-        {hasArtistPhotoCredit(artistPhoto) && (
-          <div className="absolute top-16 right-4 z-20 max-w-[60%] rounded bg-black/45 px-2 py-1 text-right text-[11px] text-white/80 backdrop-blur-sm">
-            <ArtistPhotoCredit photo={artistPhoto} className="[&_a]:text-white [&_a]:underline" />
-          </div>
-        )}
 
         {/* 居中艺人名与核心控制器 (悬浮在海报底部，随滚动优雅淡出) */}
         <div
@@ -715,12 +700,12 @@ export default function ArtistDetailView({
             pointerEvents: scrollTop > 80 ? 'none' : 'auto',
           }}
         >
-          <h1 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.85)] mb-6">
+          <h1 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight text-white [text-shadow:0_2px_18px_rgba(0,0,0,0.72),0_1px_4px_rgba(0,0,0,0.6)] mb-6">
             {artistName}
           </h1>
 
           {profile && (sources.length > 0 || otherNames.length > 0) && (
-            <div className="-mt-3 mb-5 flex max-w-full flex-col items-center gap-1 text-sm font-medium text-white/85 drop-shadow-md">
+            <div className="-mt-3 mb-5 flex max-w-full flex-col items-center gap-1 text-sm font-semibold text-white/95 [text-shadow:0_1px_10px_rgba(0,0,0,0.85),0_1px_3px_rgba(0,0,0,0.75)]">
               {sources.length > 0 && (
                 <p className="max-w-full truncate" title={sources.join(' · ')}>{sources.join(' · ')}</p>
               )}
@@ -737,7 +722,7 @@ export default function ArtistDetailView({
               type="button"
               onClick={handlePrimaryPlay}
               disabled={!firstPlayableSong}
-              className="w-[60px] h-[60px] sm:w-16 sm:h-16 shrink-0 rounded-full bg-white text-neutral-950 flex items-center justify-center shadow-[0_8px_30px_rgba(0,0,0,0.35)] hover:scale-[1.08] active:scale-95 transition-transform cursor-pointer disabled:opacity-40"
+              className="w-[60px] h-[60px] sm:w-16 sm:h-16 shrink-0 rounded-full bg-[var(--ink)] text-[var(--page)] flex items-center justify-center shadow-[0_8px_28px_rgba(0,0,0,0.28)] hover:scale-[1.08] active:scale-95 transition-transform cursor-pointer disabled:opacity-40"
               title={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
               aria-label={isCurrentArtistPlaying ? t("暂停") : t("播放全部")}
             >
@@ -752,7 +737,7 @@ export default function ArtistDetailView({
               type="button"
               onClick={handleShuffleAll}
               disabled={!firstPlayableSong}
-              className="w-11 h-11 rounded-full bg-white/20 hover:bg-white/35 text-white backdrop-blur-xl border border-white/25 flex items-center justify-center shadow-lg hover:scale-[1.08] active:scale-95 transition-all cursor-pointer disabled:opacity-30"
+              className="w-11 h-11 rounded-full bg-[color-mix(in_srgb,var(--surface-raised)_90%,transparent)] hover:bg-[var(--surface-raised)] text-[var(--ink)] backdrop-blur-md border border-[var(--line)] flex items-center justify-center shadow-md hover:scale-[1.08] active:scale-95 transition-all cursor-pointer disabled:opacity-35"
               title={t("随机播放")}
               aria-label={t("随机播放")}
             >

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Ellipsis, UserCog } from 'lucide-react';
+import { BookmarkMinus, BookmarkPlus, Ellipsis, Loader2, RotateCw, UserCog } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { libraryItemKey, personalLibraryStore, usePersonalLibrary } from '../personalLibrary.js';
 import { showToast } from '../store/useUIStore.js';
@@ -80,8 +80,13 @@ export default function ArtistMoreMenu({
       }}>
       {hasLibraryItem && <button type="button" role="menuitem" className="track-row__menu-item"
         aria-disabled={(!library.data && library.status !== 'error') || undefined} onClick={changeLibrary}>
-        {t(library.data ? (isSaved ? '从资料库移除' : '加入资料库')
-          : library.status === 'error' ? '重试加载资料库' : '正在加载资料库…')}
+        {library.data
+          ? (isSaved ? <BookmarkMinus size={16} aria-hidden="true" /> : <BookmarkPlus size={16} aria-hidden="true" />)
+          : library.status === 'error'
+            ? <RotateCw size={16} aria-hidden="true" />
+            : <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
+        <span>{t(library.data ? (isSaved ? '从资料库移除' : '加入资料库')
+          : library.status === 'error' ? '重试加载资料库' : '正在加载资料库…')}</span>
       </button>}
       {visibleExtras.map(item => {
         const Icon = item.icon;

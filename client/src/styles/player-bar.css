@@ -5,7 +5,7 @@
 .player-console {
   position: relative;
   border: 1px solid var(--player-line);
-  border-radius: 22px;
+  border-radius: 20px;
   color: var(--ink);
   background: var(--player-glass-fill);
   box-shadow: var(--player-glass-edge), var(--player-shadow);
@@ -68,11 +68,46 @@
 
 .player-progress {
   background: color-mix(in srgb, var(--ink) 14%, transparent);
-  transition: height 200ms ease, background-color 200ms ease;
+  transition: height 180ms cubic-bezier(0.25, 1, 0.5, 1), background-color 180ms ease;
 }
 
 .player-console:hover .player-progress {
   background: color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+.player-progress:hover,
+.player-progress:focus-within {
+  height: 6px;
+  background: color-mix(in srgb, var(--ink) 26%, transparent);
+}
+
+.player-progress__fill {
+  transition: width 100ms linear, filter 180ms ease;
+}
+
+.player-progress:hover .player-progress__fill,
+.player-progress:focus-within .player-progress__fill {
+  filter: brightness(1.12);
+}
+
+.player-progress__thumb {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--surface, #fff) 85%, transparent), 0 1px 4px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.5);
+  transition: opacity 160ms ease, transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.player-progress:hover .player-progress__thumb,
+.player-progress:focus-within .player-progress__thumb {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
 }
 
 .player-console__cover {
@@ -177,6 +212,7 @@ html.dark .player-console__lyric {
 }
 
 .player-console__icon {
+  position: relative;
   width: 36px;
   height: 36px;
   min-width: 36px;
@@ -188,6 +224,18 @@ html.dark .player-console__lyric {
   background: transparent;
   filter: var(--player-icon-filter, none);
   transition: color 200ms ease, filter 200ms ease, transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Expand clickable hit target to 44×44px on desktop and touch without shifting bar layout */
+.player-console__icon::after,
+.player-console__play::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
 }
 
 .player-console__icon:hover {
@@ -212,6 +260,7 @@ html.dark .player-console__lyric {
 }
 
 .player-console__play {
+  position: relative;
   width: 36px;
   height: 36px;
   min-width: 36px;

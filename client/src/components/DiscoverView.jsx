@@ -1,17 +1,20 @@
 import React from 'react';
-import { CheckSquare, Play, Search, X } from 'lucide-react';
+import { ArrowUpDown, CheckSquare, ChevronRight, ListFilter, Play, RotateCw, Search, User, X } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { useEnabledSearchSources, buildSourceWarningMap } from './search/SearchSourceFilterBar.jsx';
 import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
-import ActionCircleButton from './catalog/ActionCircleButton.jsx';
+import CollectionDetailPage from './catalog/CollectionDetailPage.jsx';
+import DetailMoreMenu from './catalog/DetailMoreMenu.jsx';
 import InfiniteSongLoader from './catalog/InfiniteSongLoader.jsx';
+import LazyImage from './LazyImage.jsx';
+import { shortSourceLabel, sourceLabel } from '../utils/catalogIdentity.js';
+import { resolveCoverUrl } from '../utils.js';
 import { formatSearchSourceWarning, isGroupArtistId } from '../utils/musicSource.js';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
 import TrackRow from './TrackRow.jsx';
-import ArtistCard from './catalog/ArtistCard.jsx';
 import ArtistPreviewRow from './catalog/ArtistPreviewRow.jsx';
 import AlbumPreviewGrid from './catalog/AlbumPreviewGrid.jsx';
 import SectionHeading from './catalog/SectionHeading.jsx';
@@ -168,44 +171,97 @@ export default function DiscoverView({
   );
 
   if (view === 'songs') {
+    const leadCover = resolveCoverUrl(songs.items[0]?.cover_url) || '/placeholder-album.svg';
+    const warningKeys = enabledSources.map((s) => s.id).filter((id) => Boolean(discoverWarningMap?.[id]));
+    const activeSourceLabel = sourceFilter === 'all'
+      ? t('全部来源')
+      : (() => {
+        const picked = enabledSources.find((src) => src.id === sourceFilter);
+        return sourceFilter === 'local' || sourceFilter === 'r2' ? t('本地') : (picked?.displayName || sourceLabel(sourceFilter));
+      })();
+    const moreItems = [
+      songs.items.length > 0 && { key: 'play', label: t('播放全部'), icon: Play, onClick: () => onPlaySong(songs.items[0], songs.items) },
+      songs.items.length > 0 && {
+        key: 'select',
+        label: isSelecting ? t('退出多选') : t('多选'),
+        icon: CheckSquare,
+        onClick: () => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); },
+      },
+      { key: 'div-filters', divider: true },
+      {
+        key: 'sort',
+        label: t('排序方式'),
+        valueLabel: songSort === 'desc' ? t('最新收录') : t('最早收录'),
+        icon: ArrowUpDown,
+        submenuTitle: t('排序方式'),
+        submenuItems: [
+          { key: 'sort-desc', label: t('最新收录'), role: 'menuitemradio', checked: songSort === 'desc', onClick: () => setSongSort('desc') },
+          { key: 'sort-asc', label: t('最早收录'), role: 'menuitemradio', checked: songSort === 'asc', onClick: () => setSongSort('asc') },
+        ],
+      },
+      showSource && {
+        key: 'source',
+        label: t('按音源筛选'),
+        valueLabel: activeSourceLabel,
+        icon: ListFilter,
+        warning: warningKeys.length > 0,
+        submenuTitle: t('按音源筛选'),
+        submenuItems: [
+          { key: 'source-all', label: t('全部来源'), role: 'menuitemradio', checked: sourceFilter === 'all', onClick: () => setSourceFilter('all') },
+          ...enabledSources.map((src) => ({
+            key: `source-${src.id}`,
+            label: src.id === 'local' || src.id === 'r2' ? t('本地') : (src.displayName || sourceLabel(src.id)),
+            role: 'menuitemradio',
+            checked: sourceFilter === src.id,
+            warning: discoverWarningMap?.[src.id] ? t('暂不可用') : '',
+            onClick: () => setSourceFilter(src.id),
+          })),
+          ...(warningKeys.length > 0 ? [
+            { key: 'div-retry', divider: true },
+            { key: 'retry-source', label: t('重试异常来源'), icon: RotateCw, accent: true, onClick: retryDiscover },
+          ] : []),
+        ],
+      },
+    ];
     return (
-      <div className="app-page catalog-browser-page pb-24">
-        <div className="full-song-page">
-        <div className="detail-page-topbar">
-          <PageBackButton onClick={() => navigateDiscover('overview')} />
-          <div className="detail-page-topbar__right action-btn-group">
-              {songs.items.length > 0 && (
-                <>
-                  <ActionCircleButton
-                    icon={CheckSquare}
-                    label={isSelecting ? t('退出多选') : t('多选')}
-                    active={isSelecting}
-                    pressed={isSelecting}
-                    onClick={() => {
-                      setIsSelecting((prev) => !prev);
-                      setSelectedIds(new Set());
-                    }}
-                  />
-                  <ActionCircleButton label={t('播放全部')} onClick={() => onPlaySong(songs.items[0], songs.items)}>
-                    <Play size={16} fill="currentColor" className="ml-0.5" aria-hidden="true" />
-                  </ActionCircleButton>
-                </>
-              )}
-              {sourceFilterButton({
-                sortOptions: [
-                  { key: 'desc', label: t('最新收录'), checked: songSort === 'desc', onClick: () => setSongSort('desc') },
-                  { key: 'asc', label: t('最早收录'), checked: songSort === 'asc', onClick: () => setSongSort('asc') },
-                ],
-                sortActive: songSort !== 'desc',
-              })}
-          </div>
-        </div>
-        <header className="mb-5">
-          <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{t('全部歌曲')}</h1>
-        </header>
-
-        <div className="mb-6">{languagePillBar()}</div>
-
+      <CollectionDetailPage
+        className="catalog-browser-page"
+        title={t('全部歌曲')}
+        meta={songs.items.length > 0 ? t('{p0} 首歌曲', { p0: songs.items.length }) : undefined}
+        onBack={() => navigateDiscover('overview')}
+        topRight={(
+          <>
+            {sourceFilterButton({
+              sortOptions: [
+                { key: 'desc', label: t('最新收录'), checked: songSort === 'desc', onClick: () => setSongSort('desc') },
+                { key: 'asc', label: t('最早收录'), checked: songSort === 'asc', onClick: () => setSongSort('asc') },
+              ],
+              sortActive: songSort !== 'desc',
+            })}
+            <DetailMoreMenu items={moreItems} hasWarning={warningKeys.length > 0} />
+          </>
+        )}
+        cover={(
+          <LazyImage
+            src={leadCover}
+            fallback="/placeholder-album.svg"
+            alt={t('全部歌曲')}
+            className="h-full w-full object-cover"
+          />
+        )}
+        actions={songs.items.length > 0 ? (
+          <button
+            type="button"
+            className="detail-circle-btn detail-circle-btn--primary"
+            onClick={() => onPlaySong(songs.items[0], songs.items)}
+            title={t('播放全部')}
+            aria-label={t('播放全部')}
+          >
+            <Play size={21} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+          </button>
+        ) : null}
+        mainHeader={languagePillBar()}
+      >
         {isSelecting && (
           <BatchSongBar
             songs={songs.items}
@@ -260,8 +316,7 @@ export default function DiscoverView({
             />
           </>
         )}
-        </div>
-      </div>
+      </CollectionDetailPage>
     );
   }
 
@@ -304,23 +359,41 @@ export default function DiscoverView({
           <p className="text-sm text-[var(--muted)]">{t('暂无{p0}', { p0: t('歌手') })}</p>
         ) : (
           <>
-            <div className="artist-full-grid">
-              {filteredArtists.map((artist) => (
-                <ArtistCard key={artist.id || artist.name} artist={artist} showSource={showSourceLabels} onOpen={openArtist} />
-              ))}
-            </div>
-            {artists.hasMore && !artistFilter.trim() && (
-              <div className="mt-6">
-                <button
-                  type="button"
-                  className="secondary-button px-4 py-2"
-                  onClick={artists.loadMore}
-                  disabled={artists.loadingMore}
-                >
-                  {artists.loadingMore ? t('加载中…') : t('加载更多')}
-                </button>
-              </div>
-            )}
+            <ul className="artist-list-rows max-w-[960px]">
+              {filteredArtists.map((artist) => {
+                const isGroupArtist = Boolean(artist.merged) || String(artist.id || '').startsWith('art_grp_')
+                  || (Array.isArray(artist.sources) && artist.sources.length > 1);
+                const metaText = !isGroupArtist && showSourceLabels
+                  ? shortSourceLabel(artist.source || artist.sources?.[0])
+                  : '';
+                const cover = resolveCoverUrl(artist.coverUrl || artist.thumbnailUrl);
+                return (
+                  <li key={artist.id || artist.name}>
+                    <button type="button" className="artist-list-row" onClick={() => openArtist(artist)}>
+                      <span className="artist-list-row__avatar">
+                        {cover ? (
+                          <LazyImage src={cover} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          <User size={20} aria-hidden="true" />
+                        )}
+                      </span>
+                      <span className="artist-list-row__copy">
+                        <span className="artist-list-row__name">{artist.name}</span>
+                        {metaText && <span className="artist-list-row__meta">{metaText}</span>}
+                      </span>
+                      <ChevronRight size={16} className="artist-list-row__chevron" aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <InfiniteSongLoader
+              enabled={artists.status === 'ready' && !artistFilter.trim() && filteredArtists.length > 0}
+              hasMore={artists.hasMore}
+              loadingMore={artists.loadingMore}
+              onLoadMore={() => artists.loadMore()}
+              resetKey={`${language}:${sourceFilter}:artists`}
+            />
           </>
         )}
       </div>
@@ -351,18 +424,13 @@ export default function DiscoverView({
         ) : (
           <>
             <AlbumPreviewGrid albums={albums.items} maxRows={Infinity} onOpen={openAlbum} showSource={showSourceLabels} />
-            {albums.hasMore && (
-              <div className="mt-6">
-                <button
-                  type="button"
-                  className="secondary-button px-4 py-2"
-                  onClick={albums.loadMore}
-                  disabled={albums.loadingMore}
-                >
-                  {albums.loadingMore ? t('加载中…') : t('加载更多')}
-                </button>
-              </div>
-            )}
+            <InfiniteSongLoader
+              enabled={albums.status === 'ready' && albums.items.length > 0}
+              hasMore={albums.hasMore}
+              loadingMore={albums.loadingMore}
+              onLoadMore={() => albums.loadMore()}
+              resetKey={`${language}:${sourceFilter}:albums`}
+            />
           </>
         )}
       </div>

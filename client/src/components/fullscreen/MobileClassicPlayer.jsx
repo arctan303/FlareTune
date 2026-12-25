@@ -1,5 +1,6 @@
 import { t } from '../../i18n/index.js';
 import React from 'react';
+import { X } from 'lucide-react';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useListeningPreferences } from '../../store/useListeningPreferences.js';
 import { useUIStore, showToast } from '../../store/useUIStore';
@@ -95,7 +96,12 @@ export default function MobileClassicPlayer({ instantEnter = false }) {
         deep: 'rgb(12, 11, 10)'
     });
     const [controlsBottomOffset, setControlsBottomOffset] = React.useState(null);
+    const [dismissedTranslationError, setDismissedTranslationError] = React.useState(null);
     const isMobile = useMediaQuery('(max-width: 1023px)', false);
+
+    React.useEffect(() => {
+        if (translationState !== 'failed') setDismissedTranslationError(null);
+    }, [translationState, currentSong?.id]);
 
     React.useLayoutEffect(() => {
         const updateOffset = () => {
@@ -371,8 +377,25 @@ export default function MobileClassicPlayer({ instantEnter = false }) {
             }}
             onTransitionEnd={handleStageTransitionEnd}
         >
-            {translationEnabled && translationState === 'failed' && translationError?.message && (
-                <div role="alert" className="absolute top-20 left-1/2 -translate-x-1/2 z-[70] max-w-[calc(100%_-_2rem)] rounded-xl bg-black/80 px-4 py-2 text-xs text-white">{translationError.message}</div>
+            {translationEnabled && translationState === 'failed' && translationError?.message
+                && dismissedTranslationError !== translationError.message && (
+                <div
+                    role="alert"
+                    className="absolute top-20 left-1/2 -translate-x-1/2 z-[70] flex items-center gap-2 max-w-[calc(100%_-_2rem)] max-h-24 overflow-hidden rounded-xl bg-black/80 px-4 py-2 pr-2 text-xs text-white shadow-lg"
+                >
+                    <span className="line-clamp-3 min-w-0">{translationError.message}</span>
+                    <button
+                        type="button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            setDismissedTranslationError(translationError.message);
+                        }}
+                        aria-label={t('关闭')}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white/75 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
+                    >
+                        <X size={14} aria-hidden="true" />
+                    </button>
+                </div>
             )}
             <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
                 {t(translationStatusMessage)}

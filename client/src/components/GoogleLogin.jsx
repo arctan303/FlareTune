@@ -1,5 +1,5 @@
 import React from 'react';
-import { Settings2 } from 'lucide-react';
+import { Check, Copy, Settings2 } from 'lucide-react';
 import { instanceRequest, messageForError } from '../instance/api.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { t, useLocale } from '../i18n/index.js';
@@ -137,12 +137,82 @@ export function GoogleAdminSettings({ session }) {
   const [secret, setSecret] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState('');
+  const [copiedRedirect, setCopiedRedirect] = React.useState(false);
+  const [copyError, setCopyError] = React.useState('');
+  const copyTimerRef = React.useRef(null);
+  const mountedRef = React.useRef(true);
+
+  const clearCopyTimer = React.useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearCopyTimer();
+    };
+  }, [clearCopyTimer]);
+
+  const copyRedirectUri = async (value) => {
+    clearCopyTimer();
+    setCopyError('');
+    let ok = false;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(value);
+        ok = true;
+      } catch {
+        // Fall through to execCommand fallback.
+      }
+    }
+    if (!ok && typeof document !== 'undefined' && document.body) {
+      const focus = document.activeElement;
+      const input = document.createElement('textarea');
+      input.value = String(value);
+      input.readOnly = true;
+      input.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+      document.body.appendChild(input);
+      try {
+        input.select();
+        ok = Boolean(document.execCommand?.('copy'));
+      } catch {
+        ok = false;
+      } finally {
+        input.remove();
+        if (focus?.isConnected) focus.focus?.({ preventScroll: true });
+      }
+    }
+    if (!mountedRef.current) return;
+    if (ok) {
+      setCopiedRedirect(true);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopiedRedirect(false);
+      }, 1800);
+    } else {
+      setCopiedRedirect(false);
+      setCopyError(t('复制失败，请手动复制'));
+    }
+  };
+
   const load = React.useCallback(async signal => {
     const result = await instanceRequest('admin/google', { expectedAccountId: session.user.accountId, signal });
     return { ...result, callbackOrigin: result.callbackOrigin || window.location.origin };
   }, [session.user.accountId]);
   const { data: config, setData: setConfig, loading, error: loadError, refresh } = useSettingsResource(load);
-  const close = () => { if (!busy) { setDraft(null); setSecret(''); setMessage(''); } };
+  const close = () => {
+    if (busy) return;
+    clearCopyTimer();
+    setCopiedRedirect(false);
+    setCopyError('');
+    setDraft(null);
+    setSecret('');
+    setMessage('');
+  };
   const edit = (enabled = config.enabled) => { setMessage(''); setSecret(''); setDraft({ ...config, enabled }); };
   const persist = async (next, clientSecret = '') => {
     if (busy) return; setBusy(true); setMessage('');
@@ -170,7 +240,6 @@ export function GoogleAdminSettings({ session }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className={`inline-block w-2 h-2 rounded-full shrink-0 ${config.enabled ? 'bg-emerald-500' : 'bg-[var(--muted)]'}`} />
             <span className="font-semibold text-[var(--ink)]">
               {config.enabled ? t('已启用') : t('未启用')}
             </span>
@@ -199,7 +268,33 @@ export function GoogleAdminSettings({ session }) {
           onChange={event => update('callbackOrigin', event.target.value)} /></label>
         <div className="space-y-1.5">
           <p className="text-xs text-[var(--muted)] leading-relaxed">{t('将以下完整地址添加到 Google 控制台的 Authorized redirect URIs。')}</p>
-          <code className="block break-all rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-xs font-mono text-[var(--ink)]">{draft.callbackOrigin.replace(/\/+$/, '')}/auth/google/callback</code>
+          {(() => {
+            const redirectUri = `${draft.callbackOrigin.replace(/\/+$/, '')}/auth/google/callback`;
+            return (
+              <div className="flex items-stretch gap-2">
+                <code className="min-w-0 flex-1 break-all rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-xs font-mono text-[var(--ink)]">{redirectUri}</code>
+                <button
+                  type="button"
+                  aria-label={t('复制回调地址')}
+                  onClick={() => { void copyRedirectUri(redirectUri); }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] cursor-pointer"
+                >
+                  {copiedRedirect ? (
+                    <>
+                      <Check size={14} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      <span className="text-emerald-600 dark:text-emerald-400">{t('已复制')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} className="text-[var(--muted)]" aria-hidden="true" />
+                      <span>{t('复制')}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            );
+          })()}
+          {copyError && <p role="alert" className="text-xs text-[var(--danger)]">{copyError}</p>}
         </div>
         <SettingsActions className="settings-actions--footer">
           <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>

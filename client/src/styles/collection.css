@@ -12,7 +12,7 @@
 }
 
 .collection-section--shelf {
-  padding-top: 44px;
+  padding-top: var(--space-10);
 }
 
 .all-playlists-view {
@@ -28,21 +28,21 @@
 .catalog-skeleton__track {
   display: flex;
   align-items: center;
-  gap: 16px;
-  min-height: 80px;
-  padding: 10px 8px;
+  gap: var(--space-3);
+  min-height: 64px;
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--line);
 }
 
 .catalog-skeleton__track-cover {
-  width: 56px;
-  height: 56px;
+  width: 48px;
+  height: 48px;
   flex: none;
   border-radius: 8px;
 }
 
 .catalog-skeleton__track-text { flex: 1; min-width: 0; }
-.track-list--detail .catalog-skeleton__track-cover { width: 52px; height: 52px; }
+.track-list--detail .catalog-skeleton__track-cover { width: 48px; height: 48px; }
 .catalog-skeleton__title { height: 14px; width: 65%; margin-top: 12px; }
 .catalog-skeleton__subtitle { height: 10px; width: 42%; margin-top: 8px; }
 .catalog-skeleton__track-text .catalog-skeleton__title { margin-top: 0; }
@@ -62,8 +62,8 @@
 
 .all-playlists-content .record-shelf--bounded {
   width: 100%;
-  gap: 32px 28px;
-  padding: 6px 2px 16px;
+  gap: var(--space-8) var(--space-6);
+  padding: 8px 2px 16px;
 }
 
 .all-playlists-title {
@@ -245,8 +245,8 @@ html.dark .account-order-item.is-dragging {
 }
 
 @media (max-width: 599px) {
-  .collection-section { padding-top: 18px; }
-  .collection-section--shelf { padding-top: 32px; }
+  .collection-section { padding-top: var(--space-4); }
+  .collection-section--shelf { padding-top: var(--space-8); }
   .collection-section__actions { width: auto; flex-shrink: 0; justify-content: flex-end; }
   .playlist-detail { padding-top: 32px; }
 

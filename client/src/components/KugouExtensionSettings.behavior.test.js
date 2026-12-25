@@ -12,7 +12,9 @@ const button = (tree, label) => nodes(tree).find(node => node.type === 'button' 
 test('KugouExtensionSettings supports QR login polling, safe SVG img rendering, timer cleanup, and lyrics-only config save', async () => {
   const calls = [];
   const intervals = [];
+  const timeouts = [];
   let cleared = 0;
+  let clearedTimeouts = 0;
   let pollStep = 0;
 
   const initialStatus = {
@@ -53,6 +55,18 @@ test('KugouExtensionSettings supports QR login polling, safe SVG img rendering, 
         if (entry && entry.active) {
           entry.active = false;
           cleared += 1;
+        }
+      },
+      setTimeout(fn, ms) {
+        const id = timeouts.length + 1;
+        timeouts.push({ id, fn, ms, active: true });
+        return id;
+      },
+      clearTimeout(id) {
+        const entry = timeouts.find(item => item.id === id);
+        if (entry && entry.active) {
+          entry.active = false;
+          clearedTimeouts += 1;
         }
       },
     },
@@ -117,22 +131,31 @@ test('KugouExtensionSettings supports QR login polling, safe SVG img rendering, 
   assert.equal(intervals.length, 1);
   assert.equal(intervals[0].ms, 2000);
 
-  // First poll -> scanned
+  // First poll -> scanned (renders overlay on QR)
   await intervals[0].fn();
   await flushBackgroundAsync();
   tree = view.render();
+  assert.ok(find(tree, 'img'), 'QR image stays visible under scanned overlay');
   assert.ok(text(tree).includes('已扫码，请在酷狗 App 确认'));
 
-  // Second poll -> confirmed, updates account + clears QR immediately + stops timer
+  // Second poll -> confirmed: shows green checkmark + 登录成功 for ~1.4s before clearing QR
   await intervals[0].fn();
   await flushBackgroundAsync();
   tree = view.render();
-  assert.equal(find(tree, 'img'), undefined, 'QR code disappears immediately after confirmation');
+  assert.equal(find(tree, 'img'), undefined, 'QR SVG replaced by success state after confirmation');
+  assert.ok(text(tree).includes('登录成功'), 'shows 登录成功 feedback');
   assert.ok(text(tree).includes('KuGouTester'));
   assert.ok(text(tree).includes('VIP'));
   assert.equal(intervals[0].active, false);
   assert.ok(cleared >= 1);
   assert.equal(notified, 1);
+  assert.equal(timeouts.length, 1);
+  assert.equal(timeouts[0].ms, 1400);
+
+  // After 1.4s timer expires, QR slot clears.
+  timeouts[0].fn();
+  tree = view.render();
+  assert.equal(text(tree).includes('登录成功'), false);
 
   // Admin UI no longer offers a preferred quality selector.
   assert.equal(find(tree, 'select'), undefined);

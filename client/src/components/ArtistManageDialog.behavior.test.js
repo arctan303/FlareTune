@@ -56,6 +56,8 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
     file: new URL('./ArtistManageDialog.jsx', import.meta.url),
     modules: {
       'lucide-react': {
+        Check: 'icon-check',
+        Eye: 'icon-eye',
         Loader2: 'loader',
         Image: 'icon-image',
         Info: 'icon-info',
@@ -66,6 +68,7 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
         Upload: 'icon-upload',
         X: 'icon-x',
       },
+      './artist-manage/artist-manage-picker.css': {},
       '../i18n/index.js': { t: value => value },
       '../../i18n/index.js': { t: value => value },
       '../../utils/catalogIdentity.js': { sourceLabel: s => s },
@@ -96,6 +99,7 @@ function fixture({ handler, fetchHandler, artist = bestie, initialGroup = null, 
       '../utils/catalogIdentity.js': { sourceLabel: s => s },
       './PrivateCoverImage.jsx': 'cover', './ArtistPhotoCredit.jsx': 'credit', './SettingsEditDialog.jsx': 'dialog',
       './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'settings-button' },
+      '../SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'settings-button' },
     },
     globals: { AbortController },
   });
@@ -140,7 +144,7 @@ test('opening the dialog performs no online candidate search and offers only 完
   fx.harness.unmount();
 });
 
-test('photo picker searches on submit and clicking a thumbnail immediately writes R2 without confirm step', async () => {
+test('photo picker searches on submit, previews in hero before saving, supports cancel, and commits on apply', async () => {
   const photoWrites = [];
   const fx = fixture({
     handler: (path, options) => {
@@ -161,6 +165,8 @@ test('photo picker searches on submit and clicking a thumbnail immediately write
   fx.findButton('刮削挑选').props.onClick();
   fx.render();
   assert.equal(fx.calls.some(c => c.path.endsWith('/candidates')), false, 'opening picker does not fetch candidates yet');
+  assert.ok(fx.find(node => node.props?.['aria-label'] === '挑选写真'), 'picker panel renders in right column');
+  assert.equal(fx.findButton('应用此写真').props.disabled, true, 'apply disabled before selection');
 
   const photoInput = fx.find(node => node.props['aria-label'] === '写真关键词');
   photoInput.props.onChange({ target: { value: 'BESTie 官方' } });
@@ -174,7 +180,30 @@ test('photo picker searches on submit and clicking a thumbnail immediately write
   const thumbs = descendants(thumbGrid).filter(node => node.type === 'button');
   assert.equal(thumbs.length, 2);
   assert.equal(photoWrites.length, 0);
-  await thumbs[1].props.onClick();
+
+  // Clicking a thumbnail only previews it; does NOT save.
+  thumbs[1].props.onClick();
+  await flushBackgroundAsync();
+  fx.render();
+  assert.equal(photoWrites.length, 0, 'thumbnail click must not write to server');
+  assert.ok(fx.all(node => node.props?.role === 'status' && text(node) === '预览中').length > 0, 'shows previewing badge');
+  assert.ok(fx.find(node => node.type === 'img' && node.props.src === 'https://img2/b.jpg' && node.props.referrerPolicy === 'no-referrer'), 'hero previews selected candidate');
+  assert.equal(fx.findButton('应用此写真').props.disabled, false);
+
+  // Cancel discards preview and closes picker without saving.
+  fx.findButton('取消').props.onClick();
+  fx.render();
+  assert.equal(photoWrites.length, 0);
+  assert.equal(fx.find(node => node.props?.['aria-label'] === '挑选写真'), undefined, 'cancel closes picker');
+  assert.equal(fx.all(node => node.props?.role === 'status' && text(node) === '预览中').length, 0);
+
+  // Re-open, select, and apply commits to server and closes picker.
+  fx.findButton('刮削挑选').props.onClick();
+  fx.render();
+  const thumbs2 = descendants(fx.find(node => node.props['aria-label'] === '候选照片')).filter(node => node.type === 'button');
+  thumbs2[1].props.onClick();
+  fx.render();
+  fx.findButton('应用此写真').props.onClick();
   await flushBackgroundAsync();
   fx.render();
 
@@ -183,6 +212,7 @@ test('photo picker searches on submit and clicking a thumbnail immediately write
   assert.equal(photoWrites[0].expectedRevision, 0);
   assert.equal(fx.published.at(-1).id, bestie.id);
   assert.equal(fx.published.at(-1).photo.url, `/media/artist-photos/${bestie.id}?v=1`);
+  assert.equal(fx.find(node => node.props?.['aria-label'] === '挑选写真'), undefined, 'picker closes after apply');
   assert.equal(fx.closed(), 0);
   fx.harness.unmount();
 });

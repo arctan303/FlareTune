@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { useUIStore } from '../store/useUIStore.js';
+import { resolveCoverUrl } from '../utils.js';
 import { stopSessionPlayback } from '../utils/playerSessionCleanup.js';
 import { usePrivateMediaSource } from './usePrivateMediaSource.js';
 import { imageLoadRegistry } from '../utils/imageLoadRegistry.js';
@@ -17,10 +18,18 @@ export const MEDIA_SESSION_ACTIONS = Object.freeze([
     'stop',
 ]);
 
+const MEDIA_ERROR_SENTINEL = '__flaretune_media_error__';
+
 export function selectMediaSessionArtwork(coverUrl, resolvedCoverUrl, registry = imageLoadRegistry) {
     if (!registry.isPrivateMediaUrl(coverUrl)) return coverUrl || '/favicon.png';
-    return resolvedCoverUrl?.startsWith('blob:') && registry.getReadySource(coverUrl) === resolvedCoverUrl
-        ? resolvedCoverUrl : '/favicon.png';
+    if (!resolvedCoverUrl) return '/favicon.png';
+    if (registry.getReadySource(coverUrl) === resolvedCoverUrl) return resolvedCoverUrl;
+    if (registry.shouldLoadPrivately?.(coverUrl) === false && resolvedCoverUrl === coverUrl) {
+        return registry.getReadySource(coverUrl, MEDIA_ERROR_SENTINEL) === MEDIA_ERROR_SENTINEL
+            ? '/favicon.png'
+            : resolvedCoverUrl;
+    }
+    return '/favicon.png';
 }
 
 export function buildMediaSessionMetadata(
@@ -41,12 +50,12 @@ export function buildMediaSessionMetadata(
         artist: formatArtist(currentSong.artist),
         album: currentSong.album || '',
         artwork: [
-            { src: cover, sizes: '96x96', type: 'image/png' },
-            { src: cover, sizes: '128x128', type: 'image/png' },
-            { src: cover, sizes: '192x192', type: 'image/png' },
-            { src: cover, sizes: '256x256', type: 'image/png' },
-            { src: cover, sizes: '384x384', type: 'image/png' },
-            { src: cover, sizes: '512x512', type: 'image/png' },
+            { src: cover, sizes: '96x96' },
+            { src: cover, sizes: '128x128' },
+            { src: cover, sizes: '192x192' },
+            { src: cover, sizes: '256x256' },
+            { src: cover, sizes: '384x384' },
+            { src: cover, sizes: '512x512' },
         ],
     });
 }
@@ -106,8 +115,12 @@ export function useMediaSession({ currentSong, isPlaying }) {
         return () => { unsubscribe(); hasPlayedInSession.current = false; stopSessionPlayback(usePlayerStore); };
     }, []);
     const locale = useLocale();
-    const coverUrl = currentSong?.cover_url || '';
+    const coverUrl = resolveCoverUrl(currentSong?.cover_url || '');
     const resolvedCoverUrl = usePrivateMediaSource(coverUrl);
+    const [registryRevision, setRegistryRevision] = useState(0);
+    useEffect(() => imageLoadRegistry.subscribeVisibility(() => {
+        setRegistryRevision((value) => value + 1);
+    }), []);
     useEffect(() => {
         if (!('mediaSession' in navigator)) return;
         if (isPlaying) hasPlayedInSession.current = true;
@@ -124,7 +137,7 @@ export function useMediaSession({ currentSong, isPlaying }) {
         } else {
             navigator.mediaSession.metadata = null;
         }
-    }, [currentSong?.id, currentSong?.title, currentSong?.artist, currentSong?.album, coverUrl, resolvedCoverUrl, locale, isPlaying]);
+    }, [currentSong?.id, currentSong?.title, currentSong?.artist, currentSong?.album, coverUrl, resolvedCoverUrl, locale, isPlaying, registryRevision]);
 
     useEffect(() => {
         if (!('mediaSession' in navigator)) return;

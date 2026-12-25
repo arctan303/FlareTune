@@ -1,5 +1,5 @@
 import React from 'react';
-import { QrCode, RefreshCw, Settings2 } from 'lucide-react';
+import { CheckCircle2, QrCode, RefreshCw, Settings2 } from 'lucide-react';
 import { t, useLocale } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
 import { useSourceExtensionSettings } from '../hooks/useSourceExtensionSettings.js';
@@ -10,6 +10,7 @@ import SettingsSkeleton from './SettingsSkeleton.jsx';
 
 const KUGOU_BASE_PATH = 'admin/extensions/kugou';
 const QR_POLL_INTERVAL_MS = 2000;
+const QR_CONFIRMED_DELAY_MS = 1400;
 
 function connectionLabel(status) {
   if (!status.enabled) return t('已停用');
@@ -44,6 +45,7 @@ export default function KugouExtensionSettings({ session, description }) {
   const [qr, setQr] = React.useState(null);
 
   const pollTimer = React.useRef(null);
+  const confirmTimer = React.useRef(null);
   const pollInFlight = React.useRef(false);
   const mountedRef = React.useRef(true);
 
@@ -55,11 +57,19 @@ export default function KugouExtensionSettings({ session, description }) {
     pollInFlight.current = false;
   }, []);
 
+  const stopConfirmTimer = React.useCallback(() => {
+    if (confirmTimer.current !== null) {
+      clearTimeout(confirmTimer.current);
+      confirmTimer.current = null;
+    }
+  }, []);
+
   const onDenied = React.useCallback(() => {
     stopPolling();
+    stopConfirmTimer();
     setDialog(null);
     setQr(null);
-  }, [stopPolling]);
+  }, [stopPolling, stopConfirmTimer]);
   const isConnected = React.useCallback(item => Boolean(item?.account?.connected), []);
   const { status, loading, loadError, denied, busy, error, setError, setData, refresh, reload, submit } = useSourceExtensionSettings({
     sourceId: 'kugou',
@@ -76,19 +86,22 @@ export default function KugouExtensionSettings({ session, description }) {
     return () => {
       mountedRef.current = false;
       stopPolling();
+      stopConfirmTimer();
     };
-  }, [stopPolling]);
+  }, [stopPolling, stopConfirmTimer]);
 
   const closeDialog = React.useCallback(() => {
     stopPolling();
+    stopConfirmTimer();
     setQr(null);
     setDialog(null);
     setError('');
-  }, [stopPolling, setError]);
+  }, [stopPolling, stopConfirmTimer, setError]);
 
   async function startQrLogin() {
     if (qrLoading || busy) return;
     stopPolling();
+    stopConfirmTimer();
     setQrLoading(true);
     setError('');
     try {
@@ -137,7 +150,12 @@ export default function KugouExtensionSettings({ session, description }) {
         const nextState = result?.state || 'waiting';
         if (nextState === 'confirmed') {
           stopPolling();
-          setQr(null);
+          stopConfirmTimer();
+          setQr(current => (current && current.key === activeQrKey ? { ...current, state: 'confirmed' } : current));
+          confirmTimer.current = setTimeout(() => {
+            confirmTimer.current = null;
+            if (mountedRef.current) setQr(null);
+          }, QR_CONFIRMED_DELAY_MS);
           if (result.status && typeof result.status === 'object') {
             setData(result.status);
             setDialog(current => (current ? {
@@ -174,7 +192,7 @@ export default function KugouExtensionSettings({ session, description }) {
       cancelled = true;
       stopPolling();
     };
-  }, [activeQrKey, dialogOpen, refresh, setData, stopPolling]);
+  }, [activeQrKey, dialogOpen, refresh, setData, stopConfirmTimer, stopPolling]);
 
   if (!status && loading) return <SettingsSkeleton cards={1} rows={2} />;
 
@@ -311,12 +329,29 @@ export default function KugouExtensionSettings({ session, description }) {
               )}
               {qr && (
                 <div className="settings-inline-confirm flex flex-col items-center gap-3 text-center">
-                  {qrImageSrc ? (
-                    <img
-                      src={qrImageSrc}
-                      alt={t('酷狗登录二维码')}
-                      className="h-44 w-44 rounded-xl border border-[var(--line)] bg-white p-2"
-                    />
+                  {qr.state === 'confirmed' ? (
+                    <div
+                      role="status"
+                      className="flex h-44 w-44 flex-col items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    >
+                      <CheckCircle2 size={44} strokeWidth={2} aria-hidden="true" />
+                      <span className="text-sm font-semibold">{t('登录成功')}</span>
+                    </div>
+                  ) : qrImageSrc ? (
+                    <div className="relative h-44 w-44 overflow-hidden rounded-xl border border-[var(--line)] bg-white p-2">
+                      <img
+                        src={qrImageSrc}
+                        alt={t('酷狗登录二维码')}
+                        className="h-full w-full"
+                      />
+                      {qr.state === 'scanned' && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/60 p-3 backdrop-blur-[2px]">
+                          <span className="text-xs font-medium leading-snug text-white">
+                            {t('已扫码，请在酷狗 App 确认')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   ) : qr.qrcodeUrl ? (
                     <a
                       href={qr.qrcodeUrl}
@@ -327,25 +362,29 @@ export default function KugouExtensionSettings({ session, description }) {
                       {t('打开扫码链接')}
                     </a>
                   ) : null}
-                  <p role="status" className="text-sm text-[var(--ink)]">
-                    {qrStateMessage(qr.state)}
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <SettingsButton
-                      disabled={qrLoading || busy}
-                      onClick={() => { void startQrLogin(); }}
-                    >
-                      <RefreshCw size={14} aria-hidden="true" />
-                      {t('刷新二维码')}
-                    </SettingsButton>
-                    <SettingsButton
-                      variant="quiet"
-                      disabled={qrLoading}
-                      onClick={() => { stopPolling(); setQr(null); }}
-                    >
-                      {t('取消扫码')}
-                    </SettingsButton>
-                  </div>
+                  {qr.state !== 'confirmed' && (
+                    <p role="status" className="text-sm text-[var(--ink)]">
+                      {qrStateMessage(qr.state)}
+                    </p>
+                  )}
+                  {qr.state !== 'confirmed' && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <SettingsButton
+                        disabled={qrLoading || busy}
+                        onClick={() => { void startQrLogin(); }}
+                      >
+                        <RefreshCw size={14} aria-hidden="true" />
+                        {t('刷新二维码')}
+                      </SettingsButton>
+                      <SettingsButton
+                        variant="quiet"
+                        disabled={qrLoading}
+                        onClick={() => { stopPolling(); stopConfirmTimer(); setQr(null); }}
+                      >
+                        {t('取消扫码')}
+                      </SettingsButton>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

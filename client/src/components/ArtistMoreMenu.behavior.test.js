@@ -12,7 +12,7 @@ function createMenu({ libraryState = {}, libraryRef = null, photo = artist, link
   const toasts = [];
   const harness = createBackgroundModuleHarness({ file: new URL('./ArtistMoreMenu.jsx', import.meta.url),
     modules: {
-      'lucide-react': { Ellipsis: 'ellipsis-icon', UserCog: 'user-cog-icon' },
+      'lucide-react': { BookmarkMinus: 'bookmark-minus-icon', BookmarkPlus: 'bookmark-plus-icon', Ellipsis: 'ellipsis-icon', Loader2: 'loader-icon', RotateCw: 'rotate-icon', UserCog: 'user-cog-icon' },
       '../i18n/index.js': { t: value => value },
       '../personalLibrary.js': { libraryItemKey, usePersonalLibrary: () => libraryState,
         personalLibraryStore: { getState: () => ({ subject: 'member' }) } },
@@ -64,9 +64,17 @@ test('menu keeps library pinning and legacy extra items while hiding management 
   const fixture = createMenu({ libraryState, libraryRef });
   let menu = fixture.open().filter(node => node.type === 'button');
   assert.deepEqual(menu.map(text), ['加入资料库', '歌手管理']);
+  const addItemChildren = menu[0].props.children.flat(Infinity).filter(Boolean);
+  assert.equal(addItemChildren[0].type, 'bookmark-plus-icon');
+  assert.equal(addItemChildren[0].props.size, 16);
+  assert.equal(addItemChildren[1].type, 'span');
   await menu[0].props.onClick();
   menu = fixture.open().filter(node => node.type === 'button');
   assert.deepEqual(menu.map(text), ['从资料库移除', '歌手管理']);
+  const removeItemChildren = menu[0].props.children.flat(Infinity).filter(Boolean);
+  assert.equal(removeItemChildren[0].type, 'bookmark-minus-icon');
+  assert.equal(removeItemChildren[0].props.size, 16);
+  assert.equal(removeItemChildren[1].type, 'span');
   assert.equal(writes[0].body.action, 'add');
   fixture.harness.unmount();
 

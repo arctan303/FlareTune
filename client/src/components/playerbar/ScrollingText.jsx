@@ -7,14 +7,22 @@ export default function ScrollingText({ children, className = '', align = 'cente
     const isLeft = align === 'left' || className.includes('text-left');
 
     React.useEffect(() => {
+        const container = containerRef.current;
         const checkOverflow = () => {
             if (!containerRef.current || !textRef.current) return;
             const diff = textRef.current.scrollWidth - containerRef.current.clientWidth;
             setScrollDist(diff > 0 ? diff : 0);
         };
         checkOverflow();
+        const observer = typeof ResizeObserver === 'function' && container
+            ? new ResizeObserver(checkOverflow)
+            : null;
+        if (observer && container) observer.observe(container);
         window.addEventListener('resize', checkOverflow);
-        return () => window.removeEventListener('resize', checkOverflow);
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', checkOverflow);
+        };
     }, [children]);
 
     const maskStyle = scrollDist > 0

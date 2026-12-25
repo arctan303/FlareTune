@@ -3,13 +3,14 @@ import { artistIdentity, canUseLocalSongLibrary, canReferenceAccountSong,
   canRestartExternalSongSearch, continuedSongSearchWarnings, formatSearchSourceWarning } from '../utils/musicSource.js';
 import { t } from '../i18n/index.js';
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, Play, Loader2, X, FolderPlus, CheckSquare, MoreHorizontal, History, Music, Trash2, ChevronRight, Sparkles } from 'lucide-react';
+import { Search, Play, Loader2, X, FolderPlus, CheckSquare, MoreHorizontal, Music, Trash2, ChevronRight, Sparkles, User } from 'lucide-react';
 import { useUIStore, showToast } from '../store/useUIStore';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { planQueueEdit } from '../store/playerQueue.js';
 import { useAccountPlaylists } from '../accountPlaylists.js';
 import { useShallow } from 'zustand/react/shallow';
-import { isPlayableSong, trackToSong } from '../utils.js';
+import { isPlayableSong, resolveCoverUrl, trackToSong } from '../utils.js';
+import { shortSourceLabel } from '../utils/catalogIdentity.js';
 import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js';
 import {
   loadRecentSearches,
@@ -28,7 +29,7 @@ import { authenticatedFetch } from '../services/authenticatedFetch.js';
 import { useCatalogPage, invalidateCatalogSearch } from '../hooks/useCatalogPage.js';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
 import PageBackButton from './PageBackButton.jsx';
-import ArtistCard from './catalog/ArtistCard.jsx';
+import LazyImage from './LazyImage.jsx';
 import ArtistPreviewRow from './catalog/ArtistPreviewRow.jsx';
 import SectionHeading from './catalog/SectionHeading.jsx';
 import SongColumnShelf from './catalog/SongColumnShelf.jsx';
@@ -49,7 +50,7 @@ import { resolveArtistRouteTarget } from '../services/catalogRead.js';
 import { HighlightText } from './search/HighlightText.jsx';
 import { TrackRow } from './TrackRow.jsx';
 import SearchSongsHeader from './search/SearchSongsHeader.jsx';
-import RecentSearchCard from './search/RecentSearchCard.jsx';
+import SearchRecentSection from './search/SearchRecentSection.jsx';
 import { useEnabledSearchSources, buildSourceWarningMap } from './search/SearchSourceFilterBar.jsx';
 import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
 import {
@@ -137,6 +138,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   const loadMoreControllerRef = useRef(null);
   const loadMoreTokenRef = useRef(null);
   const pendingSongRetryRef = useRef(null);
+  const backfilledOverviewKeysRef = useRef(new Set());
   useEffect(() => subscribeMusicSources(() => {
     searchGenerationRef.current += 1;
     loadMoreControllerRef.current?.abort();
@@ -429,6 +431,17 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   }, [query, isAuthenticated, accountId, songSubCategory, activeSourceParam, sourceFilter, subView, refreshVersion]);
 
   useEffect(() => {
+    if (subView !== 'overview' || status !== 'ready' || exactIdSearch || isFiltering || loadingMore) return;
+    if (!hasMore || !nextCursor || songs.length >= 16) return;
+    const q = query.trim();
+    if (!q) return;
+    const key = searchPageKey(q, songSubCategory, sourceFilter);
+    if (backfilledOverviewKeysRef.current.has(key)) return;
+    backfilledOverviewKeysRef.current.add(key);
+    void loadMore();
+  }, [subView, status, exactIdSearch, isFiltering, loadingMore, hasMore, nextCursor, songs.length, query, songSubCategory, sourceFilter]);
+
+  useEffect(() => {
     setActiveIndex(-1);
   }, [draftQuery, query, songSubCategory, sourceFilter]);
 
@@ -666,7 +679,8 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
   return (
     <div className="app-page search-page">
       <div className="w-full pt-2 sm:pt-4">
-        <form role="search" onSubmit={(event) => { event.preventDefault(); submitSearch(); }} className="search-bar-wrap search-page__bar mx-auto mb-8 flex w-full max-w-[560px] items-center gap-1 rounded-full pl-5 pr-1.5 py-1">
+        {subView === 'overview' && (
+        <form role="search" onSubmit={(event) => { event.preventDefault(); submitSearch(); }} className="search-bar-wrap search-page__bar mx-auto mb-8 flex w-full max-w-[560px] shrink-0 items-center gap-1 rounded-full pl-5 pr-1.5 py-1">
           <input
             ref={inputRef}
             value={draftQuery}
@@ -719,6 +733,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
             {isSearching ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Search size={18} aria-hidden="true" />}
           </button>
         </form>
+        )}
 
         {showTopSourceWarning && (canRetrySongSource ? (
           <div className="app-inline-notice mb-5 text-sm text-[var(--muted)]">
@@ -737,58 +752,20 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
         {status === 'idle' && (
           <div className="w-full">
             {recentQueries.length > 0 || recentEntities.length > 0 ? (
-              <div className="mb-8 space-y-5">
-                <div className="flex items-center justify-between">
-                  <span className="text-base font-bold text-[var(--ink)] tracking-tight select-none">{t("最近搜索")}</span>
-                  <button
-                    type="button"
-                    onClick={handleClearRecentEntities}
-                    className="text-sm font-medium text-[var(--muted)] transition-colors hover:text-[var(--danger)] cursor-pointer"
-                    aria-label={t("清空最近搜索历史")}
-                  >{t("清空")}</button>
-                </div>
-                {recentQueries.length > 0 && (
-                  <div className="recent-search-chips" role="list" aria-label={t("最近搜索词")}>
-                    {recentQueries.map((term) => (
-                      <div key={term} role="listitem" className="recent-search-chip">
-                        <button
-                          type="button"
-                          className="recent-search-chip__term"
-                          onClick={() => handleSelectRecentQuery(term)}
-                        >
-                          <History size={13} aria-hidden="true" className="opacity-65 shrink-0" />
-                          <span className="truncate max-w-[180px]">{term}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="recent-search-chip__remove"
-                          onClick={(e) => handleRemoveRecentQuery(term, e)}
-                          aria-label={t("移除搜索词 {p0}", { p0: term })}
-                        >
-                          <X size={12} aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {recentEntities.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                    {recentEntities.map((item) => (
-                      <RecentSearchCard
-                        key={item.type === 'song' ? `song-${item.id}` : `artist-${artistIdentity(item)}`}
-                        item={item}
-                        showSource={showSearchSource}
-                        onPlaySong={(s) => {
-                          playFromDiscovery(s, recentEntities.filter((entry) => entry.type === 'song').map((entry) => entry.song || entry));
-                          showToast(t("已开始播放 {p0}", { p0: (s.title) }));
-                        }}
-                        onOpenArtist={(artist) => handleOpenArtist(artist, { applySourceFilter: false })}
-                        onRemove={handleRemoveRecentEntity}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
+              <SearchRecentSection
+                recentQueries={recentQueries}
+                recentEntities={recentEntities}
+                showSource={showSearchSource}
+                onSelectQuery={handleSelectRecentQuery}
+                onRemoveQuery={handleRemoveRecentQuery}
+                onPlaySong={(s) => {
+                  playFromDiscovery(s, recentEntities.filter((entry) => entry.type === 'song').map((entry) => entry.song || entry));
+                  showToast(t("已开始播放 {p0}", { p0: (s.title) }));
+                }}
+                onOpenArtist={(artist) => handleOpenArtist(artist, { applySourceFilter: false })}
+                onRemoveEntity={handleRemoveRecentEntity}
+                onClearAll={handleClearRecentEntities}
+              />
             ) : (
               <div className="py-16 text-center select-none">
                 <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-[var(--surface-raised)] border border-[var(--line)] flex items-center justify-center text-[var(--muted)] shadow-xs">
@@ -891,26 +868,15 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                     </div>
 
                     {isBulkSelecting && (
-                      <BatchSongBar
-                        songs={filteredSongs.slice(0, 20)}
-                        selectedIds={new Set(selectedSongIds)}
+                      <BatchSongBar songs={filteredSongs.slice(0, 20)} selectedIds={new Set(selectedSongIds)}
                         onToggleSelectAll={() => setSelectedSongIds(filteredSongs.slice(0, 20).map((s) => String(s.id)))}
-                        onClearSelection={() => setSelectedSongIds([])}
-                        onExit={closeBulkSelection}
-                        onAddToPlaylist={(selectedSongs) => {
-                          openAddToPlaylist(selectedSongs);
-                          closeBulkSelection();
-                        }}
-                      />
+                        onClearSelection={() => setSelectedSongIds([])} onExit={closeBulkSelection}
+                        onAddToPlaylist={(selectedSongs) => { openAddToPlaylist(selectedSongs); closeBulkSelection(); }} />
                     )}
-
                     {status === 'loading' ? <CatalogSkeleton type="songs" /> : <SongColumnShelf key={`${query}:${songSubCategory}:${sourceFilter}`} label={t("单曲")}
-                      onOverflowChange={setSongScrollOverflow}>
-                      {filteredSongs.slice(0, 20).map((song, idx) => renderSearchTrackRow(song, idx))}
-                    </SongColumnShelf>}
+                      onOverflowChange={setSongScrollOverflow}>{filteredSongs.slice(0, 20).map((song, idx) => renderSearchTrackRow(song, idx))}</SongColumnShelf>}
                   </div>
                 )}
-
                 {!exactIdSearch && (albumResults.items.length > 0 || albumResults.status !== 'ready' || albumResults.requestError) && (
                   <div className="mb-8">
                     <div className="mb-3 px-1"><SectionHeading title={t("专辑")} onViewAll={hasPreviewOverflow({
@@ -918,72 +884,66 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                       totalCount: albumResults.total ?? albumResults.items.length, hasMore: albumResults.hasMore,
                     }) ? () => navigateResults('albums') : null} /></div>
                     <CatalogReadState resource={albumResults} type="albums" overview>
-                    <AlbumPreviewGrid albums={albumResults.items.slice(0, 10)}
-                      onVisibleCountChange={setAlbumVisibleCount}
-                      showSource={showSearchSource}
-                      onOpen={(album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }))} />
+                      <AlbumPreviewGrid albums={albumResults.items.slice(0, 10)} onVisibleCountChange={setAlbumVisibleCount}
+                        showSource={showSearchSource} onOpen={(album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }))} />
                     </CatalogReadState>
                   </div>
                 )}
             </div>
-
             {subView === 'songs' && (
-              <div className="full-song-page">
+              <div className="full-song-page pb-24">
                 <SearchSongsHeader disabled={filteredSongs.length === 0} playbackDisabled={!hasPlayableSearchSongs} isBulkSelecting={isBulkSelecting}
                   selectedCount={selectedSongIds.length} onBack={() => navigateResults('overview')}
                   onPlayAll={handlePlayAll} onInsertAllNext={handleInsertAllNext} onToggleBulkSelection={() => { setIsBulkSelecting(prev => !prev); setSelectedSongIds([]); }} />
-
                 {isBulkSelecting && (
-                  <BatchSongBar
-                    songs={filteredSongs}
-                    selectedIds={new Set(selectedSongIds)}
+                  <BatchSongBar songs={filteredSongs} selectedIds={new Set(selectedSongIds)}
                     onToggleSelectAll={() => setSelectedSongIds(filteredSongs.slice(0, MAX_SEARCH_BULK_SELECTION).map((s) => String(s.id)))}
-                    onClearSelection={() => setSelectedSongIds([])}
-                    onExit={closeBulkSelection}
-                    onAddToPlaylist={(selectedSongs) => {
-                      openAddToPlaylist(selectedSongs);
-                      closeBulkSelection();
-                    }}
-                  />
+                    onClearSelection={() => setSelectedSongIds([])} onExit={closeBulkSelection}
+                    onAddToPlaylist={(selectedSongs) => { openAddToPlaylist(selectedSongs); closeBulkSelection(); }} />
                 )}
-
                 {status === 'loading' && <CatalogSkeleton type="songs" overview={false} trackGridClassName="track-list track-list--detail full-song-list" />}
                 <div className={`track-list track-list--detail full-song-list transition-opacity duration-200 ${isFiltering ? 'opacity-50 pointer-events-none' : 'opacity-100'}`}>
                   {filteredSongs.map((song, idx) => renderSearchTrackRow(song, idx, true))}
                 </div>
-
-                <InfiniteSongLoader
-                  enabled={status === 'ready' && filteredSongs.length > 0}
-                  hasMore={hasMore}
-                  loadingMore={loadingMore}
-                  onLoadMore={loadMore}
-                  resetKey={`${query}:${songSubCategory}:${sourceFilter}`}
-                />
+                <InfiniteSongLoader enabled={status === 'ready' && filteredSongs.length > 0} hasMore={hasMore}
+                  loadingMore={loadingMore} onLoadMore={loadMore} resetKey={`${query}:${songSubCategory}:${sourceFilter}`} />
               </div>
             )}
             {(subView === 'artists' || subView === 'albums') && (
-              <div>
+              <div className="pb-24">
                 <PageBackButton onClick={() => navigateResults('overview')} className="mb-5" />
-                <h2 className="text-2xl sm:text-3xl font-bold mb-7">{subView === 'artists' ? t("歌手") : t("专辑")}</h2>
+                <h2 className="text-2xl sm:text-3xl font-bold mb-6">{subView === 'artists' ? t("歌手") : t("专辑")}</h2>
                 {subView === 'artists' ? (
                   <>
                     <CatalogReadState resource={fullArtistResults} type="artists" emptyLabel={t('暂无歌手')}>
-                    <div className="artist-full-grid">
-                      {fullArtistResults.items.map((artist) => <ArtistCard key={artist.id || artist.name} artist={artist} showSource={showSearchSource} onOpen={() => {
-                        handleOpenArtist(artist);
-                      }} />)}
-                    </div>
+                      <ul className="artist-list-rows max-w-[960px]">
+                        {fullArtistResults.items.map((artist) => {
+                          const isGroup = Boolean(artist.merged) || String(artist.id || '').startsWith('art_grp_') || (Array.isArray(artist.sources) && artist.sources.length > 1);
+                          const metaText = !isGroup && showSearchSource ? shortSourceLabel(artist.source || artist.sources?.[0]) : '';
+                          const cover = resolveCoverUrl(artist.coverUrl || artist.thumbnailUrl);
+                          return (
+                            <li key={artist.id || artist.name}><button type="button" className="artist-list-row" onClick={() => handleOpenArtist(artist)}>
+                              <span className="artist-list-row__avatar">{cover ? <LazyImage src={cover} alt="" className="h-full w-full object-cover" /> : <User size={20} aria-hidden="true" />}</span>
+                              <span className="artist-list-row__copy"><span className="artist-list-row__name">{artist.name}</span>{metaText && <span className="artist-list-row__meta">{metaText}</span>}</span>
+                              <ChevronRight size={16} className="artist-list-row__chevron" aria-hidden="true" />
+                            </button></li>
+                          );
+                        })}
+                      </ul>
                     </CatalogReadState>
-                    {fullArtistResults.hasMore && <button type="button" className="secondary-button mt-6 px-4 py-2" onClick={fullArtistResults.loadMore} disabled={fullArtistResults.loadingMore || fullArtistResults.refreshing}>{fullArtistResults.loadingMore ? t("加载中…") : t("加载更多")}</button>}
+                    <InfiniteSongLoader enabled={fullArtistResults.status === 'ready' && fullArtistResults.items.length > 0}
+                      hasMore={fullArtistResults.hasMore} loadingMore={fullArtistResults.loadingMore || fullArtistResults.refreshing}
+                      onLoadMore={() => fullArtistResults.loadMore()} resetKey={`${query}:${songSubCategory}:${sourceFilter}:artists`} />
                   </>
                 ) : (
                   <>
                     <CatalogReadState resource={fullAlbumResults} type="albums" emptyLabel={t('暂无专辑')}>
-                    <AlbumPreviewGrid albums={fullAlbumResults.items} maxRows={Infinity}
-                      showSource={showSearchSource}
-                      onOpen={(album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }))} />
+                      <AlbumPreviewGrid albums={fullAlbumResults.items} maxRows={Infinity} showSource={showSearchSource}
+                        onOpen={(album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }))} />
                     </CatalogReadState>
-                    {fullAlbumResults.hasMore && <button type="button" className="secondary-button mt-6 px-4 py-2" onClick={fullAlbumResults.loadMore} disabled={fullAlbumResults.loadingMore || fullAlbumResults.refreshing}>{fullAlbumResults.loadingMore ? t("加载中…") : t("加载更多")}</button>}
+                    <InfiniteSongLoader enabled={fullAlbumResults.status === 'ready' && fullAlbumResults.items.length > 0}
+                      hasMore={fullAlbumResults.hasMore} loadingMore={fullAlbumResults.loadingMore || fullAlbumResults.refreshing}
+                      onLoadMore={() => fullAlbumResults.loadMore()} resetKey={`${query}:${songSubCategory}:${sourceFilter}:albums`} />
                   </>
                 )}
               </div>

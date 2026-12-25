@@ -1,15 +1,19 @@
 import { t } from '../i18n/index.js';
 import React from 'react';
+import { ChevronRight, Play, User } from 'lucide-react';
 import { EXPLORE_PRESETS } from '../constants/explore.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { useEnabledSearchSources } from './search/SearchSourceFilterBar.jsx';
 import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
+import { shortSourceLabel } from '../utils/catalogIdentity.js';
+import { resolveCoverUrl } from '../utils.js';
 import TrackRow from './TrackRow.jsx';
-import ArtistCard from './catalog/ArtistCard.jsx';
+import LazyImage from './LazyImage.jsx';
 import ArtistPreviewRow from './catalog/ArtistPreviewRow.jsx';
 import SectionHeading from './catalog/SectionHeading.jsx';
+import CollectionDetailPage from './catalog/CollectionDetailPage.jsx';
 import InfiniteSongLoader from './catalog/InfiniteSongLoader.jsx';
 import SongColumnShelf from './catalog/SongColumnShelf.jsx';
 import AlbumPreviewGrid from './catalog/AlbumPreviewGrid.jsx';
@@ -60,31 +64,67 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
       onToggleLiked={onToggleLiked} onInsertNext={onInsertNext} onAddToPlaylist={onAddToPlaylist} />)}</div>;
     if (type === 'artists') return selected === 'overview'
       ? <ArtistPreviewRow artists={items} onOpen={openArtist} showSource={showSourceLabels} onVisibleCountChange={setArtistVisibleCount} />
-      : <div className="artist-full-grid">{items.map((artist) => <ArtistCard key={artist.id || artist.name} artist={artist} showSource={showSourceLabels} onOpen={openArtist} />)}</div>;
+      : <ul className="artist-list-rows max-w-[960px]">{items.map((artist) => {
+        const isGroupArtist = Boolean(artist.merged) || String(artist.id || '').startsWith('art_grp_')
+          || (Array.isArray(artist.sources) && artist.sources.length > 1);
+        const metaText = !isGroupArtist && showSourceLabels
+          ? shortSourceLabel(artist.source || artist.sources?.[0])
+          : '';
+        const cover = resolveCoverUrl(artist.coverUrl || artist.thumbnailUrl);
+        return <li key={artist.id || artist.name}><button type="button" className="artist-list-row" onClick={() => openArtist(artist)}>
+          <span className="artist-list-row__avatar">{cover ? <LazyImage src={cover} alt="" className="h-full w-full object-cover" /> : <User size={20} aria-hidden="true" />}</span>
+          <span className="artist-list-row__copy"><span className="artist-list-row__name">{artist.name}</span>{metaText && <span className="artist-list-row__meta">{metaText}</span>}</span>
+          <ChevronRight size={16} className="artist-list-row__chevron" aria-hidden="true" />
+        </button></li>;
+      })}</ul>;
     if (selected === 'overview') return <AlbumPreviewGrid albums={items} onOpen={openAlbum} showSource={showSourceLabels}
       onVisibleCountChange={setAlbumVisibleCount} />;
     return <AlbumPreviewGrid albums={items} maxRows={Infinity} onOpen={openAlbum} showSource={showSourceLabels} />;
   };
+  if (selected === 'songs') {
+    const data = datasets.songs;
+    const items = data.items;
+    const localizedTitle = t('歌曲');
+    const leadCover = resolveCoverUrl(items[0]?.cover_url) || '/placeholder-album.svg';
+    return (
+      <CollectionDetailPage
+        className="catalog-browser-page"
+        title={localizedTitle}
+        meta={items.length > 0 ? t('{p0} 首歌曲', { p0: items.length }) : undefined}
+        onBack={() => navigate('overview')}
+        topRight={showSource ? <SourceFilterMenuButton sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} compact /> : null}
+        cover={<LazyImage src={leadCover} fallback="/placeholder-album.svg" alt={localizedTitle} className="h-full w-full object-cover" />}
+        actions={items.length > 0 ? (
+          <button
+            type="button"
+            className="detail-circle-btn detail-circle-btn--primary"
+            onClick={() => onPlaySong(items[0], items)}
+            title={t('播放全部')}
+            aria-label={t('播放全部')}
+          >
+            <Play size={21} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+          </button>
+        ) : null}
+      >
+        <section className="space-y-4" aria-label={localizedTitle} aria-busy={data.status === 'loading'}>
+          {data.status === 'ready' && <CatalogRefreshStatus resource={data} type="songs" />}
+          {data.status === 'loading' ? <CatalogSkeleton type="songs" overview={false} trackGridClassName="track-list track-list--detail full-song-list" />
+            : data.status === 'error' ? <p role="alert" className="text-sm text-[var(--muted)]">{t("{p0}加载失败", { p0: localizedTitle })}</p>
+              : items.length ? <div className="catalog-results">{renderItems('songs', items)}</div>
+                : <p className="text-sm text-[var(--muted)]">{t("暂无{p0}", { p0: localizedTitle })}</p>}
+          <InfiniteSongLoader enabled={data.status === 'ready' && items.length > 0} hasMore={data.hasMore} loadingMore={data.loadingMore} onLoadMore={() => data.loadMore()} resetKey={`${language}:${sourceFilter}`} />
+        </section>
+      </CollectionDetailPage>
+    );
+  }
   return (
   <div className="app-page catalog-browser-page pb-24">
-  <div className={selected === 'songs' ? 'full-song-page' : undefined}>
-    {selected === 'songs' ? (
-      <>
-        <div className="detail-page-topbar">
-          <PageBackButton onClick={() => navigate('overview')} />
-          <div className="detail-page-topbar__right"><SourceFilterMenuButton sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} compact /></div>
-        </div>
-        <h1 className="mb-6 text-3xl sm:text-4xl font-bold text-[var(--ink)]">{t(TYPES.find((type) => type.key === selected).label)}</h1>
-      </>
-    ) : (
-      <>
-        <PageBackButton onClick={selected === 'overview' ? onBack : () => navigate('overview')} className="mb-5" />
-        <div className="mb-8 flex items-center justify-between gap-3">
-          <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{selected === 'overview' ? label : t(TYPES.find((type) => type.key === selected).label)}</h1>
-          <SourceFilterMenuButton sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} compact />
-        </div>
-      </>
-    )}
+  <div>
+    <PageBackButton onClick={selected === 'overview' ? onBack : () => navigate('overview')} className="mb-5" />
+    <div className="mb-8 flex items-center justify-between gap-3">
+      <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{selected === 'overview' ? label : t(TYPES.find((type) => type.key === selected).label)}</h1>
+      <SourceFilterMenuButton sources={enabledSources} value={sourceFilter} onChange={setSourceFilter} compact />
+    </div>
     <div className="space-y-12">{TYPES.filter((type) => selected === 'overview' || type.key === selected).map(({ key, label: title }) => {
       const data = datasets[key];
       const previewLimit = key === 'songs' ? 20 : key === 'albums' ? 10 : 6;
@@ -102,8 +142,15 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
           : data.status === 'error' ? <p role="alert" className="text-sm text-[var(--muted)]">{t("{p0}加载失败", { p0: localizedTitle })}</p>
             : items.length ? <div className="catalog-results">{renderItems(key, items)}</div>
               : <p className="text-sm text-[var(--muted)]">{t("暂无{p0}", { p0: localizedTitle })}</p>}
-        {selected !== 'overview' && key === 'songs' && <InfiniteSongLoader enabled={data.status === 'ready' && items.length > 0} hasMore={data.hasMore} loadingMore={data.loadingMore} onLoadMore={() => data.loadMore()} resetKey={`${language}:${sourceFilter}`} />}
-        {selected !== 'overview' && key !== 'songs' && data.hasMore && <button type="button" className="secondary-button px-4 py-2" onClick={data.loadMore} disabled={data.loadingMore}>{data.loadingMore ? t("加载中…") : t("加载更多")}</button>}
+        {selected !== 'overview' && (
+          <InfiniteSongLoader
+            enabled={data.status === 'ready' && items.length > 0}
+            hasMore={data.hasMore}
+            loadingMore={data.loadingMore}
+            onLoadMore={() => data.loadMore()}
+            resetKey={`${language}:${sourceFilter}:${key}`}
+          />
+        )}
       </section>;
     })}    </div>
   </div>

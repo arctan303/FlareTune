@@ -14,12 +14,12 @@ function safeHttpsUrl(value) {
 }
 
 export function hasArtistPhotoCredit(photo) {
-  const credit = photo?.source === 'kugou' ? '酷狗音乐' : photo?.credit;
+  const credit = photo?.credit;
   return Boolean(credit || photo?.license || safeHttpsUrl(photo?.pageUrl));
 }
 
 export default function ArtistPhotoCredit({ photo, className = '' }) {
-  const credit = photo?.source === 'kugou' ? t('酷狗音乐') : photo?.credit;
+  const credit = photo?.credit;
   const pageUrl = safeHttpsUrl(photo?.pageUrl);
   const licenseUrl = safeHttpsUrl(photo?.licenseUrl);
   if (!credit && !photo?.license && !pageUrl) return null;

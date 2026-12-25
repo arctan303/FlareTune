@@ -38,5 +38,8 @@ test('ArtistPhotoCredit renders only https links and downgrades javascript/data/
   assert.equal(links[0].props.href, safe.pageUrl);
   assert.equal(links[1].props.href, safe.licenseUrl);
   assert.equal(harness.exports.hasArtistPhotoCredit({ pageUrl: safe.pageUrl }), true);
+
+  assert.equal(harness.exports.hasArtistPhotoCredit({ source: 'kugou' }), false);
+  assert.equal(harness.render({ photo: { source: 'kugou' } }), null);
   harness.unmount();
 });

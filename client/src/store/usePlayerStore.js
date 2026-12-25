@@ -268,6 +268,33 @@ export const usePlayerStore = create(
           return true;
       },
 
+      restorePlaylistSong: (song, index, { wasCurrent = false, previousProgress = 0, wasPlaying = false } = {}) => {
+          if (!song || song.id == null) return false;
+          const { playlist, currentSong } = get();
+          if (playlist.some((item) => String(item?.id) === String(song.id))) return false;
+          const safeIndex = Number.isInteger(index)
+              ? Math.max(0, Math.min(index, playlist.length))
+              : playlist.length;
+          const nextPlaylist = [
+              ...playlist.slice(0, safeIndex),
+              song,
+              ...playlist.slice(safeIndex),
+          ];
+          if (wasCurrent && !currentSong) {
+              set({
+                  playlist: nextPlaylist,
+                  currentSong: song,
+                  progress: Number.isFinite(previousProgress) ? previousProgress : 0,
+                  currentTime: Number.isFinite(previousProgress) ? previousProgress : 0,
+                  isPlaying: false,
+                  shouldAutoPlay: false,
+              });
+              return true;
+          }
+          set({ playlist: nextPlaylist });
+          return true;
+      },
+
       isPlaying: false,
       setIsPlaying: makeSetter('isPlaying'),
 

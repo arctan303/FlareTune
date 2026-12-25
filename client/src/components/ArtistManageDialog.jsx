@@ -12,7 +12,9 @@ import SettingsEditDialog from './SettingsEditDialog.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import ArtistIdentityPanel from './artist-manage/ArtistIdentityPanel.jsx';
 import ArtistPhotoPanel from './artist-manage/ArtistPhotoPanel.jsx';
+import ArtistPhotoPickerPanel from './artist-manage/ArtistPhotoPickerPanel.jsx';
 import ArtistMergePanel from './artist-manage/ArtistMergePanel.jsx';
+import './artist-manage/artist-manage-picker.css';
 
 const GROUPS_PATH = 'artist-groups';
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -68,6 +70,7 @@ export default function ArtistManageDialog({
   const [candidates, setCandidates] = useState(null);
   const [photoSearched, setPhotoSearched] = useState(false);
   const [selectedCandidateId, setSelectedCandidateId] = useState(null);
+  const [previewCandidate, setPreviewCandidate] = useState(null);
 
   const [query, setQuery] = useState(() => artist?.name || '');
   const [searchResult, setSearchResult] = useState(null);
@@ -247,6 +250,7 @@ export default function ArtistManageDialog({
     setCandidates(null);
     setPhotoSearched(false);
     setSelectedCandidateId(null);
+    setPreviewCandidate(null);
     void loadPhotoWorkspace(photoTargetId, controller.signal);
     return () => controller.abort();
   }, [photoTargetId, loadPhotoWorkspace]);
@@ -302,6 +306,22 @@ export default function ArtistManageDialog({
     return ws;
   };
 
+  const closePicker = () => {
+    setPreviewCandidate(null);
+    setSelectedCandidateId(null);
+    setPickerOpen(false);
+  };
+
+  const togglePicker = () => {
+    if (pickerOpen) {
+      closePicker();
+      return;
+    }
+    setPreviewCandidate(null);
+    setSelectedCandidateId(null);
+    setPickerOpen(true);
+  };
+
   const runAutomatic = () => void act('auto', async signal => {
     const ws = await freshPhotoWorkspace(signal);
     const result = await instanceRequest(`${photoBase}/automatic`, {
@@ -318,6 +338,8 @@ export default function ArtistManageDialog({
       setNoticeText(t('当前写真已是最新。'));
       return;
     }
+    setPreviewCandidate(null);
+    setSelectedCandidateId(null);
     applyPhotoResult(result, photoTargetId);
     setNoticeText(t('写真已更新。'));
   }, { conflictReload: false });
@@ -331,13 +353,21 @@ export default function ArtistManageDialog({
       });
       if (signal.aborted) return;
       setCandidates(result.candidates || []);
+      setPreviewCandidate(null);
+      setSelectedCandidateId(null);
       setPhotoSearched(true);
     }, { conflictReload: false });
   };
 
-  const chooseCandidate = photo => {
+  const selectCandidate = photo => {
     if (!photo?.url && !photo?.id) return;
     setSelectedCandidateId(photo.id || photo.url);
+    setPreviewCandidate(photo);
+  };
+
+  const applySelectedCandidate = () => {
+    const photo = previewCandidate;
+    if (!photo?.url && !photo?.id) return;
     void act('photo-select', async signal => {
       const ws = await freshPhotoWorkspace(signal);
       const result = await instanceRequest(photoBase, {
@@ -345,6 +375,9 @@ export default function ArtistManageDialog({
       });
       if (signal.aborted) return;
       applyPhotoResult(result, photoTargetId);
+      setPreviewCandidate(null);
+      setSelectedCandidateId(null);
+      setPickerOpen(false);
       setNoticeText(t('写真已更新。'));
     }, { conflictReload: false });
   };
@@ -377,6 +410,8 @@ export default function ArtistManageDialog({
       });
       if (!response.ok || payload?.ok !== true) throw new InstanceApiError(response.status, payload?.error);
       if (signal.aborted) return;
+      setPreviewCandidate(null);
+      setSelectedCandidateId(null);
       applyPhotoResult(payload.data, photoTargetId);
       setNoticeText(t('写真已更新。'));
     }, { conflictReload: false });
@@ -684,12 +719,14 @@ export default function ArtistManageDialog({
       previewSrc={previewSrc}
       previewPhoto={previewPhoto}
       previewCaption={previewCaption}
+      previewCandidate={previewCandidate}
       photoManaged={photoManaged}
       busy={busy}
       working={working}
       noticeText={noticeText}
       pickerOpen={pickerOpen}
-      setPickerOpen={setPickerOpen}
+      togglePicker={togglePicker}
+      closePicker={closePicker}
       fileInputRef={fileInputRef}
       imageTypes={imageTypes}
       runAutomatic={runAutomatic}
@@ -700,7 +737,28 @@ export default function ArtistManageDialog({
       photoSearched={photoSearched}
       candidates={candidates}
       selectedCandidateId={selectedCandidateId}
-      chooseCandidate={chooseCandidate}
+      selectCandidate={selectCandidate}
+      applySelectedCandidate={applySelectedCandidate}
+      renderInlinePicker={isCompactViewport}
+    />
+  );
+
+  const photoPickerPanel = (
+    <ArtistPhotoPickerPanel
+      artistName={artist?.name}
+      name={name}
+      photoQuery={photoQuery}
+      setPhotoQuery={setPhotoQuery}
+      searchPhotos={searchPhotos}
+      photoSearched={photoSearched}
+      candidates={candidates}
+      selectedCandidateId={selectedCandidateId}
+      previewCandidate={previewCandidate}
+      selectCandidate={selectCandidate}
+      applySelectedCandidate={applySelectedCandidate}
+      closePicker={closePicker}
+      busy={busy}
+      working={working}
     />
   );
 
@@ -767,7 +825,7 @@ export default function ArtistManageDialog({
             {identityPanel}
           </div>
           <div className="artist-manage__col artist-manage__col--right">
-            {mergePanel}
+            {pickerOpen && photoManaged === true ? photoPickerPanel : mergePanel}
           </div>
         </div>
       )}

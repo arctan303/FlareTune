@@ -64,7 +64,8 @@ function searchViewFixture({ songs, view = 'overview' }) {
       '../store/playerQueue.js': { planQueueEdit: (...args) => { calls.plans.push(args); return planResult; } },
       '../accountPlaylists.js': { useAccountPlaylists: selector => selector({ playlists: [] }) },
       'zustand/react/shallow': { useShallow: selector => selector },
-      '../utils.js': { isPlayableSong, trackToSong },
+      '../utils.js': { isPlayableSong, resolveCoverUrl: value => value || '', trackToSong },
+      '../utils/catalogIdentity.js': { shortSourceLabel: () => '' },
       '../services/sourceAvailability.js': { useSourceAvailabilityRevision: () => 0 },
       '../utils/searchHistory.js': {
         loadRecentSearches: () => [], saveRecentSearchToStorage: () => [], removeRecentSearchFromStorage: () => [],
@@ -82,6 +83,7 @@ function searchViewFixture({ songs, view = 'overview' }) {
       },
       '../utils/navigation.js': { formatPath: () => '/search', returnToParentRoute: () => {}, syncBrowserHistory: () => {} },
       './PageBackButton.jsx': 'back',
+      './LazyImage.jsx': 'image',
       './catalog/ArtistCard.jsx': 'artist-card',
       './catalog/ArtistPreviewRow.jsx': 'artist-row',
       './catalog/SectionHeading.jsx': 'heading',
@@ -109,6 +111,7 @@ function searchViewFixture({ songs, view = 'overview' }) {
       './search/HighlightText.jsx': { HighlightText: 'highlight' },
       './TrackRow.jsx': { TrackRow: 'track' },
       './search/SearchSongsHeader.jsx': 'songs-header',
+      './search/SearchRecentSection.jsx': 'recent-section',
       './search/RecentSearchCard.jsx': 'recent-card',
       './search/SearchSourceFilterBar.jsx': {
         useEnabledSearchSources: () => ({ sources: [], loaded: true }),

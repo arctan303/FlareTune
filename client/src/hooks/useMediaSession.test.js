@@ -8,7 +8,7 @@ import {
   syncMediaSessionPositionState,
 } from './useMediaSession.js';
 
-test('selectMediaSessionArtwork protects unready private media URLs and falls back to favicon', () => {
+test('selectMediaSessionArtwork protects unready private media URLs, supports native same-origin URLs, and falls back to favicon', () => {
   const registry = {
     isPrivateMediaUrl: (url) => Boolean(url && url.startsWith('/api/media/')),
     getReadySource: (url) => (url === '/api/media/ready' ? 'blob:ready-1' : null),
@@ -18,6 +18,15 @@ test('selectMediaSessionArtwork protects unready private media URLs and falls ba
   assert.equal(selectMediaSessionArtwork('', '', registry), '/favicon.png');
   assert.equal(selectMediaSessionArtwork('/api/media/pending', 'blob:stale', registry), '/favicon.png');
   assert.equal(selectMediaSessionArtwork('/api/media/ready', 'blob:ready-1', registry), 'blob:ready-1');
+
+  const directRegistry = {
+    shouldLoadPrivately: () => false,
+    isPrivateMediaUrl: (url) => Boolean(url && url.startsWith('/media/')),
+    getReadySource: (url, fallback = null) => (url === '/media/error' ? fallback : (url === '/media/ready' ? url : null)),
+  };
+  assert.equal(selectMediaSessionArtwork('/media/ready', '/media/ready', directRegistry), '/media/ready');
+  assert.equal(selectMediaSessionArtwork('/media/pending', '/media/pending', directRegistry), '/media/pending');
+  assert.equal(selectMediaSessionArtwork('/media/error', '/media/error', directRegistry), '/favicon.png');
 });
 
 test('buildMediaSessionMetadata populates title, artist, album, and artwork sizes', () => {
@@ -38,6 +47,7 @@ test('buildMediaSessionMetadata populates title, artist, album, and artwork size
   assert.equal(meta.album, 'Black Holes');
   assert.equal(meta.artwork.length, 6);
   assert.equal(meta.artwork[0].src, 'https://cdn.example/art.png');
+  assert.equal('type' in meta.artwork[0], false);
 });
 
 test('syncMediaSessionPositionState clamps position to duration and ignores invalid durations', () => {

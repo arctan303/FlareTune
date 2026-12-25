@@ -5,14 +5,18 @@ import { t } from '../../i18n/index.js';
 import { parseEntitySource } from '../../utils/musicSource.js';
 import { shortSourceLabel } from '../../utils/catalogIdentity.js';
 
-export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRemove, showSource = true }) {
+export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRemove, showSource = true, editing = false }) {
   const displayAvatar = item.coverUrl;
   const sourceText = showSource ? shortSourceLabel(parseEntitySource(item)) : '';
   const detailText = item.type === 'artist'
     ? [t('歌手'), sourceText].filter(Boolean).join(' · ')
     : [t('歌曲 · {p0}', { p0: (item.artist || t('未知歌手')) }), sourceText].filter(Boolean).join(' · ');
 
-  const handleClick = () => {
+  const handleClick = (e) => {
+    if (editing) {
+      onRemove?.(item, e);
+      return;
+    }
     if (item.type === 'artist') {
       onOpenArtist?.({
         ...item,
@@ -32,11 +36,11 @@ export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRem
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          handleClick();
+          handleClick(e);
         }
       }}
-      className="search-recent-card search-tag-chip group relative flex items-center gap-3 p-2.5 rounded-xl bg-[var(--surface)] transition-all cursor-pointer select-none text-left min-w-0"
-      title={item.type === 'artist' ? t("进入 {p0} 歌手专区", { p0: (item.name) }) : t("播放 {p0}", { p0: (item.title) })}
+      className={`search-recent-card search-tag-chip group relative flex items-center gap-3 p-2.5 rounded-xl bg-[var(--surface)] transition-all cursor-pointer select-none text-left min-w-0${editing ? ' is-editing' : ''}`}
+      title={editing ? t("移除此记录") : item.type === 'artist' ? t("进入 {p0} 歌手专区", { p0: (item.name) }) : t("播放 {p0}", { p0: (item.title) })}
     >
       <div className="relative shrink-0 flex items-center justify-center">
         {item.type === 'artist' ? (
@@ -58,7 +62,7 @@ export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRem
         )}
       </div>
 
-      <div className="min-w-0 flex-1 pr-6">
+      <div className={`min-w-0 flex-1 ${editing ? 'pr-6' : 'pr-1 group-hover:pr-6 group-focus-within:pr-6'} transition-[padding] duration-150`}>
         <h4 className="text-sm font-semibold text-[var(--ink)] truncate group-hover:text-[var(--accent)] transition-colors">
           {item.type === 'artist' ? item.name : item.title}
         </h4>
@@ -70,7 +74,7 @@ export default function RecentSearchCard({ item, onPlaySong, onOpenArtist, onRem
       <button
         type="button"
         onClick={(e) => onRemove(item, e)}
-        className="search-recent-card__delete search-tag-chip__delete absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--line)] transition-all opacity-70 group-hover:opacity-100"
+        className={`search-recent-card__delete search-tag-chip__delete absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--line)] transition-all ${editing ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'}`}
         aria-label={t("删除历史记录 {p0}", { p0: (item.type === 'artist' ? item.name : item.title) })}
         title={t("移除此记录")}
       >

@@ -7,12 +7,13 @@ import { usePlayStatsStore } from '../store/usePlayStatsStore.js';
 import { showToast, useUIStore } from '../store/useUIStore.js';
 import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
 import { playFromDiscovery } from '../services/playerActions.js';
-import { hydrateSong, isPlayableSong } from '../utils.js';
+import { hydrateSong, isPlayableSong, resolveCoverUrl } from '../utils.js';
 import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js';
 import { listHasMixedSources } from '../utils/musicSource.js';
 import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
-import PageBackButton from './PageBackButton.jsx';
+import CollectionDetailPage from './catalog/CollectionDetailPage.jsx';
+import CatalogSkeleton from './catalog/CatalogSkeleton.jsx';
 import BatchSongBar from './catalog/BatchSongBar.jsx';
 import ActionCircleButton from './catalog/ActionCircleButton.jsx';
 
@@ -165,65 +166,93 @@ export default function PlayHistoryView({
     }
   };
 
+  const leadCover = resolveCoverUrl(
+    activeTab === 'artists' ? artistHistory[0]?.coverUrl
+      : activeTab === 'collections' ? collectionHistory[0]?.coverUrl
+        : hydratedSongs[0]?.cover_url,
+  ) || '/placeholder-album.svg';
+
+  const tabsHeader = (
+    <div className="discover-pills" role="tablist" aria-label={t('播放历史分类')}>
+      {TABS.map((tab) => {
+        const active = activeTab === tab.key;
+        const count = tabCounts[tab.key];
+        return (
+          <button
+            key={tab.key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={`discover-pill ${active ? 'is-active' : ''}`}
+            onClick={() => setActiveTab(tab.key)}
+          >
+            <span>{t(tab.label)}</span>
+            {count > 0 && <span className="discover-pill__count">{count}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const topbarActions = (activeTab === 'songs' && hydratedSongs.length > 0) || tabCounts[activeTab] > 0 ? (
+    <>
+      {activeTab === 'songs' && hydratedSongs.length > 0 && (
+        <ActionCircleButton
+          icon={CheckSquare}
+          label={isSelecting ? t('退出多选') : t('多选')}
+          active={isSelecting}
+          pressed={isSelecting}
+          onClick={() => {
+            setIsSelecting((prev) => !prev);
+            setSelectedIds(new Set());
+          }}
+        />
+      )}
+      {tabCounts[activeTab] > 0 && (
+        <button type="button" className="play-history-page__clear" onClick={handleClearCurrentTab}
+          disabled={activeTab !== 'queues' && (saving || revision === null)}>
+          <Trash2 size={14} aria-hidden="true" />
+          <span>{t('清空历史')}</span>
+        </button>
+      )}
+    </>
+  ) : null;
+
   return (
-    <div className="app-page play-history-page pb-24">
-      <PageBackButton className="mb-4" onClick={onBack} />
-      <header className="discover-subpage-header">
-        <h1 className="text-3xl sm:text-4xl font-bold text-[var(--ink)]">{t('播放历史')}</h1>
-        <div className="discover-subpage-header__actions">
-          {activeTab === 'songs' && hydratedSongs.length > 0 && (
-            <div className="action-btn-group">
-              <ActionCircleButton
-                icon={CheckSquare}
-                label={isSelecting ? t('退出多选') : t('多选')}
-                active={isSelecting}
-                pressed={isSelecting}
-                onClick={() => {
-                  setIsSelecting((prev) => !prev);
-                  setSelectedIds(new Set());
-                }}
-              />
-              <ActionCircleButton
-                label={t('播放全部')}
-                disabled={playableSongs.length === 0}
-                onClick={() => playSong(playableSongs[0], playableSongs)}
-              >
-                <Play size={16} fill="currentColor" className="ml-0.5" aria-hidden="true" />
-              </ActionCircleButton>
-            </div>
-          )}
-          {tabCounts[activeTab] > 0 && (
-            <button type="button" className="play-history-page__clear" onClick={handleClearCurrentTab}
-              disabled={activeTab !== 'queues' && (saving || revision === null)}>
-              <Trash2 size={14} aria-hidden="true" />
-              <span>{t('清空历史')}</span>
-            </button>
-          )}
-        </div>
-      </header>
-
-      <div className="discover-pills mb-6" role="tablist" aria-label={t('播放历史分类')}>
-        {TABS.map((tab) => {
-          const active = activeTab === tab.key;
-          const count = tabCounts[tab.key];
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`discover-pill ${active ? 'is-active' : ''}`}
-              onClick={() => setActiveTab(tab.key)}
-            >
-              <span>{t(tab.label)}</span>
-              {count > 0 && <span className="discover-pill__count">{count}</span>}
-            </button>
-          );
-        })}
-      </div>
-
+    <CollectionDetailPage
+      className="play-history-page"
+      title={t('播放历史')}
+      meta={tabCounts[activeTab] > 0 ? t('共 {p0} 项', { p0: tabCounts[activeTab] }) : undefined}
+      onBack={onBack}
+      topRight={topbarActions}
+      cover={(
+        <LazyImage
+          src={leadCover}
+          fallback="/placeholder-album.svg"
+          alt={t('播放历史')}
+          className="h-full w-full object-cover"
+        />
+      )}
+      actions={activeTab === 'songs' && hydratedSongs.length > 0 ? (
+        <button
+          type="button"
+          className="detail-circle-btn detail-circle-btn--primary"
+          disabled={playableSongs.length === 0}
+          onClick={() => playSong(playableSongs[0], playableSongs)}
+          title={t('播放全部')}
+          aria-label={t('播放全部')}
+        >
+          <Play size={21} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+        </button>
+      ) : null}
+      mainHeader={tabsHeader}
+    >
       {activeTab !== 'queues' && loading && !tabCounts[activeTab] && (
-        <p className="play-history-page__empty" role="status">{t('正在加载…')}</p>
+        <CatalogSkeleton
+          type={activeTab === 'artists' ? 'artists' : activeTab === 'collections' ? 'albums' : 'songs'}
+          overview={false}
+          trackGridClassName="track-list track-list--detail full-song-list"
+        />
       )}
       {activeTab !== 'queues' && failed && !loading && (
         <p className="mb-4" role="status">
@@ -310,7 +339,7 @@ export default function PlayHistoryView({
                   onClick={() => useUIStore.getState().openArtistDrawer(artist)}
                 >
                   <span className="history-entity-row__cover history-entity-row__cover--round">
-                    <LazyImage src={artist.coverUrl || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" />
+                    <LazyImage src={resolveCoverUrl(artist.coverUrl) || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" className="h-full w-full object-cover" />
                   </span>
                   <span className="history-entity-row__copy">
                     <strong>{localizeUnknownArtist(artist.name)}</strong>
@@ -349,7 +378,7 @@ export default function PlayHistoryView({
                   onClick={() => handleOpenCollection(entry)}
                 >
                   <span className="history-entity-row__cover">
-                    <LazyImage src={entry.coverUrl || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" />
+                    <LazyImage src={resolveCoverUrl(entry.coverUrl) || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" className="h-full w-full object-cover" />
                   </span>
                   <span className="history-entity-row__copy">
                     <strong>{entry.playlistKind === 'favorite' ? t('我的收藏') : entry.title}</strong>
@@ -385,7 +414,7 @@ export default function PlayHistoryView({
                 <div className="flex items-center gap-2 min-w-0">
                   <ListMusic size={17} className="text-[var(--accent)] shrink-0" aria-hidden="true" />
                   <strong className="truncate">{t('当前播放队列')}</strong>
-                  <span className="text-xs text-[var(--muted)]">{t('{p0} 首歌曲', { p0: currentQueue.length })}</span>
+                  <span className="text-xs text-[var(--muted)] tabular-nums">{t('{p0} 首歌曲', { p0: currentQueue.length })}</span>
                 </div>
                 <button
                   type="button"
@@ -416,7 +445,7 @@ export default function PlayHistoryView({
                       <strong className="block truncate text-sm text-[var(--ink)]">
                         {snapshot.label || localizeUnknownTitle(snapshot.currentSongTitle || snapshot.songs?.[0]?.title)}
                       </strong>
-                      <span className="text-xs text-[var(--muted)]">
+                      <span className="text-xs text-[var(--muted)] tabular-nums">
                         {t('{p0} 首歌曲', { p0: snapshot.songs?.length || 0 })} · {formatRelativeTime(snapshot.savedAt)}
                       </span>
                     </div>
@@ -454,6 +483,6 @@ export default function PlayHistoryView({
           )}
         </div>
       )}
-    </div>
+    </CollectionDetailPage>
   );
 }

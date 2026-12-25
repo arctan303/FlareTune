@@ -87,7 +87,7 @@ export default function UserImageEditor({
             <span>{t('移除封面')}</span>
           </button>
         )}
-        {error && <p role="alert" className="mt-1 text-center text-xs font-medium text-red-400">{t(error)}</p>}
+        {error && <p role="alert" className="mt-1 text-center text-xs font-medium text-[var(--danger)]">{t(error)}</p>}
         {file && (
           <ImageCropDialog
             key={`${owner}:${targetId}`}
@@ -112,13 +112,13 @@ export default function UserImageEditor({
           <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e => { setFile(e.target.files?.[0] || null); e.target.value = ''; }} />
         </label>
         {slot?.url && (
-          <button type="button" className={`inline-flex items-center gap-1 rounded-xl text-red-500 hover:text-red-600 hover:bg-red-500/10 transition-colors font-medium cursor-pointer ${isCompact ? 'px-2.5 py-1.5 text-xs' : 'min-h-11 px-3 text-sm'}`} disabled={busy} onClick={remove}>
+          <button type="button" className={`inline-flex items-center gap-1 rounded-xl text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] transition-colors font-medium cursor-pointer ${isCompact ? 'px-2.5 py-1.5 text-xs' : 'min-h-11 px-3 text-sm'}`} disabled={busy} onClick={remove}>
             <Trash2 size={isCompact ? 12 : 14} className="shrink-0" />
             <span>{t('移除图片')}</span>
           </button>
         )}
       </div>
-      {error && <p role="alert" className={`text-xs text-red-500 ${isCompact ? 'text-center' : ''}`}>{t(error)}</p>}
+      {error && <p role="alert" className={`text-xs text-[var(--danger)] ${isCompact ? 'text-center' : ''}`}>{t(error)}</p>}
       {file && <ImageCropDialog key={`${owner}:${targetId}`} file={file} purpose={purpose} onSave={save} onClose={() => setFile(null)} />}
     </div>
   );

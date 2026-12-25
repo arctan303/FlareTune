@@ -18,6 +18,7 @@
 .paper-classic-player .classic-controls__time {
   color: rgba(255, 255, 255, 0.68);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 3. 控制图标与主播放按钮：舒适下调 65% 明度, Hover 升至 85% */

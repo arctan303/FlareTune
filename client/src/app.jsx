@@ -12,12 +12,13 @@ import PlayerBar from './components/PlayerBar.jsx';
 import FullscreenPlayerSurface from './components/FullscreenPlayerSurface.jsx';
 import { createRetryablePlayerImport } from './utils/retryablePlayerImport.js';
 import AddToPlaylistModal from './components/AddToPlaylistModal.jsx';
+import KeyboardShortcutsModal from './components/KeyboardShortcutsModal.jsx';
 import QuickSongEditDialog from './components/QuickSongEditDialog.jsx';
 import { publishSongUpdate } from './utils/quickSongEditPatch.js';
 import { useCatalogIdentitySync } from './hooks/useCatalogIdentitySync.js';
 import { useSourceAvailabilitySync } from './hooks/useSourceAvailabilitySync.js';
 import { usePlayerStore } from './store/usePlayerStore';
-import { useUIStore, showToast } from './store/useUIStore';
+import { useUIStore, showToast, dismissToast } from './store/useUIStore';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerContext } from './hooks/usePlayerContext';
 import { useAudioEngine } from './hooks/useAudioEngine';
@@ -118,8 +119,9 @@ export default function App({ validatedSession }) {
         setVolume: state.setVolume,
     })));
 
-    const { toastMessage, isDarkMode, setIsDarkMode, isFullScreen, setIsFullScreen, isPlaylistOpen, setIsPlaylistOpen, isAccountPlaylistOpen, isArtistDrawerOpen, setIsArtistDrawerOpen, activeArtistData, isAddToPlaylistOpen, quickSongEditId, isViewingPlaylist, closeViewingPlaylist, visualMotionPhase } = useUIStore(useShallow((state) => ({
+    const { toastMessage, toastAction, isDarkMode, setIsDarkMode, isFullScreen, setIsFullScreen, isPlaylistOpen, setIsPlaylistOpen, isAccountPlaylistOpen, isArtistDrawerOpen, setIsArtistDrawerOpen, activeArtistData, isAddToPlaylistOpen, quickSongEditId, isViewingPlaylist, closeViewingPlaylist, visualMotionPhase } = useUIStore(useShallow((state) => ({
         toastMessage: state.toastMessage,
+        toastAction: state.toastAction,
         isDarkMode: state.isDarkMode,
         setIsDarkMode: state.setIsDarkMode,
         isFullScreen: state.isFullScreen,
@@ -581,6 +583,12 @@ export default function App({ validatedSession }) {
         void toggleFavorite(song);
     }, [toggleFavorite]);
 
+    const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
+
+    const handleToggleShortcutsHelp = React.useCallback(() => {
+        setIsShortcutsHelpOpen((prev) => !prev);
+    }, []);
+
     useGlobalKeyboardShortcuts({ 
         togglePlay, 
         isPlaying, 
@@ -593,6 +601,7 @@ export default function App({ validatedSession }) {
         onOpenSearch: handleOpenSearch,
         onToggleLyrics: handleToggleLyricsView,
         onToggleFavorite: handleToggleFavoriteShortcut,
+        onToggleShortcutsHelp: handleToggleShortcutsHelp,
     });
 
     useMediaSession({ 
@@ -758,9 +767,26 @@ export default function App({ validatedSession }) {
                 crossOrigin="anonymous"
                 src={playbackSessionReady ? (currentSong?.audio_url || undefined) : undefined}
             />
+            <KeyboardShortcutsModal
+                isOpen={isShortcutsHelpOpen}
+                onClose={() => setIsShortcutsHelpOpen(false)}
+            />
             <div role="status" aria-live="polite" className={`fixed top-20 left-1/2 transform -translate-x-1/2 z-[9999] transition-all duration-300 ${toastMessage ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3 pointer-events-none'}`}>
                 <div className="theme-toast flex items-center gap-3 px-6 py-3">
                     <span>{toastMessage || lastToastRef.current}</span>
+                    {toastMessage && toastAction && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const action = toastAction;
+                                dismissToast();
+                                void action.onAction?.();
+                            }}
+                            className="shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)]/15 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                        >
+                            {toastAction.label}
+                        </button>
+                    )}
                 </div>
             </div>
             </div>

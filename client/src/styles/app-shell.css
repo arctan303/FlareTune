@@ -5,7 +5,7 @@
 :root {
   --app-sidebar-width: 260px;
   --app-sidebar-center-shift: 130px;
-  --app-page-inline: clamp(28px, 3.4vw, 52px);
+  --app-page-inline: clamp(24px, 3vw, 48px);
 }
 
 .app-workspace {
@@ -286,6 +286,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 .sidebar-mini-player__track span {
   color: var(--muted);
   font-size: 12px;
+  font-weight: 500;
   line-height: 16px;
 }
 
@@ -316,7 +317,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 32px;
+  width: 44px;
   height: 44px;
 }
 
@@ -522,7 +523,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 }
 
 .app-page {
-  padding-top: 42px;
+  padding-top: var(--space-10);
   animation: app-page-enter 180ms ease-out both;
 }
 
@@ -682,7 +683,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 .editorial-grid {
   position: relative;
   margin-inline-end: calc(-1 * var(--app-page-inline));
-  --editorial-gap: 28px;
+  --editorial-gap: var(--space-6);
   --editorial-card-width: 430px;
 }
 
@@ -1098,6 +1099,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
   background: var(--surface-raised);
   font-size: 12px;
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
 .play-history-page__clear {
@@ -1125,7 +1127,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
   grid-template-columns: repeat(var(--history-columns), minmax(0, 1fr));
   grid-template-rows: repeat(var(--history-rows), minmax(0, auto));
   grid-auto-flow: column;
-  gap: 6px 24px;
+  gap: var(--space-2) var(--space-6);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1134,10 +1136,10 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 .play-history-page__row {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--space-3);
   min-width: 0;
-  min-height: 86px;
-  padding: 8px 10px 8px 16px;
+  min-height: 64px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid transparent;
   border-radius: var(--radius-card);
   transition: background 180ms ease, border-color 180ms ease;
@@ -1167,7 +1169,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 .play-history-page__song {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--space-3);
   min-width: 0;
   flex: 1;
   text-align: left;
@@ -1177,8 +1179,8 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 .play-history-page__cover {
   position: relative;
   display: block;
-  width: 54px;
-  height: 54px;
+  width: 48px;
+  height: 48px;
   flex: none;
   overflow: hidden;
   border-radius: var(--radius-control);
@@ -1192,8 +1194,8 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 .play-history-page__song-copy strong,
 .play-history-page__song-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .play-history-page__song-copy strong { color: var(--ink); font-size: 15px; }
-.play-history-page__song-copy span { color: var(--muted); font-size: 13px; }
-.play-history-page__song-copy .play-history-page__song-time { font-size: 11px; }
+.play-history-page__song-copy span { color: var(--muted); font-size: 13px; font-weight: 500; }
+.play-history-page__song-copy .play-history-page__song-time { font-size: 11px; font-variant-numeric: tabular-nums; }
 .play-history-page__more { width: 44px; height: 44px; display: grid; place-items: center; flex: none; border-radius: var(--radius-control); color: var(--muted); transition: color 180ms ease, background 180ms ease; }
 .play-history-page__more:hover,
 .play-history-page__more:focus-visible,
@@ -1343,8 +1345,9 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 .editorial-card__copy > span:last-child {
   max-width: 100%;
   overflow: hidden;
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.88);
   font-size: 13px;
+  font-weight: 500;
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1354,7 +1357,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.90);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -1566,19 +1569,11 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
   gap: 8px;
 }
 
-.detail-list-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
 .home-track-grid,
 .full-song-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
-  gap: 6px 24px;
+  gap: var(--space-2) var(--space-6);
   max-width: 1600px;
 }
 
@@ -1591,8 +1586,8 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 
 .home-track-grid .track-row,
 .full-song-grid .track-row {
-  min-height: 60px;
-  padding: 6px 8px;
+  min-height: 64px;
+  padding: var(--space-2) var(--space-3);
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -1646,7 +1641,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 
 .song-column-shelf__column {
   display: grid;
-  grid-auto-rows: minmax(80px, auto);
+  grid-auto-rows: minmax(64px, auto);
   align-content: start;
   min-width: 0;
   flex: 0 0 var(--song-column-width);
@@ -1659,8 +1654,8 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 }
 
 .song-column-shelf .track-row {
-  min-height: 72px;
-  padding: 6px 8px;
+  min-height: 64px;
+  padding: var(--space-2) var(--space-3);
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -1775,7 +1770,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
 }
 
 .search-page__bar {
-  margin: 0 0 38px;
+  margin: 0 0 var(--space-10);
 }
 
 .library-page .all-playlists-view {
@@ -2001,7 +1996,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
   :root {
     --app-sidebar-width: 0px;
     --app-sidebar-center-shift: 0px;
-    --app-page-inline: 18px;
+    --app-page-inline: 16px;
   }
 
   .app-main {
@@ -2090,7 +2085,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
   }
 
   .editorial-grid {
-    gap: 14px;
+    gap: var(--space-4);
   }
 
   .editorial-card {
@@ -2118,7 +2113,7 @@ html:not(.dark) .music-shell:has(.retained-page:not([hidden]) > .home-overview) 
   }
 
   .app-content-section {
-    margin-top: 38px;
+    margin-top: var(--space-10);
   }
 
   .app-section-heading {

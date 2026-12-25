@@ -335,9 +335,10 @@ export default function LyricsScroller({
                     data-no-swipe
                 >
                     {isLyricsLoading ? (
-                        <div className="classic-lyrics__loading absolute inset-0 flex flex-col items-center justify-center pt-20">
-                            <div className="classic-lyrics__spinner w-10 h-10 border-[3px] border-white/10 border-t-white/80 rounded-full animate-spin mb-6"></div>
-                            <div className="flex flex-col items-center space-y-3">
+                        <div className="classic-lyrics__loading absolute inset-0 flex flex-col items-center justify-center pt-20" role="status" aria-live="polite">
+                            <div className="classic-lyrics__spinner w-10 h-10 border-[3px] border-white/10 border-t-white/80 rounded-full animate-spin mb-5"></div>
+                            <p className="mb-4 text-sm font-medium text-white/65">{t("正在加载歌词…")}</p>
+                            <div className="flex flex-col items-center space-y-3" aria-hidden="true">
                                 <div className="classic-lyrics__skeleton h-4 w-48 bg-white/10 rounded-full overflow-hidden relative">
                                     <div className="classic-lyrics__loading-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent w-[200%] animate-[shimmer_1.5s_infinite] -translate-x-full"></div>
                                 </div>
@@ -345,6 +346,10 @@ export default function LyricsScroller({
                                     <div className="classic-lyrics__loading-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent w-[200%] animate-[shimmer_1.5s_infinite] -translate-x-full" style={{animationDelay: '0.2s'}}></div>
                                 </div>
                             </div>
+                        </div>
+                    ) : lyrics.length === 0 ? (
+                        <div className="classic-lyrics__empty min-h-full flex flex-col items-center justify-center py-12 px-6 text-center" role="status" aria-live="polite">
+                            <p className="classic-lyrics__text classic-lyrics__text--primary text-2xl md:text-3xl font-sans font-semibold text-white/60">{t("暂无歌词")}</p>
                         </div>
                     ) : (
                         <div className={`classic-lyrics__lines ${lyrics.length <= 1 ? 'min-h-full flex flex-col justify-center items-center py-12' : 'pt-[40vh] pb-[46vh] space-y-4 md:space-y-5'}`}>
@@ -594,7 +599,7 @@ export default function LyricsScroller({
                                     className="absolute inset-0 opacity-0 cursor-pointer"
                                 />
 
-                                <span className="text-[10px] font-mono font-medium text-white/75 select-none tracking-tight w-5 text-right">
+                                <span className="text-[10px] font-mono tabular-nums font-medium text-white/75 select-none tracking-tight w-5 text-right">
                                     {Math.round(targetVolume * 100)}
                                 </span>
                             </div>

@@ -107,6 +107,7 @@ export function TrackRow({
     const isSearchMode = onPlay !== undefined || onToggleBulkSelection !== undefined || query !== undefined
         || navIndex !== undefined || onOpenArtist !== undefined || onOpenAlbum !== undefined || onFilterArtist !== undefined;
     const isDetail = variant === 'detail';
+    const isCompact = variant === 'compact';
     const active = usePageActivity();
     const availability = useEffectiveAvailability(song);
     const isBuffering = usePlayerStore((state) => state.isBuffering);
@@ -197,7 +198,7 @@ export function TrackRow({
             data-search-nav-index={navIndex}
             title={unavailableReason || undefined}
             style={isExiting ? { maxHeight: 0, opacity: 0, transform: 'translateX(-24px)', overflow: 'hidden', transition: 'all 260ms cubic-bezier(0.16, 1, 0.3, 1)' } : undefined}
-            className={`track-row group relative flex items-center ${isSearchMode ? 'gap-4' : 'gap-3.5'} ${playable || isSelecting ? 'cursor-pointer' : 'cursor-default'} ${playable ? '' : 'opacity-55'} ${isCurrent ? 'is-current' : ''} ${isSelected && !isSearchMode ? 'is-selected' : ''} ${menuOpen ? 'is-menu-open z-30' : ''} ${isActiveNav ? 'is-active-nav' : ''}`}
+            className={`track-row${isCompact ? ' track-row--compact' : ''} group relative flex items-center gap-3 ${playable || isSelecting ? 'cursor-pointer' : 'cursor-default'} ${playable ? '' : 'opacity-55'} ${isCurrent ? 'is-current' : ''} ${isSelected && !isSearchMode ? 'is-selected' : ''} ${menuOpen ? 'is-menu-open z-30' : ''} ${isActiveNav ? 'is-active-nav' : ''}`}
         >
             <button
                 type="button"
@@ -219,7 +220,7 @@ export function TrackRow({
             ) : isDetail && !isSelecting && index != null ? (
                 <span className="track-row__number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
             ) : null}
-            <div className={`track-row__cover relative ${isDetail ? 'h-[52px] w-[52px]' : 'h-14 w-14'} flex-shrink-0 overflow-hidden${isSearchMode ? ' rounded-lg' : ''}`}>
+            <div className={`track-row__cover relative ${isDetail || isCompact ? 'h-12 w-12' : 'h-14 w-14'} flex-shrink-0 overflow-hidden${isSearchMode ? ' rounded-lg' : ''}`}>
                 <LazyImage
                     src={song.cover_url || '/placeholder-album.svg'}
                     alt={displayTitle ? t('{p0} - {p1} 专辑封面', { p0: displayTitle, p1: artistLabel }) : t('专辑封面')}
@@ -294,14 +295,6 @@ export function TrackRow({
                                 <span className="track-row__album truncate">{album}</span>
                             </>
                         )}
-                        {showPlayCount && song.play_count != null && song.play_count > 0 && (
-                            <>
-                                <span className="mx-2 opacity-50 text-[10px]">•</span>
-                                <span className="shrink-0 px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-full bg-[color-mix(in_srgb,var(--accent)_12%,var(--surface))] text-[var(--accent)] border border-[color-mix(in_srgb,var(--accent)_20%,transparent)]">
-                                    {formatPlayCount(song.play_count)}
-                                </span>
-                            </>
-                        )}
                     </div>
                 ) : (
                     <div className="flex items-center gap-1.5 mt-1 truncate">
@@ -313,8 +306,8 @@ export function TrackRow({
                 )}
             </div>
             <div className={`track-row__actions ${isSearchMode || !isDetail ? 'relative z-10' : ''} flex items-center justify-end gap-2`}>
-                {!isSearchMode && showPlayCount && song.play_count != null && song.play_count > 0 && !isDetail ? (
-                    <span className="track-row__duration shrink-0 font-mono text-xs text-[var(--muted)]">
+                {!isSearchMode && showPlayCount && song.play_count != null && song.play_count > 0 ? (
+                    <span className="track-row__play-count shrink-0">
                         {formatPlayCount(song.play_count)}
                     </span>
                 ) : hasDuration ? (
@@ -345,7 +338,7 @@ export function TrackRow({
                             }}
                             aria-haspopup="menu"
                             aria-expanded={menuOpen}
-                            className={`track-row__action ${isSearchMode ? '' : 'opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity'} ${menuOpen ? 'text-[var(--accent-strong)] !opacity-100' : ''}`}
+                            className={`track-row__action ${menuOpen ? 'text-[var(--accent-strong)] !opacity-100' : ''}`}
                             title={t(isSearchMode ? '更多操作' : '歌曲选项')}
                             aria-label={t(isSearchMode ? '更多操作：{p0}' : '歌曲选项：{p0}', { p0: displayTitle })}
                         >
@@ -372,7 +365,7 @@ export function TrackRow({
         </div>
     );
 
-    return <LazyItem height={isDetail ? 64 : 72} navIndex={navIndex}>{row}</LazyItem>;
+    return <LazyItem height={isCompact ? 56 : 64} navIndex={navIndex}>{row}</LazyItem>;
 }
 
 export default TrackRow;

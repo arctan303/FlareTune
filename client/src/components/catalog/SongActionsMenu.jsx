@@ -68,7 +68,7 @@ export default function SongActionsMenu({
           disabled={isLikePending}
           onClick={toggleLiked}
         >
-          <Star size={17} fill={isLiked ? 'currentColor' : 'none'} aria-hidden="true" />
+          <Star size={16} fill={isLiked ? 'currentColor' : 'none'} aria-hidden="true" />
           <span>{isLiked ? t('已收藏') : t('加入收藏')}</span>
         </button>
       )}
@@ -98,10 +98,13 @@ export default function SongActionsMenu({
         />
       </TrackMenuGroup>
       {onRemove && (
-        <button type="button" role="menuitem" className="track-row__menu-item text-[var(--danger)]" onClick={run(onRemove)}>
-          <Trash2 size={16} aria-hidden="true" />
-          <span>{removeLabel}</span>
-        </button>
+        <>
+          <div role="separator" className="my-1 border-t border-[var(--line)]" />
+          <button type="button" role="menuitem" className="track-row__menu-item text-[var(--danger)]" onClick={run(onRemove)}>
+            <Trash2 size={16} aria-hidden="true" />
+            <span>{removeLabel}</span>
+          </button>
+        </>
       )}
     </FloatingTrackMenu>
   );

@@ -139,15 +139,32 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
       meta={[sourceLabel(album.source), album.year, t('{p0} 首歌曲', { p0: songs.length })].filter(Boolean).join(' · ')}
       onBack={onBack}
       topRight={
-        <CatalogDetailMenu key={menuKey} session={session} libraryRef={libraryRef}
-          extraItems={[
-            firstPlayableSong && { key: 'play', label: t('播放全部'), icon: Play, onClick: handlePlayAll },
-            firstPlayableSong && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
-            songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(songs, e, playbackOptions) },
-            songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: (e) => onAddToPlaylist(songs, e) },
-            artistTarget && { key: 'artist', label: t('查看歌手'), icon: UserRound, onClick: openArtist },
-          ]}
-        />
+        <>
+          {songs.length > 0 && (
+            <ActionCircleButton
+              icon={CheckSquare}
+              label={isSelecting ? t('退出多选') : t('多选')}
+              active={isSelecting}
+              pressed={isSelecting}
+              onClick={() => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); }}
+            />
+          )}
+          <CatalogDetailMenu key={menuKey} session={session} libraryRef={libraryRef}
+            extraItems={[
+              firstPlayableSong && { key: 'play', label: isAlbumPlaying ? t('暂停') : t('播放全部'), icon: isAlbumPlaying ? Pause : Play, onClick: handlePrimaryPlay },
+              firstPlayableSong && { key: 'shuffle', label: t('随机播放'), icon: Shuffle, onClick: handleShuffle },
+              songs.length > 0 && {
+                key: 'select',
+                label: isSelecting ? t('退出多选') : t('多选'),
+                icon: CheckSquare,
+                onClick: () => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); },
+              },
+              songs.length > 0 && { key: 'enqueue', label: t('加入播放队列'), icon: ListPlus, onClick: (e) => enqueueWithFeedback(songs, e, playbackOptions) },
+              songs.length > 0 && onAddToPlaylist && { key: 'playlist', label: t('加入歌单'), icon: FolderPlus, onClick: (e) => onAddToPlaylist(songs, e) },
+              artistTarget && { key: 'artist', label: t('查看歌手'), icon: UserRound, onClick: openArtist },
+            ]}
+          />
+        </>
       }
       cover={<LazyImage src={resolveCoverUrl(album.coverUrl)} fallback="/placeholder-album.svg" alt={t("{p0} 专辑封面", { p0: (album.title) })} className="h-full w-full object-cover" />}
       actions={firstPlayableSong && (
@@ -179,17 +196,6 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
         <div role="status" className="app-inline-notice mb-4">
           <span>{t('部分音源暂不可用。')}</span>
           <button type="button" className="app-section-link" onClick={() => setRetry(value => value + 1)}>{t('重试')}</button>
-        </div>
-      )}
-      {songs.length > 0 && (
-        <div className="detail-list-actions">
-          <ActionCircleButton
-            icon={CheckSquare}
-            label={isSelecting ? t('退出多选') : t('多选')}
-            active={isSelecting}
-            pressed={isSelecting}
-            onClick={() => { setIsSelecting((prev) => !prev); setSelectedIds(new Set()); }}
-          />
         </div>
       )}
       {isSelecting && (
