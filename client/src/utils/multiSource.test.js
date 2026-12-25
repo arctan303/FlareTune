@@ -16,6 +16,7 @@ import {
   formatSearchSourceWarning,
 } from './musicSource.js';
 import { sourceLabel, shortSourceLabel, trackSourceLabel, identityDraft } from './catalogIdentity.js';
+import { setUiLanguage } from '../i18n/index.js';
 import { collectArtistSources, filterArtistCatalogBySource } from './artistSourceFilter.js';
 import { playlistSongView } from './playlistSongView.js';
 import { formatPath, parsePathname, parseAppLocation } from './navigation.js';
@@ -47,9 +48,12 @@ test('parseEntitySource and predicates handle local, youtube, legacy yt:, and ar
   assert.equal(isUnifiedArtistId('Plain Name'), false);
 });
 
-test('sourceLabel keeps full names while shortSourceLabel and trackSourceLabel use short data-stream labels', () => {
+test('sourceLabel keeps full names while shortSourceLabel and trackSourceLabel use short data-stream labels', async () => {
+  await setUiLanguage('zh');
   assert.equal(sourceLabel('youtube'), 'YouTube Music');
   assert.equal(sourceLabel('kugou'), '酷狗音乐');
+  await setUiLanguage('en');
+  assert.equal(sourceLabel('kugou'), 'KuGou Music');
   assert.equal(sourceLabel('mocksrc'), 'mocksrc');
   assert.equal(shortSourceLabel('local'), 'R2');
   assert.equal(shortSourceLabel('youtube'), 'YT');
@@ -90,7 +94,8 @@ test('mixed playlist and artist catalog filter across local, youtube, and mocksr
   assert.deepEqual(filtered.albums.map(a => a.id), ['alb_mocksrc_3']);
 });
 
-test('search warnings format and retain state for arbitrary external sources', () => {
+test('search warnings format and retain state for arbitrary external sources', async () => {
+  await setUiLanguage('zh');
   const mockUnavailable = { source: 'mocksrc', code: 'unavailable' };
   const mockRateLimited = { source: 'mocksrc', code: 'rate_limited' };
   const mockPartial = { source: 'mocksrc', code: 'rate_limited', reason: 'MOCKSRC_SEARCH_CONTINUATION_PARTIAL' };
