@@ -20,7 +20,14 @@ function fixture({ leakMedia = false } = {}) {
       return new Response('<html><head></head><body></body></html>', { headers: { 'Content-Type': 'text/html' } });
     }
     if (path === '/api/instance/status') {
-      return ok({ state: claimed ? 'ready' : 'setup_required', schemaVersion: claimed ? 1 : 0, targetVersion: 1 });
+      return ok({
+        state: claimed ? 'ready' : 'setup_required',
+        schemaVersion: claimed ? 2 : 0,
+        targetVersion: 2,
+        serverVersion: '1.1.0',
+        requiredDbVersion: '1.1.0',
+        minClientVersion: '1.1.0',
+      });
     }
     if (path === '/api/auth/setup' && method === 'POST') {
       if (claimed) return Response.json({ ok: false, error: 'CONFLICT' }, { status: 409 });

@@ -32,18 +32,11 @@ function insertTrack(db, {
   `).run(id, source, id, title, availability, sourceVerifiedAt, now, now);
 }
 
-test('0005_playback_checkpoint.sql applies cleanly on 0001..0004, is idempotent, cascades on account delete, and sync-state degrades before migration', async (t) => {
-  const db = createMemoryD1(t, { applyAll: false });
-  for (const name of ['0001_baseline.sql', '0002_browse_read_indexes.sql', '0003_sync_revisions.sql', '0004_track_loudness.sql']) {
-    for (const stmt of splitSqlStatements(readMigration(name))) db.sqlite.exec(stmt);
-  }
+test('flattened baseline initializes member_playback_checkpoint, exposes it via sync-state, and cascades on account delete', async (t) => {
+  const db = createMemoryD1(t);
   const now = '2026-12-09T00:00:00.000Z';
   db.sqlite.prepare(`INSERT INTO accounts (account_id, username, display_name, role, created_at, updated_at)
     VALUES ('acct_legacy', 'legacy', 'Legacy', 'member', ?, ?)`).run(now, now);
-
-  for (const stmt of splitSqlStatements(readMigration('0005_playback_checkpoint.sql'))) db.sqlite.exec(stmt);
-  // Idempotent reapply
-  for (const stmt of splitSqlStatements(readMigration('0005_playback_checkpoint.sql'))) db.sqlite.exec(stmt);
 
   db.sqlite.prepare(`INSERT INTO member_playback_checkpoint
     (account_id, track_id, position_sec, queue_track_ids_json, queue_index, device_id, device_label, revision, updated_at)

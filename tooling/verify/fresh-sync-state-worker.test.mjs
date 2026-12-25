@@ -32,24 +32,20 @@ function fixture(t) {
   return worker.getBindings('fresh-sync-state');
 }
 
-test('existing version-one D1 data can add sync revisions without a backfill or reset on reapply',
+test('flattened v1.1.0 baseline initializes sync revisions cleanly without pre-existing rows',
   { timeout: 45_000 }, async t => {
     const { DB: db } = await fixture(t);
-    const apply = name => db.batch(splitSqlStatements(readSql(name)).map(sql => db.prepare(sql)));
-    await apply('0001_baseline.sql');
-    await db.prepare(insertTrack).bind(tracks[0], tracks[0], 'Existing song', stamp, stamp).run();
+    await db.batch(splitSqlStatements(readSql('0001_baseline.sql')).map(sql => db.prepare(sql)));
     await db.prepare(`INSERT INTO accounts (account_id, username, display_name, role, created_at, updated_at)
       VALUES ('owner', 'owner', 'Owner', 'admin', ?, ?)`).bind(stamp, stamp).run();
+    assert.deepEqual(await readFreshSyncState(db, 'owner'), { catalogRevision: 1, libraryRevision: 0 });
+    await db.prepare(insertTrack).bind(tracks[0], tracks[0], 'Existing song', stamp, stamp).run();
     await db.prepare(`INSERT INTO member_playlists (id, account_id, name, created_at, updated_at)
       VALUES ('old_playlist', 'owner', 'Existing playlist', ?, ?)`).bind(stamp, stamp).run();
-    await apply('0003_sync_revisions.sql');
-    assert.deepEqual(await readFreshSyncState(db, 'owner'), { catalogRevision: 1, libraryRevision: 0 });
-    assert.equal(await db.prepare('SELECT title FROM tracks WHERE id = ?').bind(tracks[0]).first('title'), 'Existing song');
-    assert.equal(await db.prepare("SELECT name FROM member_playlists WHERE id = 'old_playlist'").first('name'), 'Existing playlist');
+    assert.deepEqual(await readFreshSyncState(db, 'owner'), { catalogRevision: 2, libraryRevision: 1 });
     await db.prepare('UPDATE tracks SET title = ? WHERE id = ?').bind('Renamed song', tracks[0]).run();
     await db.prepare("UPDATE member_playlists SET name = ? WHERE id = 'old_playlist'").bind('Renamed playlist').run();
-    await apply('0003_sync_revisions.sql');
-    assert.deepEqual(await readFreshSyncState(db, 'owner'), { catalogRevision: 2, libraryRevision: 1 });
+    assert.deepEqual(await readFreshSyncState(db, 'owner'), { catalogRevision: 3, libraryRevision: 2 });
   });
 
 test('D1 sync revisions describe committed changes and read only shared state and the active account row',
@@ -79,11 +75,11 @@ test('D1 sync revisions describe committed changes and read only shared state an
       ]);
     }
 
-    assert.deepEqual(await state(owner), { catalogRevision: 2, libraryRevision: 0 });
+    assert.deepEqual(await state(owner), { catalogRevision: 1, libraryRevision: 0 });
     await Promise.all(tracks.map(id => addTrack(id).run()));
-    assert.deepEqual(await state(owner), { catalogRevision: 5, libraryRevision: 0 });
+    assert.deepEqual(await state(owner), { catalogRevision: 4, libraryRevision: 0 });
     await assert.rejects(db.batch([addTrack('rolled_back'), addTrack(tracks[0])]));
-    assert.deepEqual(await state(owner), { catalogRevision: 5, libraryRevision: 0 });
+    assert.deepEqual(await state(owner), { catalogRevision: 4, libraryRevision: 0 });
     assert.equal(await sql('SELECT id FROM tracks WHERE id = ?', 'rolled_back').first(), null);
 
     const coldExternal = 'trk_youtube_temp';
@@ -92,13 +88,13 @@ test('D1 sync revisions describe committed changes and read only shared state an
     await sql(`INSERT INTO lyric_records (track_id, status, updated_at) VALUES (?, 'not_found', ?)`, coldExternal, stamp).run();
     await sql(`INSERT INTO member_play_events (account_id, event_id, track_id, played_at, received_at)
       VALUES ('owner', 'play_event', ?, ?, ?)`, tracks[0], stamp, stamp).run();
-    assert.deepEqual(await state(owner), { catalogRevision: 5, libraryRevision: 0 });
+    assert.deepEqual(await state(owner), { catalogRevision: 4, libraryRevision: 0 });
     await sql(`UPDATE tracks SET cataloged_at = ? WHERE id = ?`, stamp, coldExternal).run();
     await sql(`UPDATE tracks SET cataloged_at = ?, updated_at = ? WHERE id = ?`, stamp, expires, coldExternal).run();
-    assert.deepEqual(await state(owner), { catalogRevision: 6, libraryRevision: 0 });
+    assert.deepEqual(await state(owner), { catalogRevision: 5, libraryRevision: 0 });
     await sql(`UPDATE tracks SET cover_ref = ? WHERE id = ?`, 'cover/track.webp', tracks[1]).run();
     await sql(`DELETE FROM tracks WHERE id = ?`, coldExternal).run();
-    assert.deepEqual(await state(member), { catalogRevision: 8, libraryRevision: 0 });
+    assert.deepEqual(await state(member), { catalogRevision: 7, libraryRevision: 0 });
 
     const [owned, other] = await Promise.all([
       createAccountPlaylist(db, owner, { name: 'Owner list', trackIds: tracks, idempotencyKey: 'create_once' }),
@@ -146,12 +142,12 @@ test('D1 sync revisions describe committed changes and read only shared state an
     const pin = await put((request, url, ctx, respond) => handleFreshPersonalLibrary(request, url, ctx, null, respond),
       '/api/account/library', { action: 'add', item: { kind: 'artist', id: 'artist' } });
     assert.equal(pin.items.some(item => item.id === 'artist'), true);
-    assert.deepEqual(await state(owner), { catalogRevision: 9, libraryRevision: 6 });
+    assert.deepEqual(await state(owner), { catalogRevision: 8, libraryRevision: 6 });
     await sql(`UPDATE artists SET metadata_json = '{"artistPhotos":{"retryAfter":1000}}' WHERE id = 'artist'`).run();
-    assert.equal((await state(owner)).catalogRevision, 9);
+    assert.equal((await state(owner)).catalogRevision, 8);
     await sql(`UPDATE artists SET metadata_json = '{"artistPhotos":{"photo":{"ref":"portrait.webp"}}}' WHERE id = 'artist'`).run();
-    assert.deepEqual(await state(owner), { catalogRevision: 10, libraryRevision: 6 });
-    assert.deepEqual(await state(member), { catalogRevision: 10, libraryRevision: 1 });
+    assert.deepEqual(await state(owner), { catalogRevision: 9, libraryRevision: 6 });
+    assert.deepEqual(await state(member), { catalogRevision: 9, libraryRevision: 1 });
 
     const reads = [];
     const measured = {
@@ -165,20 +161,20 @@ test('D1 sync revisions describe committed changes and read only shared state an
         } };
       },
     };
-    assert.deepEqual(await readFreshSyncState(measured, 'owner'), { catalogRevision: 10, libraryRevision: 6 });
+    assert.deepEqual(await readFreshSyncState(measured, 'owner'), { catalogRevision: 9, libraryRevision: 6 });
     assert.deepEqual(reads, [2]);
     await updateAccountPlaylist(db, member, other.playlist.id, 'delete', { expectedRevision: 1 });
     assert.equal((await state(member)).libraryRevision, 2);
     await sql(`DELETE FROM accounts WHERE account_id = 'owner'`).run();
     assert.equal(await sql(`SELECT revision FROM member_library_sync WHERE account_id = 'owner'`).first(), null);
-    assert.deepEqual(await state(member), { catalogRevision: 10, libraryRevision: 2 });
+    assert.deepEqual(await state(member), { catalogRevision: 9, libraryRevision: 2 });
 
     const source = { enabled: true, epoch: 'fixture', status: 'ready', config: {}, secretsEnc: null, secretsIv: null };
     const updated = await saveExtensionRow({ db, env: {} }, { ...source, expectedRevision: 1, exists: true });
     assert.equal(updated.enabled, true);
-    assert.equal((await state(member)).catalogRevision, 11);
+    assert.equal((await state(member)).catalogRevision, 10);
     await assert.rejects(saveExtensionRow({ db, env: {} }, { ...source, expectedRevision: 1, exists: true }), { code: 'CONFLICT' });
     await sql(`DELETE FROM extensions WHERE id = 'youtube'`).run();
     await saveExtensionRow({ db, env: {} }, { ...source, exists: false });
-    assert.deepEqual(await state(member), { catalogRevision: 13, libraryRevision: 2 });
+    assert.deepEqual(await state(member), { catalogRevision: 12, libraryRevision: 2 });
   });

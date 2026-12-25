@@ -12,11 +12,11 @@ export class InstanceApiError extends Error {
   }
 }
 
-export async function instanceRequest(path, { method = 'GET', body, expectedAccountId, signal,
+export async function instanceRequest(path, { method = 'GET', body, expectedAccountId, headers: extraHeaders, signal,
   fetchImpl = runtimeFetch } = {}) {
   const url = `/api/${path}`;
   if (method === 'GET' && quotaRetryAt(url)) throw new InstanceApiError(503, D1_QUOTA_CODE);
-  const headers = buildAuthHeaders({ method, expectedAccountId });
+  const headers = { ...buildAuthHeaders({ method, expectedAccountId }), ...extraHeaders };
   let response;
   try {
     response = await fetchImpl(url, {
@@ -40,7 +40,10 @@ export async function instanceRequest(path, { method = 'GET', body, expectedAcco
     observeD1Quota(url, response, payload);
     const status = response.ok && payload?.ok === false && Number.isInteger(payload.code) && payload.code >= 400 && payload.code <= 599
       ? payload.code : response.status;
-    throw new InstanceApiError(status, typeof payload?.error === 'string' ? payload.error : 'request_failed');
+    const errorCode = typeof payload?.error === 'string'
+      ? payload.error
+      : (typeof payload?.error?.code === 'string' ? payload.error.code : 'request_failed');
+    throw new InstanceApiError(status, errorCode);
   }
   if (!Object.hasOwn(payload, 'data')) throw new InstanceApiError(response.status, 'invalid_response');
   return payload.data;
@@ -76,6 +79,17 @@ export async function getSession(fetchImpl) {
 }
 
 export const setupInstance = (body, fetchImpl) => instanceRequest('auth/setup', { method: 'POST', body, fetchImpl });
+export const getUpgradeStatus = (setupSecret, fetchImpl) => instanceRequest('instance/upgrade/status', {
+  method: 'GET',
+  headers: { 'X-FlareTune-Setup-Secret': setupSecret },
+  fetchImpl,
+});
+export const runUpgradeStepRequest = ({ setupSecret, step }, fetchImpl) => instanceRequest('instance/upgrade/step', {
+  method: 'POST',
+  headers: { 'X-FlareTune-Setup-Secret': setupSecret },
+  body: step ? { step } : {},
+  fetchImpl,
+});
 export const verifyMaintenanceSecret = (body, fetchImpl) => instanceRequest('instance/verify-maintenance', { method: 'POST', body, fetchImpl });
 export const runMaintenanceUpgrade = (body, fetchImpl) => instanceRequest('instance/upgrade', { method: 'POST', body, fetchImpl });
 export const runAdminMigration = (fetchImpl) => instanceRequest('admin/system/migration', {
@@ -103,6 +117,9 @@ export function messageForError(error, context = 'request') {
   if (context === 'setup') return error?.status === 403
     ? '初始化验证已失效，请重新验证密钥。'
     : '无法完成初始化。请检查管理员用户名和密码后重试。';
+  if (context === 'upgrade') return error?.status === 403
+    ? '初始化密钥不正确，请检查后重试。'
+    : '当前步骤未能完成，请重试或使用 FlareTune Manager 处理。';
   if (context === 'change') {
     if (error?.code === 'CURRENT_PASSWORD_INCORRECT') return '当前密码不正确。';
     if (error?.code === 'PASSWORD_REUSED') return '新密码不能与当前密码相同。';

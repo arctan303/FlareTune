@@ -148,3 +148,19 @@ test('publication conditions reject PRs, failed validation and cancelled runs', 
     assert.equal(permitted(options), false);
   }
 });
+
+test('release workflow builds, verifies, and uploads prebuilt Worker bundle, manifest, and checksum', () => {
+  const validateBundle = workflow.jobs.validate.steps.find((step) => step.name === 'Build and verify prebuilt Worker release bundle');
+  assert.ok(validateBundle, 'validate job must build and verify the prebuilt Worker bundle');
+  assert.match(validateBundle.run, /npm run release:bundle-worker/);
+  assert.match(validateBundle.run, /sha256sum -c/);
+  assert.match(validateBundle.run, /migrations\/0001_baseline\.sql/);
+  assert.match(validateBundle.run, /migrations\/1\.0\.4-to-1\.1\.0\.sql/);
+
+  const publishBundle = workflow.jobs.publish.steps.find((step) => step.name === 'Build prebuilt Worker release bundle');
+  assert.ok(publishBundle, 'publish job must build the prebuilt Worker bundle');
+  assert.match(publishBundle.run, /npm run release:bundle-worker/);
+
+  const createRelease = workflow.jobs.publish.steps.find((step) => step.name === 'Create GitHub Release');
+  assert.match(createRelease.run, /gh release create "\$RELEASE_TAG" "\$ARCHIVE" "\$MANIFEST" "\$CHECKSUM"/);
+});

@@ -514,6 +514,37 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
         provider_url: 'https://www.youtube.com/',
         html: '<iframe src="https://www.youtube.com/embed/' + id + '?feature=oembed"></iframe>' });
     }
+    if (url.hostname === 'www.youtube.com' && url.pathname === '/sw.js_data') {
+      const deviceInfo = [];
+      deviceInfo[0] = 'en';
+      deviceInfo[1] = 'US';
+      deviceInfo[13] = 'CgtmaXh0dXJlVmlzaXQ%3D';
+      deviceInfo[16] = '2.20260101.00.00';
+      deviceInfo[17] = 'Windows';
+      deviceInfo[18] = '10.0';
+      return new Response(`)]}'\n${JSON.stringify([[null, null, [[deviceInfo], 'fixture-yt-key']]])}`, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if ((url.hostname === 'music.youtube.com' || url.hostname === 'youtubei.googleapis.com' || url.hostname === 'www.youtube.com')
+      && url.pathname === '/youtubei/v1/next') {
+      return Response.json({});
+    }
+    if ((url.hostname === 'music.youtube.com' || url.hostname === 'youtubei.googleapis.com' || url.hostname === 'www.youtube.com')
+      && url.pathname === '/youtubei/v1/player') {
+      return Response.json({
+        playabilityStatus: { status: 'OK' },
+        videoDetails: {
+          videoId: publicVideo,
+          title: 'Verified lyrics-only fixture',
+          author: 'Fixture Artist',
+          channelId: 'UCfixtureChannel0000001',
+          lengthSeconds: '213',
+          thumbnail: { thumbnails: [] },
+        },
+      });
+    }
     if (url.hostname === 'test.googlevideo.com' && url.pathname === '/media-fixture') {
       mediaCalls++;
       assert.equal(request.headers.get('Range'), 'bytes=0-3');
@@ -528,7 +559,14 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   const call = client(worker);
   const { DB, MEDIA_BUCKET, YTM_KV } = await worker.getBindings('fresh-install');
   assert.deepEqual(await inspect(await call('/api/instance/status'), 200),
-    { state: 'setup_required', schemaVersion: 0, targetVersion: 1 });
+    {
+      state: 'setup_required',
+      schemaVersion: 0,
+      targetVersion: 2,
+      serverVersion: '1.1.0',
+      requiredDbVersion: '1.1.0',
+      minClientVersion: '1.1.0',
+    });
   assert.equal(await DB.prepare("SELECT name FROM sqlite_schema WHERE name = 'accounts'").first(), null);
   const claims = await Promise.all(['owner', 'other-admin'].map(username =>
     call('/api/auth/setup', { method: 'POST', body: { setupSecret, username, password: adminPassword } })));
@@ -842,8 +880,9 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   assert.deepEqual([...new Uint8Array(await coverResponse.arrayBuffer())], [255, 216, 255, 224]);
   await inspect(await call('/api/auth/logout', { method: 'POST', session: member }), 200);
   await inspect(await call(url, { session: member }), 401);
-  assert.deepEqual((await inspect(await call('/api/auth/session', { headers: deviceHeaders }), 200)).offlineAccountState,
-    { accountId: member.data.user.accountId, state: 'reauthenticate' });
+  const loggedOut = await inspect(await call('/api/auth/session', { session: member }), 200);
+  assert.equal(loggedOut.authenticated, false);
+  assert.equal(loggedOut.offlineAccountState, undefined);
 
   const renewed = await signIn(call, 'listener', memberPassword);
   const change = (currentPassword, newPassword) => call('/api/auth/change-password', {

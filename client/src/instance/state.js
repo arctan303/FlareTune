@@ -1,5 +1,5 @@
 import { normalizeUiLanguage } from '../../../shared/uiLanguages.js';
-export const INSTANCE_STATES = new Set(['setup_required', 'ready', 'maintenance', 'recovery_required']);
+export const INSTANCE_STATES = new Set(['setup_required', 'upgrade_required', 'ready', 'maintenance', 'recovery_required']);
 
 export function normalizeInstanceStatus(value) {
   const state = value?.state;
@@ -8,6 +8,9 @@ export function normalizeInstanceStatus(value) {
     state,
     schemaVersion: Number.isSafeInteger(value.schemaVersion) ? value.schemaVersion : null,
     targetVersion: Number.isSafeInteger(value.targetVersion) ? value.targetVersion : null,
+    ...(typeof value.serverVersion === 'string' ? { serverVersion: value.serverVersion } : {}),
+    ...(typeof value.requiredDbVersion === 'string' ? { requiredDbVersion: value.requiredDbVersion } : {}),
+    ...(typeof value.minClientVersion === 'string' ? { minClientVersion: value.minClientVersion } : {}),
     phase: typeof value.phase === 'string' ? value.phase : null,
     ...(state === 'maintenance' && value.reason === 'system_update_running' ? { reason: 'system_update_running' } : {}),
   };
@@ -45,6 +48,7 @@ export function toShellAuthSession(session) {
 export function screenFor(status, session) {
   if (!status || status.state === 'unavailable') return 'unavailable';
   if (status.state === 'setup_required') return 'setup';
+  if (status.state === 'upgrade_required') return 'upgrade_required';
   if (status.state === 'maintenance') return 'maintenance';
   if (status.state === 'recovery_required') return 'instance_error';
   if (!session) return 'unavailable';

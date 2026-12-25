@@ -53,7 +53,7 @@ async function replaceAvatar(request, { db, env, accountId }, clear) {
   }
   const updated = await db.prepare('UPDATE accounts SET avatar_ref = ?, updated_at = ? WHERE account_id = ?')
     .bind(nextId, now, accountId).run();
-  if (updated?.meta?.changes !== 1) {
+  if (!(Number(updated?.meta?.changes) >= 1)) {
     if (!clear && bucket?.delete) await bucket.delete(objectKey(accountId, 'avatar', nextId)).catch(() => {});
     throw missing();
   }
@@ -81,7 +81,8 @@ async function replacePlaylistCover(request, { db, env, accountId }, playlistId,
   }
   const updated = await db.prepare(`UPDATE member_playlists SET cover_ref = ?, updated_at = ?
     WHERE id = ? AND account_id = ? AND kind = 'regular'`).bind(nextId, now, playlistId, accountId).run();
-  if (updated?.meta?.changes !== 1) {
+  // D1 meta.changes includes trigger updates (trg_library_sync_playlist_update).
+  if (!(Number(updated?.meta?.changes) >= 1)) {
     if (!clear && bucket?.delete) await bucket.delete(objectKey(accountId, 'playlist', nextId)).catch(() => {});
     throw new InstanceRequestError('playlist_not_found', 404, 'Playlist not found');
   }

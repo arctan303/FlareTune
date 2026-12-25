@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { normalizeSession, screenFor, toShellAuthSession, validLocalPassword } from './state.js';
 import {
-  changePassword, getInstanceStatus, getSession, login, logout, messageForError, setupInstance,
+  changePassword, getInstanceStatus, getSession, getUpgradeStatus, login, logout, messageForError,
+  runUpgradeStepRequest, setupInstance,
 } from './api.js';
 import { AUTH_SESSION_CHECK_FAILED_EVENT, AUTH_SESSION_INVALIDATED_EVENT, AUTH_SESSION_UPDATED_EVENT } from '../authNavigation.js';
 import { imageLoadRegistry } from '../utils/imageLoadRegistry.js';
@@ -116,6 +117,91 @@ export function SetupPage({ onComplete }) {
         <Field id="setup-password" label="密码" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} hint="至少 8 个字符。" />
         <Field id="setup-confirm" label="确认密码" type="password" autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)} />
         <button className="instance-primary" type="submit" disabled={busy} data-busy={busy ? 'true' : undefined}>{t(busy ? '请稍候…' : '初始化并创建管理员')}</button>
+      </form>
+    </Page>
+  );
+}
+
+const UPGRADE_STEP_LABELS = Object.freeze({
+  schema_and_groups: '结构与总歌手迁移',
+  backfill_media_refs: '回填头像与歌单封面',
+  clear_unmigrated_legacy_photos: '重置未搬迁的旧歌手写真',
+  drop_csrf_column: '移除旧会话字段',
+  finalize_version: '核验并切换至新版',
+});
+
+export function UpgradePage({ onComplete, onRefresh }) {
+  const [setupSecret, setSetupSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [upgradeState, setUpgradeState] = useState(null);
+  const errorRef = useRef(null);
+
+  const runSteps = async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      let current = await getUpgradeStatus(setupSecret);
+      setUpgradeState(current);
+      if (current.alreadyUpgraded || current.completed) {
+        setSetupSecret('');
+        onComplete();
+        return;
+      }
+      const total = current.steps?.length || 5;
+      for (let i = 0; i < total; i += 1) {
+        if (!current.nextStep) break;
+        current = await runUpgradeStepRequest({ setupSecret, step: current.nextStep });
+        setUpgradeState(current);
+        if (current.completed || current.alreadyUpgraded) {
+          setSetupSecret('');
+          onComplete();
+          return;
+        }
+      }
+    } catch (cause) {
+      setError(messageForError(cause, 'upgrade'));
+      queueMicrotask(() => errorRef.current?.focus());
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const steps = upgradeState?.steps ?? [];
+  const doneCount = steps.filter((item) => item.status === 'done').length;
+  const activeStepId = upgradeState?.nextStep;
+  const activeStepLabel = activeStepId ? (UPGRADE_STEP_LABELS[activeStepId] || activeStepId) : '';
+
+  return (
+    <Page
+      title="数据库需要升级"
+      description="当前服务端版本要求先完成数据库升级。请先备份 D1 数据库；推荐使用 FlareTune Manager 一键升级（可保留原有歌手写真），也可在下方输入初始化密钥分步完成（旧版歌手写真将重置并按需重新匹配）。"
+      footer={<button type="button" className="instance-link" onClick={onRefresh}>{t('刷新状态')}</button>}
+    >
+      <form onSubmit={runSteps} className="instance-form">
+        <StatusMessage error={error} errorRef={errorRef} />
+        <Field
+          id="upgrade-secret"
+          label="初始化密钥"
+          type="password"
+          autoComplete="off"
+          value={setupSecret}
+          onChange={(event) => setSetupSecret(event.target.value)}
+        />
+        {steps.length > 0 && activeStepLabel && (
+          <p className="instance-hint" role="status">
+            {t('步骤 {current}/{total}：{step}', {
+              current: Math.min(doneCount + 1, steps.length),
+              total: steps.length,
+              step: t(activeStepLabel),
+            })}
+          </p>
+        )}
+        <button className="instance-primary" type="submit" disabled={busy} data-busy={busy ? 'true' : undefined}>
+          {t(busy ? '正在升级…' : (steps.length > 0 ? '继续下一步' : '开始分步升级'))}
+        </button>
       </form>
     </Page>
   );
@@ -406,6 +492,8 @@ export default function InstanceGate({ App }) {
   if (current === 'unavailable') return <Page title="暂时无法连接" description="实例状态暂时无法确认。为保护数据，应用尚未打开。"><button className="instance-primary" type="button" onClick={refresh}>{t('重新检查')}</button></Page>;
   if (current === 'setup') return <SetupPage onComplete={() => setMode('setup_complete')} />;
   if (current === 'setup_complete') return <Page title="实例已准备好"><button className="instance-primary" type="button" onClick={refresh}>{t('前往登录')}</button></Page>;
+  if (current === 'upgrade_required') return <UpgradePage onComplete={() => setMode('upgrade_complete')} onRefresh={refresh} />;
+  if (current === 'upgrade_complete') return <Page title="数据库升级已完成" description="数据库已升级至最新版本，可以重新进入应用。"><button className="instance-primary" type="button" onClick={refresh}>{t('前往登录')}</button></Page>;
   if (current === 'maintenance') return <MaintenanceScreen onRefresh={refresh} />;
   if (current === 'instance_error') return <Page title="实例需要维护" description="当前实例暂时无法打开，请联系部署者检查实例状态。"><button className="instance-primary" type="button" onClick={refresh}>{t('重新检查')}</button></Page>;
   if (current === 'login') return <LoginPage onSuccess={handleLogin} />;

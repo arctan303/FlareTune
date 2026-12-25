@@ -81,17 +81,20 @@ test('0001_baseline.sql initializes clean schema, extensions, playlist count & p
   for (const required of [
     'ft_instance', 'instance_settings', 'extensions', 'audit_events',
     'accounts', 'account_credentials', 'account_sessions', 'account_google_links',
-    'google_oauth_states', 'subsonic_credentials', 'xiaomi_connections',
+    'google_oauth_states', 'subsonic_credentials',
     'ai_providers', 'ai_model_profiles',
-    'artists', 'albums', 'tracks', 'track_audio_properties', 'tracks_fts',
+    'artists', 'albums', 'artist_groups', 'artist_group_members', 'artist_groups_fts',
+    'tracks', 'track_audio_properties', 'tracks_fts',
     'catalog_upload_receipts',
     'member_playlists', 'member_playlist_items', 'member_library_refs',
     'member_play_events', 'member_track_plays', 'member_play_receipt_counts',
-    'member_play_event_ranges', 'lyric_records',
+    'lyric_records',
   ]) {
     assert.ok(tables.includes(required), `Missing table ${required}`);
   }
-  assert.equal(tables.includes('account_track_registrations'), false);
+  for (const retired of ['account_track_registrations', 'xiaomi_connections', 'offline_device_proofs', 'member_play_event_ranges']) {
+    assert.equal(tables.includes(retired), false, `Retired table ${retired} must not be in baseline`);
+  }
   const trackColumns = db.sqlite.prepare('PRAGMA table_info(tracks)').all().map(row => row.name);
   assert.ok(trackColumns.includes('cataloged_at'));
   assert.ok(trackColumns.includes('source_verified_at'));

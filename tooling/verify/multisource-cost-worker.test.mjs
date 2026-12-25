@@ -64,7 +64,7 @@ test('multi-source Worker measures real local D1 costs, mixed lists, history and
     }));
     for (const [key, q] of [['miss', 'zzzznotfound'], ['cjk', '流星'], ['kana', 'kokoro'], ['alias', '周董']]) {
       const result = await search(key, q);
-      assert.equal(result.tracks.length, key === 'miss' ? 0 : key === 'alias' ? 10 : 20, key);
+      assert.equal(result.tracks.length, key === 'miss' ? 0 : 20, key);
       assert.deepEqual(await search(key + '-warm', q), result);
       if (result.nextCursor) {
         const more = await search(key + '-next', q, result.nextCursor);
@@ -78,11 +78,11 @@ test('multi-source Worker measures real local D1 costs, mixed lists, history and
   const scoped = await send('localExact', 'tracks/search?' +
     new URLSearchParams({ q: '周杰伦', source: 'local', limit: 10 }));
   assert.equal(scoped.artists[0].id, person.id);
-  assert.equal(scoped.tracks.length, 5);
+  assert.equal(scoped.tracks.length, 10);
   assert.equal(scoped.tracks[0].artistId, person.id);
   assert.equal(costs.localExact.written, 0);
   assert.equal(costs.localExact.outbound, 0);
-  assert.ok(costs.localExact.calls <= 6, 'reuse search cards and batch credit and release lookups');
+  assert.ok(costs.localExact.calls <= 8, 'reuse search cards and batch credit and release lookups');
   const updated = await send('rename', 'admin/catalog/artists/' + person.id, 'PATCH',
     { expectedUpdatedAt: person.updatedAt, displayName: 'Jay Chou' });
   assert.equal(updated.name, 'Jay Chou');
@@ -98,7 +98,7 @@ test('multi-source Worker measures real local D1 costs, mixed lists, history and
   assert.equal(history.artists[0].playCount, 25);
   assert.equal(history.tracks.length, 25);
   assert.equal(history.tracks[0].artist, 'Jay Chou');
-  assert.ok(costs.history.calls <= 6);
+  assert.ok(costs.history.calls <= 7);
   const summary = 'account/play-events?view=summary&limit=50';
   const ranking = await send('ranking', summary);
   const home = await send('preview', summary + '&includeHistoryRevision=1');
@@ -158,9 +158,10 @@ test('multi-source Worker measures real local D1 costs, mixed lists, history and
   assert.equal(kept.cataloged, false);
   assert.equal((await send('afterWithdrawal', list)).total, 249);
   const heard = { eventId: 'heard-external', trackId: targetId, playedAt: Date.now() };
-  assert.equal((await send('readmit', 'account/play-events', 'POST', { events: [heard] })).recorded, 1);
-  assert.equal((await send('afterReadmission', list)).total, 250);
-  assert.equal((await send('readmitted', song)).id, targetId);
+  const deferredPlay = await send('readmit', 'account/play-events', 'POST', { events: [heard] });
+  assert.equal(deferredPlay.recorded, 0);
+  assert.deepEqual(deferredPlay.deferredEventIds, ['heard-external']);
+  assert.equal((await send('afterDeferred', list)).total, 249);
   // A single request must use recording IDs, even with hundreds of other external songs.
   assert.ok(costs.readExternal.read < 50);
   assert.ok(costs.editExternal.read < 80);

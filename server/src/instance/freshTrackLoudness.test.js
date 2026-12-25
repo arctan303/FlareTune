@@ -88,24 +88,13 @@ function createMemoryBucket(entries = {}) {
   };
 }
 
-test('0004_track_loudness.sql backfills tracks from track_audio_properties and updates catalog_sync trigger', (t) => {
-  const db = createMemoryD1(t, { applyAll: false });
-  for (const name of ['0001_baseline.sql', '0002_browse_read_indexes.sql', '0003_sync_revisions.sql']) {
-    for (const stmt of splitSqlStatements(readMigration(name))) db.sqlite.exec(stmt);
-  }
+test('v1.1.0 baseline includes track loudness columns and bumps catalog_sync on loudness update', (t) => {
+  const db = createMemoryD1(t);
   const now = '2026-12-09T00:00:00.000Z';
   db.sqlite.prepare(`
-    INSERT INTO tracks (id, source, source_id, recording_version, title, created_at, updated_at)
-    VALUES ('trk_loc_legacy', 'local', 'trk_loc_legacy', '"etag-legacy"', 'Legacy Track', ?, ?)
+    INSERT INTO tracks (id, source, source_id, recording_version, title, replaygain_track_db, replaygain_track_peak, created_at, updated_at)
+    VALUES ('trk_loc_legacy', 'local', 'trk_loc_legacy', '"etag-legacy"', 'Legacy Track', -7.25, 0.96, ?, ?)
   `).run(now, now);
-  db.sqlite.prepare(`
-    INSERT INTO track_audio_properties (track_id, replaygain_track_db, replaygain_track_peak, object_generation, updated_at)
-    VALUES ('trk_loc_legacy', -7.25, 0.96, '"etag-legacy"', ?)
-  `).run(now);
-
-  for (const stmt of splitSqlStatements(readMigration('0004_track_loudness.sql'))) {
-    db.sqlite.exec(stmt);
-  }
 
   const row = db.sqlite.prepare('SELECT replaygain_track_db, replaygain_track_peak FROM tracks WHERE id = ?')
     .get('trk_loc_legacy');

@@ -10,7 +10,11 @@ import {
   PASSWORD_KDF_ROUNDS, PASSWORD_KDF_VERSION,
 } from './credentialFormat.js';
 
-export const FRESH_SCHEMA_VERSION = 1;
+export const SERVER_VERSION = '1.1.0';
+export const REQUIRED_DB_VERSION = '1.1.0';
+export const TARGET_SCHEMA_VERSION = 2;
+export const MIN_CLIENT_VERSION = '1.1.0';
+export const FRESH_SCHEMA_VERSION = TARGET_SCHEMA_VERSION;
 
 export const liveNormalSession = `EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
   JOIN account_credentials c USING (account_id)
@@ -62,6 +66,10 @@ async function isUnprovisioned(db) {
 
 const readyInstancesByDb = new WeakMap();
 
+export function invalidateFreshInstanceCache(db) {
+  if (db) readyInstancesByDb.delete(db);
+}
+
 export async function readFreshInstance(db) {
   const unhealthy = { state: 'recovery_required', schemaVersion: null };
   if (!db?.prepare || !db?.batch) return unhealthy;
@@ -72,7 +80,9 @@ export async function readFreshInstance(db) {
     row = await db.prepare(`SELECT schema_version, initialized_at,
       EXISTS (SELECT 1 FROM accounts) AS has_accounts,
       EXISTS (SELECT 1 FROM accounts a JOIN account_credentials c ON c.account_id = a.account_id
-        WHERE a.role = 'admin' AND a.status = 'active' AND c.kdf = ? AND c.kdf_iterations = ?) AS has_admin
+        WHERE a.role = 'admin' AND a.status = 'active' AND c.kdf = ? AND c.kdf_iterations = ?) AS has_admin,
+      EXISTS (SELECT 1 FROM pragma_table_info('artist_groups')) AS has_artist_groups,
+      EXISTS (SELECT 1 FROM pragma_table_info('account_sessions') WHERE name = 'csrf_token') AS has_csrf_token
       FROM ft_instance WHERE id = 1`).bind(PASSWORD_KDF, PASSWORD_KDF_MIN_ITERATIONS).first();
   } catch (error) {
     if (isD1ReadQuotaError(error) || isTransientD1Error(error)) throw error;
@@ -85,16 +95,22 @@ export async function readFreshInstance(db) {
       return unhealthy;
     }
   }
-  if (!row || row.schema_version !== FRESH_SCHEMA_VERSION) return unhealthy;
-  if (row.initialized_at === null && !row.has_accounts) {
-    return { state: 'setup_required', schemaVersion: FRESH_SCHEMA_VERSION };
+  if (!row || !Number.isSafeInteger(row.schema_version) || row.schema_version < 1 || row.schema_version > TARGET_SCHEMA_VERSION) {
+    return unhealthy;
   }
-  if (typeof row.initialized_at === 'string' && Number.isFinite(Date.parse(row.initialized_at)) && row.has_admin) {
-    const ready = Object.freeze({ state: 'ready', schemaVersion: FRESH_SCHEMA_VERSION });
-    readyInstancesByDb.set(db, ready);
-    return ready;
+  const isUnclaimed = row.initialized_at === null && !row.has_accounts;
+  const isInitialized = typeof row.initialized_at === 'string' && Number.isFinite(Date.parse(row.initialized_at)) && Boolean(row.has_admin);
+  if (!isUnclaimed && !isInitialized) return unhealthy;
+
+  if (row.schema_version < TARGET_SCHEMA_VERSION || !row.has_artist_groups || row.has_csrf_token) {
+    return { state: 'upgrade_required', schemaVersion: row.schema_version };
   }
-  return unhealthy;
+  if (isUnclaimed) {
+    return { state: 'setup_required', schemaVersion: TARGET_SCHEMA_VERSION };
+  }
+  const ready = Object.freeze({ state: 'ready', schemaVersion: TARGET_SCHEMA_VERSION });
+  readyInstancesByDb.set(db, ready);
+  return ready;
 }
 
 export async function claimFreshInstance(db, state, { username, password }, now = Date.now()) {

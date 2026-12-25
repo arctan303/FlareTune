@@ -27,7 +27,14 @@ export async function verifyWorkerHttp(base = 'http://127.0.0.1:8790', { fetchIm
   assert.match(home.headers.get('Content-Type') || '', /text\/html/iu);
   assert.match(await home.text(), /<html\b/iu);
   assert.deepEqual(await result(await call('/api/instance/status'), 200),
-    { state: 'setup_required', schemaVersion: 0, targetVersion: 1 });
+    {
+      state: 'setup_required',
+      schemaVersion: 0,
+      targetVersion: 2,
+      serverVersion: '1.1.0',
+      requiredDbVersion: '1.1.0',
+      minClientVersion: '1.1.0',
+    });
   assert.equal((await result(await call('/api/tracks'), 503)).error, 'INTERNAL_ERROR');
   await result(await post('/api/auth/setup', { setupSecret: PREVIEW_SETUP_SECRET, username: account, password }), 201);
   assert.equal((await result(await call('/api/instance/status'), 200)).state, 'ready');

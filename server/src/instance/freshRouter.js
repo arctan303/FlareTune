@@ -41,10 +41,12 @@ import { allowsFreshOrigin, readFreshLyricSettings, readFreshSettings, writeFres
 import { handleFreshListeningPreferences, handleFreshProfile, readFreshUiLanguage } from './freshProfile.js';
 import { handleFreshAccountAvatar, readFreshAvatarSlot } from './freshAccountAvatar.js';
 import {
-  authenticatePassword, changeFreshPassword, claimFreshInstance, createFreshAccount, deleteFreshAccount, FRESH_SCHEMA_VERSION,
-  InstanceRequestError, listFreshAccounts, readFreshInstance, readFreshSession, resetFreshAccountPassword,
-  renewFreshSession, revokeFreshSession, updateFreshAccount,
+  authenticatePassword, changeFreshPassword, claimFreshInstance, createFreshAccount, deleteFreshAccount,
+  InstanceRequestError, listFreshAccounts, MIN_CLIENT_VERSION, readFreshInstance, readFreshSession,
+  REQUIRED_DB_VERSION, resetFreshAccountPassword, renewFreshSession, revokeFreshSession, SERVER_VERSION,
+  TARGET_SCHEMA_VERSION, updateFreshAccount,
 } from './freshAuth.js';
+import { handleInstanceUpgradeRoute } from './upgrade/handler.js';
 
 const mediaFilename = /^[0-9a-f]{16}\.[a-z0-9]+$/u;
 const apiResponseHeaders = {
@@ -471,22 +473,55 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
       'Cache-Control': 'no-store',
       ...(cors ? {
         'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With, X-FlareTune-Expected-Account, X-FlareTune-Media-Size',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With, X-FlareTune-Expected-Account, X-FlareTune-Media-Size, X-FlareTune-Setup-Secret',
       } : {}),
     } });
     const instance = await readFreshInstance(db);
+    const statusPayload = {
+      ...instance,
+      targetVersion: TARGET_SCHEMA_VERSION,
+      serverVersion: SERVER_VERSION,
+      requiredDbVersion: REQUIRED_DB_VERSION,
+      minClientVersion: MIN_CLIENT_VERSION,
+    };
     if (method === 'GET' && path === '/api/instance/status') {
-      return success({ ...instance, targetVersion: FRESH_SCHEMA_VERSION });
+      return success(statusPayload);
     }
     if (method === 'GET' && path === '/api/health') {
       return instance.state === 'recovery_required'
-        ? failure('INTERNAL_ERROR', 503, 'Instance unavailable') : success({ state: instance.state });
+        ? failure('INTERNAL_ERROR', 503, 'Instance unavailable') : success(statusPayload);
     }
+    if (path === '/api/instance/upgrade/status' || path === '/api/instance/upgrade/step') {
+      const upgradeResponse = await handleInstanceUpgradeRoute(
+        request,
+        url,
+        { db, env, cors, instance },
+        { success, failure },
+      );
+      if (upgradeResponse) return upgradeResponse;
+      return failure('INVALID_REQUEST', 405, 'Method not allowed');
+    }
+    const upgradeRequiredResponse = () => {
+      const message = `Instance database upgrade to ${REQUIRED_DB_VERSION} is required before serving requests`;
+      return respond({
+        ok: false,
+        error: {
+          code: 'UPGRADE_REQUIRED',
+          message,
+          serverVersion: SERVER_VERSION,
+          requiredDbVersion: REQUIRED_DB_VERSION,
+          schemaVersion: instance.schemaVersion,
+          targetVersion: TARGET_SCHEMA_VERSION,
+        },
+        message,
+      }, 503);
+    };
     const isMutation = !['GET', 'HEAD'].includes(method);
     const isSetup = method === 'POST' && path === '/api/auth/setup';
     if (isSetup) {
       if (!isTrustedMutationRequest(request)) return failure('FORBIDDEN', 403, 'Untrusted request origin');
       if (instance.state === 'ready') return failure('CONFLICT', 409, 'The instance has already been claimed');
+      if (instance.state === 'upgrade_required') return upgradeRequiredResponse();
       if (instance.state !== 'setup_required') return failure('INTERNAL_ERROR', 503, 'Instance unavailable');
       // A brand-new D1 has no tables yet; throttle setup with an isolate-local bucket.
       const limit = consumeSetupAttempt(request);
@@ -497,6 +532,7 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
       }
       return success(await claimFreshInstance(db, instance, body), 201);
     }
+    if (instance.state === 'upgrade_required') return upgradeRequiredResponse();
     if (instance.state !== 'ready') return failure('INTERNAL_ERROR', 503, 'Instance unavailable');
     if (path.startsWith('/rest/')) return await handleFreshSubsonic(request, env, executionContext);
     if (isMutation && !isTrustedMutationRequest(request, cors ? [cors] : [])) return failure('FORBIDDEN', 403, 'Untrusted request origin');

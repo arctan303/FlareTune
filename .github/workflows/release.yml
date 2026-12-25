@@ -73,12 +73,26 @@ jobs:
       - run: npm run verify:i18n
       - name: Smoke test isolated Worker
         run: node tooling/dev/preview-worker.mjs --smoke
+      - name: Build and verify prebuilt Worker release bundle
+        run: |
+          npm run release:bundle-worker
+          VERSION=$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json","utf8")).version')
+          test -f "output/worker-bundle/manifest.json"
+          test -f "output/flaretune-server-v${VERSION}.tar.gz"
+          test -f "output/flaretune-server-v${VERSION}.sha256"
+          (cd output && sha256sum -c "flaretune-server-v${VERSION}.sha256")
+          tar -tzf "output/flaretune-server-v${VERSION}.tar.gz" | grep -qx 'manifest.json'
+          tar -tzf "output/flaretune-server-v${VERSION}.tar.gz" | grep -qx 'worker.js'
+          tar -tzf "output/flaretune-server-v${VERSION}.tar.gz" | grep -qx 'quickjs-release.wasm'
+          tar -tzf "output/flaretune-server-v${VERSION}.tar.gz" | grep -qx 'dist/index.html'
+          tar -tzf "output/flaretune-server-v${VERSION}.tar.gz" | grep -qx 'migrations/0001_baseline.sql'
+          tar -tzf "output/flaretune-server-v${VERSION}.tar.gz" | grep -qx 'migrations/1.0.4-to-1.1.0.sql'
 
   publish:
     needs: [validate]
     if: always() && !cancelled() && needs.validate.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag'))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -90,6 +104,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
+          cache: npm
           package-manager-cache: false
       - name: Confirm immutable tag and prepare notes
         env:
@@ -100,15 +115,26 @@ jobs:
           test "$(git rev-parse 'refs/release-candidate^{}')" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor HEAD origin/main
           node tooling/release/prepare-notes.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
+      - run: npm ci
+      - run: npm run build
+      - name: Build prebuilt Worker release bundle
+        run: |
+          npm run release:bundle-worker
+          VERSION=$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json","utf8")).version')
+          (cd output && sha256sum -c "flaretune-server-v${VERSION}.sha256")
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
         run: |
+          VERSION=$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json","utf8")).version')
+          ARCHIVE="output/flaretune-server-v${VERSION}.tar.gz"
+          MANIFEST="output/worker-bundle/manifest.json"
+          CHECKSUM="output/flaretune-server-v${VERSION}.sha256"
           if gh release view "$RELEASE_TAG" --json tagName,isDraft,isPrerelease >"$RUNNER_TEMP/existing-release.json" 2>/dev/null; then
             node --input-type=module -e 'import {readFileSync} from "node:fs"; const r=JSON.parse(readFileSync(process.argv[1],"utf8")); if(r.tagName!==process.env.RELEASE_TAG||r.isDraft||r.isPrerelease) throw new Error("Existing release is not the expected stable release");' "$RUNNER_TEMP/existing-release.json"
             echo "Release already exists; preserving its contents."
           else
-            gh release create "$RELEASE_TAG" --verify-tag --title "FlareTune $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
+            gh release create "$RELEASE_TAG" "$ARCHIVE" "$MANIFEST" "$CHECKSUM" --verify-tag --title "FlareTune $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
           fi

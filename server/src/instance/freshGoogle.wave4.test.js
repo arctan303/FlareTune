@@ -116,29 +116,23 @@ test('Google unbind refuses accounts without a usable local password', async t =
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS c FROM account_google_links WHERE account_id = ?').get(f.accountId).c, 1);
 });
 
-test('0015_wave4_auth_slimming upgrades 0001..0014 cleanly and drops csrf_token and offline_device_proofs', t => {
+test('v1.1.0 flattened baseline omits csrf_token and offline_device_proofs cleanly', t => {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
   const files = readdirSync(migrationsDir)
-    .filter(name => /^\d{4}_.*\.sql$/u.test(name) && Number(name.slice(0, 4)) <= 14)
+    .filter(name => /^\d{4}_.*\.sql$/u.test(name))
     .sort();
-  assert.equal(files.length, 14, 'expected 0001..0014 migrations before 0015');
+  assert.deepEqual(files, ['0001_baseline.sql']);
   for (const file of files) {
     const sql = readFileSync(new URL(file, migrationsDir), 'utf8');
     for (const stmt of splitSqlStatements(sql)) sqlite.exec(stmt);
   }
-  sqlite.prepare(`INSERT INTO accounts (account_id, username, display_name, role, created_at, updated_at)
-    VALUES ('u1', 'u1', 'U1', 'member', ?, ?)`).run(stamp, stamp);
-  sqlite.prepare(`INSERT INTO account_sessions (token_hash, account_id, csrf_token, mode, created_at, expires_at)
-    VALUES ('hash1', 'u1', 'old-csrf', 'normal', ?, ?)`).run(stamp, expires);
-  sqlite.prepare(`INSERT INTO offline_device_proofs (proof_hash, account_id, deleted)
-    VALUES ('proof1', 'u1', 0)`).run();
-
-  const m15 = readFileSync(new URL('0015_wave4_auth_slimming.sql', migrationsDir), 'utf8');
-  for (const stmt of splitSqlStatements(m15)) sqlite.exec(stmt);
-
   const cols = sqlite.prepare('PRAGMA table_info(account_sessions)').all().map(c => c.name);
   assert.equal(cols.includes('csrf_token'), false);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS c FROM sqlite_schema WHERE type = 'table' AND name = 'offline_device_proofs'").get().c, 0);
+  sqlite.prepare(`INSERT INTO accounts (account_id, username, display_name, role, created_at, updated_at)
+    VALUES ('u1', 'u1', 'U1', 'member', ?, ?)`).run(stamp, stamp);
+  sqlite.prepare(`INSERT INTO account_sessions (token_hash, account_id, mode, created_at, expires_at)
+    VALUES ('hash1', 'u1', 'normal', ?, ?)`).run(stamp, expires);
   assert.equal(sqlite.prepare("SELECT token_hash FROM account_sessions WHERE account_id = 'u1'").get().token_hash, 'hash1');
 });
