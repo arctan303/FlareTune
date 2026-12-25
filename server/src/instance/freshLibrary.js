@@ -1,18 +1,17 @@
 import { joinedTrackColumns } from '../sources/catalogRows.js';
 import { formatCoverUrl, formatUnifiedTrack } from '../sources/registry.js';
-import { unavailableYouTubeTrackState, YOUTUBE_EXTENSION_ID } from '../sources/youtube/extension-store.js';
-import { assertRegistrationSourceCurrent, prepareExternalRegistration, registrationStatements, trackReferenceScope } from './externalTrackRegistration.js';
-import { freshAccountImageUrl, playlistCoverSlotPrefix } from './freshAccountAvatar.js';
+import { admissionStatements, assertRegistrationSourceCurrent, completeAdmissionArtwork, prepareTrackAdmission, trackReferenceScope } from './externalTrackRegistration.js';
+import { isAccountImageId, freshAccountImageUrl } from './freshAccountAvatar.js';
 import { InstanceRequestError, liveNormalSession } from './freshAuth.js';
+import { resolveUnavailableStates } from './sourceContext.js';
 
 const maxPlaylistTracks = 500;
 const invalid = message => new InstanceRequestError('INVALID_REQUEST', 400, message);
 const notFound = () => new InstanceRequestError('PLAYLIST_NOT_FOUND', 404, 'Playlist not found');
 const conflict = () => new InstanceRequestError('REVISION_CONFLICT', 409, 'Playlist changed');
 
-const coverFields = `json_extract(cover.value_json, '$') AS cover_image_id, cover.revision AS cover_revision`;
-const joinCover = `LEFT JOIN instance_settings cover ON cover.key = '${playlistCoverSlotPrefix}' || l.id
-  AND cover.updated_by = l.account_id AND l.kind = 'regular'`;
+const coverFields = `l.cover_ref AS cover_image_id`;
+const joinCover = ``;
 
 function trackIds(value, { min = 0, max = maxPlaylistTracks } = {}) {
   if (!Array.isArray(value) || value.length < min || value.length > max || new Set(value).size !== value.length
@@ -48,7 +47,9 @@ function writeAuthority(session, protocolScope) {
 }
 
 export function playlistSummary(row, previewCoverUrl = formatCoverUrl(row.preview_cover_ref)) {
-  const coverUrl = row.cover_revision == null ? row.cover_ref : freshAccountImageUrl(row.cover_image_id);
+  const customImageId = row.kind === 'regular' && isAccountImageId(row.cover_ref) ? row.cover_ref : null;
+  const coverRevision = customImageId ? (Date.parse(row.updated_at) || 0) : 0;
+  const coverUrl = customImageId ? freshAccountImageUrl(customImageId, coverRevision) : row.cover_ref;
   return {
     id: row.id,
     kind: row.kind,
@@ -59,8 +60,8 @@ export function playlistSummary(row, previewCoverUrl = formatCoverUrl(row.previe
     createdAt: Date.parse(row.created_at),
     updatedAt: Date.parse(row.updated_at),
     coverUrl,
-    customCoverUrl: row.kind === 'regular' && coverUrl?.startsWith('/api/account/images/') ? coverUrl : null,
-    coverRevision: row.cover_revision ?? 0,
+    customCoverUrl: customImageId ? coverUrl : null,
+    coverRevision,
     previewCovers: row.kind === 'regular' && previewCoverUrl ? [previewCoverUrl] : [],
   };
 }
@@ -95,10 +96,12 @@ function playlistDetailStatements(db, accountId, id) {
 async function playlistDetail([playlist, members], sourceContext) {
   const row = playlist.results[0];
   if (!row) throw notFound();
-  const youtubeState = sourceContext && members.results.some(track => track.source === YOUTUBE_EXTENSION_ID)
-    ? await unavailableYouTubeTrackState(sourceContext) : undefined;
+  const externalSources = sourceContext
+    ? [...new Set(members.results.filter(track => track.source !== 'local').map(track => track.source))]
+    : [];
+  const unavailableMap = externalSources.length ? await resolveUnavailableStates(sourceContext, externalSources) : new Map();
   const tracks = members.results.map(track => ({
-    ...formatUnifiedTrack(track, track.source === 'local' ? undefined : (track.source === YOUTUBE_EXTENSION_ID && youtubeState) || {
+    ...formatUnifiedTrack(track, track.source === 'local' ? undefined : unavailableMap.get(track.source) || {
       enabled: track.extension_enabled === 1, status: track.extension_status,
     }),
     addedAt: Date.parse(track.added_at), sortOrder: track.sort_order,
@@ -118,6 +121,13 @@ export async function readAccountPlaylist(db, accountId, id, sourceContext) {
 async function confirmedTracks(db, encodedIds) {
   const references = trackReferenceScope(encodedIds);
   return (await db.prepare(`SELECT ${references.predicate} AS valid`).bind(...references.bindings).first()).valid === 1;
+}
+
+async function finishAdmission(sourceContext, plan) {
+  if (!sourceContext || !plan?.artworkJobs?.length) return;
+  const work = completeAdmissionArtwork(sourceContext, plan);
+  if (sourceContext.executionContext?.waitUntil) sourceContext.executionContext.waitUntil(work.catch(() => {}));
+  else await work;
 }
 
 async function assertWriteAuthority(db, authority) {
@@ -147,7 +157,7 @@ export async function createAccountPlaylist(db, session, body, { protocolScope, 
   }
   const previous = await replay();
   if (previous) return previous;
-  const plan = await prepareExternalRegistration(db, ids, sourceContext, { requireAll: true });
+  const plan = await prepareTrackAdmission(sourceContext ?? {}, ids, { requireAll: true });
   const references = trackReferenceScope(encoded, plan);
   const id = `pl_${crypto.randomUUID().replaceAll('-', '')}`;
   const time = new Date().toISOString();
@@ -158,7 +168,7 @@ export async function createAccountPlaylist(db, session, body, { protocolScope, 
       AND NOT EXISTS (SELECT 1 FROM member_playlist_create_receipts WHERE account_id = ? AND request_id = ?)
       RETURNING id`)
       .bind(id, accountId, name, description, time, time, ...authority.bindings(time), ...references.bindings, accountId, accountId, key ?? null),
-    ...registrationStatements(db, plan, time, {
+    ...admissionStatements(db, plan, time, {
       predicate: 'EXISTS (SELECT 1 FROM member_playlists WHERE id = ? AND account_id = ?)', bindings: [id, accountId],
     }),
     db.prepare(`INSERT INTO member_playlist_items (playlist_id, track_id, sort_order, added_at)
@@ -172,7 +182,10 @@ export async function createAccountPlaylist(db, session, body, { protocolScope, 
     .bind(accountId, key, id, fingerprint, id, accountId));
   const results = await db.batch([...statements, ...playlistDetailStatements(db, accountId, id)]);
   // D1 reports trigger side effects in meta.changes, so use the inserted playlist row.
-  if (results[0].results[0]) return { ...await playlistDetail(results.slice(statements.length), sourceContext), outcome: 'applied' };
+  if (results[0].results[0]) {
+    await finishAdmission(sourceContext, plan);
+    return { ...await playlistDetail(results.slice(statements.length), sourceContext), outcome: 'applied' };
+  }
   await assertWriteAuthority(db, authority);
   const concurrent = await replay();
   if (concurrent) return concurrent;
@@ -225,13 +238,16 @@ export async function updateAccountPlaylist(db, session, id, mode, body, { proto
   if (mode === 'delete') {
     const [deleted] = await db.batch([
       db.prepare(`DELETE FROM member_playlists
-        WHERE ${scope} AND kind = 'regular' AND ${authority.predicate} RETURNING id`)
+        WHERE ${scope} AND kind = 'regular' AND ${authority.predicate} RETURNING id, cover_ref`)
         .bind(...owner, ...authority.bindings(new Date().toISOString())),
-      db.prepare(`DELETE FROM instance_settings WHERE key = ? AND updated_by = ?
-        AND NOT EXISTS (SELECT 1 FROM member_playlists WHERE id = ?)`)
-        .bind(playlistCoverSlotPrefix + id, accountId, id),
     ]);
     if (!deleted.results[0]) throw conflict();
+    const coverRef = deleted.results[0].cover_ref;
+    if (isAccountImageId(coverRef) && sourceContext?.env?.MEDIA_BUCKET?.delete) {
+      await sourceContext.env.MEDIA_BUCKET.delete(
+        `users/${encodeURIComponent(accountId)}/playlist-covers/${coverRef}.webp`,
+      ).catch(() => {});
+    }
     return { outcome: 'applied', deletedPlaylistId: id };
   }
   if (!changedOrder && name === playlist.name && description === playlist.description) {
@@ -244,14 +260,12 @@ export async function updateAccountPlaylist(db, session, id, mode, body, { proto
   const positions = new Map(playlist.tracks.map(track => [track.id, track.sortOrder]));
   const newIds = mode === 'replace' ? ordered.filter(track => !positions.has(track)) : addedTrackIds;
   const encoded = JSON.stringify(newIds);
-  const plan = await prepareExternalRegistration(db, newIds, sourceContext, { requireAll: true });
+  const plan = await prepareTrackAdmission(sourceContext ?? {}, newIds, { requireAll: true });
   const time = new Date().toISOString();
   const active = authority.bindings(time);
   const playlistAuthority = `EXISTS (SELECT 1 FROM member_playlists WHERE ${scope} AND ${authority.predicate})`;
-  const prospective = trackReferenceScope(encoded, plan);
-  const statements = registrationStatements(db, plan, time, {
-    predicate: `${playlistAuthority} AND ${prospective.predicate}`,
-    bindings: [...owner, ...active, ...prospective.bindings],
+  const statements = admissionStatements(db, plan, time, {
+    predicate: playlistAuthority, bindings: [...owner, ...active],
   });
   const references = trackReferenceScope(encoded);
   const guard = `${playlistAuthority} AND ${references.predicate}`;
@@ -292,5 +306,6 @@ export async function updateAccountPlaylist(db, session, id, mode, body, { proto
     }
     throw conflict();
   }
+  await finishAdmission(sourceContext, plan);
   return { outcome: 'applied', ...await playlistDetail(results.slice(updateIndex + 1), sourceContext), addedTrackIds, noopTrackIds };
 }

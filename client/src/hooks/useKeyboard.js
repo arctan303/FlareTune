@@ -41,6 +41,13 @@ export function routeGlobalKeyboardShortcut(e, handlers = {}, { doc = globalThis
         return 'search';
     }
 
+    // '?' 键（美式键盘为 Shift+/）开关快捷键说明弹窗
+    if (e.key === '?' && !e.ctrlKey && !e.altKey && !e.metaKey && !isTyping && !isInteractive) {
+        e.preventDefault();
+        handlers.onToggleShortcutsHelp?.();
+        return 'toggle-shortcuts-help';
+    }
+
     if (isTyping || isInteractive) return null;
     if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return null;
 
@@ -98,6 +105,20 @@ export function routeGlobalKeyboardShortcut(e, handlers = {}, { doc = globalThis
         return 'volume-down';
     }
 
+    if (code === 'KeyJ' || key === 'j') {
+        e.preventDefault();
+        handlers.playNext?.();
+        handlers.showToast?.(t('⏭ 下一首'), 1500);
+        return 'next';
+    }
+
+    if (code === 'KeyK' || key === 'k') {
+        e.preventDefault();
+        handlers.playPrev?.();
+        handlers.showToast?.(t('⏮ 上一首'), 1500);
+        return 'prev';
+    }
+
     if (code === 'KeyL' || key === 'l') {
         e.preventDefault();
         handlers.onToggleLyrics?.();
@@ -125,6 +146,7 @@ export function useGlobalKeyboardShortcuts({
     onOpenSearch,
     onToggleLyrics,
     onToggleFavorite,
+    onToggleShortcutsHelp,
 }) {
     useEffect(() => {
         const handleKeyDown = (e) => {
@@ -140,9 +162,10 @@ export function useGlobalKeyboardShortcuts({
                 onOpenSearch,
                 onToggleLyrics,
                 onToggleFavorite,
+                onToggleShortcutsHelp,
             });
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [togglePlay, playPrev, playNext, seekBy, volume, setVolume, isPlaying, showToast, onOpenSearch, onToggleLyrics, onToggleFavorite]);
+    }, [togglePlay, playPrev, playNext, seekBy, volume, setVolume, isPlaying, showToast, onOpenSearch, onToggleLyrics, onToggleFavorite, onToggleShortcutsHelp]);
 }

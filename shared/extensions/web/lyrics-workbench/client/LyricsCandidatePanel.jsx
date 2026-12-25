@@ -1,9 +1,10 @@
 import React from 'react';
 import { Loader2, Search } from 'lucide-react';
-import { t, useLocale, SelectControl } from "@flaretune/plugin-sdk";
+import { t, useLocale } from '../../../../../client/src/i18n/index.js';
+import SelectControl from '../../../../../client/src/components/SelectControl.jsx';
 import { candidateTranslationLanguage, filterLyricsCandidates, sortLyricsCandidates, projectProviderWarnings,
   initialLyricInspections, projectCandidateInspectionError, lyricRetryAt } from "./candidates.js";
-import { normalizeTranslationTarget, translationLanguageMatches, translationTargetLabel } from '../shared/translation-languages.js';
+import { normalizeTranslationTarget, translationLanguageMatches, translationTargetLabel } from '../../../../translationLanguages.js';
 
 const SOURCES = { custom_krc: '自定义逐字源', custom_lrc: '自定义逐行源', lrclib: 'LRCLIB', youtube: 'YouTube Music' };
 const MODES = { word: '逐字', line: '逐行', none: '无时间轴' };

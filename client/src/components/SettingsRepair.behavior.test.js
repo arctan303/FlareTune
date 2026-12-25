@@ -14,101 +14,18 @@ const deferred = () => {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
-const modelData = () => ({ revision: 12, updateRequired: false,
-  value: { schemaVersion: 1, selection: { providerId: 'provider-a', model: 'saved-model', supportsImages: true,
-    generationOptions: { temperature: 0.6 } } },
-  providers: [{ id: 'provider-a', name: 'Configured provider', revision: 31, hasKey: true }] });
-
-function modelFixture(request) {
-  const calls = [], notices = [];
-  const host = { isCurrent: () => true, notify: value => notices.push(value),
-    request: async (path, options) => { calls.push({ path, options }); return request(path, options); } };
-  const view = createBackgroundModuleHarness({ file: new URL('./ServiceModelSettings.jsx', import.meta.url),
-    modules: { '../i18n/index.js': { t: value => value, useLocale: () => 'en' },
-      './SettingsSection.jsx': 'section', './SettingsEditDialog.jsx': 'dialog', './SettingsSkeleton.jsx': 'skeleton',
-      './SelectControl.jsx': 'select',
-      './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button', SettingsToggle: 'toggle' },
-      './SettingsReadOnly.jsx': { SettingsInput: 'input', useSettingsReadOnly: () => false } }, globals: {} });
-  return { ...view, calls, notices, renderSettings: () => view.render({ host }) };
-}
-
-test('model settings show loading before a failed read, then recover through the local retry', async () => {
-  const first = deferred(), retry = deferred(); let reads = 0;
-  const f = modelFixture(() => ++reads === 1 ? first.promise : retry.promise);
-  let tree = f.renderSettings();
-  assert.ok(nodes(tree).some(node => node.type === 'skeleton'));
-  assert.equal(button(tree, '重试'), undefined, 'a normal in-flight read is not presented as a failure');
-  first.reject(Object.assign(new Error('unavailable'), { status: 503 })); await flushBackgroundAsync();
-  tree = f.renderSettings();
-  assert.ok(nodes(tree).some(node => node.props.role === 'alert'));
-  assert.ok(button(tree, '重试'));
-  assert.ok(!nodes(tree).some(node => node.type === 'skeleton'));
-  button(tree, '重试').props.onClick(); tree = f.renderSettings();
-  assert.ok(nodes(tree).some(node => node.type === 'skeleton'));
-  retry.resolve(modelData()); await flushBackgroundAsync(); tree = f.renderSettings();
-  assert.ok(text(tree).includes('saved-model'));
-  assert.equal(button(tree, '重试'), undefined);
-  assert.ok(!nodes(tree).some(node => node.props.role === 'alert'));
-  assert.equal(f.calls.length, 2); assert.ok(f.calls.every(call => !call.options.method)); f.unmount();
-});
-
-test('cancelling a model draft makes no write and reopening restores the saved values', async () => {
-  const f = modelFixture(async () => modelData()); f.renderSettings(); await flushBackgroundAsync();
-  button(f.renderSettings(), '配置方案').props.onClick(); let tree = f.renderSettings();
-  nodes(tree).find(node => node.type === 'input' && node.props.id === 'service-model-id')
-    .props.onChange({ target: { value: 'discard-this-model' } });
-  tree = f.renderSettings();
-  nodes(tree).find(node => node.type === 'input' && node.props.type === 'number')
-    .props.onChange({ target: { value: '1.3' } });
-  button(f.renderSettings(), '取消').props.onClick(); tree = f.renderSettings();
-  assert.ok(!nodes(tree).some(node => node.type === 'dialog'));
-  assert.equal(f.calls.length, 1);
-  button(tree, '配置方案').props.onClick(); tree = f.renderSettings();
-  assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.id === 'service-model-id').props.value, 'saved-model');
-  assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.type === 'number').props.value, 0.6);
-  assert.equal(nodes(tree).find(node => node.type === 'toggle').props.checked, true); f.unmount();
-});
-
-test('a failed model save keeps the draft and the retry uses its original setting and provider revisions', async () => {
-  let writes = 0;
-  const f = modelFixture(async (_path, options) => {
-    if (options.method !== 'PUT') return modelData();
-    if (++writes === 1) throw Object.assign(new Error('conflict'), { status: 409 });
-    return { ...modelData(), revision: 13, value: { schemaVersion: 1, selection: {
-      providerId: options.body.providerId, model: options.body.model, supportsImages: options.body.supportsImages,
-      generationOptions: options.body.generationOptions } } };
-  });
-  f.renderSettings(); await flushBackgroundAsync(); button(f.renderSettings(), '配置方案').props.onClick();
-  nodes(f.renderSettings()).find(node => node.type === 'input' && node.props.id === 'service-model-id')
-    .props.onChange({ target: { value: 'replacement-model' } });
-  await form(f.renderSettings()).props.onSubmit({ preventDefault() {} }); let tree = f.renderSettings();
-  assert.ok(nodes(tree).find(node => node.type === 'dialog').props.message);
-  assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.id === 'service-model-id').props.value, 'replacement-model');
-  assert.deepEqual(f.notices, []);
-  await form(tree).props.onSubmit({ preventDefault() {} }); tree = f.renderSettings();
-  assert.ok(!nodes(tree).some(node => node.type === 'dialog'));
-  assert.ok(text(tree).includes('replacement-model'));
-  const saved = f.calls.filter(call => call.options.method === 'PUT'); assert.equal(saved.length, 2);
-  for (const call of saved) {
-    assert.equal(call.path, 'model'); assert.equal(call.options.admin, true);
-    assert.equal(call.options.body.expectedRevision, 12); assert.equal(call.options.body.providerRevision, 31);
-    assert.equal(call.options.body.model, 'replacement-model'); assert.equal(call.options.body.supportsImages, false);
-    assert.equal(call.options.body.generationOptions.temperature, 0.6);
-  }
-  assert.equal(f.notices.length, 1); f.unmount();
-});
-
 function accountFixture(request) {
   const calls = [], messages = [], saved = [];
   let busy = false;
   const props = { account: { accountId: 'member-a', username: 'alex', displayName: 'Saved name', role: 'member', status: 'active', updatedAt: 49 },
-    csrfToken: 'fixture-csrf', onSaved: value => saved.push(value), onMessage: value => messages.push(value),
+    onSaved: value => saved.push(value), onMessage: value => messages.push(value),
     setBusy: value => { busy = value; } };
   class FixtureFormData { constructor(value) { this.value = value; } get(name) { return this.value[name]; } }
   const view = createBackgroundModuleHarness({ file: new URL('./AdminAccountRow.jsx', import.meta.url), modules: {
     '../i18n/index.js': { t: (key, values = {}) => key.replace(/\{([^}]+)\}/g, (_, name) => values[name] ?? name) },
-    'lucide-react': {}, './SettingsReadOnly.jsx': { SettingsInput: 'input', SettingsWriteButton: 'button' },
+    'lucide-react': {},
     './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button' }, './SelectControl.jsx': 'select',
+    './SettingsEditDialog.jsx': 'dialog',
     './AdminSettingsFields.jsx': { Field: 'field', inputClass: 'input', buttonClass: 'primary' },
     './api.js': { instanceRequest: async (path, options) => { calls.push({ path, options }); return request(path, options); } },
   }, globals: { FormData: FixtureFormData, TextEncoder } });
@@ -133,7 +50,7 @@ test('account editing keeps a failed change and its error in the affected row, t
   assert.equal(f.calls.length, 2);
   for (const call of f.calls) {
     assert.equal(call.path, 'admin/accounts/member-a'); assert.equal(call.options.method, 'PATCH');
-    assert.equal(call.options.csrfToken, 'fixture-csrf'); assert.equal(call.options.body.expectedUpdatedAt, 49);
+    assert.equal(call.options.body.expectedUpdatedAt, 49);
     assert.equal(call.options.body.displayName, 'Edited name'); assert.equal(call.options.body.role, 'member'); assert.equal(call.options.body.status, 'active');
   }
   f.unmount();
@@ -150,7 +67,7 @@ test('a failed password reset stays in the same row and does not claim success o
   assert.ok(form(tree)); assert.equal(cleared, false); assert.equal(f.saved.length, 0);
   assert.ok(f.messages.every(value => value === ''));
   assert.equal(f.calls[0].path, 'admin/accounts/member-a/reset-password');
-  assert.equal(f.calls[0].options.method, 'POST'); assert.equal(f.calls[0].options.csrfToken, 'fixture-csrf');
+  assert.equal(f.calls[0].options.method, 'POST');
   assert.equal(f.calls[0].options.body.temporaryPassword, 'valid-password'); f.unmount();
 });
 
@@ -159,7 +76,6 @@ function catalogFixture(request, remove) {
   const view = createBackgroundModuleHarness({ file: new URL('./AdminCatalogSection.jsx', import.meta.url),
     modules: {
       '../i18n/index.js': { t: (key, params) => key.replace('{title}', params?.title) }, 'lucide-react': {},
-      './SettingsReadOnly.jsx': { SettingsInput: 'input', SettingsWriteButton: 'button' },
       './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button' },
       './QuickSongEditDialog.jsx': 'editor', './SettingsEditDialog.jsx': 'dialog', './SettingsSkeleton.jsx': 'skeleton',
       './PrivateCoverImage.jsx': 'image', '../constants/language.js': { getLanguageLabel: value => value },
@@ -215,7 +131,9 @@ test('the mixed library uses each track’s source for editing and deletion and 
   assert.equal(f.calls[0].source, 'all');
   const byLabel = name => nodes(f.renderCatalog()).find(node => node.props['aria-label'] === name);
   const byType = type => nodes(f.renderCatalog()).find(node => node.type === type);
-  assert.ok(text(f.renderCatalog()).includes('YouTube Music'));
+  const metaLines = nodes(f.renderCatalog()).filter(node => node.type === 'p').map(text);
+  assert.ok(metaLines.some(line => line.includes('YT')));
+  assert.ok(!metaLines.some(line => line.includes('YouTube Music')));
   byLabel('编辑歌曲信息 · YT').props.onClick();
   assert.equal(byType('editor').props.songId, yt.id);
   byType('editor').props.onClose();

@@ -508,11 +508,11 @@ export default function AllPlaylistsView({
                                     type="button"
                                     onClick={handleStartOrdering}
                                     disabled={(standalone ? !library.data : accountStatus !== 'ready') || !hasPlaylists}
-                                    className="library-toolbar-btn library-toolbar-btn--icon"
+                                    className="app-section-icon-btn"
                                     title={t(standalone ? '调整资料库顺序' : '调整歌单展示顺序')}
                                     aria-label={t(standalone ? '调整资料库顺序' : '调整歌单展示顺序')}
                                 >
-                                    <ArrowUpDown size={18} aria-hidden="true" />
+                                    <ArrowUpDown size={16} aria-hidden="true" />
                                 </button>
                             )}
                         </div>

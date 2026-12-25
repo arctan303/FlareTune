@@ -1,9 +1,6 @@
 node_modules/
 server/src/plugins/youtube/.generated/
 dist/
-dist-demo/
-/demo/public/media/*.mp3
-/demo/public/media/*.ogg
 *.cache
 *.log
 *.tmp
@@ -20,6 +17,7 @@ config.php
 media/
 lyrics_cache/
 .wrangler/
+worker/.wrangler/
 backups/
 
 # 系统及编辑器文件
@@ -43,6 +41,7 @@ output/
 !server/db/migrations/*.sql
 !server/db/migrations-v5/*.sql
 !server/db/migrations-flaretune/*.sql
+!server/db/upgrades/*.sql
 !tests/fixtures/**/*.sql
 *.tsv
 

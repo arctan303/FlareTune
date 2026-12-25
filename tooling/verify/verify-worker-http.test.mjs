@@ -4,7 +4,7 @@ import { PREVIEW_SETUP_SECRET, verifyWorkerHttp } from './verify-worker-http.mjs
 
 const origin = 'http://127.0.0.1:8790';
 const sessionCookie = '__Host-ft_session=fixture';
-const session = { authenticated: true, csrfToken: 'fixture-csrf', user: { username: 'worker-preview-owner' } };
+const session = { authenticated: true, user: { username: 'worker-preview-owner' } };
 const deny = { ok: false, error: 'UNAUTHORIZED', message: 'Sign in first' };
 const ok = (data, status = 200, headers) => Response.json({ ok: true, data }, { status, headers });
 
@@ -20,15 +20,18 @@ function fixture({ leakMedia = false } = {}) {
       return new Response('<html><head></head><body></body></html>', { headers: { 'Content-Type': 'text/html' } });
     }
     if (path === '/api/instance/status') {
-      return ok({ state: claimed ? 'ready' : 'setup_required', schemaVersion: claimed ? 1 : 0, targetVersion: 1 });
-    }
-    if (path === '/api/auth/verify-setup' && method === 'POST') {
-      assert.equal(JSON.parse(body).setupSecret, PREVIEW_SETUP_SECRET);
-      return ok({ proof: 'fixture-proof' });
+      return ok({
+        state: claimed ? 'ready' : 'setup_required',
+        schemaVersion: claimed ? 2 : 0,
+        targetVersion: 2,
+        serverVersion: '1.1.0',
+        requiredDbVersion: '1.1.0',
+        minClientVersion: '1.1.0',
+      });
     }
     if (path === '/api/auth/setup' && method === 'POST') {
       if (claimed) return Response.json({ ok: false, error: 'CONFLICT' }, { status: 409 });
-      assert.equal(JSON.parse(body).proof, 'fixture-proof');
+      assert.equal(JSON.parse(body).setupSecret, PREVIEW_SETUP_SECRET);
       claimed = true;
       return ok({}, 201);
     }

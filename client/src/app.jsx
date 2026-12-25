@@ -12,11 +12,13 @@ import PlayerBar from './components/PlayerBar.jsx';
 import FullscreenPlayerSurface from './components/FullscreenPlayerSurface.jsx';
 import { createRetryablePlayerImport } from './utils/retryablePlayerImport.js';
 import AddToPlaylistModal from './components/AddToPlaylistModal.jsx';
+import KeyboardShortcutsModal from './components/KeyboardShortcutsModal.jsx';
 import QuickSongEditDialog from './components/QuickSongEditDialog.jsx';
 import { publishSongUpdate } from './utils/quickSongEditPatch.js';
 import { useCatalogIdentitySync } from './hooks/useCatalogIdentitySync.js';
+import { useSourceAvailabilitySync } from './hooks/useSourceAvailabilitySync.js';
 import { usePlayerStore } from './store/usePlayerStore';
-import { useUIStore, showToast } from './store/useUIStore';
+import { useUIStore, showToast, dismissToast } from './store/useUIStore';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayerContext } from './hooks/usePlayerContext';
 import { useAudioEngine } from './hooks/useAudioEngine';
@@ -81,9 +83,6 @@ const closeTopOverlay = (state) => {
         state.closeViewingPlaylist();
         return true;
     }
-    if (state.isViewingAdmin) {
-        state.setIsViewingAdmin(false);
-    }
     return true;
 };
 
@@ -98,8 +97,7 @@ const useOpenedOnce = (isOpen) => {
 export default function App({ validatedSession }) {
     useLayoutEffect(() => {
         const current = useUIStore.getState().authSession;
-        if (current.authenticated && current.user?.accountId === validatedSession.user.accountId
-            && current.csrfToken === validatedSession.csrfToken) return;
+        if (current.authenticated && current.user?.accountId === validatedSession.user.accountId) return;
         useUIStore.getState().setAuthSession(toShellAuthSession(validatedSession));
     }, [validatedSession]);
     const {
@@ -121,8 +119,9 @@ export default function App({ validatedSession }) {
         setVolume: state.setVolume,
     })));
 
-    const { toastMessage, isDarkMode, setIsDarkMode, isFullScreen, setIsFullScreen, isPlaylistOpen, setIsPlaylistOpen, isAccountPlaylistOpen, isArtistDrawerOpen, setIsArtistDrawerOpen, activeArtistData, isAddToPlaylistOpen, quickSongEditId, isViewingAdmin, isViewingPlaylist, closeViewingPlaylist, visualMotionPhase } = useUIStore(useShallow((state) => ({
+    const { toastMessage, toastAction, isDarkMode, setIsDarkMode, isFullScreen, setIsFullScreen, isPlaylistOpen, setIsPlaylistOpen, isAccountPlaylistOpen, isArtistDrawerOpen, setIsArtistDrawerOpen, activeArtistData, isAddToPlaylistOpen, quickSongEditId, isViewingPlaylist, closeViewingPlaylist, visualMotionPhase } = useUIStore(useShallow((state) => ({
         toastMessage: state.toastMessage,
+        toastAction: state.toastAction,
         isDarkMode: state.isDarkMode,
         setIsDarkMode: state.setIsDarkMode,
         isFullScreen: state.isFullScreen,
@@ -135,7 +134,6 @@ export default function App({ validatedSession }) {
         activeArtistData: state.activeArtistData,
         isAddToPlaylistOpen: state.isAddToPlaylistOpen,
         quickSongEditId: state.quickSongEditId,
-        isViewingAdmin: state.isViewingAdmin,
         isViewingPlaylist: state.isViewingPlaylist,
         closeViewingPlaylist: state.closeViewingPlaylist,
         visualMotionPhase: state.visualMotionPhase,
@@ -181,10 +179,6 @@ export default function App({ validatedSession }) {
         loudnessControllerRef.current = createLoudnessController();
     }
     const playbackVolume = usePlaybackVolume({ volume, setVolume, audioRef });
-    const { outputEnabled, outputError } = playbackVolume;
-    useEffect(() => {
-        if (outputEnabled && outputError) showToast(t(outputError), 6000);
-    }, [outputEnabled, outputError]);
     const hasInitializedPlaylist = useRef(false);
     const initialRouteRef = useRef(null);
     if (!initialRouteRef.current && typeof window !== 'undefined') {
@@ -208,7 +202,6 @@ export default function App({ validatedSession }) {
     const routeNavigationModeRef = useRef('initial');
     const [playbackSessionReady, setPlaybackSessionReady] = useState(false);
     const contentScrollRef = useRef(null);
-    const adminReturnRef = useRef({ entryId: '', top: 0 });
     const lastToastRef = useRef('');
     const {
         isPlayerContextReady,
@@ -227,7 +220,6 @@ export default function App({ validatedSession }) {
         persistSeekPosition,
         restorePosition,
     });
-    const csrfToken = useUIStore((state) => state.authSession.csrfToken);
 
     useEffect(() => {
         if (toastMessage) lastToastRef.current = toastMessage;
@@ -253,19 +245,20 @@ export default function App({ validatedSession }) {
     useLayoutEffect(() => {
         usePlayerStore.getState().setQueueContextReady(isPlayerContextReady);
         return () => usePlayerStore.getState().setQueueContextReady(false);
-    }, [isPlayerContextReady, accountId, csrfToken]);
+    }, [isPlayerContextReady, accountId]);
 
     useLayoutEffect(() => {
         if (authInitialized && authenticated) setPlaybackSessionReady(true);
     }, [authInitialized, authenticated]);
 
-    useCatalogIdentitySync(authenticated ? accountId : null, csrfToken);
+    useCatalogIdentitySync(authenticated ? accountId : null);
+    useSourceAvailabilitySync(authenticated);
 
     const browseSyncRef = useRef(null);
     const initializingFallbackQueue = useRef(false);
     useLayoutEffect(() => {
         if (authInitialized) void useListeningPreferences.getState().load(useUIStore.getState().authSession);
-    }, [authInitialized, authenticated, accountId, csrfToken]);
+    }, [authInitialized, authenticated, accountId]);
     useEffect(() => {
         if (!authInitialized) return;
         const subject = authenticated ? accountId : null;
@@ -382,17 +375,13 @@ export default function App({ validatedSession }) {
         const targetPage = SUPPORTED_PAGES.includes(page) ? page : 'home';
         const targetPath = formatPath({ type: 'page', page: targetPage,
             ...(targetPage === 'settings' ? { section } : {}),
-            ...(targetPage === 'assistant' ? { section } : {}),
-            ...(targetPage === 'plugin' ? { section: section || 'list' } : {}),
             ...(targetPage === 'lyrics' ? { section, songId: activeRoute.songId } : {}) });
         const ui = useUIStore.getState();
         if (targetPage === activePage && activeRoute.type === 'page' && formatPath(activeRoute) === targetPath && !ui.isViewingPlaylist && !ui.isArtistDrawerOpen) {
-            if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
             if (contentScrollRef.current) contentScrollRef.current.scrollTop = 0;
             return;
         }
         if (ui.isViewingPlaylist) ui.closeViewingPlaylist();
-        if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
         if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
         syncBrowserHistory(targetPath, { replace: targetPage === 'lyrics' && activePage === 'lyrics' });
     }, [activePage, activeRoute]);
@@ -417,6 +406,7 @@ export default function App({ validatedSession }) {
                 id: activeArtistData.id,
                 source: activeArtistData.source,
                 view: activeArtistData.view || 'overview',
+                ...(activeArtistData.sourceFilter ? { sourceFilter: activeArtistData.sourceFilter } : {}),
             });
             syncBrowserHistory(targetUrl);
         } else if (!isArtistDrawerOpen && !isViewingPlaylist && !useUIStore.getState().isArtistDrawerOpen) {
@@ -425,7 +415,7 @@ export default function App({ validatedSession }) {
                 syncBrowserHistory(`/${activePage}`);
             }
         }
-    }, [isArtistDrawerOpen, activeArtistData?.name, activeArtistData?.id, activeArtistData?.source, activeArtistData?.view, activePage, isViewingPlaylist]);
+    }, [isArtistDrawerOpen, activeArtistData?.name, activeArtistData?.id, activeArtistData?.source, activeArtistData?.view, activeArtistData?.sourceFilter, activePage, isViewingPlaylist]);
 
     // 当前 URL 是内容页的唯一来源；替换搜索词不增加历史条目。
     useEffect(() => {
@@ -474,19 +464,17 @@ export default function App({ validatedSession }) {
             setActiveRoute(route);
             if (route.type === 'artist' && route.name) {
                 if (ui.isViewingPlaylist) ui.closeViewingPlaylist();
-                if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
                 const currentData = ui.activeArtistData;
                 const isSameArtist = route.id ? currentData?.id === route.id
                     : !currentData?.id && currentData?.source === route.source && currentData?.name?.toLowerCase() === route.name.toLowerCase();
                 ui.openArtistDrawer(
                     isSameArtist
-                        ? { ...currentData, view: route.view || 'overview' }
+                        ? { ...currentData, view: route.view || 'overview', sourceFilter: route.sourceFilter }
                         : { ...route, view: route.view || 'overview' }
                 );
             } else if (route.type === 'page') {
                 if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
                 if (ui.isViewingPlaylist) ui.closeViewingPlaylist();
-                if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
                 setActivePage(route.page);
             } else {
                 if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
@@ -520,40 +508,6 @@ export default function App({ validatedSession }) {
         });
         return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
     }, [activeRoute]);
-
-    useEffect(() => useUIStore.subscribe((next, previous) => {
-        if (!previous.isViewingAdmin && next.isViewingAdmin) {
-            adminReturnRef.current = {
-                entryId: routeEntryRef.current,
-                top: contentScrollRef.current?.scrollTop || 0,
-            };
-        }
-    }), []);
-
-    const restorePageScroll = React.useCallback((nextScrollTop) => {
-        const container = contentScrollRef.current;
-        if (!container) return undefined;
-        container.scrollTop = nextScrollTop;
-        let settleFrame = null;
-        const restoreFrame = requestAnimationFrame(() => {
-            container.scrollTop = nextScrollTop;
-            settleFrame = requestAnimationFrame(() => {
-                container.scrollTop = nextScrollTop;
-            });
-        });
-        return () => {
-            cancelAnimationFrame(restoreFrame);
-            if (settleFrame !== null) cancelAnimationFrame(settleFrame);
-        };
-    }, []);
-
-    const previousAdminOpenRef = useRef(isViewingAdmin);
-    useLayoutEffect(() => {
-        const wasOpen = previousAdminOpenRef.current;
-        previousAdminOpenRef.current = isViewingAdmin;
-        if (!wasOpen || isViewingAdmin || adminReturnRef.current.entryId !== routeEntryRef.current) return undefined;
-        return restorePageScroll(adminReturnRef.current.top);
-    }, [activePage, isViewingAdmin, restorePageScroll]);
 
     useEffect(() => {
         if (isPlayerContextReady && !hasInitializedPlaylist.current && likedSongs.length > 0) {
@@ -593,7 +547,6 @@ export default function App({ validatedSession }) {
         if (ui.isAccountPlaylistOpen) ui.setIsAccountPlaylistOpen(false);
         if (ui.isArtistDrawerOpen) ui.setIsArtistDrawerOpen(false);
         if (ui.isViewingPlaylist) ui.closeViewingPlaylist();
-        if (ui.isViewingAdmin) ui.setIsViewingAdmin(false);
         handleNavigate('search');
         window.dispatchEvent(new CustomEvent('flaretune:focus-search'));
         requestAnimationFrame(() => {
@@ -630,6 +583,12 @@ export default function App({ validatedSession }) {
         void toggleFavorite(song);
     }, [toggleFavorite]);
 
+    const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
+
+    const handleToggleShortcutsHelp = React.useCallback(() => {
+        setIsShortcutsHelpOpen((prev) => !prev);
+    }, []);
+
     useGlobalKeyboardShortcuts({ 
         togglePlay, 
         isPlaying, 
@@ -642,6 +601,7 @@ export default function App({ validatedSession }) {
         onOpenSearch: handleOpenSearch,
         onToggleLyrics: handleToggleLyricsView,
         onToggleFavorite: handleToggleFavoriteShortcut,
+        onToggleShortcutsHelp: handleToggleShortcutsHelp,
     });
 
     useMediaSession({ 
@@ -667,8 +627,8 @@ export default function App({ validatedSession }) {
     const secondaryModalOpen = Boolean(quickSongEditId) || isPlaylistOpen
         || isAccountPlaylistOpen || isAddToPlaylistOpen;
     const modalOpen = isFullScreen || secondaryModalOpen;
-    const anyOpen = modalOpen || isViewingPlaylist || isViewingAdmin;
-    const needsMusicBootstrap = musicOverviewNeedsBootstrap({ activePage, activeRoute, isViewingAdmin, isArtistDrawerOpen });
+    const anyOpen = modalOpen || isViewingPlaylist;
+    const needsMusicBootstrap = musicOverviewNeedsBootstrap({ activePage, activeRoute, isArtistDrawerOpen });
     const hasMusicData = myPlaylists.length > 0;
 
     useEffect(() => {
@@ -695,9 +655,9 @@ export default function App({ validatedSession }) {
         const audio = audioRef.current;
         const controller = loudnessControllerRef.current;
         if (!audio || !controller) return undefined;
-        controller.sync({ audio, song: currentSong, enabled: !outputEnabled });
+        controller.sync({ audio, song: currentSong, enabled: true });
         const handlePlayResume = () => {
-            controller.sync({ audio, song: currentSong, enabled: !outputEnabled });
+            controller.sync({ audio, song: currentSong, enabled: true });
             controller.resumeIfNeeded();
         };
         audio.addEventListener('play', handlePlayResume);
@@ -706,7 +666,7 @@ export default function App({ validatedSession }) {
             audio.removeEventListener('play', handlePlayResume);
             audio.removeEventListener('playing', handlePlayResume);
         };
-    }, [currentSong, outputEnabled]);
+    }, [currentSong]);
     useEffect(() => () => loudnessControllerRef.current?.dispose(), []);
 
     usePlaybackPresentation(currentSong, isPlaying);
@@ -807,9 +767,26 @@ export default function App({ validatedSession }) {
                 crossOrigin="anonymous"
                 src={playbackSessionReady ? (currentSong?.audio_url || undefined) : undefined}
             />
+            <KeyboardShortcutsModal
+                isOpen={isShortcutsHelpOpen}
+                onClose={() => setIsShortcutsHelpOpen(false)}
+            />
             <div role="status" aria-live="polite" className={`fixed top-20 left-1/2 transform -translate-x-1/2 z-[9999] transition-all duration-300 ${toastMessage ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3 pointer-events-none'}`}>
                 <div className="theme-toast flex items-center gap-3 px-6 py-3">
                     <span>{toastMessage || lastToastRef.current}</span>
+                    {toastMessage && toastAction && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const action = toastAction;
+                                dismissToast();
+                                void action.onAction?.();
+                            }}
+                            className="shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)]/15 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                        >
+                            {toastAction.label}
+                        </button>
+                    )}
                 </div>
             </div>
             </div>

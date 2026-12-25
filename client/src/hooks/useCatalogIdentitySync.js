@@ -8,7 +8,7 @@ import { resolveSongs } from '../resolveSongs.js';
 import { CATALOG_REVISION_EVENT } from '../services/accountBrowseSync.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
 
-const fields = ['title', 'artist', 'artists', 'artistId', 'album', 'albumId', 'albumSource', 'originalArtist', 'originalAlbum', 'language', 'cover_url', 'cataloged'];
+const fields = ['title', 'artist', 'artists', 'artistId', 'album', 'albumId', 'albumSource', 'originalArtist', 'originalAlbum', 'language', 'cover_url', 'cataloged', 'availability'];
 
 function patchActiveSongs(subject, songs) {
   const changes = new Map(songs.map(song => [song.id,
@@ -30,13 +30,13 @@ function patchActiveSongs(subject, songs) {
   usePlayStatsStore.getState().patchSongMetadata(songs);
 }
 
-export function useCatalogIdentitySync(subject, token) {
+export function useCatalogIdentitySync(subject) {
   useEffect(() => {
     if (!subject) return undefined;
     let controller;
     const current = () => {
       const session = useUIStore.getState().authSession;
-      return session?.authenticated && session.user?.accountId === subject && session.csrfToken === token;
+      return session?.authenticated && session.user?.accountId === subject;
     };
     async function refresh() {
       const library = personalLibraryStore.getState();
@@ -77,5 +77,5 @@ export function useCatalogIdentitySync(subject, token) {
       window.removeEventListener('flaretune:catalog-song-updated', onChange);
       window.removeEventListener(CATALOG_REVISION_EVENT, onChange);
     };
-  }, [subject, token]);
+  }, [subject]);
 }

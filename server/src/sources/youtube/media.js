@@ -2,15 +2,17 @@ import { chooseAudio, imageTarget, streamTarget, YouTubeError } from './core.js'
 import { mediaFetch } from './upstream.js';
 import { SAMSUNG_UA } from './tv-profile.js';
 import { COVER_IMAGE_SIZE, highResolutionImageTarget } from './normalize.js';
+import { AUDIO_QUALITY_HEADER, parseAudioQuality } from '../../../../shared/audioQuality.js';
 
 export const MEDIA_RUNTIME_ORIGIN = 'https://youtube-media.internal';
 export const MEDIA_EPOCH_HEADER = 'X-FlareTune-YouTube-Epoch';
 export const MEDIA_ERROR_HEADER = 'X-FlareTune-YouTube-Error';
 
 export async function streamThroughRuntime(namespace, request, videoId, epoch) {
-  const { codec, itag } = streamOptions(request);
+  const { codec, itag, quality } = streamOptions(request);
   const target = new URL('/audio/' + videoId, MEDIA_RUNTIME_ORIGIN);
   target.searchParams.set('codec', codec);
+  target.searchParams.set('quality', quality);
   if (itag) target.searchParams.set('itag', itag);
   const headers = new Headers({ [MEDIA_EPOCH_HEADER]: epoch });
   for (const name of ['Range', 'If-Range']) {
@@ -68,7 +70,11 @@ export function streamOptions(request) {
   if (!['opus', 'aac'].includes(codec) || (itag && !['774', '141', '251', '140'].includes(itag))) {
     throw new YouTubeError('INVALID_REQUEST', 400, 'Unsupported audio codec or itag');
   }
-  return { codec, itag };
+  const quality = parseAudioQuality(url.searchParams.get('quality'));
+  if (!quality) {
+    throw new YouTubeError('INVALID_REQUEST', 400, 'Unsupported audio quality');
+  }
+  return { codec, itag, quality };
 }
 
 export async function streamResponse(request, videoId, player, fetcher = fetchMedia) {
@@ -96,7 +102,7 @@ export async function streamResponse(request, videoId, player, fetcher = fetchMe
     });
     if (response.status !== 403 || attempt === 1) break;
     await response.body?.cancel().catch(() => {});
-    selected = chooseAudio((await player.resolve(videoId, { force: true })).formats, { itag });
+    selected = chooseAudio((await player.resolve(videoId, { force: true })).formats, { ...options, itag });
   }
 
   if (![200, 206, 416].includes(response.status)) {
@@ -112,6 +118,7 @@ export async function streamResponse(request, videoId, player, fetcher = fetchMe
     'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
+    [AUDIO_QUALITY_HEADER]: String(itag),
   });
   for (const name of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified']) {
     if (response.headers.has(name)) outgoing.set(name, response.headers.get(name));

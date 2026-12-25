@@ -5,7 +5,7 @@ import { songLanguageHasLyrics } from '../constants/language.js';
 import { requestLyricTranslation } from '../services/lyricsApi.js';
 import { getLocale } from '../i18n/index.js';
 import { authenticatedFetch } from '../services/authenticatedFetch.js';
-import { isLyricSourceId, LEGACY_LYRIC_SOURCES } from '../../../shared/lyricSources.js';
+import { isLyricSourceId } from '../../../shared/lyricSources.js';
 
 const pendingLyricsRequests = new Map();
 const lyricsCacheEpochs = new Map();
@@ -18,8 +18,8 @@ const isTransientLyricsError = error => error instanceof TypeError
     || [408, 425, 429, 500, 502, 503, 504].includes(Number(error?.status));
 const PLACEHOLDER_LYRIC_PATTERN = /^(?:暂无歌词|无歌词|纯音乐(?:\s*[，,、-]?\s*请欣赏)?|此歌曲为纯音乐)[。.!！]?$/;
 const VALID_SYNC_MODES = new Set(['word', 'line', 'none']);
-const validResolvedSource = source => isLyricSourceId(source) || source === 'manual' || source === 'youtube'
-    || /^plugin:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(source || '') || Object.hasOwn(LEGACY_LYRIC_SOURCES, source);
+const validResolvedSource = source => isLyricSourceId(source) || source === 'manual'
+    || /^[a-z][a-z0-9-]{0,31}$/u.test(source || '');
 const VALID_TRANSLATION_STATES = new Set(['unavailable', 'missing', 'idle', 'pending', 'ready', 'failed', 'not_needed']);
 const TRANSLATION_POLL_INTERVAL_MS = 2_000;
 const TRANSLATION_POLL_WINDOW_MS = 30_000;
@@ -148,9 +148,6 @@ const attachTranslation = (lines, data) => {
 
 export const createLyricsResultFromResponse = (payload, responseStatus = 200) => {
     if (responseStatus === 404 || payload?.code === 404) {
-        if (payload?.reason === 'lyrics_not_found') {
-            return normalizeLyricsResult({ lyrics: EMPTY_LYRICS, status: 'unavailable' });
-        }
         const error = new Error(payload?.message || 'Lyric song is not available');
         error.status = 404;
         error.reason = payload?.reason || 'unknown';
@@ -205,13 +202,12 @@ export const fetchLyricsAsset = async (song, options = {}) => {
     const requestOptions = options && typeof options === 'object' ? options : {};
     const requestKey = getLyricsRequestKey(song);
     const requestEpoch = getLyricsCacheEpoch(song?.id);
-    const shouldDedupe = requestOptions.dedupe !== false && !requestOptions.signal && !requestOptions.resultRef;
+    const shouldDedupe = requestOptions.dedupe !== false && !requestOptions.signal;
     const pendingRequest = shouldDedupe ? pendingLyricsRequests.get(requestKey) : null;
     if (pendingRequest?.epoch === requestEpoch) return pendingRequest.promise;
 
     const request = (async () => {
-        const url = `${getApiBaseUrl()}/api/tracks/${encodeURIComponent(song.id)}/lyrics`
-            + (requestOptions.resultRef ? `?resultRef=${encodeURIComponent(requestOptions.resultRef)}` : '');
+        const url = `${getApiBaseUrl()}/api/tracks/${encodeURIComponent(song.id)}/lyrics`;
         const response = requestOptions.signal
             ? await authenticatedFetch(url, { credentials: 'include', cache: 'no-store', signal: requestOptions.signal, headers: { 'Accept-Language': getLocale() } })
             : await authenticatedFetch(url, { credentials: 'include', headers: { 'Accept-Language': getLocale() } });
@@ -516,10 +512,6 @@ export async function requestLyricsTranslationCompletion({
                 if (result.translationState === 'failed' && result.translationError?.message) notify(result.translationError.message);
                 return { state: result.translationState };
             }
-            if (responseState === 'not_needed') {
-                setTranslationSnapshot(latest, { available: false, state: 'unavailable', startedAt: null });
-                return { state: 'unavailable' };
-            }
             setTranslationSnapshot(latest, {
                 available: Boolean(latest.translationAvailable),
                 state: 'pending',
@@ -681,28 +673,32 @@ export function useLyricsFetcher({ enabled = true } = {}) {
     const lyricsRefreshRevision = usePlayerStore((state) => state.lyricsRefreshRevision);
     const translationState = usePlayerStore((state) => state.translationState);
     const translationStartedAt = usePlayerStore((state) => state.translationStartedAt);
-    const translationSupported = usePlayerStore((state) => state.translationSupported);
-    const translationEnabled = usePlayerStore((state) => state.translationEnabled);
     const resultRef = usePlayerStore((state) => state.lyricsResultRef);
+    const songId = currentSong?.id ?? null;
     const resolvedHasLyrics = songLanguageHasLyrics(currentSong?.language);
 
+    // 依赖只绑定稳定的 songId（以及语言是否含歌词的布尔结果），不绑 currentSong 对象引用。
+    // 收藏/歌单元数据刷新替换同 id 歌曲对象时不应清空歌词、重置行号或重发歌词请求。
     useEffect(() => {
         if (!enabled) return undefined;
         const controller = new AbortController();
+        // 保留 currentSong 为 null 时清理歌词为 idle 的原逻辑。
+        const activeSong = usePlayerStore.getState().currentSong;
         void loadLyricsDocumentIntoStore({
-            currentSong,
+            currentSong: activeSong,
             resolvedHasLyrics,
             lyricsRefreshRevision,
             signal: controller.signal,
         });
         return () => controller.abort();
-    }, [currentSong, enabled, resolvedHasLyrics, lyricsRefreshRevision, playbackOwnershipGeneration]);
+    }, [songId, enabled, resolvedHasLyrics, lyricsRefreshRevision, playbackOwnershipGeneration]);
 
     useEffect(() => {
-        if (!enabled || !currentSong || translationState !== 'pending' || (!resultRef && !translationStartedAt)) return undefined;
-        const requestKey = translationRequestKey(normalizeSongId(currentSong.id), playbackOwnershipGeneration, resultRef);
+        const activeSong = songId === null ? null : usePlayerStore.getState().currentSong;
+        if (!enabled || !activeSong || activeSong.id !== songId || translationState !== 'pending' || (!resultRef && !translationStartedAt)) return undefined;
+        const requestKey = translationRequestKey(normalizeSongId(songId), playbackOwnershipGeneration, resultRef);
         const poller = createLyricsTranslationPoller({
-            songId: currentSong.id,
+            songId,
             lyricsRefreshRevision,
             startedAt: translationStartedAt,
             resultRef,
@@ -710,7 +706,7 @@ export function useLyricsFetcher({ enabled = true } = {}) {
                 // The native submit streams the completed result. Only poll while no submit is awaiting its reply.
                 if (pendingTranslationCompletions.has(requestKey)) return;
                 return loadLyricsDocumentIntoStore({
-                    currentSong,
+                    currentSong: activeSong,
                     resolvedHasLyrics,
                     lyricsRefreshRevision,
                     preserveExisting: true,
@@ -721,12 +717,5 @@ export function useLyricsFetcher({ enabled = true } = {}) {
             },
         });
         return poller.stop;
-    }, [currentSong, enabled, resolvedHasLyrics, lyricsRefreshRevision, translationStartedAt, translationState, resultRef, playbackOwnershipGeneration]);
-
-    useEffect(() => {
-        if (!enabled || !currentSong || !translationEnabled || !translationSupported || !resultRef
-            || !['idle', 'missing'].includes(translationState)) return;
-        void requestLyricsTranslationCompletion({ songId: currentSong.id, authenticated: true });
-    }, [currentSong, enabled, translationEnabled, translationSupported, translationState, resultRef, playbackOwnershipGeneration]);
-
+    }, [songId, enabled, resolvedHasLyrics, lyricsRefreshRevision, translationStartedAt, translationState, resultRef, playbackOwnershipGeneration]);
 }

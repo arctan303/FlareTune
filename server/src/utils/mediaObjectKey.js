@@ -1,4 +1,14 @@
-import { mediaPrefix } from '../services/adminMusicMedia.js';
+export const DEFAULT_MEDIA_PREFIX = 'media';
+
+export function mediaPrefix(env) {
+  const raw = env?.MEDIA_PREFIX === undefined ? DEFAULT_MEDIA_PREFIX : env.MEDIA_PREFIX;
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 255 || raw !== raw.trim() || raw.startsWith('/') || raw.includes('\\')) return null;
+  const segments = raw.split('/');
+  if (segments.some(segment => !segment || segment.length > 64 || segment === '.' || segment === '..' || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(segment))) return null;
+  return segments.join('/');
+}
+
+export const mediaObjectKey = (prefix, relativePath) => `${prefix}/${relativePath}`;
 
 export function resolveMediaObjectKey(pathname, env) {
   if (!pathname.startsWith('/media/')) return null;

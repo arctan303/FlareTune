@@ -4,7 +4,7 @@ import { freshApi } from '../../../tooling/verify/fresh-api-fixture.mjs';
 import { LocalSourceProvider } from '../sources/local/index.js';
 import { projectCatalog } from './catalogProjection.js';
 import { withAssignedRecordings } from './catalogDetails.js';
-import { toSnapshot } from './externalTrackRegistration.js';
+import { admitExternalTracks, toSnapshot } from './externalTrackRegistration.js';
 
 const tracks = 'admin/catalog/tracks';
 const artists = 'admin/catalog/artists';
@@ -32,13 +32,34 @@ async function fixture(t) {
       VALUES ('trk_youtube_QBcDefGhijk','youtube','QBcDefGhijk','Lyrics only','2026','2026','2026');`);
   const snapshot = toSnapshot(upstream, id, upstream.sourceId, 'verified');
   db.sqlite.prepare(`INSERT INTO tracks (id,source,source_id,title,title_norm,artist_display,
-    album_display,language,cover_ref,metadata_json,created_at,updated_at,source_verified_at,cataloged_at)
+    album_display,language,cover_ref,metadata_json,created_at,updated_at,source_verified_at,cataloged_at,artist_id,album_id)
     VALUES (?,'youtube','aBcDefGhijk','Upstream','upstream',?,'First','en',?,?,
-      '2026','2026','2026','2026')`).run(id, snapshot.artist, snapshot.coverRef, JSON.stringify(snapshot.metadata));
+      '2026','2026','2026','2026',?,?)`).run(id, snapshot.artist, snapshot.coverRef, JSON.stringify(snapshot.metadata),
+    originalArtist, originalAlbum);
+  db.sqlite.prepare(`INSERT INTO track_contributors (track_id, position, artist_id)
+    VALUES (?, 1, 'art_youtube_UCTwo')`).run(id);
   const { track } = await new LocalSourceProvider().createTrackIdempotent({ db },
     { title: 'Local track', artist: 'Local singer', album: 'Local record' });
   const partner = await admin(artists, 'POST', { name: 'Duet partner', aliases: ['Partner alias'] }, 201);
-  return { ...api, track, partner };
+  const readmit = async trackIds => {
+    db.sqlite.prepare("UPDATE extensions SET enabled = 1, status = 'ready', epoch = 'verified' WHERE id = 'youtube'").run();
+    try {
+      return await admitExternalTracks({
+        db, env: { SETUP_SECRET: 'catalog-management-fixture-secret' }, assertPublicVideo() {},
+        youtube: {
+          async assertReadyForRegistration() { return { enabled: true, status: 'ready', epoch: 'verified' }; },
+          async verifyTrackForRegistration() {},
+          async getTrack(_context, trackId) {
+            return { ...upstream, id: trackId, sourceId: trackId.slice('trk_youtube_'.length) };
+          },
+          async getAlbum() { return null; },
+        },
+      }, trackIds);
+    } finally {
+      db.sqlite.prepare("UPDATE extensions SET enabled = 0, status = 'disabled', epoch = '0' WHERE id = 'youtube'").run();
+    }
+  };
+  return { ...api, track, partner, readmit };
 }
 
 test('an administrator can manage one catalog by recording source or identity source', async t => {
@@ -77,7 +98,7 @@ test('an administrator can manage one catalog by recording source or identity so
 });
 
 test('shared edits reach old references and live results, withdrawal restores the source and readmission reuses the recording', async t => {
-  const { db, member, admin, track, partner } = await fixture(t);
+  const { db, member, admin, track, partner, readmit } = await fixture(t);
   const { playlist } = await member('account/playlists', 'POST', { name: 'Private mix', trackIds: [id, track.id] }, 201);
   const mix = 'account/playlists/' + playlist.id;
   const firstInMix = async () => (await member(mix)).playlist.tracks[0];
@@ -157,7 +178,12 @@ test('shared edits reach old references and live results, withdrawal restores th
   assert.equal((await report(event)).recorded, 0);
   await admin(song, 'GET', undefined, 404);
   const rev3 = await revision(member);
-  assert.equal((await report({ ...event, eventId: 'next', playedAt: Date.now() })).recorded, 1);
+  const withdrawnEvent = await report({ ...event, eventId: 'next', playedAt: Date.now() });
+  assert.equal(withdrawnEvent.recorded, 0);
+  assert.deepEqual(withdrawnEvent.deferredEventIds, ['next']);
+  assert.equal(await revision(member), rev3);
+  await readmit([id]);
+  assert.equal((await report({ ...event, eventId: 'after-readmit', playedAt: Date.now() })).recorded, 1);
   assert.ok(await revision(member) > rev3);
   const again = await admin(song);
   assert.equal(again.title, 'Upstream');
@@ -172,7 +198,7 @@ test('shared edits reach old references and live results, withdrawal restores th
 });
 
 test('a mixed credit edit keeps unlinked names by position without inventing identities or losing the source on withdrawal', async t => {
-  const { db, admin, member, partner } = await fixture(t);
+  const { db, admin, member, partner, readmit } = await fixture(t);
   const before = await admin(song);
   const expectedUpdatedAt = before.updatedAt;
   assert.deepEqual(before.creditedArtists.map(a => a.name), ['One', 'Unknown', 'Two']);
@@ -200,13 +226,13 @@ test('a mixed credit edit keeps unlinked names by position without inventing ide
   assert.equal((await projectCatalog(db, upstream)).artist, 'Unknown');
   assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM artists WHERE name = 'Unknown'").get().n, 0);
   await admin(song, 'DELETE', { expectedUpdatedAt: guest.updatedAt, confirmDelete: true });
-  await member('account/playlists', 'POST', { name: 'Later', trackIds: [id] }, 201);
+  await readmit([id]);
   assert.deepEqual((await admin(song)).creditedArtists, before.creditedArtists);
   assert.deepEqual(db.sqlite.prepare('PRAGMA foreign_key_check').all(), []);
 });
 
 test('explicit clearing survives upstream metadata, playback and maintenance while cover reset restores upstream', async t => {
-  const { db, admin, member } = await fixture(t);
+  const { db, admin, member, readmit } = await fixture(t);
   const put = async patch => admin(song, 'PUT', { expectedUpdatedAt: (await admin(song)).updatedAt, ...patch });
   const changed = await put({ artist: 'New credit', album: 'New edition', coverRef: 'cover/0011223344556677.png' });
   assert.equal(changed.creditedArtists[0].source, 'local');
@@ -225,7 +251,7 @@ test('explicit clearing survives upstream metadata, playback and maintenance whi
     assert.equal(view.language, null);
   }
   await admin(song, 'DELETE', { expectedUpdatedAt: cleared.updatedAt, confirmDelete: true });
-  await member('account/playlists', 'POST', { name: 'Later', trackIds: [id] }, 201);
+  await readmit([id]);
   assert.equal((await admin(song)).artist, upstream.artist);
   assert.equal((await admin(song)).albumId, originalAlbum);
 });
@@ -290,13 +316,15 @@ test('live releases honor manual years and album artists, including clearing, re
 
 test('the primary and old artist links show the same admitted works and warnings when YouTube is disabled', async t => {
   const { member, track } = await fixture(t);
-  await member('artists/links', 'PUT', {
-    artistId: originalArtist, canonicalArtistId: track.artistId, expectedRevision: 0,
-  });
+  const linked = await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [track.artistId, originalArtist],
+  }, 201);
+  const groupId = linked.group.id;
+  assert.match(groupId, /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
   for (const key of [track.artistId, originalArtist]) {
     const page = await member('artists/' + key);
     assert.equal(page.id, key);
-    assert.equal(page.canonicalArtistId, track.artistId);
+    assert.equal(page.canonicalArtistId, groupId);
     assert.deepEqual(ids(page).sort(), [id, track.id].sort());
     assert.deepEqual(page.albums.map(a => a.id).sort(), [originalAlbum, track.albumId].sort());
     assert.deepEqual(page.sourceWarnings, [{ source: 'youtube', code: 'SOURCE_DISABLED' }]);
@@ -461,4 +489,19 @@ test('local track deletion is refused while playlists, playback, history, checkp
   assert.deepEqual(await admin(song, 'DELETE', { expectedUpdatedAt: externalBefore.updatedAt, confirmDelete: true }),
     { id, removed: true });
   assert.equal(db.sqlite.prepare('SELECT cataloged_at FROM tracks WHERE id = ?').get(id).cataloged_at, null);
+});
+
+test('group artist detail filters assigned recordings by the requested source', async t => {
+  const { member, track } = await fixture(t);
+  const created = await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [track.artistId, originalArtist], name: '混合总歌手',
+  }, 201);
+  const groupId = created.group.id;
+  const localOnly = await member(`artists/${groupId}?source=local`);
+  assert.deepEqual(ids(localOnly), [track.id]);
+  const youtubeOnly = await member(`artists/${groupId}?source=youtube`);
+  assert.ok(!ids(youtubeOnly).includes(track.id));
+  assert.ok(ids(youtubeOnly).includes(id));
+  const all = await member(`artists/${groupId}`);
+  assert.deepEqual(new Set(ids(all)), new Set([track.id, id]));
 });

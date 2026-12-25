@@ -2,7 +2,7 @@ import { BASELINE_STATEMENTS } from './baseline.generated.js';
 import { LIMITED_SESSION_MS, NORMAL_SESSION_MS } from '../auth/local/sessionCookie.js';
 import { isD1ReadQuotaError, isMissingInstanceTable, isTransientD1Error } from './freshD1Errors.js';
 import {
-  csrfTokenForSession, hashPassword, normalizeUsername, randomSessionToken, samePasswordInput,
+  hashPassword, normalizeUsername, randomSessionToken, samePasswordInput,
   tokenDigest, validatePassword, verifyPassword,
 } from '../auth/local/crypto.js';
 import {
@@ -10,7 +10,11 @@ import {
   PASSWORD_KDF_ROUNDS, PASSWORD_KDF_VERSION,
 } from './credentialFormat.js';
 
-export const FRESH_SCHEMA_VERSION = 1;
+export const SERVER_VERSION = '1.1.0';
+export const REQUIRED_DB_VERSION = '1.1.0';
+export const TARGET_SCHEMA_VERSION = 2;
+export const MIN_CLIENT_VERSION = '1.1.0';
+export const FRESH_SCHEMA_VERSION = TARGET_SCHEMA_VERSION;
 
 export const liveNormalSession = `EXISTS (SELECT 1 FROM account_sessions s JOIN accounts a USING (account_id)
   JOIN account_credentials c USING (account_id)
@@ -60,17 +64,25 @@ async function isUnprovisioned(db) {
   return !ledger || !await db.prepare('SELECT 1 FROM d1_migrations LIMIT 1').first();
 }
 
+const readyInstancesByDb = new WeakMap();
+
+export function invalidateFreshInstanceCache(db) {
+  if (db) readyInstancesByDb.delete(db);
+}
+
 export async function readFreshInstance(db) {
   const unhealthy = { state: 'recovery_required', schemaVersion: null };
   if (!db?.prepare || !db?.batch) return unhealthy;
+  const cached = readyInstancesByDb.get(db);
+  if (cached) return cached;
   let row;
   try {
     row = await db.prepare(`SELECT schema_version, initialized_at,
       EXISTS (SELECT 1 FROM accounts) AS has_accounts,
       EXISTS (SELECT 1 FROM accounts a JOIN account_credentials c ON c.account_id = a.account_id
-        WHERE a.role = 'admin' AND a.status = 'active' AND c.kdf = ? AND c.kdf_iterations = ?
-        AND length(c.salt) = 22 AND c.salt NOT GLOB '*[^A-Za-z0-9_-]*'
-        AND length(c.password_hash) = 43 AND c.password_hash NOT GLOB '*[^A-Za-z0-9_-]*') AS has_admin
+        WHERE a.role = 'admin' AND a.status = 'active' AND c.kdf = ? AND c.kdf_iterations = ?) AS has_admin,
+      EXISTS (SELECT 1 FROM pragma_table_info('artist_groups')) AS has_artist_groups,
+      EXISTS (SELECT 1 FROM pragma_table_info('account_sessions') WHERE name = 'csrf_token') AS has_csrf_token
       FROM ft_instance WHERE id = 1`).bind(PASSWORD_KDF, PASSWORD_KDF_MIN_ITERATIONS).first();
   } catch (error) {
     if (isD1ReadQuotaError(error) || isTransientD1Error(error)) throw error;
@@ -83,14 +95,22 @@ export async function readFreshInstance(db) {
       return unhealthy;
     }
   }
-  if (!row || row.schema_version !== FRESH_SCHEMA_VERSION) return unhealthy;
-  if (row.initialized_at === null && !row.has_accounts) {
-    return { state: 'setup_required', schemaVersion: FRESH_SCHEMA_VERSION };
+  if (!row || !Number.isSafeInteger(row.schema_version) || row.schema_version < 1 || row.schema_version > TARGET_SCHEMA_VERSION) {
+    return unhealthy;
   }
-  if (typeof row.initialized_at === 'string' && Number.isFinite(Date.parse(row.initialized_at)) && row.has_admin) {
-    return { state: 'ready', schemaVersion: FRESH_SCHEMA_VERSION };
+  const isUnclaimed = row.initialized_at === null && !row.has_accounts;
+  const isInitialized = typeof row.initialized_at === 'string' && Number.isFinite(Date.parse(row.initialized_at)) && Boolean(row.has_admin);
+  if (!isUnclaimed && !isInitialized) return unhealthy;
+
+  if (row.schema_version < TARGET_SCHEMA_VERSION || !row.has_artist_groups || row.has_csrf_token) {
+    return { state: 'upgrade_required', schemaVersion: row.schema_version };
   }
-  return unhealthy;
+  if (isUnclaimed) {
+    return { state: 'setup_required', schemaVersion: TARGET_SCHEMA_VERSION };
+  }
+  const ready = Object.freeze({ state: 'ready', schemaVersion: TARGET_SCHEMA_VERSION });
+  readyInstancesByDb.set(db, ready);
+  return ready;
 }
 
 export async function claimFreshInstance(db, state, { username, password }, now = Date.now()) {
@@ -137,28 +157,28 @@ export async function authenticatePassword(db, username, password, now = Date.no
   }
   const mode = row.must_change_password ? 'must_change_password' : 'normal';
   const token = randomSessionToken();
-  const [hash, csrfToken] = await Promise.all([tokenDigest(token), csrfTokenForSession(token)]);
+  const hash = await tokenDigest(token);
   const expiresAt = now + (mode === 'normal' ? NORMAL_SESSION_MS : LIMITED_SESSION_MS);
-  const result = await db.prepare(`INSERT INTO account_sessions (token_hash, account_id, csrf_token, mode, created_at, expires_at)
-    SELECT ?, a.account_id, ?, ?, ?, ? FROM accounts a JOIN account_credentials c USING (account_id)
+  const result = await db.prepare(`INSERT INTO account_sessions (token_hash, account_id, mode, created_at, expires_at)
+    SELECT ?, a.account_id, ?, ?, ? FROM accounts a JOIN account_credentials c USING (account_id)
     WHERE a.account_id = ? AND a.status = 'active' AND c.password_hash = ? AND c.salt = ?
-      AND c.must_change_password = ?`).bind(hash, csrfToken, mode, iso(now), iso(expiresAt),
+      AND c.must_change_password = ?`).bind(hash, mode, iso(now), iso(expiresAt),
     row.account_id, row.password_hash, row.salt, row.must_change_password).run();
   if (result.meta?.changes !== 1) throw unauthorized('Invalid credentials');
-  return { token, csrfToken, mode, expiresAt, account: publicAccount(row) };
+  return { token, mode, expiresAt, account: publicAccount(row) };
 }
 
 export async function readFreshSession(db, token, now = Date.now()) {
   const hash = await tokenDigest(token);
   if (!hash) return null;
-  const row = await db.prepare(`SELECT a.*, s.token_hash, s.csrf_token, s.mode, s.expires_at,
+  const row = await db.prepare(`SELECT a.*, s.token_hash, s.mode, s.expires_at,
     c.kdf, c.kdf_iterations, c.salt, c.password_hash, c.must_change_password
     FROM account_sessions s JOIN accounts a USING (account_id) JOIN account_credentials c USING (account_id)
     WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND a.status = 'active'`)
     .bind(hash, iso(now)).first();
   if (!row || row.mode !== (row.must_change_password ? 'must_change_password' : 'normal')
-    || !isUsableCredentialMaterial(credentialMaterial(row))) return null;
-  return { tokenHash: row.token_hash, csrfToken: row.csrf_token, mode: row.mode,
+    || !row.kdf || row.kdf_iterations !== PASSWORD_KDF_MIN_ITERATIONS) return null;
+  return { tokenHash: row.token_hash, mode: row.mode,
     expiresAt: Date.parse(row.expires_at), account: publicAccount(row) };
 }
 
@@ -351,4 +371,75 @@ export async function resetFreshAccountPassword(db, session, accountId, { tempor
   ]);
   if (result[0].meta?.changes !== 1) throw new InstanceRequestError('NOT_FOUND', 404, 'Account not found or administrator authority changed');
   return { accountId, mustChangePassword: true };
+}
+
+const usableAdminCredentialsSql = `c.kdf = ? AND c.kdf_iterations = ? AND length(c.salt) = 22
+  AND c.salt NOT GLOB '*[^A-Za-z0-9_-]*' AND length(c.password_hash) = 43
+  AND c.password_hash NOT GLOB '*[^A-Za-z0-9_-]*'`;
+
+function keepLastAdminSql(targetRef) {
+  return `(${targetRef}.role <> 'admin' OR ${targetRef}.status <> 'active'
+    OR EXISTS (SELECT 1 FROM accounts a JOIN account_credentials c USING (account_id)
+      WHERE a.account_id <> ${targetRef}.account_id AND a.role = 'admin' AND a.status = 'active'
+        AND ${usableAdminCredentialsSql}))`;
+}
+
+async function deleteAccountR2Images(bucket, accountId) {
+  if (!bucket?.list || !bucket?.delete) return;
+  const prefix = `users/${encodeURIComponent(accountId)}/`;
+  let cursor;
+  do {
+    const page = await bucket.list({ prefix, cursor, limit: 1000 });
+    const keys = (page?.objects ?? []).map(object => object.key).filter(Boolean);
+    for (let index = 0; index < keys.length; index += 1000) {
+      await bucket.delete(keys.slice(index, index + 1000));
+    }
+    cursor = page?.truncated ? page.cursor : undefined;
+  } while (cursor);
+}
+
+export async function deleteFreshAccount(db, env, session, id, body, now = Date.now()) {
+  const expected = body?.expectedUpdatedAt;
+  // ECMAScript Date supports up to ±8.64e15 ms; larger safe integers would throw RangeError in iso().
+  if (body?.confirmDelete !== true || !Number.isSafeInteger(expected) || expected <= 0 || expected > 8_640_000_000_000_000) {
+    throw invalid('A valid account revision and explicit confirmation are required');
+  }
+  if (id === session.account.accountId) {
+    throw new InstanceRequestError('SELF_DELETE_FORBIDDEN', 409, 'Cannot delete the currently signed-in account');
+  }
+  const time = iso(now);
+  const expectedIso = iso(expected);
+  const deletableTarget = `EXISTS (SELECT 1 FROM accounts target WHERE target.account_id = ?
+    AND target.updated_at = ? AND target.account_id <> ? AND ${keepLastAdminSql('target')}) AND ${liveAdmin}`;
+  const guardBindings = [id, expectedIso, session.account.accountId, PASSWORD_KDF, PASSWORD_KDF_MIN_ITERATIONS,
+    session.tokenHash, session.account.accountId, time];
+  const statements = [
+    db.prepare(`INSERT INTO audit_events (actor_account_id, action, target_type, target_id, created_at)
+      SELECT ?, 'account.delete', 'account', ?, ? WHERE ${deletableTarget}`)
+      .bind(session.account.accountId, id, time, ...guardBindings),
+    db.prepare(`DELETE FROM instance_settings WHERE key IN (?, ?) AND ${deletableTarget}`)
+      .bind(`account.ui_language.${id}`, `account.listening_preferences.${id}`, ...guardBindings),
+    db.prepare(`DELETE FROM google_oauth_states WHERE account_id = ? AND ${deletableTarget}`)
+      .bind(id, ...guardBindings),
+    db.prepare(`DELETE FROM catalog_upload_receipts WHERE account_id = ? AND ${deletableTarget}`)
+      .bind(id, ...guardBindings),
+    db.prepare(`DELETE FROM accounts WHERE account_id = ? AND updated_at = ? AND account_id <> ?
+      AND ${keepLastAdminSql('accounts')} AND ${liveAdmin}`).bind(...guardBindings),
+  ];
+  const results = await db.batch(statements);
+  // D1 reports cascade-deleted child rows inside meta.changes, so a matching parent delete is >= 1, not === 1.
+  if (!(Number(results[statements.length - 1].meta?.changes) >= 1)) {
+    const stillAdmin = await db.prepare(`SELECT 1 WHERE ${liveAdmin}`)
+      .bind(session.tokenHash, session.account.accountId, time).first();
+    if (!stillAdmin) throw new InstanceRequestError('FORBIDDEN', 403, 'Administrator authority changed');
+    const target = await db.prepare('SELECT 1 FROM accounts WHERE account_id = ?').bind(id).first();
+    if (!target) throw new InstanceRequestError('NOT_FOUND', 404, 'Account not found');
+    throw conflict('The account changed');
+  }
+  try {
+    await deleteAccountR2Images(env?.MEDIA_BUCKET, id);
+  } catch (error) {
+    console.warn('Deleted account R2 image cleanup failed', error?.message ?? error);
+  }
+  return { deleted: true, accountId: id };
 }

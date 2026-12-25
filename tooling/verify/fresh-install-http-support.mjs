@@ -57,10 +57,10 @@ export async function runtime(t, outboundService = () => { throw new Error('Exte
 export function client(worker) {
   return async (path, { method = 'GET', body, session, headers = {} } = {}) => {
     const metadata = new Headers(headers);
-    metadata.set('CF-Connecting-IP', '192.0.2.6');
+    if (!metadata.has('CF-Connecting-IP')) metadata.set('CF-Connecting-IP', '192.0.2.6');
     if (method !== 'GET' && method !== 'HEAD') {
-      metadata.set('Origin', origin);
-      metadata.set('X-Requested-With', 'FlareTune');
+      if (!metadata.has('Origin')) metadata.set('Origin', origin);
+      if (!metadata.has('X-Requested-With')) metadata.set('X-Requested-With', 'FlareTune');
       if (body && !metadata.has('Content-Type')) {
         metadata.set('Content-Type', 'application/json');
         body = JSON.stringify(body);
@@ -68,7 +68,6 @@ export function client(worker) {
     }
     if (session) {
       metadata.set('Cookie', session.cookie);
-      metadata.set('X-CSRF-Token', session.data.csrfToken);
     }
     return worker.dispatchFetch(origin + path, { method, body, headers: metadata });
   };

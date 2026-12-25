@@ -38,6 +38,8 @@ function catalogTrackPayload(value, creating = false) {
     ...(value.albumId !== undefined ? { albumId: value.albumId } : { album: value.album }),
     duration: value.duration,
     language: value.language,
+    ...(typeof value.albumArtist === 'string' && value.albumArtist.trim() ? { albumArtist: value.albumArtist.trim() } : {}),
+    ...(Number.isInteger(value.year) ? { year: value.year } : {}),
     ...(value.audio_url?.startsWith('audio/') ? { mediaRef: value.audio_url } : {}),
     ...(includeCover ? { coverRef: value.cover_url?.replace(/^\/media\/covers?\//u, 'cover/') || null } : {}),
   };
@@ -48,10 +50,11 @@ const entityPath = kind => {
   return kind;
 };
 
-export function listCatalogEntities(kind, { q, source, limit = 40, offset = 0, signal } = {}, fetchImpl) {
+export function listCatalogEntities(kind, { q, source, artistId, limit = 40, offset = 0, signal } = {}, fetchImpl) {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (q?.trim()) params.set('q', q.trim());
   if (source) params.set('source', source);
+  if (artistId) params.set('artistId', artistId);
   return catalog(entityPath(kind) + '?' + params, { signal }, fetchImpl);
 }
 
@@ -133,7 +136,7 @@ export async function uploadCatalogMedia(kind, file, fetchImpl, onProgress, sign
   }
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
   const session = useUIStore.getState().authSession;
-  if (session?.user?.role !== 'admin' || !session.csrfToken) throw new CatalogAdminError('需要管理员登录。', { status: 403 });
+  if (session?.user?.role !== 'admin') throw new CatalogAdminError('需要管理员登录。', { status: 403 });
   const url = `${getApiBaseUrl()}/api/admin/catalog/media/${kind}/${id}.${extension}`;
   const init = {
     method: 'PUT', credentials: 'include', cache: 'no-store', body: file, signal,
@@ -141,7 +144,6 @@ export async function uploadCatalogMedia(kind, file, fetchImpl, onProgress, sign
       'Content-Type': mediaTypes[extension],
       'X-FlareTune-Media-Size': String(file.size),
       'X-Requested-With': 'FlareTune',
-      'X-CSRF-Token': session.csrfToken,
       'X-FlareTune-Expected-Account': session.user.accountId,
     },
   };

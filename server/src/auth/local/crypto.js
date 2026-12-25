@@ -112,16 +112,3 @@ export async function tokenDigest(token) {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`FlareTune session v1:${token}`));
   return bytesToBase64Url(new Uint8Array(digest));
 }
-
-export async function csrfTokenForSession(token) {
-  const digest = await tokenDigest(token);
-  if (!digest) return null;
-  const csrf = await crypto.subtle.digest('SHA-256', encoder.encode(`FlareTune csrf v1:${token}`));
-  return bytesToBase64Url(new Uint8Array(csrf));
-}
-
-export async function verifyCsrfToken(token, submitted) {
-  const expected = await csrfTokenForSession(token);
-  if (!expected || typeof submitted !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(submitted)) return false;
-  return constantTimeBytesEqual(encoder.encode(expected), encoder.encode(submitted));
-}

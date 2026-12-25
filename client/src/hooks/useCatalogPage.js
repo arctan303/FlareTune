@@ -1,6 +1,6 @@
 import { useMusicSourcesRevision } from './useMusicSourcesRevision.js';
 import { getMusicSourcesRevision, subscribeMusicSources } from '../services/musicSources.js';
-import { canonicalArtist, isYouTubeEntity } from '../utils/musicSource.js';
+import { canonicalArtist, isExternalEntity } from '../utils/musicSource.js';
 import React from 'react';
 import { readCatalog } from '../services/catalogRead.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
@@ -43,10 +43,16 @@ function cachedPage(key) {
   return { page: entry.page, fresh };
 }
 
-export function invalidateCatalogSearch(query, language) {
+export function invalidateCatalogSearch(query, language, source) {
+  const normalizedSource = source === undefined ? undefined : (source && source !== 'all' ? source : '');
   for (const key of pageCache.keys()) {
-    const [base, , cachedQuery, cachedLanguage] = JSON.parse(key);
-    if (base === getApiBaseUrl() && cachedQuery === query.trim() && cachedLanguage === language) pageCache.delete(key);
+    const [base, , cachedQuery, cachedLanguage, , , , , cachedSource = ''] = JSON.parse(key);
+    if (base === getApiBaseUrl()
+      && cachedQuery === query.trim()
+      && cachedLanguage === language
+      && (normalizedSource === undefined || cachedSource === normalizedSource)) {
+      pageCache.delete(key);
+    }
   }
 }
 
@@ -83,9 +89,9 @@ function mergeArtistPages(previous, next) {
     }
     const index = byId.get(artist.id);
     const current = items[index];
-    const cover = artist.photoUrl || artist.coverUrl;
-    if (artworkQuality(cover) > artworkQuality(current.photoUrl || current.coverUrl)) {
-      items[index] = { ...current, photoUrl: artist.photoUrl, coverUrl: artist.coverUrl,
+    const cover = artist.coverUrl;
+    if (artworkQuality(cover) > artworkQuality(current.coverUrl)) {
+      items[index] = { ...current, coverUrl: artist.coverUrl,
         thumbnailUrl: current.thumbnailUrl || artist.thumbnailUrl };
     } else if (!current.thumbnailUrl && artist.thumbnailUrl) items[index] = { ...current, thumbnailUrl: artist.thumbnailUrl };
   }
@@ -107,15 +113,19 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export function useCatalogPage(type, { query = '', language = '', artist = '', sort = '', limit = 20, enabled = true, allowAll = false, retainWhileDisabled = false, refreshKey = 0, recoverable = false } = {}) {
+export function useCatalogPage(type, { query = '', language = '', artist = '', sort = '', source = '', limit = 20, enabled = true, allowAll = false, retainWhileDisabled = false, refreshKey = 0, recoverable = false } = {}) {
   const sourceRevision = useMusicSourcesRevision();
   const accountId = useUIStore(state => state.authSession?.authenticated ? state.authSession.user?.accountId : null);
   const base = getApiBaseUrl();
   const browsing = !query.trim();
   const languageKey = browsing && language === 'all' ? '' : language;
-  const key = JSON.stringify([base, type, query.trim(), languageKey, artist.trim(), sort, limit, accountId]);
+  const sourceKey = source && source !== 'all' ? source : '';
+  const key = JSON.stringify(sourceKey
+    ? [base, type, query.trim(), languageKey, artist.trim(), sort, limit, accountId, sourceKey]
+    : [base, type, query.trim(), languageKey, artist.trim(), sort, limit, accountId]);
   const [state, setState] = React.useState(() => ({ key, sourceRevision, ...(cachedPage(key)?.page || emptyPage('loading')) }));
   const [loadingMore, setLoadingMore] = React.useState(false);
+  const moreTokenRef = React.useRef(null);
   const [retryVersion, setRetryVersion] = React.useState(0);
   const [catalogChange, setCatalogChange] = React.useState(0);
   const [requestFailure, setRequestFailure] = React.useState(null);
@@ -128,7 +138,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
     : state.key === key && state.status !== 'idle' ? state
       : { key, sourceRevision, ...(cachedPage(key)?.page || emptyPage('loading')) };
   const current = previous.sourceRevision === sourceRevision ? previous
-    : { ...previous, items: previous.items.filter(item => !isYouTubeEntity(item)), hasMore: false, sourceRevision };
+    : { ...previous, items: previous.items.filter(item => !isExternalEntity(item)), hasMore: false, sourceRevision };
 
   React.useEffect(() => {
     if (!browsing || !accountId || typeof window === 'undefined') return undefined;
@@ -171,11 +181,11 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
     } else setState(previous => (recoverable || browsing) && previous.key === key && previous.sourceRevision === sourceRevision && previous.status === 'ready'
       ? previous
       : previous.key === key && previous.sourceRevision !== sourceRevision
-      && previous.items.some(item => !isYouTubeEntity(item))
-      ? { ...previous, items: previous.items.filter(item => !isYouTubeEntity(item)), hasMore: false, sourceRevision }
+      && previous.items.some(item => !isExternalEntity(item))
+      ? { ...previous, items: previous.items.filter(item => !isExternalEntity(item)), hasMore: false, sourceRevision }
       : { key, sourceRevision, ...emptyPage('loading') });
     if (recoverable || browsing) setRefreshing(true);
-    readCatalog(type, { query, language: languageKey, artist, sort, limit, signal: controller.signal, accountId })
+    readCatalog(type, { query, language: languageKey, artist, sort, source: sourceKey || undefined, limit, signal: controller.signal, accountId })
       .then((result) => {
         if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
           failedRefreshKey.current = null;
@@ -198,7 +208,7 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
         }
       });
     return () => controller.abort();
-  }, [type, query, languageKey, artist, sort, limit, canLoad, key, retainWhileDisabled, refreshKey, sourceRevision,
+  }, [type, query, languageKey, artist, sort, sourceKey, limit, canLoad, key, retainWhileDisabled, refreshKey, sourceRevision,
     recoverable, retryVersion, catalogChange, accountId, base, browsing]);
 
   const retry = React.useCallback(() => {
@@ -207,28 +217,48 @@ export function useCatalogPage(type, { query = '', language = '', artist = '', s
   }, [key]);
 
   const loadMore = React.useCallback(async () => {
-    if (!canLoad || loadingMore || ((recoverable || browsing) && refreshing) || current.status !== 'ready' || !current.hasMore) return;
+    if (!canLoad || loadingMore || moreTokenRef.current || ((recoverable || browsing) && refreshing) || current.status !== 'ready') return true;
+    if (!current.hasMore) return true;
     const generation = generationRef.current;
+    const token = {};
+    moreTokenRef.current = token;
     setLoadingMore(true);
     if (recoverable || browsing) setRequestFailure(null);
     try {
       const revision = browsing ? currentCatalogRevision(base, accountId) : null;
-      const result = await readCatalog(type, { query, language: languageKey, artist, sort, cursor: current.nextCursor, limit, accountId });
+      const result = await readCatalog(type, { query, language: languageKey, artist, sort, source: sourceKey || undefined, cursor: current.nextCursor, limit, accountId });
       if (generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
-        const items = type === 'artists' ? mergeArtistPages(current.items, result.items) : [...current.items, ...result.items];
+        let items;
+        if (type === 'artists') items = mergeArtistPages(current.items, result.items);
+        else {
+          const seen = new Set(current.items.map(item => (item?.id != null ? String(item.id) : null)));
+          const extra = (result.items || []).filter(item => {
+            const id = item?.id != null ? String(item.id) : null;
+            if (!id) return true;
+            if (seen.has(id)) return false;
+            seen.add(id);
+            return true;
+          });
+          items = [...current.items, ...extra];
+        }
         const page = { ...result, items, sourceRevision, status: 'ready' };
         rememberPage(key, page, revision);
         setState({ key, ...page });
       }
+      return true;
     } catch {
       // Existing category pages retain their registered behavior; callers opt in.
       if ((recoverable || browsing) && generation === generationRef.current && sourceRevision === getMusicSourcesRevision()) {
         setRequestFailure({ key, sourceRevision, kind: 'more' });
       }
+      return false;
     } finally {
-      if (generation === generationRef.current) setLoadingMore(false);
+      if (moreTokenRef.current === token) {
+        moreTokenRef.current = null;
+        if (generation === generationRef.current) setLoadingMore(false);
+      }
     }
-  }, [artist, languageKey, sort, limit, loadingMore, refreshing, query, current.hasMore, current.items, current.nextCursor,
+  }, [artist, languageKey, sort, sourceKey, limit, loadingMore, refreshing, query, current.hasMore, current.items, current.nextCursor,
     current.status, type, key, sourceRevision, recoverable, accountId, base, browsing, canLoad]);
 
   return { ...current, loadingMore, loadMore, retry,

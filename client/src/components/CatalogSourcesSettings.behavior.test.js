@@ -13,9 +13,13 @@ const shared = {
   'lucide-react': {},
   './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button' },
   './SettingsEditDialog.jsx': 'dialog', './SettingsSkeleton.jsx': 'skeleton',
-  './SettingsReadOnly.jsx': { SettingsInput: 'input', SettingsTextarea: 'textarea' },
   './SelectControl.jsx': 'select', './PrivateCoverImage.jsx': 'image',
-  '../constants/language.js': { ALL_LANGUAGES: [], getLanguageLabel: value => value },
+  '../constants/language.js': {
+    ALL_LANGUAGES: [],
+    PRIMARY_LANGUAGES: [{ code: 'zh', label: '中文' }],
+    EXTENDED_LANGUAGES: [{ code: 'yue', label: '粤语' }, { code: 'other', label: '其他语言' }],
+    getLanguageLabel: value => value,
+  },
   '../utils.js': { resolveCoverUrl: url => url },
 };
 
@@ -34,7 +38,7 @@ test('one source page lists registered providers, including disabled ones, with 
           { id: 'youtube', kind: 'source', enabled: false },
         ] };
       } },
-      './CatalogManagement.jsx': 'catalog', './ExtensionSettings.jsx': 'youtube', './SettingsSection.jsx': 'section',
+      './CatalogManagement.jsx': 'catalog', './ExtensionSettings.jsx': 'youtube', './KugouExtensionSettings.jsx': 'kugou', './SettingsSection.jsx': 'section',
     }, globals: { AbortController, AbortSignal },
   });
   let configs = 0;
@@ -60,6 +64,36 @@ test('one source page lists registered providers, including disabled ones, with 
   ui.unmount();
 });
 
+test('source settings registry renders custom panel for registered sources and generic fallback card for unregistered external sources', async () => {
+  const session = { user: { role: 'admin', accountId: 'admin' } };
+  const ui = createBackgroundModuleHarness({
+    file: new URL('./CatalogSourcesSettings.jsx', import.meta.url),
+    exportName: 'CatalogSourcesConfig',
+    modules: { ...shared,
+      '../instance/api.js': { instanceRequest: async () => ({ extensions: [
+        { id: 'local', kind: 'source', enabled: true, status: 'ready' },
+        { id: 'youtube', kind: 'source', enabled: true, status: 'ready' },
+        { id: 'kugou', kind: 'source', enabled: true, status: 'ready' },
+        { id: 'mocksrc', kind: 'source', displayName: 'Mock Source', enabled: true, status: 'ready' },
+        { id: 'mockoff', kind: 'source', enabled: false, status: 'disabled' },
+      ] }) },
+      './CatalogManagement.jsx': 'catalog', './ExtensionSettings.jsx': 'youtube-panel', './KugouExtensionSettings.jsx': 'kugou-panel', './SettingsSection.jsx': 'section',
+    }, globals: { AbortController, AbortSignal },
+  });
+  ui.render({ session, onOpenCatalog: () => {} });
+  await flushBackgroundAsync();
+  const tree = ui.render();
+  assert.ok(find(tree, 'youtube-panel'));
+  assert.ok(find(tree, 'kugou-panel'));
+  const sections = nodes(tree).filter(node => node.type === 'section');
+  assert.deepEqual(sections.map(s => [s.props.title, s.props.meta]), [
+    ['本地曲库（R2）', '已启用'],
+    ['Mock Source', '已启用'],
+    ['mockoff', '已停用'],
+  ]);
+  ui.unmount();
+});
+
 test('catalog type stays selected while the provider scope changes, and only local identities are created', () => {
   const ui = createBackgroundModuleHarness({ file: new URL('./CatalogManagement.jsx', import.meta.url),
     modules: { ...shared, './AdminCatalogSection.jsx': 'tracks', './CatalogEntityDialog.jsx': { CatalogEntityDialog: 'entity' },
@@ -82,11 +116,33 @@ test('catalog type stays selected while the provider scope changes, and only loc
   ui.unmount();
 });
 
+test('album management from an artist scopes the album list and creates albums for that artist', () => {
+  const ui = createBackgroundModuleHarness({ file: new URL('./CatalogManagement.jsx', import.meta.url),
+    modules: { ...shared, './AdminCatalogSection.jsx': 'tracks', './CatalogEntityDialog.jsx': { CatalogEntityDialog: 'entity' },
+      './CatalogEntityList.jsx': 'list' }, globals: {} });
+  button(ui.render({ source: 'all' }), '歌手').props.onClick();
+  let list = find(ui.render(), 'list');
+  assert.equal(typeof list.props.onManageAlbums, 'function');
+  list.props.onManageAlbums({ id: 'art_loc_1', name: 'Artist One' });
+  list = find(ui.render(), 'list');
+  assert.equal(list.props.kind, 'albums');
+  assert.equal(list.props.artistId, 'art_loc_1');
+  assert.equal(list.props.allowAllAlbums, true);
+  list.props.onCreate('New Album');
+  const entity = find(ui.render(), 'entity');
+  assert.equal(entity.props.kind, 'albums');
+  assert.equal(entity.props.initialName, 'New Album');
+  assert.equal(entity.props.artistId, 'art_loc_1');
+  assert.equal(entity.props.artistName, 'Artist One');
+  ui.unmount();
+});
+
 function editor(song, save, upload) {
   const saved = [];
   const ui = createBackgroundModuleHarness({ file: new URL('./QuickSongEditDialog.jsx', import.meta.url),
     modules: { ...shared,
       './CatalogSongAssignments.jsx': 'assignments',
+      './CatalogEntityList.jsx': 'entity-list',
       '../services/catalogAdminApi.js': {
         getCatalogSong: async () => ({ song }), updateCatalogSong: save, uploadCatalogMedia: upload,
       },
@@ -121,6 +177,43 @@ test('the shared editor keeps external track credits read-only and restores only
   ui.unmount();
 });
 
+test('the shared editor scopes cataloged external album picking to the current credited artist', async () => {
+  const yt = { id: 'trk_youtube_song', source: 'youtube', cataloged: true, title: 'Song', version: 58, language: 'en',
+    creditedArtists: [{ id: 'art_youtube_UCone', name: 'One', source: 'youtube' }],
+    albumId: 'alb_youtube_rel', album: 'Release', albumSource: 'youtube', cover_url: null };
+  const writes = [];
+  const ui = editor(yt, async (id, changes) => {
+    writes.push([id, JSON.parse(JSON.stringify(changes))]);
+    return { song: { id, ...changes } };
+  });
+  await flushBackgroundAsync();
+  let tree = ui.render();
+  find(tree, 'assignments').props.onOpenPicker({ kind: 'albums', q: 'Release' });
+  tree = ui.render();
+  let list = find(tree, 'entity-list');
+  assert.equal(list.props.kind, 'albums');
+  assert.equal(list.props.artistId, 'art_youtube_UCone');
+  assert.equal(list.props.allowAllAlbums, true);
+  assert.equal(list.props.quickCreate, true);
+  list.props.onSelect({ id: 'alb_youtube_other', title: 'Other', source: 'youtube' });
+  tree = ui.render();
+  assert.equal(find(tree, 'entity-list'), undefined);
+  find(tree, 'assignments').props.onOpenPicker({ kind: 'artists', index: 0, q: 'One' });
+  tree = ui.render();
+  list = find(tree, 'entity-list');
+  assert.equal(list.props.kind, 'artists');
+  assert.equal(list.props.artistId, '');
+  assert.equal(list.props.allowAllAlbums, false);
+  list.props.onSelect({ id: 'art_youtube_UCtwo', name: 'Two', source: 'youtube' });
+  tree = ui.render();
+  await ui.submit();
+  assert.deepEqual(writes, [[yt.id, {
+    artistIds: ['art_youtube_UCtwo'], albumId: 'alb_youtube_other', expectedVersion: yt.version,
+  }]]);
+  assert.equal(ui.saved.length, 1);
+  ui.unmount();
+});
+
 test('an external album cover is not mistaken for a custom cover and save retry reuses one uploaded file', async () => {
   const yt = { id: 'trk_youtube_song', source: 'youtube', title: 'Song', version: 81,
     cover_url: '/media/covers/1234.jpg', customCover: false };
@@ -151,7 +244,6 @@ test('browser upload is available without an importer and recovers when every qu
     modules: { ...shared,
       './PageBackButton.jsx': 'back',
       'react-dom': { createPortal: content => content },
-      './SettingsReadOnly.jsx': { SettingsInput: 'input', useSettingsReadOnly: () => false },
       '../store/useUIStore.js': { useUIStore: { getState: () => ({ authSession: account }), subscribe: () => () => {} } },
       '../hooks/usePageActivity.js': { usePageActivity: () => true },
       '../hooks/useModalFocus.js': { useModalFocus() {} },
@@ -190,5 +282,38 @@ test('browser upload is available without an importer and recovers when every qu
   assert.equal(nodes(empty).find(node => node.props.hidden != null).props.hidden, false);
   find(empty, 'back').props.onClick();
   assert.equal(back, true);
+  ui.unmount();
+});
+
+test('SelectControl preserves optgroup headers while keeping flat option indices and disabled inheritance', () => {
+  const ui = createBackgroundModuleHarness({
+    file: new URL('./SelectControl.jsx', import.meta.url),
+    exportName: 'parseSelectItems',
+    modules: {
+      'react-dom': { createPortal: (node) => node },
+      'lucide-react': { Check: 'check', ChevronDown: 'down' },
+    },
+    globals: {},
+  });
+  const el = (type, props) => ({ type, props });
+  const { items, options } = ui.render([
+    el('option', { value: '', children: '未设置' }),
+    el('optgroup', { label: '常用语种', children: [el('option', { value: 'zh', children: '中文' })] }),
+    el('optgroup', { label: '空分组', children: [] }),
+    el('optgroup', { label: '其他语种', disabled: true, children: [el('option', { value: 'yue', children: '粤语' })] }),
+  ]);
+  assert.deepEqual(
+    Array.from(items.filter((item) => item.kind === 'group'), (item) => item.label),
+    ['常用语种', '其他语种'],
+  );
+  assert.deepEqual(
+    Array.from(items.filter((item) => item.kind === 'option'), (item) => ({ index: item.index, value: item.option.value, disabled: item.option.disabled })),
+    [
+      { index: 0, value: '', disabled: false },
+      { index: 1, value: 'zh', disabled: false },
+      { index: 2, value: 'yue', disabled: true },
+    ],
+  );
+  assert.deepEqual(Array.from(options, (o) => o.value), ['', 'zh', 'yue']);
   ui.unmount();
 });

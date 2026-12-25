@@ -38,14 +38,14 @@ dialog:modal {
 }
 
 :root {
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-serif: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-serif: var(--font-sans);
   --page: #ffffff;
   --surface: #f4f4f5;
   --surface-raised: #ffffff;
   --ink: #18181b;
-  --muted: #52525b;
-  --faint: #595962;
+  --muted: #4b4b53;
+  --faint: #52525b;
   --line: rgba(0, 0, 0, 0.08);
   --soft-line: rgba(0, 0, 0, 0.04);
   --accent: #0284c7;
@@ -69,9 +69,25 @@ dialog:modal {
   --drawer-line: rgba(255, 255, 255, 0.35);
   /* 交互反馈底色：由 --ink 派生，浅色/深色下都可见；用于透明背景上的图标按钮与行内动作 */
   --hover-tint: color-mix(in srgb, var(--ink) 8%, transparent);
-  /* 圆角层级：控件 10px、卡片 12px（Design-Brief：卡片约 10–12px） */
+  /* 4px 间距层级 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  /* 圆角层级：角标 3px、标签 6px、控件 10px、卡片 12px、Dock 20px */
+  --radius-badge: 3px;
+  --radius-chip: 6px;
   --radius-control: 10px;
   --radius-card: 12px;
+  --radius-dock: 20px;
+  --radius-full: 9999px;
 }
 
 @property --page {
@@ -101,13 +117,13 @@ dialog:modal {
 @property --muted {
   syntax: '<color>';
   inherits: true;
-  initial-value: #52525b;
+  initial-value: #4b4b53;
 }
 
 @property --faint {
   syntax: '<color>';
   inherits: true;
-  initial-value: #595962;
+  initial-value: #52525b;
 }
 
 @property --line {
@@ -260,7 +276,8 @@ a {
 /* 暗色：液态玻璃转为深色受光渐变与原生深色主题全局变量兜底 */
 html.dark {
   --ink: #fafafa;
-  --muted: #d4d4d8;
+  --muted: #e4e4e7;
+  --faint: #b4b4bd;
 }
 
 html.dark .music-shell {
@@ -294,4 +311,13 @@ html.dark .music-shell {
 
 .music-shell[data-motion-phase='drawer-transition'] .theme-drawer .lazy-image__asset.is-revealing {
   animation-play-state: paused !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

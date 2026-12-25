@@ -13,8 +13,8 @@
   --classic-cover-size: clamp(330px, min(35vw, calc(100dvh - 210px)), 540px);
   --classic-controls-width: var(--classic-cover-size);
 
-  /* 全局/歌词缩放系数：随封面实际尺寸流式响应，提升歌词大屏沉浸感 */
-  --classic-scale: clamp(1, calc(var(--classic-cover-size) / 390px), 1.48);
+  /* 全局/歌词缩放系数：随封面实际尺寸流式响应，收紧标准桌面端上限以保持克制阅读比例 */
+  --classic-scale: clamp(1, calc(var(--classic-cover-size) / 390px), 1.28);
   --classic-unit: calc(var(--classic-scale) * 1px);
 
   /* 控制区独立缓和缩放系数：随大屏适度放大，保持扎实利落 */
@@ -275,7 +275,7 @@
 @media (min-width: 2000px) {
   .paper-classic-player .classic-player__stage {
     --classic-cover-size: clamp(460px, min(35vw, calc(100dvh - 240px)), 700px);
-    --classic-scale: clamp(1.15, calc(var(--classic-cover-size) / 390px), 1.8);
+    --classic-scale: clamp(1.15, calc(var(--classic-cover-size) / 390px), 1.55);
     --classic-ctrl-scale: clamp(1.05, calc(1 + (var(--classic-cover-size) - 390px) / 1050px), 1.28);
     max-width: min(100%, 2240px);
   }
@@ -285,7 +285,7 @@
 @media (min-width: 3200px) {
   .paper-classic-player .classic-player__stage {
     --classic-cover-size: clamp(580px, min(33vw, calc(100dvh - 300px)), 920px);
-    --classic-scale: clamp(1.4, calc(var(--classic-cover-size) / 390px), 2.4);
+    --classic-scale: clamp(1.35, calc(var(--classic-cover-size) / 390px), 1.85);
     --classic-ctrl-scale: clamp(1.12, calc(1 + (var(--classic-cover-size) - 390px) / 1050px), 1.4);
     max-width: min(100%, 3200px);
   }

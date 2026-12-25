@@ -1,4 +1,3 @@
-import { SettingsInput } from './SettingsReadOnly.jsx';
 import React from 'react';
 import { useUIStore, showToast } from '../store/useUIStore.js';
 import { changePassword, logout, messageForError, updateOwnProfile } from '../instance/api.js';
@@ -41,7 +40,7 @@ export default function AccountSettings() {
     setNicknameError('');
     setNicknameBusy(true);
     try {
-      const result = await updateOwnProfile({ displayName: nickname }, authSession.csrfToken, user.accountId);
+      const result = await updateOwnProfile({ displayName: nickname }, user.accountId);
       setAuthSession((current) => current.user?.accountId === result.user.accountId
         ? { ...current, user: { ...current.user, ...result.user } } : current);
       setNickname(result.user.displayName);
@@ -75,7 +74,7 @@ export default function AccountSettings() {
     setError('');
     setErrorContext('logout');
     try {
-      await logout(authSession.csrfToken);
+      await logout();
       window.dispatchEvent(new Event(AUTH_SESSION_INVALIDATED_EVENT));
       showToast(t('已退出登录'));
     } catch (logoutError) {
@@ -102,7 +101,7 @@ export default function AccountSettings() {
     setBusy(true);
     setError('');
     try {
-      await changePassword({ currentPassword, newPassword }, authSession.csrfToken);
+      await changePassword({ currentPassword, newPassword });
       setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
       window.dispatchEvent(new Event(AUTH_SESSION_INVALIDATED_EVENT));
       showToast(t('密码已更新，请使用新密码登录'));
@@ -185,9 +184,9 @@ export default function AccountSettings() {
         <SettingsEditDialog title={t('修改密码')} onClose={closePasswordDialog} busy={busy} size="small">
             <p className="text-sm leading-relaxed text-[var(--muted)]">{t('修改后所有设备的会话都会失效，请用新密码重新登录。')}</p>
             <form className="mt-4 space-y-4" onSubmit={handlePasswordChange}>
-              <label className="block"><span className="settings-field-label">{t('当前密码')}</span><SettingsInput autoFocus className={passwordInputClassName} type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
-              <label className="block"><span className="settings-field-label">{t('新密码')}</span><SettingsInput className={passwordInputClassName} type="password" autoComplete="new-password" minLength={8} required placeholder={t('至少 8 个字符。')} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
-              <label className="block"><span className="settings-field-label">{t('确认新密码')}</span><SettingsInput className={passwordInputClassName} type="password" autoComplete="new-password" minLength={8} required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label>
+              <label className="block"><span className="settings-field-label">{t('当前密码')}</span><input autoFocus className={passwordInputClassName} type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
+              <label className="block"><span className="settings-field-label">{t('新密码')}</span><input className={passwordInputClassName} type="password" autoComplete="new-password" minLength={8} required placeholder={t('至少 8 个字符。')} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
+              <label className="block"><span className="settings-field-label">{t('确认新密码')}</span><input className={passwordInputClassName} type="password" autoComplete="new-password" minLength={8} required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label>
               {error && errorContext === 'password' && <p role="alert" className="text-sm text-[var(--danger)]">{t(error)}</p>}
               <SettingsActions className="settings-actions--footer">
                 <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
@@ -220,7 +219,7 @@ export default function AccountSettings() {
             <form onSubmit={saveNickname} className="space-y-4">
               <div>
                 <label htmlFor="modal-nickname" className="settings-field-label">{t('展示昵称')}</label>
-                <SettingsInput
+                <input
                   id="modal-nickname"
                   className="settings-field"
                   value={nickname}

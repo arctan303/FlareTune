@@ -1,3 +1,5 @@
+export const SHELL_FONT_SANS = "'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+
 export const SHELL_THEME = {
   id: 'fluid',
   modes: {
@@ -6,8 +8,8 @@ export const SHELL_THEME = {
       surface: '#f4f4f5',
       'surface-raised': '#ffffff',
       ink: '#18181b',
-      muted: '#52525b',
-      faint: '#595962',
+      muted: '#4b4b53',
+      faint: '#52525b',
       line: 'rgba(0, 0, 0, 0.08)',
       'soft-line': 'rgba(0, 0, 0, 0.04)',
       accent: '#0284c7',
@@ -29,8 +31,8 @@ export const SHELL_THEME = {
       surface: '#18181b',
       'surface-raised': '#27272a',
       ink: '#fafafa',
-      muted: '#d4d4d8',
-      faint: '#a1a1aa',
+      muted: '#e4e4e7',
+      faint: '#b4b4bd',
       line: 'rgba(255, 255, 255, 0.10)',
       'soft-line': 'rgba(255, 255, 255, 0.05)',
       accent: '#38bdf8',
@@ -54,6 +56,7 @@ export const getShellThemeStyle = (theme = SHELL_THEME, isDark) => {
   const targetTheme = theme || SHELL_THEME;
   const mode = targetTheme.modes[isDark ? 'dark' : 'light'];
   return {
+    '--font-sans': SHELL_FONT_SANS,
     ...Object.fromEntries(
       Object.entries(mode).map(([name, value]) => [`--${name}`, value]),
     ),

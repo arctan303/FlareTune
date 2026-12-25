@@ -4,6 +4,7 @@ import { t } from '../../i18n/index.js';
 import { usePlayerStore } from '../../store/usePlayerStore.js';
 import { enqueueWithFeedback } from '../../services/playerActions.js';
 import { isPlayableSong } from '../../utils.js';
+import { useSourceAvailabilityRevision } from '../../services/sourceAvailability.js';
 import { canReferenceAccountSong } from '../../utils/musicSource.js';
 
 export default function BatchSongBar({
@@ -19,13 +20,14 @@ export default function BatchSongBar({
   playbackOptions,
 }) {
   const playSong = usePlayerStore((state) => state.playSong);
+  const sourceAvailabilityRevision = useSourceAvailabilityRevision();
   const selectedSongs = React.useMemo(
     () => songs.filter((song) => selectedIds.has(String(song.id))),
     [songs, selectedIds],
   );
   const playableSelected = React.useMemo(
     () => selectedSongs.filter(isPlayableSong),
-    [selectedSongs],
+    [selectedSongs, sourceAvailabilityRevision],
   );
   const referenceableSelected = React.useMemo(
     () => selectedSongs.filter(canReferenceAccountSong),

@@ -1,19 +1,17 @@
-import { isYouTubeEntity } from './musicSource.js';
+import { parseEntitySource } from './musicSource.js';
 
 export function songSourceOf(song) {
-  if (song?.source) return song.source;
-  return isYouTubeEntity(song) ? 'youtube' : 'local';
+  return parseEntitySource(song) || 'local';
 }
 
 export function albumSourceOf(album, albumTrackSources = null) {
-  if (album?.source) return album.source;
-  if (isYouTubeEntity(album)) return 'youtube';
-  if (String(album?.id || '').startsWith('alb_loc_')) return 'local';
+  const parsed = parseEntitySource(album);
+  if (parsed) return parsed;
   const inferred = albumTrackSources?.get(album?.id);
   return inferred || 'local';
 }
 
-export function collectArtistSources({ songs = [], albums = [], artistAliases = [] } = {}) {
+export function collectArtistSources({ songs = [], albums = [], members = [] } = {}) {
   const seen = new Set();
   const albumTrackSources = new Map();
   for (const song of songs) {
@@ -29,8 +27,8 @@ export function collectArtistSources({ songs = [], albums = [], artistAliases = 
     const src = albumSourceOf(album, albumTrackSources);
     if (src) seen.add(src);
   }
-  for (const alias of artistAliases) {
-    if (alias?.source) seen.add(alias.source);
+  for (const member of members) {
+    if (member?.source) seen.add(member.source);
   }
   return [...seen].sort((a, b) => (a === 'local' ? -1 : b === 'local' ? 1 : a.localeCompare(b)));
 }

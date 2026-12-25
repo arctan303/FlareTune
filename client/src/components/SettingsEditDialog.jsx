@@ -66,7 +66,7 @@ export default function SettingsEditDialog({ title, onClose, onBack = null, chil
           </svg>
         </button>
       </div>
-      <div className="settings-edit-dialog__body overflow-y-auto px-6 py-5">
+      <div className="settings-edit-dialog__body custom-scrollbar overflow-y-auto px-6 py-5">
         {message && <div role={messageTone === 'error' ? 'alert' : 'status'} className={`mb-4 rounded-xl border px-3.5 py-2.5 text-sm leading-relaxed ${messageTone === 'error' ? 'border-rose-500/20 bg-rose-500/10 text-[var(--danger)]' : 'border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]'}`}>{t(message)}</div>}
         {children}
       </div>

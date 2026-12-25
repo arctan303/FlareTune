@@ -135,8 +135,7 @@ test('an initially unavailable library recovers favorites on retry without creat
   assert.ok(calls.every(method => method === 'GET'));
 });
 
-test('account playlist requests include credentials and new local-session CSRF', async () => {
-  useUIStore.setState((state) => ({ authSession: { ...state.authSession, csrfToken: 'local-csrf-test' } }));
+test('account playlist requests include credentials and same-origin mutation header without CSRF token', async () => {
   const calls = [];
   const store = createAccountPlaylistStore({
     apiBase: 'https://music.test',
@@ -153,7 +152,8 @@ test('account playlist requests include credentials and new local-session CSRF',
   assert.ok(calls.every((call) => call.init.credentials === 'include'));
   const write = calls.find((call) => call.init.method === 'POST');
   assert.equal(write.init.headers['X-Requested-With'], 'FlareTune');
-  assert.equal(write.init.headers['X-CSRF-Token'], 'local-csrf-test');
+  assert.equal(write.init.headers['X-CSRF-Token'], undefined);
+  assert.equal(write.init.headers['X-FlareTune-Expected-Account'], 'user-a');
   assert.equal(write.init.headers['Content-Type'], 'application/json');
 });
 
@@ -236,7 +236,7 @@ test('the account library stays ready when an explicit shelf request fails', asy
   const favorite = { id: 'fav', kind: 'favorite', name: '我喜欢' };
   const store = createAccountPlaylistStore({
     apiBase: '',
-    fetchImpl: async (url) => url.endsWith('/playlist-shelf')
+    fetchImpl: async (url) => url.endsWith('/account/library')
       ? response({ ok: false, error: 'MUSIC_STORAGE_UNAVAILABLE', message: '唱片架暂时不可用' }, 503)
       : response({ ok: true, data: { playlists: [favorite] } }),
   });
@@ -324,9 +324,8 @@ test('store retains lists, details and shelf and exposes CRUD/song/shelf actions
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push([url, init.method]);
-    if (url.endsWith('/playlist-shelf/visibility')) return response({ ok: true, data: { outcome: 'applied', shelf: { revision: 3, items: [] } } });
-    if (url.endsWith('/playlist-shelf') && init.method === 'PUT') return response({ ok: true, data: { outcome: 'applied', shelf: { revision: 2, items: [] } } });
-    if (url.endsWith('/playlist-shelf')) return response({ ok: true, data: { shelf: { revision: 1, items: [] } } });
+    if (url.endsWith('/account/library') && init.method === 'PUT') return response({ ok: true, data: { revision: 2, updatedAt: 0, items: [] } });
+    if (url.endsWith('/account/library')) return response({ ok: true, data: { revision: 1, updatedAt: 0, items: [] } });
     if (url.endsWith('/items') && init.method === 'DELETE') return response({ ok: true, data: { outcome: 'applied', playlist: { id: 'fav', revision: 2, tracks: [] } } });
     if (url.endsWith('/items') && init.method === 'PUT') return response({ ok: true, data: { outcome: 'applied', playlist: { id: 'fav', revision: 3, tracks: [] } } });
     if (url.endsWith('/items') && init.method === 'POST') return response({ ok: true, data: { outcome: 'noop', playlist: { id: 'fav', revision: 2, tracks: [] } } });

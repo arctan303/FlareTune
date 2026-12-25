@@ -7,7 +7,7 @@ const readSource = (relativePath) => readFileSync(new URL(relativePath, import.m
 test('SearchView source keeps current category filters, batch actions, keyboard nav, and stable layout', () => {
   const source = readSource('./SearchView.jsx');
   const songsHeader = readSource('./search/SearchSongsHeader.jsx');
-  const row = readSource('./search/SearchTrackRow.jsx');
+  const row = readSource('./TrackRow.jsx');
   const recentCard = readSource('./search/RecentSearchCard.jsx');
   const globalPlaylistModal = readSource('./AddToPlaylistModal.jsx');
   const keyboard = readSource('../hooks/useKeyboard.js');
@@ -16,7 +16,7 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
   // Artist spotlight section & ArtistDrawer integration
   assert.match(source, /matchedArtists/);
   assert.match(source, /openArtistDrawer/);
-  assert.match(source, /ArtistCard/);
+  assert.match(source, /artist-list-row/);
   assert.match(source, /useCatalogPage\('artists'/);
   assert.match(source, /useCatalogPage\('albums'/);
   assert.doesNotMatch(source, /最佳结果/);
@@ -49,7 +49,7 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
   assert.match(source, /BatchSongBar/);
   assert.match(source, /toggleSearchBulkSelection/);
   assert.match(source, /resolveSelectedSearchSongs/);
-  assert.match(row, /aria-pressed=\{isBulkSelected\}/);
+  assert.match(row, /aria-pressed=\{isSelecting \? isSelected : undefined\}/);
   assert.doesNotMatch(source, /selectedTargetIds/);
   assert.doesNotMatch(source, /addSongs\(/);
   assert.match(globalPlaylistModal, /songIds\.length \* selectedTargetIds\.length > 500/);
@@ -62,24 +62,37 @@ test('SearchView source keeps current category filters, batch actions, keyboard 
   assert.match(source, /ArrowUp/);
   assert.match(source, /Escape/);
 
-  // Recent searches (popular tags removed)
-  assert.match(source, /最近搜索/);
+  // Recent searches (popular tags removed, extracted into SearchRecentSection)
+  const recentSection = readSource('./search/SearchRecentSection.jsx');
+  assert.match(recentSection, /最近搜索/);
+  assert.match(recentSection, /recent-search-chips--collapsed/);
   assert.doesNotMatch(source, /热门探索/);
   assert.doesNotMatch(source, /POPULAR_TAGS/);
   assert.match(source, /handleRemoveRecentQuery/);
   assert.match(recentCard, /search-tag-chip/);
+  assert.match(source, /<SearchRecentSection[\s\S]{0,220}showSource=\{showSearchSource\}/);
+  assert.match(recentSection, /<RecentSearchCard[\s\S]{0,220}showSource=\{showSource\}/);
+  assert.equal((source.match(/<AlbumPreviewGrid[\s\S]{0,220}showSource=\{showSearchSource\}/gu) || []).length, 2);
+  assert.match(source, /<CollectionCard[\s\S]{0,160}showSource=\{showSearchSource\}/);
 
   // Global shortcuts
   assert.match(keyboard, /Ctrl\+K \/ Cmd\+K/);
   assert.match(keyboard, /e\.key === 'k' \|\| e\.key === 'K'/);
   assert.match(keyboard, /e\.key === '\/'/);
 
+  // Search bar layout, unified source filter menu & button loading state
+  assert.match(source, /search-kbd[^>]*whitespace-nowrap/);
+  assert.match(source, /aria-busy=\{isSearching \|\| undefined\}/);
+  assert.match(source, /isSearching \? <Loader2/);
+  assert.match(source, /SourceFilterMenuButton/);
+  assert.match(source, /warningMap=\{sourceWarningMap\}/);
+  assert.match(source, /onRetry=\{refreshSearch\}/);
+  assert.match(source, /showTopSourceWarning/);
+
   // Styles & Layout stability
   assert.match(css, /scrollbar-gutter:\s*stable/);
-  assert.match(css, /\.search-type-badge--en/);
-  assert.match(css, /\.search-type-badge--ja/);
-  assert.match(css, /\.search-type-badge--ko/);
-  assert.match(css, /\.search-type-badge--other/);
+  assert.doesNotMatch(row, /search-type-badge/);
+  assert.doesNotMatch(css, /\.search-type-badge/);
   assert.match(css, /\.search-highlight/);
   assert.match(css, /\.track-row\.is-active-nav/);
 });

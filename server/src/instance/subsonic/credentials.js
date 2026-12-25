@@ -9,7 +9,6 @@ import { isUsableCredentialMaterial, PASSWORD_KDF_MIN_ITERATIONS, PASSWORD_KDF_R
 const encoder = new TextEncoder();
 const domain = encoder.encode('FlareTune native Subsonic credentials v1');
 const verifier = JSON.stringify({ iterations: PASSWORD_KDF_MIN_ITERATIONS, rounds: PASSWORD_KDF_ROUNDS });
-const authorityByAccount = new WeakMap();
 const selectAccount = `SELECT a.account_id, a.username, a.status, c.kdf, c.kdf_iterations, c.salt,
     c.password_hash, c.must_change_password, s.enabled, s.password_enc, s.password_iv, s.updated_at
   FROM accounts a JOIN account_credentials c USING (account_id)
@@ -97,25 +96,6 @@ function tokenMatches(expected, received) {
   return mismatch === 0;
 }
 
-const failures = new Map();
-const windowMs = 15 * 60_000;
-function reserveAttempt(request, now) {
-  const address = request.headers.get('CF-Connecting-IP');
-  const ip = address && /^[a-f0-9:.]{3,45}$/iu.test(address) ? address.toLowerCase() : 'unknown';
-  let bucket = failures.get(ip);
-  if (!bucket || bucket.until <= now) {
-    if (failures.size >= 2048) {
-      for (const [id, value] of failures) if (value.until <= now) failures.delete(id);
-      if (failures.size >= 2048 && !failures.has(ip)) reject(40, 'Too many authentication attempts');
-    }
-    bucket = { count: 0, until: now + windowMs };
-    failures.set(ip, bucket);
-  }
-  if (bucket.count >= 20) reject(40, 'Too many authentication attempts');
-  bucket.count++;
-  return bucket;
-}
-
 export async function authenticateSubsonic(db, params, env, request, now = Date.now()) {
   if (params.has('p') || params.has('apiKey')) reject(params.has('t') || params.has('s') ? 43 : 42,
     'Use username, token and salt authentication');
@@ -123,38 +103,15 @@ export async function authenticateSubsonic(db, params, env, request, now = Date.
   const token = params.get('t');
   const salt = params.get('s');
   if (!user || !token || !salt) reject(10, 'Missing u, t or s');
-  const bucket = reserveAttempt(request, now);
   const username = normalizeUsername(user);
   if (!username || !/^[a-f0-9]{32}$/iu.test(token) || salt.length < 6 || salt.length > 256) {
     reject(40, 'Wrong username or password');
   }
-  let row, password;
-  try {
-    row = await db.prepare(`${selectAccount} WHERE a.username = ?`).bind(username).first();
-    password = await readPassword(row, env);
-  } catch (error) { bucket.count--; throw error; }
+  const limit = await consumeAuthAttempt({ db, request, kind: 'login', username, now });
+  if (!limit.allowed) reject(40, 'Too many authentication attempts');
+  const row = await db.prepare(`${selectAccount} WHERE a.username = ?`).bind(username).first();
+  const password = await readPassword(row, env);
   const matches = tokenMatches(md5(`${password || 'disabled'}${salt}`), token.toLowerCase());
   if (!password || !matches) reject(40, 'Wrong username or password');
-  bucket.count--;
-  const account = Object.freeze({ accountId: row.account_id, username: row.username });
-  authorityByAccount.set(account, Object.freeze({ kind: 'subsonic', accountId: row.account_id,
-    updatedAt: row.updated_at, encryptedPassword: row.password_enc, passwordIv: row.password_iv,
-    credentialSalt: row.salt, credentialHash: row.password_hash }));
-  return account;
-}
-
-export const subsonicAuthority = account => authorityByAccount.get(account);
-
-export function subsonicPlaylistWriteScope(account) {
-  const authority = subsonicAuthority(account);
-  if (!authority) throw new InstanceRequestError('UNAUTHORIZED', 401, 'Invalid Subsonic session');
-  return {
-    accountId: authority.accountId,
-    predicate: `EXISTS(SELECT 1 FROM accounts a JOIN account_credentials c USING (account_id)
-      JOIN subsonic_credentials s USING (account_id) WHERE a.account_id = ? AND a.status = 'active'
-      AND c.must_change_password = 0 AND c.salt = ? AND c.password_hash = ? AND s.enabled = 1
-      AND s.updated_at = ? AND s.password_enc = ? AND s.password_iv = ?)`,
-    bindings: () => [authority.accountId, authority.credentialSalt, authority.credentialHash,
-      authority.updatedAt, authority.encryptedPassword, authority.passwordIv],
-  };
+  return Object.freeze({ accountId: row.account_id, username: row.username });
 }

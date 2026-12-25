@@ -12,14 +12,13 @@ function settingsHarness(request, { currentSong = () => null, exportName, file =
     modules: {
       'lucide-react': new Proxy({}, { get: () => 'icon' }),
       '../../../shared/lyricSources.js': { LYRIC_TRANSLATION_TARGETS: ['zh', 'en'], MAX_LYRIC_SOURCES: 8 },
-      '../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js': { translationTargetLabel: value => value },
+      '../../../shared/translationLanguages.js': { translationTargetLabel: value => value },
       '../i18n/index.js': { t: (value, fields) => value.replace(/\{(\w+)\}/gu, (_, key) => fields?.[key] ?? key),
         useLocale: () => 'zh', formatNumber: value => new Intl.NumberFormat('zh').format(value) },
       '../instance/api.js': { instanceRequest: request },
       '../store/usePlayerStore.js': { usePlayerStore: select => select({ currentSong: currentSong() }) },
       './SettingsSection.jsx': 'section', './SettingsEditDialog.jsx': 'dialog', './SettingsSkeleton.jsx': 'skeleton',
       './SelectControl.jsx': 'select', './SettingsControls.jsx': { SettingsActions: 'actions', SettingsButton: 'button', SettingsToggle: 'toggle' },
-      './SettingsReadOnly.jsx': { SettingsInput: 'input', SettingsTextarea: 'textarea' },
     },
   });
 }
@@ -44,7 +43,7 @@ test('editing lyric policy survives a same-account session refresh and saves wit
   flatten(harness.render()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
   await flushBackgroundAsync();
   const mutation = calls.find(call => call.options.method === 'PUT');
-  assert.equal(mutation.options.csrfToken, 'current');
+  assert.equal(mutation.options.csrfToken, undefined, 'CSRF header is attached centrally by apiRequest');
   assert.equal(mutation.options.body.value.aiProfileId, null);
   assert.equal(mutation.options.body.expectedRevision, 4);
   assert.equal(calls.length, 3);

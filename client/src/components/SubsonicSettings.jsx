@@ -1,4 +1,3 @@
-import { SettingsInput } from './SettingsReadOnly.jsx';
 import React from 'react';
 import { instanceRequest } from '../instance/api.js';
 import { useUIStore } from '../store/useUIStore.js';
@@ -31,8 +30,7 @@ export default function SubsonicSettings({ session }) {
     setBusy(true); setError('');
     try {
       const next = await instanceRequest('account/subsonic', { method: 'PUT',
-        body: { enabled, expectedRevision: status.revision, ...(enabled ? { currentPassword: password } : {}) },
-        csrfToken: session.csrfToken, expectedAccountId: accountId });
+        body: { enabled, expectedRevision: status.revision, ...(enabled ? { currentPassword: password } : {}) } });
       if (!current()) return;
       setStatus(next); setPassword(''); setOpen(false);
     } catch (cause) {
@@ -61,7 +59,7 @@ export default function SubsonicSettings({ session }) {
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save(true); }}>
         <p className="text-sm leading-relaxed text-[var(--muted)]">{t('为兼容客户端登录，将加密保存密码副本；关闭此功能或修改密码时删除。')}</p>
         <label className="block"><span className="settings-field-label">{t('当前密码')}</span>
-          <SettingsInput type="password" autoComplete="current-password" autoFocus required value={password} disabled={busy}
+          <input type="password" autoComplete="current-password" autoFocus required value={password} disabled={busy}
             onChange={(event) => setPassword(event.target.value)}
             className="settings-field" />
         </label>

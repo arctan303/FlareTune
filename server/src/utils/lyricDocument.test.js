@@ -256,7 +256,7 @@ test('three equal-time cross-script entries preserve the first canonical origina
   ].join('\n'), { source: 'custom_krc' });
   assert.equal(document.lines.length, 1);
   assert.equal(document.lines[0].text, '月亮代表我的心');
-  assert.equal(document.lines[0].tlyric, 'yue liang dai biao wo de xin\nThe moon represents my heart');
+  assert.equal(document.lines[0].tlyric, 'yue liang dai biao wo de xin / The moon represents my heart');
   assert.equal(document.lrc, '[00:01.000]月亮代表我的心');
   assert.equal(document.tlyric, undefined);
 });

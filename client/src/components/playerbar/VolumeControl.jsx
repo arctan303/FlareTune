@@ -136,7 +136,7 @@ export default function VolumeControl({ isExpanded = false }) {
                                 : 'bg-white/90 dark:bg-slate-900/90 backdrop-blur-2xl text-[var(--ink)] shadow-[0_16px_36px_rgba(0,0,0,0.3)] border border-black/10 dark:border-white/15'
                         }`}
                     >
-                        <span className={`text-[10px] font-mono font-bold select-none tracking-tight w-full text-center pb-2 ${
+                        <span className={`text-[10px] font-mono tabular-nums font-bold select-none tracking-tight w-full text-center pb-2 ${
                             isExpanded ? 'text-white/80' : 'text-[var(--ink)]'
                         }`}>
                             {Math.round(volume * 100)}

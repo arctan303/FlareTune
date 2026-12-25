@@ -29,4 +29,4 @@ export function createSearchPageCache({ now = Date.now, ttlMs = 15 * 60_000, lim
   };
 }
 
-export const searchPageKey = (query, language) => JSON.stringify([query.trim(), language]);
+export const searchPageKey = (query, language, source = 'all') => JSON.stringify([query.trim(), language, source || 'all']);

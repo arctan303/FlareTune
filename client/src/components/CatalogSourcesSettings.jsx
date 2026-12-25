@@ -6,14 +6,20 @@ import { instanceRequest } from '../instance/api.js';
 import { sourceLabel } from '../utils/catalogIdentity.js';
 import CatalogManagement from './CatalogManagement.jsx';
 import ExtensionSettings from './ExtensionSettings.jsx';
+import KugouExtensionSettings from './KugouExtensionSettings.jsx';
 import SettingsSection from './SettingsSection.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 
+export const SOURCE_SETTINGS_COMPONENTS = Object.freeze({
+  youtube: ExtensionSettings,
+  kugou: KugouExtensionSettings,
+});
+
 /**
  * 设置页内的「曲库来源配置」卡片组（仅保留低频音源启停与配置，不再混排曲库内容列表）
  */
-export function CatalogSourcesConfig({ session, onOpenCatalog = null }) {
+export function CatalogSourcesConfig({ session, onOpenCatalog = null, sourceSettingsComponents = SOURCE_SETTINGS_COMPONENTS }) {
   useLocale();
   const accountId = session.user.accountId;
   const load = React.useCallback(signal => instanceRequest('admin/extensions', { signal, expectedAccountId: accountId }), [accountId]);
@@ -30,8 +36,11 @@ export function CatalogSourcesConfig({ session, onOpenCatalog = null }) {
       {loading && !data && <div className="p-4"><SettingsSkeleton cards={1} rows={2} /></div>}
       {!loading && !error && !sources.length && <p role="status" className="p-4 text-sm text-[var(--muted)]">{t('暂无曲库源')}</p>}
       {sources.map(item => {
-        if (item.id === 'youtube') return <ExtensionSettings key={item.id} session={session} />;
-        const title = item.id === 'local' ? t('本地曲库（R2）') : sourceLabel(item.id);
+        const SettingsComponent = Object.hasOwn(sourceSettingsComponents, item.id)
+          ? sourceSettingsComponents[item.id]
+          : null;
+        if (SettingsComponent) return <SettingsComponent key={item.id} session={session} source={item} />;
+        const title = item.id === 'local' ? t('本地曲库（R2）') : (item.displayName || sourceLabel(item.id));
         const status = !item.enabled ? t('已停用') : item.status === 'ready' ? t('已启用') : t('来源暂不可用');
         return (
           <SettingsSection
@@ -74,7 +83,7 @@ export default function CatalogSourcesSettings({ session, onUpload, onOpenConfig
             </SettingsButton>
           )}
           {(selected === 'all' || selected === 'local') && sources.some(item => item.id === 'local') &&
-            <SettingsButton variant="primary" onClick={onUpload} readOnlyAction>
+            <SettingsButton variant="primary" onClick={onUpload}>
               <Upload size={15} aria-hidden="true" />{t('上传歌曲')}
             </SettingsButton>}
         </SettingsActions>}
@@ -91,7 +100,7 @@ export default function CatalogSourcesSettings({ session, onUpload, onOpenConfig
             <button key={id} type="button" aria-pressed={selected === id} onClick={() => setSource(id)}
               className={'-mb-px max-w-full break-words border-b-2 py-3 text-sm font-semibold transition-colors ' +
                 (selected === id ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent text-[var(--muted)] hover:text-[var(--ink)]')}>
-              {id === 'all' ? t('全部') : id === 'local' ? t('本地') : sourceLabel(id)}
+              {id === 'all' ? t('全部') : id === 'local' ? t('本地') : (sources.find(item => item.id === id)?.displayName || sourceLabel(id))}
             </button>)}
         </div>
         <CatalogManagement source={selected} />

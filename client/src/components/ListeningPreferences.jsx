@@ -1,6 +1,15 @@
 import React from 'react';
 import { t } from '../i18n/index.js';
 import { useListeningPreferences } from '../store/useListeningPreferences.js';
+import { useUIStore } from '../store/useUIStore.js';
+import { readEnabledSources } from '../services/catalogRead.js';
+import { useMusicSourcesRevision } from '../hooks/useMusicSourcesRevision.js';
+import {
+  AUDIO_QUALITY_TIERS,
+  isAudioQuality,
+  readStoredAudioQuality,
+  writeStoredAudioQuality,
+} from '../../../shared/audioQuality.js';
 import SelectControl from './SelectControl.jsx';
 
 const SONG_CLICK_OPTIONS = [
@@ -8,8 +17,49 @@ const SONG_CLICK_OPTIONS = [
   { id: 'replace', label: '从此曲播放当前列表' },
 ];
 
+const QUALITY_OPTION_LABELS = Object.freeze({
+  standard: '标准',
+  high: '高品质',
+  lossless: '无损',
+});
+
 export function ListeningPreferenceRows() {
   const { preferences, loading, saving, status, change } = useListeningPreferences();
+  const authSession = useUIStore((state) => state.authSession);
+  const sourceRevision = useMusicSourcesRevision();
+  const [onlineQuality, setOnlineQuality] = React.useState(() => readStoredAudioQuality());
+  const [hasExternalSource, setHasExternalSource] = React.useState(false);
+  const authenticated = Boolean(authSession?.authenticated);
+  const accountId = authSession?.user?.accountId || '';
+
+  React.useEffect(() => {
+    if (!authenticated) {
+      setHasExternalSource(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    let active = true;
+    readEnabledSources(controller.signal)
+      .then((sources) => {
+        if (!active || controller.signal.aborted) return;
+        setHasExternalSource(Array.isArray(sources) && sources.some((item) => item?.isExternal));
+      })
+      .catch(() => {
+        // Hide the local-only quality option when source availability is unknown.
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [authenticated, accountId, sourceRevision]);
+
+  const changeOnlineQuality = (event) => {
+    const next = event.target.value;
+    if (!isAudioQuality(next)) return;
+    setOnlineQuality(next);
+    writeStoredAudioQuality(next);
+  };
+
   const busy = loading || saving;
 
   return (
@@ -19,7 +69,6 @@ export function ListeningPreferenceRows() {
         <SelectControl
           className="max-w-full"
           aria-label={t('点按歌曲时')}
-          allowInReadOnly
           disabled={busy}
           value={preferences.songClickAction}
           onChange={(event) => void change('songClickAction', event.target.value)}
@@ -54,11 +103,29 @@ export function ListeningPreferenceRows() {
           </p>
         )}
       </div>
+
+      {hasExternalSource && (
+        <div className="py-1">
+          <div className="settings-row">
+            <span className="settings-row__label">{t('在线音源音质')}</span>
+            <SelectControl
+              className="max-w-full"
+              aria-label={t('在线音源音质')}
+                  value={onlineQuality}
+              onChange={changeOnlineQuality}
+            >
+              {AUDIO_QUALITY_TIERS.map((tier) => (
+                <option key={tier} value={tier}>{t(QUALITY_OPTION_LABELS[tier])}</option>
+              ))}
+            </SelectControl>
+          </div>
+        </div>
+      )}
     </>
   );
 }
 
-export default function ListeningPreferences({ playerModeSection = null }) {
+export default function ListeningPreferences() {
   return (
     <div
       className="space-y-6 animate-[fade-in_0.2s_ease-out]"
@@ -76,8 +143,6 @@ export default function ListeningPreferences({ playerModeSection = null }) {
       <div className="divide-y divide-[var(--line)] border-b border-[var(--line)]">
         <ListeningPreferenceRows />
       </div>
-
-      {playerModeSection}
     </div>
   );
 }

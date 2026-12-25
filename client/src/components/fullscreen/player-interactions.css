@@ -21,18 +21,11 @@
   outline-offset: 2px;
 }
 
-.player-progress-control--immersive:has(input:focus-visible) {
-  height: 8px;
-  outline-color: rgb(255 255 255 / 90%);
-  outline-offset: -2px;
-}
-
 @media (pointer: coarse), (hover: none) {
   .paper-classic-player .classic-controls__metadata-actions > button,
   .paper-classic-player [aria-haspopup='menu'],
   .paper-classic-player .classic-controls__transport button,
-  .paper-classic-player .classic-controls__menu button,
-  .player-dock--immersive button {
+  .paper-classic-player .classic-controls__menu button {
     min-width: 44px;
     min-height: 44px;
     display: inline-flex;

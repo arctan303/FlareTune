@@ -21,25 +21,25 @@ export default function AccountMenu({ onNavigate }) {
 
   const checkAuthSession = React.useCallback(async () => {
     if (globalThis.navigator?.onLine === false || quotaRetryAt('/api/auth/session')) return;
-    const scope = useUIStore.getState().authSession.csrfToken;
+    const scope = useUIStore.getState().authSession.user?.accountId;
     if (!scope || checking.current === scope) return;
     checking.current = scope;
     const requestId = ++authRequestRef.current;
     try {
       const data = await getSession();
       const current = useUIStore.getState().authSession;
-      if (requestId !== authRequestRef.current || current.csrfToken !== scope) return;
+      if (requestId !== authRequestRef.current || current.user?.accountId !== scope) return;
       if (!data.authenticated) {
         window.dispatchEvent(new Event(AUTH_SESSION_INVALIDATED_EVENT));
         return;
       }
-      if (data.mustChangePassword || data.user.accountId !== current.user?.accountId || data.csrfToken !== scope) {
+      if (data.mustChangePassword || data.user.accountId !== current.user?.accountId) {
         window.dispatchEvent(new CustomEvent(AUTH_SESSION_UPDATED_EVENT, { detail: data }));
         return;
       }
       setAuthSession(toShellAuthSession(data));
     } catch (error) {
-      if (requestId === authRequestRef.current && useUIStore.getState().authSession.csrfToken === scope
+      if (requestId === authRequestRef.current && useUIStore.getState().authSession.user?.accountId === scope
         && error?.code !== D1_QUOTA_CODE && error?.status === 503) {
         window.dispatchEvent(new Event(AUTH_SESSION_CHECK_FAILED_EVENT));
       }

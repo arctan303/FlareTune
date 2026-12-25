@@ -9,8 +9,6 @@ export default Object.freeze({
   "从此曲播放当前列表": "Play this list from the selected song",
   "显示歌词间奏指示器": "Show the lyric interlude indicator",
   "当前使用此设备的偏好": "Using this device’s preferences",
-  "关闭悬浮迷你窗": "Close mini player",
-  "打开悬浮迷你窗": "Open mini player",
   "本首后": "End",
   "休眠定时：{p0}": "Sleep timer: {p0}",
   "播完当前曲目停止": "Stop after current track",

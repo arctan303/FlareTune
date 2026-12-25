@@ -1,5 +1,6 @@
 // Shared identifiers, validation guards, and structured errors for the
 // built-in YouTube Music source provider.
+import { parseAudioQuality } from '../../../../shared/audioQuality.js';
 
 export const YOUTUBE_SOURCE_ID = 'youtube';
 export const TRACK_ID_PREFIX = 'trk_youtube_';
@@ -141,17 +142,43 @@ export function safeText(value) {
   return result === '[object Object]' ? '' : String(result);
 }
 
-export function chooseAudio(formats, { itag, codec = 'opus' } = {}) {
+const AUDIO_QUALITY_ITAG_CHAINS = Object.freeze({
+  standard: Object.freeze([251, 140]),
+  high: Object.freeze([774, 141, 251, 140]),
+  lossless: Object.freeze([774, 141, 251, 140]),
+});
+
+export function chooseAudio(formats, { itag, codec = 'opus', quality = 'high' } = {}) {
   const candidates = formats.filter(
     f => f.has_audio && !f.has_video && f.url && !f.drm_families?.length
       && !f.drm_track_type && !f.fair_play_key_uri && !f.signature_cipher && !f.cipher,
   );
-  const ranked = candidates.filter(f => (
-    itag
-      ? f.itag === Number(itag)
-      : (codec === 'aac' ? /audio\/mp4/i.test(f.mime_type) : /opus/i.test(f.mime_type))
-  ));
-  ranked.sort((a, b) => (b.average_bitrate || b.bitrate || 0) - (a.average_bitrate || a.bitrate || 0));
+  let ranked;
+  if (itag) {
+    ranked = candidates.filter(f => Number(f.itag) === Number(itag));
+    ranked.sort((a, b) => (b.average_bitrate || b.bitrate || 0) - (a.average_bitrate || a.bitrate || 0));
+  } else {
+    const byCodec = candidates.filter(f => (
+      codec === 'aac' ? /audio\/mp4/i.test(f.mime_type) : /opus/i.test(f.mime_type)
+    ));
+    const tier = parseAudioQuality(quality) ?? 'high';
+    const chain = AUDIO_QUALITY_ITAG_CHAINS[tier];
+    const order = new Map(chain.map((value, index) => [value, index]));
+    const chained = byCodec.filter(f => order.has(Number(f.itag)));
+    if (chained.length > 0) {
+      ranked = chained;
+      ranked.sort((a, b) => {
+        const preference = order.get(Number(a.itag)) - order.get(Number(b.itag));
+        if (preference !== 0) return preference;
+        return (b.average_bitrate || b.bitrate || 0) - (a.average_bitrate || a.bitrate || 0);
+      });
+    } else {
+      // Preferred itags are absent: fall back to remaining same-codec formats
+      // ordered by bitrate, while standard never upgrades to 256k formats.
+      ranked = byCodec.filter(f => tier !== 'standard' || ![774, 141].includes(Number(f.itag)));
+      ranked.sort((a, b) => (b.average_bitrate || b.bitrate || 0) - (a.average_bitrate || a.bitrate || 0));
+    }
+  }
   if (!ranked[0]) {
     throw new YouTubeError('SOURCE_UNAVAILABLE', 422, 'No compatible YouTube audio format available');
   }

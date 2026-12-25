@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { createLyricSourceLoader } from './lyricSourceLoader.js';
-import { fetchUpgradeDocument } from './lyricAssetUpgrade.js';
 
 const SONG = { title: 'Night Song', artist: 'Singer', duration: 200 };
 const KEY = [64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105];
@@ -16,29 +15,6 @@ const candidate = (id) => ({ id, accesskey: 'mock', song: SONG.title, singer: SO
 const songCandidate = (id) => ({ id, name: SONG.title, artists: [{ name: SONG.artist }], duration: 200000 });
 const abortPending = (signal) => new Promise((_, reject) => {
   signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
-});
-
-test('upgrade deadline retains a real decoded candidate when its next same-source candidate stalls', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const calls = [];
-  let slowStarted;
-  const waitingForSlow = new Promise(resolve => { slowStarted = resolve; });
-  const loader = createLyricSourceLoader({ sources: TEST_LYRIC_SOURCES, fetchImpl: async (url, init) => {
-    const parsed = new URL(url);
-    if (parsed.pathname === '/search') return Response.json({ candidates: ['good', 'slow'].map(candidate) });
-    const id = parsed.searchParams.get('id'); calls.push(id);
-    if (id === 'good') return Response.json({ content: krc() });
-    slowStarted();
-    return abortPending(init.signal);
-  } });
-  const pending = fetchUpgradeDocument(SONG, (provider, song, options) => provider === 'custom_krc'
-    ? loader.fetchSourceDocument(provider, song, options) : null, { budgetMs: 100 });
-  await waitingForSlow;
-  t.mock.timers.tick(100);
-  const result = await pending;
-  assert.deepEqual(calls, ['good', 'slow']);
-  assert.equal(result.syncMode, 'word');
-  assert.equal(result.providerMeta.providerLyricId, 'good');
 });
 
 for (const source of ['custom_krc', 'custom_lrc', 'lrclib']) {

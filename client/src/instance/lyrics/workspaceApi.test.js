@@ -3,7 +3,7 @@ import test from 'node:test';
 import { beginPlayerLyricAction, loadPlayerLyricAction } from './playerLyricActions.js';
 import { createNativeLyricsWorkspaceApi } from './workspaceApi.js';
 
-const session = { user: { accountId: 'member-fixture' }, csrfToken: 'csrf-fixture' };
+const session = { user: { accountId: 'member-fixture' } };
 
 test('player menu instances share one live lyric action and retired actions cannot clear a new one', () => {
   let current = true;
@@ -46,7 +46,8 @@ test('player rescrape writes once against the displayed recording and revision',
   assert.equal(url, '/api/tracks/song/lyrics/rescrape');
   assert.deepEqual(JSON.parse(request.body), { expectedRevision: 4, recordingVersion: 'rec0', etag: 'song' });
   assert.equal(request.headers['X-FlareTune-Expected-Account'], session.user.accountId);
-  assert.equal(request.headers['X-CSRF-Token'], session.csrfToken);
+  assert.equal(request.headers['X-Requested-With'], 'FlareTune');
+  assert.equal(request.headers['X-CSRF-Token'], undefined);
 });
 
 test('retiring the player scope during the baseline read prevents a rescrape POST', async () => {
@@ -79,16 +80,21 @@ test('native lyrics drafts use preview endpoints and one revision-bound shared w
   await api.prepareLyricsDraft(id, { lrc: '[00:02]Fixture' });
   await api.completeDraftLyrics(id, { lines, ...baseline, translationLanguage: 'ja', cleanDirtyLyrics: false });
   await api.saveLyricsDocument(id, { lines, interludes, ...baseline, offsetMs: 50 });
+  await api.saveLyricsTimeline(id, { deltaMs: 150, etag: 'etag-1' });
 
   assert.deepEqual(calls.map(({ url, request }) => [url, request.method]), [
     [`${prefix}/workspace`, 'GET'], [`/api/lyrics/sources?trackId=${id}`, 'GET'],
     [`${prefix}/candidates?title=Song+%2B+%E5%99%A8`, 'GET'], [`${prefix}/candidates/inspect`, 'POST'],
-    [`${prefix}/preview`, 'POST'], [`${prefix}/translate`, 'POST'], [prefix, 'PUT'],
+    [`${prefix}/preview`, 'POST'], [`${prefix}/translate`, 'POST'], [prefix, 'PUT'], [prefix, 'PUT'],
   ]);
   for (const { request } of calls) assert.equal(request.headers['X-FlareTune-Expected-Account'], session.user.accountId);
-  for (const { request } of calls.slice(3)) assert.equal(request.headers['X-CSRF-Token'], session.csrfToken);
+  for (const { request } of calls.slice(3)) {
+    assert.equal(request.headers['X-Requested-With'], 'FlareTune');
+    assert.equal(request.headers['X-CSRF-Token'], undefined);
+  }
   assert.deepEqual(calls[5].body, { lines, ...baseline, cleanDirtyLyrics: false });
   assert.deepEqual(calls[6].body, { lines, interludes, ...baseline, offsetMs: 50 });
+  assert.deepEqual(calls[7].body, { deltaMs: 150, etag: 'etag-1' });
 });
 
 test('native lyrics preserves conflict codes and ignores replies for retired workspace owners', async () => {

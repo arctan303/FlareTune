@@ -328,7 +328,7 @@
   --soft-line: rgba(255, 255, 255, 0.05);
   --surface: #242424;
   --surface-raised: #2c2c2e;
-  --accent-strong: #ff8597;
+  --accent-strong: var(--accent-strong-dark, #7dd3fc);
   color: #f5f5f7;
   /* 播放器全屏打开时按舞台主色调和（--fullscreen-stage / --fullscreen-accent），
      抽屉底色与当前封面整体色调同源，关闭后回落到主题暗色底。 */
@@ -383,6 +383,7 @@
 }
 
 .theme-drawer__close {
+  position: relative;
   width: 32px;
   height: 32px;
   min-width: 32px;
@@ -394,6 +395,18 @@
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   transition: all 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.theme-drawer__close::after,
+.queue-row__drag::after,
+.queue-row__action::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
 }
 
 .theme-drawer__close:hover {
@@ -502,6 +515,7 @@
 }
 
 .queue-row__drag {
+  position: relative;
   display: flex;
   width: 28px;
   height: 28px;
@@ -549,6 +563,10 @@
   color: var(--ink);
   background: var(--surface-raised);
   box-shadow: var(--player-shadow);
+}
+
+.theme-toast {
+  border-radius: var(--radius-control, 10px);
 }
 
 .state-panel--error {

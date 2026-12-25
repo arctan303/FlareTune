@@ -1,10 +1,10 @@
 import { formatCoverUrl, formatUnifiedArtist, formatUnifiedTrack } from '../sources/registry.js';
 import { joinedTrackColumns } from '../sources/catalogRows.js';
-import { unavailableYouTubeTrackState } from '../sources/youtube/extension-store.js';
 import { convertChinese } from '../services/chineseScript.js';
+import { resolveRegistry, resolveUnavailableStates } from './sourceContext.js';
 import { chineseScriptSql } from './lyrics/policy.js';
 import { projectCatalog } from './catalogProjection.js';
-import { readArtistLinks } from './freshArtistLinks.js';
+import { groupProfile, readArtistLinksState } from './artistGroups.js';
 import { InstanceRequestError, liveNormalSession } from './freshAuth.js';
 import { accountPlaylistIndexStatement, playlistSummary } from './freshLibrary.js';
 import { historyRevisionSql } from './freshPlayEvents.js';
@@ -37,46 +37,54 @@ function groupedArtists(rows, links) {
 
 export async function readListeningHistory(context) {
   const { db, accountId } = context;
-  const linkMap = "COALESCE((SELECT value_json FROM instance_settings WHERE key = 'catalog.artistLinks'), '{}')";
+  const linkState = await readArtistLinksState(db);
   // Read the revision and all four projections together. Limits apply to
   // distinct objects (not individual plays), independently of listening time.
   const [state, songs, artists, albums, playlists] = await db.batch([
-    db.prepare(`SELECT ${historyRevisionSql} AS revision, ${linkMap} AS artist_links, ${chineseScriptSql} AS chineseScript`).bind(accountId, accountId),
+    db.prepare(`SELECT ${historyRevisionSql} AS revision, ${chineseScriptSql} AS chineseScript`).bind(accountId, accountId),
     db.prepare(`SELECT ${joinedTrackColumns}, h.played_at, h.event_id, h.play_count, h.manual_count, h.last_manual_at,
-        t.source_verified_at, t.cataloged_at, json_extract(t.metadata_json, '$.youtubeAlbumId') AS remote_album_id,
+        t.source_verified_at, t.cataloged_at,
+        COALESCE(json_extract(t.metadata_json, '$.providerAlbumId'), json_extract(t.metadata_json, '$.youtubeAlbumId')) AS remote_album_id,
         json_extract(t.metadata_json, '$.languageSource') AS language_source,
-        json_extract(t.metadata_json, '$.youtubeArtistLine') AS original_credits,
+        COALESCE(json_extract(t.metadata_json, '$.providerArtistLine'), json_extract(t.metadata_json, '$.youtubeArtistLine')) AS original_credits,
         e.enabled AS extension_enabled, e.status AS extension_status
       FROM member_history h JOIN tracks t ON t.id = h.item_id
       LEFT JOIN extensions e ON e.id = t.source AND e.kind = 'source'
       WHERE h.account_id = ? AND h.kind = 'track' AND t.availability <> 'deleted'
       ORDER BY h.played_at DESC, h.item_id LIMIT 100`).bind(accountId),
     db.prepare(`SELECT * FROM member_history WHERE account_id = ? AND kind = 'artist'
-      ORDER BY played_at DESC, item_id LIMIT 40 + (SELECT COUNT(*) FROM json_each(${linkMap}))`).bind(accountId),
+      ORDER BY played_at DESC, item_id LIMIT 40 + ?`).bind(accountId, Object.keys(linkState.links).length),
     recent(db, accountId, 'album', 40),
     recent(db, accountId, 'playlist', 40),
   ]);
-  const links = JSON.parse(state.results[0].artist_links);
+  const links = linkState.links;
   const chineseScript = state.results[0].chineseScript ?? 'original';
   const grouped = groupedArtists(artists.results, links);
-  const [sourceState, people, lists] = await Promise.all([
-    songs.results.some(t => t.source === 'youtube') ? unavailableYouTubeTrackState(context) : null,
+  const externalSources = [...new Set(songs.results.filter(t => t.source !== 'local').map(t => t.source))];
+  const [unavailableMap, people, lists] = await Promise.all([
+    externalSources.length ? resolveUnavailableStates(context, externalSources) : Promise.resolve(new Map()),
     grouped.length ? db.prepare('SELECT * FROM artists WHERE id IN (SELECT value FROM json_each(?))')
       .bind(JSON.stringify(grouped.map(a => a.id))).all() : { results: [] },
     playlists.results.length ? accountPlaylistIndexStatement(db, accountId).all() : { results: [] },
   ]);
+  const registry = resolveRegistry(context);
   const known = new Map(people.results.map(row => [row.id, formatUnifiedArtist(row)]));
+  for (const entry of grouped) {
+    if (!known.has(entry.id) && linkState.groups[entry.id]) {
+      known.set(entry.id, groupProfile(linkState.groups[entry.id]));
+    }
+  }
   const playlistMap = new Map(lists.results.map(row => [row.id, playlistSummary(row, formatCoverUrl(row.preview_cover_ref))]));
   const visible = await projectCatalog(db, {
     tracks: songs.results.map(row => ({
-      ...formatUnifiedTrack(row, row.source === 'local' ? undefined : (row.source === 'youtube' && sourceState) || {
+      ...formatUnifiedTrack(row, row.source === 'local' ? undefined : unavailableMap.get(row.source) || {
         enabled: row.extension_enabled === 1, status: row.extension_status,
       }), ...facts(row),
     })),
     albums: albums.results.map(row => ({ kind: 'album', id: row.item_id,
-      source: row.item_id.startsWith('alb_youtube_') ? 'youtube' : 'local', ...facts(row) })),
-  }, { links, pins: true, chineseScript, archivedTracks: songs.results
-    .filter(t => t.source === 'youtube' && t.source_verified_at != null)
+      source: registry.resolveById(row.item_id, 'album')?.provider.id ?? 'local', ...facts(row) })),
+  }, { links, groups: linkState.groups, pins: true, chineseScript, archivedTracks: songs.results
+    .filter(t => t.source !== 'local' && t.source_verified_at != null)
     .map(t => ({ id: t.id, cataloged_at: t.cataloged_at, artist_id: t.artist_id, album_id: t.album_id ?? t.remote_album_id, language: t.language,
       language_source: t.language_source, original_credits: t.original_credits })) });
   const collections = playlists.results.flatMap(row => {
@@ -103,7 +111,7 @@ async function clearHistory(context, body) {
     || ids !== undefined && (scope.length > 1 || !Array.isArray(ids) || !ids.length || ids.length > 100
       || ids.some(id => typeof id !== 'string' || !/^[\w-]{1,256}$/u.test(id)))) throw invalid();
   const selected = new Set(ids ?? ['']);
-  const linkState = kind === 'artist' && ids ? await readArtistLinks(context) : null;
+  const linkState = kind === 'artist' && ids ? await readArtistLinksState(db) : null;
   if (linkState) {
     for (const id of ids) selected.add(linkState.links[id] ?? id);
     for (const [id, target] of Object.entries(linkState.links)) if (selected.has(target)) selected.add(id);
@@ -116,7 +124,7 @@ async function clearHistory(context, body) {
   const [claim] = await db.batch([
     db.prepare(`INSERT INTO member_history_state(account_id, clears, operation_id)
       SELECT ?, 1, ? WHERE ${liveNormalSession} AND (${historyRevisionSql}) = ?
-        ${linkState ? "AND COALESCE((SELECT revision FROM instance_settings WHERE key = 'catalog.artistLinks'),0) = ?" : ''}
+        ${linkState ? "AND COALESCE((SELECT revision FROM instance_settings WHERE key = 'catalog.artistGroups'),0) = ?" : ''}
       ON CONFLICT(account_id) DO UPDATE SET clears = clears + 1, operation_id = excluded.operation_id
       RETURNING clears`).bind(accountId, operation, session.tokenHash, accountId, now, accountId, accountId,
         expectedRevision, ...(linkState ? [linkState.revision] : [])),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { SHELL_THEME } from '../constants/shellThemes.js';
 
 const readSource = (relativePath) => readFileSync(new URL(relativePath, import.meta.url), 'utf8');
@@ -9,30 +9,25 @@ test('theme configuration keeps the fluid theme identifier', () => {
   assert.equal(SHELL_THEME.id, 'fluid');
 });
 
-test('fullscreen routing is driven by player mode and keeps responsive layout', () => {
+test('fullscreen routing always renders the classic player layout', () => {
   const router = readSource('../components/FullScreenPlayer.jsx');
 
-  assert.match(router, /playerMode === PLAYER_MODES\.CINEMATIC && isDesktop/);
-  assert.match(router, /<DesktopImmersivePlayer/);
-  assert.match(router, /<MobileArtistPlayer instantEnter=\{instantEnter\} \/>/);
-  assert.match(router, /<MobileClassicPlayer instantEnter=\{instantEnter\} \/>/);
-  assert.match(router, /import \{ PLAYER_MODES \} from '\.\.\/constants\/playerModes'/);
-  assert.match(router, /import \{ useMediaQuery \} from '\.\/fullscreen\/useMediaQuery'/);
-  assert.match(router, /instantEnter=\{instantEnter\}/);
-  assert.match(router, /prevModeRef\.current !== playerMode/);
+  assert.match(router, /<MobileClassicPlayer \/>/);
+  assert.match(router, /import MobileClassicPlayer from '\.\/fullscreen\/MobileClassicPlayer'/);
+  assert.doesNotMatch(router, /PLAYER_MODES|playerMode|DesktopImmersivePlayer|MobileArtistPlayer|useMediaQuery/);
 });
 
-test('player mode state is visible on desktop hover and selectable in mobile more menu', () => {
+test('player mode switcher and per-mode entries are absent from player surfaces', () => {
   const entry = readSource('../components/PlayerMoreMenu.jsx');
-  const choices = readSource('../components/PlayerModeChoices.jsx');
+  const controls = readSource('../components/PlayerControls.jsx');
   const mobile = readSource('../components/fullscreen/MobilePlayerLayout.jsx');
   const panes = readSource('../components/fullscreen/MobileClassicPanes.jsx');
-  assert.match(choices, /data-player-mode-option=\{mode\}/);
-  assert.match(choices, /aria-checked=\{selected\}/);
-  assert.match(entry, /setPlayerMode\(mode\)/);
-  assert.match(entry, /type="button"/);
+  assert.equal(existsSync(new URL('../components/PlayerModeChoices.jsx', import.meta.url)), false);
+  assert.doesNotMatch(entry, /setPlayerMode|PlayerModeChoices|showPlayerModes|播放器形态/);
+  assert.doesNotMatch(controls, /showPlayerModes/);
   assert.doesNotMatch(mobile, /PlayerSkinEntry/);
-  assert.match(panes, /<PlayerMoreMenu[\s\S]*?showPlayerModes \/>/);
+  assert.match(panes, /<PlayerMoreMenu direction="down" \/>/);
+  assert.match(panes, /<PlayerControls \{\.\.\.playerControlsProps\} hideMetadata \/>/);
 });
 
 test('classic fullscreen maintains responsive player layout baseline and styles', () => {
@@ -63,10 +58,8 @@ test('classic fullscreen maintains responsive player layout baseline and styles'
   assert.match(classicPlayer, /classic-player__toolbar/);
   assert.doesNotMatch(classicPlayer, /PlayerSkinEntry/);
   assert.match(app, /<PlayerBar motionProfile=\{motionProfile\}/);
-  assert.match(playerBar, /isImmersiveMode = playerMode === 'cinematic'/);
-  assert.doesNotMatch(playerBar, /portrait/);
-  assert.match(playerBar, /isExpanded = activeFullScreen && isDesktop && isImmersiveMode/);
-  assert.match(playerBar, /isHidden = \(activeFullScreen && \(!isDesktop \|\| !isImmersiveMode\)\) \|\| isSidebarPlayer/);
+  assert.match(playerBar, /const isHidden = activeFullScreen \|\| isSidebarPlayer \|\| isPlacementExit/);
+  assert.doesNotMatch(playerBar, /playerMode|isImmersiveMode|const isExpanded|glassMaterial|playerModeSection/);
   assert.match(desktopStyles, /\.classic-player__stage\s*\{[^}]*grid-template-columns:\s*var\(--classic-cover-size\)\s+minmax\(0,\s*1fr\);[^}]*gap:\s*var\(--classic-gap\);/);
   assert.match(desktopStyles, /--classic-controls-width:\s*var\(--classic-cover-size\);/);
   const transportStrokeWidth = Number(controls.match(/\bconst iconStrokeWidth\s*=\s*(\d+(?:\.\d+)?)\s*;/)?.[1]);

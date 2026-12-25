@@ -3,8 +3,8 @@
  * 规范化 URL 路径，支持浏览器前进/后退与深层链接 (Deep Linking)
  */
 
-import { approvePluginNavigation } from '../plugins/leaveGuard.js';
-import { compiledPluginManifests } from '../../../shared/plugins/catalog.js';
+import { approveNavigation } from './navigationLeaveGuard.js';
+import { isUnifiedArtistId, isValidSourceId, parseEntitySource } from './musicSource.js';
 export const SUPPORTED_PAGES = ['home', 'discover', 'history', 'stats', 'search', 'library', 'settings', 'lyrics'];
 export const DEFAULT_PAGE = 'home';
 const SETTINGS_PATHS = Object.freeze({
@@ -27,17 +27,10 @@ const RESULT_TYPES = new Set(['songs', 'artists', 'albums']);
 const EXPLORE_TYPES = new Set(['songs', 'artists', 'albums']);
 const EXPLORE_LANGUAGES = new Set(['zh', 'en', 'instrumental', 'ja', 'other', 'ko']);
 const LYRICS_SECTIONS = new Set(['current', 'tools', 'candidates']);
-const SIDEBAR_WORKSPACES = new Set(['settings', 'assistant', 'lyrics', 'plugin']);
-// Service tabs share their entry origin; administration keeps the settings scope.
-const sidebarWorkspace = route => {
-  if (route?.page !== 'plugin') return route?.page;
-  if (!route.pluginId || !route.pluginPage || route.pluginPage === 'overview') return 'settings';
-  const page = compiledPluginManifests.find(plugin => plugin.id === route.pluginId)?.pages
-    .find(page => page.id === route.pluginPage);
-  return page?.kind === 'settings' ? 'settings' : `plugin:${route.pluginId}:${page?.group || 'service'}`;
-};
-const isSidebarWorkspace = scope => SIDEBAR_WORKSPACES.has(scope) || scope?.startsWith('plugin:');
-export const isLyricsWorkspaceRoute = route => route?.page === 'lyrics' || (route?.page === 'plugin' && route.pluginId === 'lyrics-workbench' && LYRICS_SECTIONS.has(route.pluginPage));
+const SIDEBAR_WORKSPACES = new Set(['settings', 'lyrics']);
+const sidebarWorkspace = route => route?.page;
+const isSidebarWorkspace = scope => SIDEBAR_WORKSPACES.has(scope);
+export const isLyricsWorkspaceRoute = route => route?.page === 'lyrics';
 
 /**
  * 将当前路径解析为结构化路由对象
@@ -131,8 +124,9 @@ export function parsePathname(pathname = '') {
 
     const rawName = nameSegments.join('/');
     const name = decodeSegment(rawName);
-    const source = /^(?:yt:artist:|art_youtube_)/u.test(name) ? 'youtube' : name.startsWith('art_loc_') ? 'local' : null;
-    return { type: 'artist', name, view, ...(source ? { id: name, source } : {}) };
+    const unified = isUnifiedArtistId(name) || /^yt:artist:/u.test(name);
+    const source = unified ? parseEntitySource(name) : null;
+    return { type: 'artist', name, view, ...(unified ? { id: name, ...(source ? { source } : {}) } : {}) };
   }
 
   // 2. 歌单路由: /playlist/:id
@@ -147,7 +141,7 @@ export function parsePathname(pathname = '') {
 
   if (firstSegment === 'lyrics') return { type: 'page', page: DEFAULT_PAGE };
 
-  // 3. 一级主页面: /home, /search, /roam, /library, /settings, /assistant
+  // 3. 一级主页面: /home, /discover, /history, /stats, /search, /library, /settings, /lyrics
   if (SUPPORTED_PAGES.includes(firstSegment)) {
     return { type: 'page', page: firstSegment };
   }
@@ -175,16 +169,26 @@ export function parseAppLocation(location = {}) {
       tab: params.get('tab') === 'artists' ? 'artists' : 'songs',
     };
   }
-  if (route.type === 'artist' && !route.id) {
-    const source = params.get('source');
-    return ['local', 'youtube'].includes(source) ? { ...route, source } : route;
+  if (route.type === 'artist') {
+    const source = !route.id ? params.get('source') : null;
+    const filter = params.get('filter');
+    const validSource = isValidSourceId(source) ? source : null;
+    const validFilter = isValidSourceId(filter) && filter !== 'all' ? filter : null;
+    if (!validSource && !validFilter) return route;
+    return {
+      ...route,
+      ...(validSource ? { source: validSource } : {}),
+      ...(validFilter ? { sourceFilter: validFilter } : {}),
+    };
   }
   if (route.type !== 'page' || route.page !== 'search') return route;
+  const searchSource = params.get('source');
   return {
     ...route,
     query: (params.get('q') || '').trim(),
     view: RESULT_TYPES.has(params.get('type')) ? params.get('type') : 'overview',
     language: EXPLORE_LANGUAGES.has(params.get('lang')) ? params.get('lang') : 'all',
+    ...(isValidSourceId(searchSource) && searchSource !== 'all' ? { source: searchSource } : {}),
   };
 }
 
@@ -195,8 +199,7 @@ export function parseAppLocation(location = {}) {
  */
 export function formatPath(route) {
   if (!route) return `/${DEFAULT_PAGE}`;
-  if (route.type === 'page' && (route.page === 'discover' || route.page === 'roam'
-    || route.page === 'plugin' && route.pluginId === 'roam' && route.pluginPage === 'browse')) {
+  if (route.type === 'page' && route.page === 'discover') {
     const base = EXPLORE_TYPES.has(route.view) ? `/discover/${route.view}` : '/discover';
     const params = new URLSearchParams();
     if (route.language && route.language !== 'all' && EXPLORE_LANGUAGES.has(route.language)) {
@@ -208,29 +211,8 @@ export function formatPath(route) {
     return route.tab === 'artists' ? '/stats?tab=artists' : '/stats';
   }
 
-  if (route.type === 'page' && route.page === 'plugin' && route.pluginId) {
-    const params = new URLSearchParams();
-    if (route.pluginId === 'lyrics-workbench' && route.songId) params.set('song', String(route.songId));
-    if ((!route.pluginPage || route.pluginPage === 'overview') && route.catalogSource && route.catalogVersion) {
-      params.set('source', route.catalogSource); params.set('version', route.catalogVersion);
-    }
-    return `/plugins/${encodeURIComponent(route.pluginId)}/${encodeURIComponent(route.pluginPage || 'overview')}${params.size ? '?' + params : ''}`;
-  }
-
-  if (route.type === 'page' && route.page === 'plugin') {
-    return ['sources', 'delivery'].includes(route.section) ? '/plugins/_/delivery' : '/plugins';
-  }
-
   if (route.type === 'page' && route.page === 'settings') {
-    if (route.section === 'admin-assistant') return '/plugins/assistant/configuration';
-    if (['plugins', 'admin-plugins'].includes(route.section) && route.pluginId) {
-      return formatPath({ type: 'page', page: 'plugin', pluginId: route.pluginId, pluginPage: route.pluginSection || 'overview' });
-    }
-    if (['plugins', 'admin-plugins'].includes(route.section)) return '/plugins';
     return SETTINGS_PATHS[route.section] || SETTINGS_PATHS.appearance;
-  }
-  if (route.type === 'page' && route.page === 'assistant') {
-    return `/plugins/assistant/${route.section === 'memory' ? 'memory' : 'conversation'}`;
   }
 
   if (route.type === 'page' && route.page === 'lyrics' && route.songId) {
@@ -239,11 +221,15 @@ export function formatPath(route) {
   }
 
   if (route.type === 'artist' && route.name) {
-    const hasArtistId = /^(?:yt:artist:|art_(?:youtube|loc)_)/u.test(route.id ?? '');
+    const hasArtistId = isUnifiedArtistId(route.id) || /^yt:artist:/u.test(route.id ?? '');
     const encoded = encodeURIComponent(hasArtistId ? route.id : route.name);
     const view = ['songs', 'albums'].includes(route.view) ? `/${route.view}` : '';
-    const source = !hasArtistId && ['local', 'youtube'].includes(route.source) ? `?source=${route.source}` : '';
-    return `/artist/${encoded}${view}${source}`;
+    const params = new URLSearchParams();
+    if (!hasArtistId && isValidSourceId(route.source)) params.set('source', route.source);
+    if (route.sourceFilter && route.sourceFilter !== 'all' && isValidSourceId(route.sourceFilter)) {
+      params.set('filter', route.sourceFilter);
+    }
+    return `/artist/${encoded}${view}${params.size ? `?${params.toString()}` : ''}`;
   }
 
   if (route.type === 'playlist' && route.id) {
@@ -263,6 +249,7 @@ export function formatPath(route) {
     if (route.query?.trim()) params.set('q', route.query.trim());
     if (route.query?.trim() && RESULT_TYPES.has(route.view)) params.set('type', route.view);
     if (route.language && route.language !== 'all' && EXPLORE_LANGUAGES.has(route.language)) params.set('lang', route.language);
+    if (route.source && route.source !== 'all' && isValidSourceId(route.source)) params.set('source', route.source);
     return `/search${params.size ? `?${params.toString()}` : ''}`;
   }
 
@@ -293,7 +280,7 @@ export function syncBrowserHistory(url, { replace = false, state = {} } = {}) {
 
   const currentPath = window.location.pathname + window.location.search;
   if (currentPath === url) return;
-  if (!approvePluginNavigation(url)) return;
+  if (!approveNavigation(url)) return;
 
   const targetPage = sidebarWorkspace(parsePathname(url));
   const currentPage = sidebarWorkspace(parsePathname(currentPath));

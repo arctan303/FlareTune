@@ -40,9 +40,8 @@ test('application shell does not render or track the retired pointer halo', () =
   assert.match(environment, /document\.documentElement\.dataset\.pageHidden/);
 });
 
-test('immersive spectrum renderer resets and reacquires analysis on media source changes', () => {
+test('audio analyser resource resets and reacquires analysis on media source changes', () => {
   const resource = readSource('./components/fullscreen/audioAnalyserResource.js');
-  const immersive = readSource('./components/fullscreen/ImmersiveAudioAura.jsx');
   const app = readSource('./app.jsx');
   const audioEngine = readSource('./hooks/useAudioEngine.js');
 
@@ -53,17 +52,6 @@ test('immersive spectrum renderer resets and reacquires analysis on media source
   assert.match(resource, /export const markAudioAnalyserPlaying/);
   assert.match(resource, /if \(!hasAudioAnalyserEnteredPlaying\(audio\)\) return null/);
   assert.doesNotMatch(resource, /\.createMediaElementSource\s*\(/);
-  assert.match(immersive, /invalidateAudioAnalyser/);
-  assert.match(immersive, /refreshAudioAnalyser/);
-  assert.match(immersive, /addEventListener\('loadstart'/);
-  assert.match(immersive, /addEventListener\('emptied'/);
-  assert.match(immersive, /addEventListener\('playing'/);
-  assert.match(immersive, /markAudioAnalyserPlaying/);
-  assert.match(immersive, /hasAudioAnalyserEnteredPlaying/);
-  assert.match(immersive, /audio(?:El)?\.paused/);
-  assert.match(immersive, /HTMLMediaElement\.HAVE_CURRENT_DATA/);
-  assert.doesNotMatch(immersive, /addEventListener\('play'/);
-  assert.doesNotMatch(immersive, /addEventListener\('canplay'/);
   assert.match(app, /\.\.\.audioHandlers/);
   assert.match(audioEngine, /const handleLoadStart = useCallback\(\(e\) => \{[\s\S]*invalidateAudioAnalyser\(e\.currentTarget\)/);
   assert.match(audioEngine, /onLoadStart: handleLoadStart/);
@@ -79,7 +67,6 @@ test('application sidebar uses labeled desktop navigation and a focus-managed mo
   const queue = readSource('./components/PlaylistDrawer.jsx');
 
   assert.match(sidebar, /PRIMARY_ITEMS[\s\S]*主页[\s\S]*搜索[\s\S]*资料库/);
-  assert.match(sidebar, /usePluginMenu\('sidebar.primary'\)/);
   assert.match(sidebar, /previousFocusRef/);
   assert.match(sidebar, /event\.key !== 'Tab'/);
   assert.match(sidebar, /mainContent\?\.setAttribute\('inert', ''\)/);
@@ -119,7 +106,8 @@ test('sidebar account entry revalidates local session and opens account settings
   assert.doesNotMatch(sidebar, /logout\(authSession/);
   assert.match(accountMenu, /onNavigate\?\.\('settings', 'personal'\)/);
   assert.match(accountMenu, /getSession\(\)/);
-  assert.match(accountSettings, /logout\(authSession\.csrfToken\)/);
+  assert.match(accountSettings, /logout\(\)/);
+  assert.doesNotMatch(accountSettings, /csrfToken/);
   assert.match(accountMenu, /AUTH_SESSION_INVALIDATED_EVENT/);
   assert.match(accountMenu, /requestId !== authRequestRef\.current/);
   assert.doesNotMatch(accountMenu, /account-popover|role="dialog"/);
@@ -206,7 +194,6 @@ test('page navigation owns scroll restoration, admin priority, and playlist focu
   assert.match(app, /routeScrollPositionsRef\.current\[routeEntryRef\.current\] = contentScrollRef\.current\.scrollTop/);
   assert.match(app, /scrollContainerRef=\{contentScrollRef\}/);
   assert.match(app, /restoreSidebarWorkspaceAfterRejectedBack\(routeKeyRef\.current, routeEntryRef\.current\)/);
-  assert.ok(main.indexOf('isViewingAdmin ? (') < main.indexOf("activePage === 'search'"));
   assert.match(home, /data-playlist-id=\{leadPlaylist\?\.id\}/);
   assert.match(home, /openPlaylist\(leadPlaylist, event\)/);
   assert.doesNotMatch(store, /isViewingAllPlaylists|setIsViewingAllPlaylists/);
@@ -221,7 +208,7 @@ test('authenticated featured tracks play from the main row action while the seco
   assert.match(trackRow, /playSong\?\.\(song, songs\)/);
   assert.match(home, /<TrackRow/);
   assert.doesNotMatch(home, /featured-track-list|精选单曲|SELECTED TRACKS/);
-  assert.match(trackRow, /<SongActionsMenu[\s\S]*onToggleLiked=\{onToggleLiked \? toggleLiked : undefined\}/);
+  assert.match(trackRow, /<SongActionsMenu[\s\S]*onToggleLiked=\{onToggleLiked \? \(isSearchMode \? onToggleLiked : toggleLiked\) : undefined\}/);
   const coverZone = trackRow.indexOf('track-row__cover');
   const actionsZone = trackRow.indexOf('track-row__actions');
   assert.ok(coverZone > -1);
@@ -234,7 +221,7 @@ test('authenticated featured tracks play from the main row action while the seco
   assert.match(css, /\.playing-bars\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*3px;[\s\S]*bottom:\s*3px;/);
   assert.match(css, /\.playing-bars\s*>\s*div\s*\{[\s\S]*background:\s*var\(--accent\);/);
   assert.match(css, /@media \(max-width: 599px\)[\s\S]*\.track-row__action \{ width: 44px; height: 44px; opacity: 1; \}/);
-  assert.match(trackRow, /<SongActionsMenu[\s\S]*onInsertNext=\{playable \? onInsertNext : undefined\}/);
+  assert.match(trackRow, /<SongActionsMenu[\s\S]*onInsertNext=\{isSearchMode \|\| playable \? onInsertNext : undefined\}/);
   assert.doesNotMatch(trackRow, /PlayCircle size=\{20\} className="track-row__play"/);
   assert.doesNotMatch(home, /insertAndPlay/);
 });
@@ -249,7 +236,7 @@ test('manual insert-next actions only show accurate feedback after a successful 
   assert.match(playerActions, /if \(!player\.insertAndPlay\(song, null\)\) return false;/);
   assert.match(playerActions, /t\("已将《\{p0\}》插播为下一首"/);
   assert.match(playerActions, /t\("已开始播放《\{p0\}》"/);
-  assert.match(trackRow, /onInsertNext=\{playable \? onInsertNext : undefined\}/);
+  assert.match(trackRow, /onInsertNext=\{isSearchMode \|\| playable \? onInsertNext : undefined\}/);
   assert.match(home, /onInsertNext=\{insertNextWithFeedback\}/);
   assert.match(main, /onInsertNext=\{insertNextWithFeedback\}/);
 });
@@ -273,9 +260,7 @@ test('an empty account playlist uses a compact actionable state without changing
   // Optional assistant availability and the search fallback are exercised by
   // MediaRecovery.behavior.test.js, including the actual action callbacks.
   assert.match(detail, /local-playlist-empty__action/);
-  assert.match(main, /assistantAvailable=\{assistantAvailable\}/);
   assert.match(main, /onOpenSearch=\{\(\) => onNavigate\('search'\)\}/);
-  assert.match(main, /onOpenAssistant=\{\(\) => onNavigate\('assistant'\)\}/);
   assert.match(detail, /\) : \(\s*<section className="state-panel p-8 text-center"/);
 });
 
@@ -316,7 +301,7 @@ test('private displayed media reuses session memory while other images retain di
   assert.match(privateMediaSource, /visibleImageSource\(src, resolved\.url/);
   assert.match(privateMediaRevision, /imageLoadRegistry\.subscribeVisibility/);
   assert.match(lazyImage, /shouldLoadPrivately\(requestedSrc\)[\s\S]*loadWithFallback\(requestedSrc, fallback\)/);
-  assert.match(registry, /credentials: 'include', cache: 'no-store'/);
+  assert.match(registry, /shouldLoadPrivately: \(\) => false/);
   assert.match(registry, /setSessionScope\(session\)/);
   assert.doesNotMatch(lazyImage, /new Image\(|\.decode\(\)/);
   assert.doesNotMatch(lazyImage, /setTimeout\([^)]*150/);
@@ -329,7 +314,7 @@ test('private displayed media reuses session memory while other images retain di
   assert.match(registry, /IMAGE_LOAD_STALE_MS = 8000/);
   assert.match(registry, /const inflight = new Map\(\)/);
   assert.match(registry, /const active = inflight\.get\(url\);[\s\S]{0,120}return active\.promise/);
-  assert.match(registry, /if \(entries\.get\(url\) === entry\) \{[\s\S]{0,120}entries\.delete\(url\);[\s\S]{0,120}notifyCapacityWaiters/);
+  assert.match(registry, /if \(inflight\.get\(url\) === entry\) inflight\.delete\(url\)/);
   assert.doesNotMatch(registry, /Image load timed out|IMAGE_LOAD_TIMEOUT_ERROR_CODE/);
   assert.match(css, /\.lazy-image__asset\.is-revealing[\s\S]*image-reveal 220ms/);
   assert.match(css, /html\[data-page-hidden='true'\] \.image-loading-placeholder::after[\s\S]*animation-play-state: paused !important/);
@@ -340,7 +325,7 @@ test('private displayed media reuses session memory while other images retain di
 test('search shortcut, keyboard navigation, touch targets and lyrics containment contracts', () => {
   const app = readSource('./app.jsx');
   const searchView = readSource('./components/SearchView.jsx');
-  const searchRow = readSource('./components/search/SearchTrackRow.jsx');
+  const searchRow = readSource('./components/TrackRow.jsx');
   const appShellCss = readSource('./styles/app-shell.css');
   const classicPlayerCss = readSource('./components/fullscreen/classic-player.css');
 

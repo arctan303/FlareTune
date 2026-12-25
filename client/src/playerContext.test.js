@@ -7,6 +7,8 @@ import {
     toCanonicalSong,
 } from './playerContext.js';
 
+globalThis.window ??= { location: { origin: 'https://app.test' } };
+
 test('canonical player context preserves only explicit valid language metadata', () => {
   assert.equal(toCanonicalSong({ id: 'song-1', audio_url: 'audio/song-1.mp3', language: 'en' }).language, 'en');
   assert.equal(toCanonicalSong({ id: 'song-2', audio_url: 'audio/song-2.mp3', language: 'instrumental' }).language, 'instrumental');
@@ -130,4 +132,14 @@ test('canonical player context retains YouTube source and browse references for 
   assert.equal(song.source,'youtube');assert.equal(song.sourceId,'QBtVFL0Qefs');
   assert.equal(song.artists[0].id,'yt:artist:UCtest');assert.equal(song.albumId,'yt:album:MPREb_a');
   assert.equal(song.language,null);
+});
+
+test('canonical player context strips quality and cache-buster parameters from media URLs', () => {
+  const song = toCanonicalSong({
+    id: 'trk_kugou_1',
+    audio_url: '/media/tracks/trk_kugou_1?quality=lossless&_c=123',
+    cover_url: '/media/covers/a.jpg?quality=standard',
+  });
+  assert.equal(song.audio_url, '/media/tracks/trk_kugou_1');
+  assert.equal(song.cover_url, '/media/covers/a.jpg');
 });

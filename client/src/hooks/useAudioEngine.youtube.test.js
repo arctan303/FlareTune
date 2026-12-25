@@ -12,8 +12,15 @@ function engine(song,duration=200) {
     listeningSession:createListeningSession(),
     setProgress(){},setIsBuffering(){},setIsPlaying(){},setShouldAutoPlay(){},playNext(){},tryPlay(){}};
   const player=selector=>selector(state);player.getState=()=>state;player.subscribe=()=>()=>{};
+  const admission={admitted:[],anchors:0,samples:0,seeks:0,ended:0,triggerSample:false,triggerSeek:false,triggerEnded:false};
+  const admissionClock={reset(){},anchor(){admission.anchors++;},
+    sample(){admission.samples++;return admission.triggerSample;},
+    seek(){admission.seeks++;return admission.triggerSeek;},
+    ended(){admission.ended++;return admission.triggerEnded;}};
   const fixture=createBackgroundModuleHarness({file:new URL('./useAudioEngine.js',import.meta.url),exportName:'useAudioEngine',
     modules:{
+      '../services/trackAdmission.js':{createTrackAdmissionClock:()=>admissionClock,
+        requestTrackAdmission:song=>{admission.admitted.push(song?.id);return Promise.resolve();}},
       '../i18n/index.js':{t:value=>value},'zustand/react/shallow':{useShallow:value=>value},
       '../store/usePlayerStore.js':{usePlayerStore:player},
       '../store/usePlayStatsStore.js':{usePlayStatsStore},
@@ -29,7 +36,8 @@ function engine(song,duration=200) {
   });
   const props={audioRef:{current:audio},claimPlayback(){},persistPosition(){},persistPositionThrottled(){},persistSeekPosition(){},restorePosition(){}};
   const {audioHandlers}=fixture.render(props);
-  return {...fixture,audio,state,audioHandlers,recorded,account,tick(time){audio.currentTime=time;audioHandlers.onTimeUpdate();}};
+  return {...fixture,audio,state,audioHandlers,recorded,account,admission,
+    tick(time){audio.currentTime=time;audioHandlers.onTimeUpdate();}};
 }
 
 test('YT playback counts only qualified listening, ignoring seeks/paused progress and preserving one event per play', () => {
@@ -93,3 +101,29 @@ for(const song of [{id:'local-short',audio_url:'/media/audio/local.mp3'},
     }finally{fixture.unmount();resetSyncBackoff();}
   });
 }
+
+test('external playback requests one background admission on time update, seeked and ended events', () => {
+  resetStats({ownerSubject:'A',identityReady:true});
+  const song={id:'trk_youtube_aBcDefGhijk',source:'youtube',title:'External',audio_url:'/media/youtube/audio/aBcDefGhijk'};
+  const fixture=engine(song,200);
+  try {
+    fixture.admission.triggerSample=true;
+    fixture.tick(10);
+    assert.deepEqual(fixture.admission.admitted,[song.id]);
+    assert.equal(fixture.admission.samples,1);
+    fixture.admission.triggerSample=false;
+    fixture.tick(30);
+    assert.deepEqual(fixture.admission.admitted,[song.id]);
+    fixture.admission.triggerSeek=true;
+    fixture.audio.currentTime=12;
+    fixture.audioHandlers.onSeeked({currentTarget:fixture.audio});
+    assert.deepEqual(fixture.admission.admitted,[song.id,song.id]);
+    fixture.admission.triggerSeek=false;
+    fixture.audioHandlers.onSeeked({currentTarget:fixture.audio});
+    assert.equal(fixture.admission.admitted.length,2);
+    fixture.admission.triggerEnded=true;
+    fixture.audioHandlers.onEnded({currentTarget:fixture.audio});
+    assert.deepEqual(fixture.admission.admitted,[song.id,song.id,song.id]);
+    assert.ok(fixture.admission.anchors>=1);
+  } finally { fixture.unmount(); resetSyncBackoff(); }
+});

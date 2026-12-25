@@ -1,14 +1,13 @@
 import { canEditCatalogSong, canReferenceAccountSong } from '../../utils/musicSource.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
-import { FolderPlus, Info, ListEnd, ListPlus, Pencil, Puzzle, Star, Trash2 } from 'lucide-react';
+import { FolderPlus, Info, ListEnd, ListPlus, Star, Trash2 } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore.js';
 import { enqueueWithFeedback } from '../../services/playerActions.js';
 import { isPlayableSong } from '../../utils.js';
+import { useSourceAvailabilityRevision } from '../../services/sourceAvailability.js';
 import FloatingTrackMenu, { TrackMenuGroup } from './FloatingTrackMenu.jsx';
 import SongInfoMenuItems from './SongInfoMenuItems.jsx';
-import { usePluginMenu } from '../../hooks/usePluginMenu.js';
-import PluginActionDialog from '../PluginActionDialog.jsx';
 
 export default function SongActionsMenu({
   song,
@@ -25,8 +24,8 @@ export default function SongActionsMenu({
   autoFocusFirstItem = true,
 }) {
   const isAdmin = useUIStore((state) => state.authSession?.user?.role === 'admin');
-  const pluginMenu = usePluginMenu('menu.song', { song });
   const openQuickSongEdit = useUIStore((state) => state.openQuickSongEdit);
+  useSourceAvailabilityRevision();
   const playable = isPlayableSong(song);
   const dismiss = React.useCallback((restoreFocus = true) => {
     onClose?.();
@@ -53,8 +52,6 @@ export default function SongActionsMenu({
     else enqueueWithFeedback(song, event);
   };
 
-  if (pluginMenu.selection) return <PluginActionDialog selection={pluginMenu.selection} onClose={dismiss} />;
-
   return (
     <FloatingTrackMenu
       anchorRef={anchorRef}
@@ -71,7 +68,7 @@ export default function SongActionsMenu({
           disabled={isLikePending}
           onClick={toggleLiked}
         >
-          <Star size={17} fill={isLiked ? 'currentColor' : 'none'} aria-hidden="true" />
+          <Star size={16} fill={isLiked ? 'currentColor' : 'none'} aria-hidden="true" />
           <span>{isLiked ? t('已收藏') : t('加入收藏')}</span>
         </button>
       )}
@@ -94,46 +91,20 @@ export default function SongActionsMenu({
         </button>
       )}
       <TrackMenuGroup label={t('歌曲信息')} icon={Info}>
-        <SongInfoMenuItems song={song} closeMenu={dismiss} />
+        <SongInfoMenuItems
+          song={song}
+          closeMenu={dismiss}
+          onEditSongInfo={isAdmin && canEditCatalogSong(song) ? () => openQuickSongEdit(song, anchorRef.current) : undefined}
+        />
       </TrackMenuGroup>
-      {pluginMenu.entries.map((entry) => {
-        const Icon = entry.icon || Puzzle;
-        return (
-          <button
-            key={`${entry.pluginId}:${entry.id}`}
-            type="button"
-            role="menuitem"
-            className="track-row__menu-item"
-            onClick={(event) => {
-              event.stopPropagation();
-              pluginMenu.open(entry);
-            }}
-          >
-            <Icon size={16} aria-hidden="true" />
-            <span>{entry.labelKey ? entry.label : t(entry.label)}</span>
-          </button>
-        );
-      })}
-      {isAdmin && canEditCatalogSong(song) && (
-        <button
-          type="button"
-          role="menuitem"
-          className="track-row__menu-item"
-          onClick={(event) => {
-            event.stopPropagation();
-            onClose?.();
-            openQuickSongEdit(song, anchorRef.current);
-          }}
-        >
-          <Pencil size={16} aria-hidden="true" />
-          <span>{t('编辑歌曲信息')}</span>
-        </button>
-      )}
       {onRemove && (
-        <button type="button" role="menuitem" className="track-row__menu-item text-[var(--danger)]" onClick={run(onRemove)}>
-          <Trash2 size={16} aria-hidden="true" />
-          <span>{removeLabel}</span>
-        </button>
+        <>
+          <div role="separator" className="my-1 border-t border-[var(--line)]" />
+          <button type="button" role="menuitem" className="track-row__menu-item text-[var(--danger)]" onClick={run(onRemove)}>
+            <Trash2 size={16} aria-hidden="true" />
+            <span>{removeLabel}</span>
+          </button>
+        </>
       )}
     </FloatingTrackMenu>
   );

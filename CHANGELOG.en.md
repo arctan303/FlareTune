@@ -1,5 +1,38 @@
 # FlareTune changelog
 
+## 1.1.0 — 2026-12-26
+
+### Multi-source library and audio quality
+
+- Added KuGou Music as a built-in online source under Settings → Services & sources. When an external source is disabled, its library tracks appear dimmed and cannot be played while still allowing favorites, playlist removal, and batch organization.
+- External tracks are added to the library automatically after 10 seconds of playback, or when favorited or added to a playlist, saving artist, album, and cover artwork together. Browsing and searching no longer create extra library entries.
+- Online audio quality is now a per-device setting under Settings → Playback and lyrics, offering Standard, High, and Lossless tiers that take effect on the next track. Local library files always play as uploaded.
+- Unified source filtering across Discover and Search with per-source status notices, and added audio format details to track info.
+
+### Artist groups and artist photos
+
+- Upgraded cross-source artist merging into standalone artist groups. Any signed-in member can merge two or more artists, manage group names, aliases, and members, browse by source, or pin groups to their library; dissolving a group restores each individual source entry.
+- Artists and artist groups now use a single pinned photo managed in the redesigned Artist management dialog, supporting automatic matching, preview-before-apply selection from KuGou Music, Wikimedia Commons, and linked album covers, and local image upload. Attribution and source links are preserved where required.
+- Focused playback on the classic player with a single artist photo, removing the immersive photo player, multi-photo carousel, and floating picture-in-picture window. Switching between the bottom and sidebar player bars remains available with a cleaner centered bottom bar.
+
+### Lyrics
+
+- Stored lyrics independently from library tracks: looking up, previewing, or saving lyrics no longer creates placeholder library items, and removing an external track from the library keeps its saved lyrics.
+- Fixed several lyrics workbench and sync issues: resolved save conflicts after background or remote updates, added timestamps to exported translation lyric files, preserved original source info when restoring lyric backups, fixed negative-offset timeline saves, fixed lookup lockouts after skipping tracks or brief upstream failures, and improved chunked AI translation and word-synced alignment.
+
+### Web experience and accounts
+
+- Updated playlist, album, and all-songs pages with a desktop split-pane layout and unified menus. Recent searches can now be expanded, collapsed, or edited; press `?` to view keyboard shortcuts; removing songs from the queue, favorites, or playlists now offers quick Undo.
+- Administrators can permanently delete other accounts under Account management (excluding themselves and the last administrator), clearing that account's playlists, favorites, history, and personal data while keeping the shared library and lyrics.
+- Linking and unlinking Google sign-in no longer require re-entering your password, and unlinking no longer signs out other devices (a local password is still required before unlinking). Added one-click copy buttons for redirect URIs, device codes, and authorization links.
+- Simplified initial site setup to a single step, and enabled direct saving and browser caching for avatars and playlist covers.
+
+### Upgrade notes
+
+- `v1.1.0` upgrades from `v1.0.4`. The recommended path is **FlareTune Manager**'s guided one-click upgrade, which handles D1 backup, existing artist photo migration, deployment, and step-by-step database migration automatically.
+- For manual upgrades, back up your D1 database first, deploy the new server build, and open the site upgrade page with your setup secret to run the migration steps (manual upgrades reset legacy artist photos so they can be re-matched automatically).
+- Update the Android client and FlareTune Manager to `v1.1.0` together.
+
 ## 1.0.4 — 2026-12-18
 
 ### Multi-source library and metadata

@@ -3,22 +3,27 @@ import { instanceRequest } from './api.js';
 export const getAdminSettings = options => instanceRequest('admin/settings', options);
 export const getManagedAccounts = options => instanceRequest('admin/accounts', options);
 
-export const putAdminSetting = (key, value, expectedRevision, csrfToken, fetchImpl) =>
+export const putAdminSetting = (key, value, expectedRevision, fetchImpl) =>
   instanceRequest('admin/settings', {
-    method: 'PUT', body: { key, value, expectedRevision }, csrfToken, fetchImpl,
+    method: 'PUT', body: { key, value, expectedRevision }, fetchImpl,
   });
 
-export const createManagedAccount = (body, csrfToken, fetchImpl) =>
-  instanceRequest('admin/accounts', { method: 'POST', body, csrfToken, fetchImpl });
+export const createManagedAccount = (body, fetchImpl) =>
+  instanceRequest('admin/accounts', { method: 'POST', body, fetchImpl });
 
-export const patchManagedAccount = (accountId, body, csrfToken, fetchImpl) =>
+export const patchManagedAccount = (accountId, body, fetchImpl) =>
   instanceRequest(`admin/accounts/${encodeURIComponent(accountId)}`, {
-    method: 'PATCH', body, csrfToken, fetchImpl,
+    method: 'PATCH', body, fetchImpl,
   });
 
-export const resetManagedPassword = (accountId, temporaryPassword, csrfToken, fetchImpl) =>
+export const resetManagedPassword = (accountId, temporaryPassword, fetchImpl) =>
   instanceRequest(`admin/accounts/${encodeURIComponent(accountId)}/reset-password`, {
-    method: 'POST', body: { temporaryPassword }, csrfToken, fetchImpl,
+    method: 'POST', body: { temporaryPassword }, fetchImpl,
+  });
+
+export const deleteManagedAccount = (accountId, expectedUpdatedAt, fetchImpl) =>
+  instanceRequest(`admin/accounts/${encodeURIComponent(accountId)}`, {
+    method: 'DELETE', body: { expectedUpdatedAt, confirmDelete: true }, fetchImpl,
   });
 
 export function parseExactHttpsOrigins(text) {
@@ -38,6 +43,7 @@ export function parseExactHttpsOrigins(text) {
 }
 
 export function adminErrorMessage(error) {
+  if (error?.code === 'SELF_DELETE_FORBIDDEN') return '不能删除当前登录的管理员账号。';
   if (error?.status === 409) return '内容已被其他会话更改，或该账号是最后一位可用管理员。请刷新后确认。';
   if (error?.status === 401) return '会话已失效，请重新登录。';
   if (error?.status === 403) return '当前账号没有管理员权限。';

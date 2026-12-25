@@ -87,7 +87,6 @@ export default React.memo(function PlayerControls({
     playPrev, togglePlay, isPlaying, playNext, setIsPlaylistOpen,
     layoutRef,
     hideMetadata = false,
-    showPlayerModes = false,
 }) {
     useLocale();
     const { progress, duration, setProgress, isBuffering } = usePlayerStore(useShallow((state) => ({
@@ -163,10 +162,7 @@ export default React.memo(function PlayerControls({
 
                         {/* 与歌名对齐，避免占用歌手和专辑的横向空间 */}
                         <div className="classic-controls__metadata-actions flex items-center gap-2 shrink-0 relative">
-                            <PlayerMoreMenu
-                                direction="up"
-                                showPlayerModes={showPlayerModes}
-                            />
+                            <PlayerMoreMenu direction="up" />
                         </div>
                     </div>
 
@@ -184,7 +180,7 @@ export default React.memo(function PlayerControls({
             )}
 
             <div className="classic-controls__timeline flex items-center gap-3 mb-4">
-                <span className="classic-controls__time text-xs text-gray-400 font-mono w-10">{formatTime(displayProgress)}</span>
+                <span className="classic-controls__time text-xs text-gray-400 font-mono tabular-nums w-10">{formatTime(displayProgress)}</span>
                 <div className="classic-controls__progress flex-1 h-4 bg-transparent flex items-center relative group">
                     <input 
                         type="range" min="0" max={duration || 100} step="0.1" value={displayProgress} 
@@ -210,7 +206,7 @@ export default React.memo(function PlayerControls({
                         <div className="classic-controls__progress-fill h-full bg-white rounded-full transition-all duration-75 shadow-[0_0_8px_rgba(255,255,255,0.4)]" style={{ width: `${(displayProgress / (duration || 1)) * 100}%` }}></div>
                     </div>
                 </div>
-                <span className="classic-controls__time text-xs text-gray-400 font-mono w-10 text-right">{formatTime(duration)}</span>
+                <span className="classic-controls__time text-xs text-gray-400 font-mono tabular-nums w-10 text-right">{formatTime(duration)}</span>
             </div>
 
             <div className="classic-controls__transport flex items-center justify-between px-2 text-gray-400">

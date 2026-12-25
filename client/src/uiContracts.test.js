@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { getPlugin, getPluginEntries, canAccessPluginDeclaration } from './plugins/registry.js';
-import { decideApiAccess } from '../../server/src/instance/accessPolicy.js';
 
 const readSource = (relativePath) => {
   let url = new URL(relativePath, import.meta.url);
@@ -21,7 +19,6 @@ test('closed lazy drawers and dead visual layers do not perform startup work', (
   const app = readSource('./app.jsx');
   const environment = readSource('./components/ShellEnvironment.jsx');
   const css = readSource('./index.css');
-  const lyricCss = readSource('./theme-animations.css');
 
   assert.match(app, /const useOpenedOnce = \(isOpen\)/);
   assert.doesNotMatch(app, /AiReviewDrawer|hasOpenedAiDrawer/);
@@ -29,7 +26,8 @@ test('closed lazy drawers and dead visual layers do not perform startup work', (
   assert.doesNotMatch(app, /AboutDrawer|DmcaDrawer|isAboutOpen|isDmcaOpen/);
   assert.doesNotMatch(environment, /PAPER_DUST_COUNT|shell-environment__paper|shell-environment__sound|shell-environment__dust|data-playing/);
   assert.doesNotMatch(css, /shell-environment__(?:paper|sound|dust)|fluid-aurora-drift|lazy-fade-in|slide-out-left|account-popover-sheet-in|immersive-lyric-(?:text|enter|drift)/);
-  assert.doesNotMatch(lyricCss, /lyric-side-line-enter|lyric-multi-|lyric-single-(?:drift|blur-focus|spring|breathe|wind|dew|rain|firefly)-exit/);
+  assert.equal(existsSync(new URL('./theme-animations.css', import.meta.url)), false);
+  assert.equal(existsSync(new URL('./styles/assistant.css', import.meta.url)), false);
   assert.equal(existsSync(new URL('../public/artist-photo-test.html', import.meta.url)), false);
   assert.equal(existsSync(new URL('../../tooling/diagnostics/artist-photo-test.html', import.meta.url)), true);
 });
@@ -52,8 +50,6 @@ test('playlist navigation has immediate feedback, delayed skeleton, no hover fet
   assert.match(detail, /PendingPlaylistDetail/);
   assert.match(detailSupport, /playlist-load-error/);
   assert.doesNotMatch(main, /homeKey|shouldCancelPlaylistNavigation/);
-  assert.match(main, /const isHomeConcealed = isViewingPlaylist \|\| \['skeleton', 'error'\]\.includes\(playlistLoadState\.status\)/);
-  assert.match(main, /const isHomeConcealed = isViewingPlaylist/);
   assert.match(main, /<PlaylistDetailView[\s\S]*isViewingPlaylist=\{isViewingPlaylist && activeRoute\?\.type === 'playlist'/);
   assert.match(main, /activeRoute\?\.type === 'playlist'/);
 });
@@ -61,18 +57,14 @@ test('playlist navigation has immediate feedback, delayed skeleton, no hover fet
 test('dock progress stays on the bottom edge and progressBar debounces commits', () => {
   const app = readSource('./app.jsx');
   const playerBar = readSource('./components/PlayerBar.jsx');
-  const desktopImmersive = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
-  const immersiveChrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
   const progressBar = readSource('./components/playerbar/ProgressBar.jsx');
 
   assert.match(playerBar, /player-console__progress/);
-  assert.match(playerBar, /relative flex items-center w-full[\s\S]*justify-between/);
+  assert.match(playerBar, /relative flex items-center justify-between w-full/);
   assert.doesNotMatch(playerBar, /relative z-20 flex items-center w-full/);
   assert.match(playerBar, /relative z-20 flex items-center flex-shrink-0/);
   assert.match(progressBar, /absolute bottom-0 inset-x-0 z-10 h-3 w-full/);
   assert.doesNotMatch(progressBar, /-inset-y-3/);
-  assert.doesNotMatch(desktopImmersive, /musicPlayer_immersive_theme|showThemeMenu|setThemeId/);
-  assert.doesNotMatch(immersiveChrome, /Palette|切换沉浸主题|IMMERSIVE_THEMES/);
   assert.match(progressBar, /createDebouncedCommit/);
   assert.match(progressBar, /SEEK_DEBOUNCE_MS = 120/);
   assert.match(progressBar, /onPointerUp=\{flushPendingSeek\}/);
@@ -89,7 +81,6 @@ test('dock progress stays on the bottom edge and progressBar debounces commits',
 
 test('touch tablets keep desktop visual quality while expensive work remains serialized', () => {
   const app = readSource('./app.jsx');
-  const desktopPlayer = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
   const mobilePlayer = readSource('./components/fullscreen/MobileClassicPlayer.jsx');
   const uiStore = readSource('./store/useUIStore.js');
   const themeHook = readSource('./hooks/useTheme.js');
@@ -99,10 +90,8 @@ test('touch tablets keep desktop visual quality while expensive work remains ser
   const drawerTransition = readSource('./components/drawers/useDrawerTransition.js');
   const mobileBackground = readSource('./components/fullscreen/MobileClassicBackground.jsx');
   const fullscreenTransition = readSource('./hooks/useFullscreenTransition.js');
-  const background = readSource('./components/fullscreen/ImmersiveBackground.jsx');
   const trackRow = readSource('./components/TrackRow.jsx');
   const motionProfileHook = readSource('./hooks/useVisualMotionProfile.js');
-  const aura = readSource('./components/fullscreen/ImmersiveAudioAura.jsx');
 
   assert.match(app, /const loadFullScreenPlayer = createRetryablePlayerImport\(\(\) => import/);
   assert.match(app, /requestIdleCallback\(warmPlayerCode/);
@@ -133,28 +122,11 @@ test('touch tablets keep desktop visual quality while expensive work remains ser
   assert.match(app, /const \{[\s\S]*toggleTheme[\s\S]*\} = useTheme\(isDarkMode, setIsDarkMode\);/);
   assert.match(app, /const coverAccent = useCoverAccent\(\);/);
 
-  assert.match(desktopPlayer, /mediaEnabled=\{hasEntered\}\s+active=\{hasEntered && !isClosing\}/);
-  assert.doesNotMatch(desktopPlayer, /deferMedia=/);
-  assert.match(desktopPlayer, /const shouldMountAudioAura = hasEntered/);
-  assert.match(desktopPlayer, /\{shouldMountAudioAura && <ImmersiveAudioAura/);
-  assert.match(desktopPlayer, /enabled=\{hasEntered && immersiveAmbientEnabled/);
-  assert.match(desktopPlayer, /suspended=\{suspendPlayerEffects \|\| !hasEntered\}/);
-  assert.match(desktopPlayer, /presentationReady=\{hasEntered\}/);
-  assert.doesNotMatch(desktopPlayer, /isTabletQuality|qualityProfile|tablet-in-place/);
   assert.match(fullscreenTransition, /setVisualMotionPhase\(VISUAL_MOTION_PHASE\.FULLSCREEN_ENTER\)/);
   assert.match(fullscreenTransition, /setVisualMotionPhase\(VISUAL_MOTION_PHASE\.FULLSCREEN_EXIT\)/);
-  assert.match(background, /useArtistPhotos\(\{/);
-  assert.doesNotMatch(background, /<video|sampleBrightness/);
-  assert.match(aura, /!suspended && \(enabled \|\| isNoLyricsMode\)/);
-  assert.doesNotMatch(aura, /qualityProfile|isTabletQuality|tablet-in-place/);
-  assert.match(aura, /const maxWidth = 1920/);
-  assert.match(aura, /const visible = presentationReady &&/);
-  assert.match(aura, /if \(renderPaused\) \{\s*context\.clearRect/);
-  assert.match(background, /\{showPhotos && renderArtistPhotoLayer\(\)\}/);
   assert.match(mobileBackground, /coverUrl && hasEntered \? \([\s\S]*<AppleFluidCanvas/);
   assert.match(mobilePlayer, /cubic-bezier\(0\.22,1,0\.36,1\)/);
   assert.match(mobilePlayer, /visualMotionPhase === VISUAL_MOTION_PHASE\.DRAWER/);
-  assert.match(desktopPlayer, /visualMotionPhase === VISUAL_MOTION_PHASE\.DRAWER/);
 
   assert.match(drawer, /<DrawerFrame/);
   assert.match(drawerFrame, /onTransitionEnd=\{onPanelTransitionEnd\}/);
@@ -205,19 +177,33 @@ test('the confirmed brand name is consistent across metadata, the unique sidebar
   assert.match(manifest, /"short_name": "Tune"/);
 });
 
-test('artist player removes video gating and its transport uses the same width breakpoint', () => {
-  const desktopPlayer = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
-  const background = readSource('./components/fullscreen/ImmersiveBackground.jsx');
+test('retired cinematic artist players stay absent while the classic player remains the only presentation', () => {
+  for (const relative of [
+    '../components/fullscreen/DesktopImmersivePlayer.jsx',
+    '../components/fullscreen/MobileArtistPlayer.jsx',
+    '../components/fullscreen/ImmersiveBackground.jsx',
+    '../components/fullscreen/ImmersiveChrome.jsx',
+    '../components/fullscreen/ImmersiveLyrics.jsx',
+    '../components/fullscreen/ImmersiveAudioAura.jsx',
+    '../components/fullscreen/ArtistArtwork.jsx',
+    '../components/fullscreen/ArtistMobileLayout.jsx',
+    '../components/fullscreen/ThemeDebugger.jsx',
+    '../components/PlayerModeChoices.jsx',
+    '../constants/playerModes.js',
+    '../constants/immersiveThemes.js',
+    '../hooks/useArtistPhotos.js',
+    '../hooks/useArtistCardPhoto.js',
+    '../components/ArtistPhotoSettings.jsx',
+    '../components/ArtistDrawer.jsx',
+  ]) {
+    assert.equal(existsSync(new URL(relative, import.meta.url)), false, relative);
+  }
+  const router = readSource('./components/FullScreenPlayer.jsx');
   const playerBar = readSource('./components/PlayerBar.jsx');
-
-  assert.match(desktopPlayer, /const shouldMountAudioAura = hasEntered/);
-  assert.doesNotMatch(desktopPlayer, /settledVideoSrc|activeVideoSrc/);
-  assert.doesNotMatch(background, /<video|videoSrc/);
-
-  assert.match(playerBar, /const isDesktop = useMediaQuery\('\(min-width: 1024px\)', false\)/);
-  assert.doesNotMatch(playerBar, /motionProfile !== VISUAL_MOTION_PROFILE\.COMPACT_TOUCH/);
-  assert.match(playerBar, /case 'glass-invisible':/);
-  assert.doesNotMatch(playerBar, /player-console--immersive/);
+  assert.match(router, /<MobileClassicPlayer \/>/);
+  assert.doesNotMatch(router, /DesktopImmersivePlayer|MobileArtistPlayer|PLAYER_MODES|playerMode/);
+  assert.doesNotMatch(playerBar, /playerMode|isImmersiveMode|const isExpanded|glassMaterial/);
+  assert.doesNotMatch(playerBar, /player-console--immersive|player-dock--immersive/);
 });
 
 test('fluid classic player mounts AppleFluidCanvas for immersive experience', () => {
@@ -240,14 +226,10 @@ test('fullscreen locks the root scroller so Chromium does not reserve a black gu
 test('player surfaces omit collection and assistant entries', () => {
   const playerBar = readSource('./components/PlayerBar.jsx');
   const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
-  const chrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
-  const immersive = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
   const mobile = readSource('./components/fullscreen/MobileClassicPlayer.jsx');
-  const translationIndex = playerBar.indexOf('{showTranslationButton && (');
-
-  assert.ok(translationIndex >= 0, 'expanded controls should retain the translation entry');
+  assert.match(playerBar, /canTranslate=\{translationSupported\}/);
   assert.match(playerBar, /toggleFavorite|<Heart|<Star/);
-  for (const surface of [playerBar, moreMenu, chrome, immersive, mobile]) {
+  for (const surface of [playerBar, moreMenu, mobile]) {
     assert.doesNotMatch(surface, /data-ai-entry|onOpenAssistant|setIsAiReviewOpen|AiReviewDrawer/);
   }
 });
@@ -316,7 +298,7 @@ test('Song/music search only enters through the authenticated application shell'
   assert.match(gate, /getInstanceStatus\(\)[\s\S]*getSession\(\)/);
 });
 
-test('account playlists and shared plugin transport retain independent Host ownership', () => {
+test('account playlists retain independent Host ownership', () => {
   const main = `${readSource('./components/MainContent.jsx')}\n${readSource('./components/HomeOverview.jsx')}`;
   const detail = readSource('./components/PlaylistDetailView.jsx');
   const search = readSource('./components/SearchView.jsx');
@@ -324,10 +306,7 @@ test('account playlists and shared plugin transport retain independent Host owne
   const addToPlaylistModal = readSource('./components/AddToPlaylistModal.jsx');
   const favoriteAction = readSource('./hooks/useFavoriteSongAction.js');
 
-  const eventStream = readSource('./services/aiEventStream.js');
-
-  const pluginHost = readSource('./plugins/host.js');
-  const accountStore = `${readSource('./accountPlaylists.js')}\n${readSource('./services/accountApiRequest.js')}`;
+  const accountStore = `${readSource('./accountPlaylists.js')}\n${readSource('./services/accountApiRequest.js')}\n${readSource('./services/apiRequest.js')}`;
   const accountOrdering = readSource('./accountPlaylistOrdering.js');
 
   assert.match(main, /favoritePlaylist/);
@@ -349,8 +328,6 @@ test('account playlists and shared plugin transport retain independent Host owne
   assert.match(addToPlaylistModal, /playlist\.kind === 'favorite'/);
   assert.match(addToPlaylistModal, /accountShelf\?\.items/);
   assert.match(addToPlaylistModal, /playlist\.songCount \|\| 0/);
-  // Result loading, empty and failure rendering is exercised by
-  // catalog/CatalogReadState.behavior.test.js rather than a JSX spelling.
   assert.match(moreMenu, /toggleFavorite\(currentSong, event\)/);
   assert.doesNotMatch(moreMenu, /setIsAiReviewOpen|data-ai-entry|助手/);
   assert.match(favoriteAction, /accountPlaylistsStore\.getState\(\)\.removeSong/);
@@ -363,51 +340,28 @@ test('account playlists and shared plugin transport retain independent Host owne
   assert.match(homeOverview, /onRetryRecommendations/);
   assert.match(homeOverview, /randomSongs/);
 
-  assert.match(eventStream, /buffer\.split\('\\n'\)/);
-
   assert.match(accountStore, /credentials: 'include'/);
   assert.match(accountStore, /'X-Requested-With': 'FlareTune'/);
-  assert.match(accountStore, /'X-CSRF-Token': csrfToken/);
+  assert.doesNotMatch(accountStore, /X-CSRF-Token|csrfToken/);
   assert.match(accountStore, /generation/);
   assert.match(accountStore, /REVISION_CONFLICT|AccountPlaylistRequestError/);
   assert.match(accountStore, /throwBatchFailure\(data\)/);
   assert.match(accountStore, /refreshFailed/);
   assert.match(accountStore, /retainCurrentDetails/);
-
-  assert.match(pluginHost, /csrfToken: session\.csrfToken/);
-  assert.match(readSource('./plugins/transport.js'), /'X-CSRF-Token': session\.csrfToken/);
-  assert.match(pluginHost, /'X-FlareTune-Expected-Account': session\.user\.accountId/);
-
 });
 
-test('chat and bootstrap require a normal authenticated Host session', () => {
-
-  const worker = readSource('../../server/src/instance/httpRouter.js');
-
-  assert.match(worker, /decideApiAccess\(\{ path, method: request\.method, instanceState: instance\.state, session \}\)/);
-  assert.match(worker, /if \(!session && access\.category !== 'setup'/);
-  for (const [path, method] of [['/api/ai/bootstrap', 'GET'], ['/api/ai/chat', 'POST']]) {
-    assert.equal(decideApiAccess({ path, method, instanceState: 'ready' }).allowed, false);
-    assert.equal(decideApiAccess({ path, method, instanceState: 'ready', session: { mode: 'password_change_required', account: { role: 'member' } } }).allowed, false);
-    assert.equal(decideApiAccess({ path, method, instanceState: 'ready', session: { mode: 'normal', account: { role: 'member' } } }).allowed, true);
-  }
-});
-
-test('player mode stays a persisted runtime state independent from shell theme', () => {
-  const modes = readSource('./constants/playerModes.js');
+test('single classic player has no player mode state, storage key, or switcher', () => {
   const store = readSource('./store/useUIStore.js');
   const router = readSource('./components/FullScreenPlayer.jsx');
+  const settings = readSource('./components/SettingsView.jsx');
+  const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
 
-  assert.match(modes, /PLAYER_MODE_STORAGE_KEY = 'musicPlayer_player_mode_v1'/);
-  assert.match(modes, /DEFAULT_PLAYER_MODE = PLAYER_MODES\.CLASSIC/);
-  assert.doesNotMatch(modes, /PORTRAIT|portrait/);
-  assert.match(modes, /getInitialPlayerMode\(\)/);
-
-  assert.match(store, /playerMode: getInitialPlayerMode\(\)/);
-  assert.match(store, /setPlayerMode: \(mode\) => \{[\s\S]*if \(!isPlayerMode\(mode\)\) return;[\s\S]*writeStoredPlayerMode\(mode\)[\s\S]*set\(\{ playerMode: mode \}\)/);
-
-  assert.match(router, /playerMode === PLAYER_MODES\.CINEMATIC && isDesktop/);
-  assert.doesNotMatch(router, /if \(shellThemeId === 'fluid' \|\| shellThemeId === 'paper'\) \{/);
+  assert.doesNotMatch(store, /playerMode|getInitialPlayerMode|writeStoredPlayerMode|isPlayerMode|immersiveControls|immersiveAmbient/);
+  assert.match(store, /name: 'musicPlayer_ui'/);
+  assert.match(store, /PERSISTED_UI_KEYS/);
+  assert.doesNotMatch(router, /PLAYER_MODES|playerMode/);
+  assert.doesNotMatch(settings, /PLAYER_MODE|playerMode|PlayerModeMockup/);
+  assert.doesNotMatch(moreMenu, /PlayerModeChoices|showPlayerModes|setPlayerMode|播放器形态/);
 });
 
 test('current-only frontend rejects retired shell, URL, origin, storage, and player action formats', () => {
@@ -415,7 +369,6 @@ test('current-only frontend rejects retired shell, URL, origin, storage, and pla
   const app = readSource('./app.jsx');
   const headers = readSource('../public/_headers');
   const theme = readSource('./hooks/useTheme.js');
-  const musicCache = readSource('./musicDataCache.js');
   const randomCache = readSource('./randomSongCache.js');
   const playerContext = readSource('./playerContext.js');
   const playerStore = readSource('./store/usePlayerStore.js');
@@ -424,8 +377,7 @@ test('current-only frontend rejects retired shell, URL, origin, storage, and pla
   assert.doesNotMatch(index, /musicPlayer_shell_theme_v2|soundscape|shellThemes\.paper/);
   assert.doesNotMatch(headers, /https:\/\/(?:www\.|blog\.)?arctan\.top|arcinks\.com/);
   assert.doesNotMatch(theme, /stored === 'dark' \|\| stored === 'light'/);
-  assert.doesNotMatch(musicCache, /LEGACY_MUSIC_DATA_CACHE_KEYS|musicPlayer_api_init_v[5-8]/);
-  assert.doesNotMatch(musicCache, /MUSIC_DATA_CACHE_KEY|inspectMusicDataCache/);
+  assert.equal(existsSync(new URL('./musicDataCache.js', import.meta.url)), false);
   assert.doesNotMatch(randomCache, /LEGACY_RANDOM_SONGS_CACHE_KEYS|musicPlayer_xiaoa_random_songs_v1/);
   assert.doesNotMatch(playerContext, /LEGACY_STORAGE_KEY|readLegacyContext|musicPlayer_player|songId|song_id|audioKey|coverKey|current_song_id|session_id|seed_queue|updated_at/);
   assert.match(playerContext, /value\.schema !== PLAYER_CONTEXT_SCHEMA/);
@@ -448,29 +400,23 @@ test('all current overlays participate in inertness and browser-back closing', (
   assert.match(app, /if \(!closeTopOverlay\(state\)\)/);
 });
 
-test('fullscreen players use a shared menu for explicit presentation choices', () => {
+test('classic fullscreen surfaces expose no presentation-mode switcher', () => {
   const classic = readSource('./components/fullscreen/ClassicDesktopLayout.jsx');
   const mobile = readSource('./components/fullscreen/MobilePlayerLayout.jsx');
   const panes = readSource('./components/fullscreen/MobileClassicPanes.jsx');
-  const immersive = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
-  const chrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
+  const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
 
-  assert.doesNotMatch(classic, /PlayerSkinEntry/);
-  assert.doesNotMatch(mobile, /PlayerSkinEntry/);
-  assert.match(panes, /<PlayerMoreMenu[\s\S]*?showPlayerModes \/>/);
-  assert.match(panes, /<PlayerControls[\s\S]*?showPlayerModes \/>/);
-  assert.match(immersive, /toolEntry=\{<PlayerMoreMenu direction="down" showPlayerModes \/>\}/);
-  assert.match(chrome, /toolEntry = null/);
-  assert.match(chrome, /stopPropagation\(\)/);
-  assert.doesNotMatch(classic, /PlayerModeSwitcher/);
+  assert.doesNotMatch(classic, /PlayerSkinEntry|PlayerModeSwitcher/);
+  assert.doesNotMatch(mobile, /PlayerSkinEntry|PlayerModeSwitcher/);
+  assert.doesNotMatch(panes, /showPlayerModes/);
+  assert.match(panes, /<PlayerMoreMenu direction="down" \/>/);
+  assert.doesNotMatch(moreMenu, /showPlayerModes|PlayerModeChoices|TrackMenuGroup label=\{t\('播放器形态'\)\}/);
 });
 
 test('fullscreen lyric entry opens the shared workspace without a tools drawer', () => {
   const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
 
   const app = readSource('./app.jsx');
-  const chrome = readSource('./components/fullscreen/ImmersiveChrome.jsx');
-  const immersive = readSource('./components/fullscreen/DesktopImmersivePlayer.jsx');
 
   assert.match(moreMenu, /歌词工作台/);
   assert.match(moreMenu, /openLyricsWorkspace\(currentSong\)/);
@@ -482,8 +428,6 @@ test('fullscreen lyric entry opens the shared workspace without a tools drawer',
   assert.match(readSource('./components/MainContent.jsx'), /<NativeLyricsWorkspace/);
   assert.doesNotMatch(app, /isLyricsWorkspaceOpen/);
 
-  assert.match(chrome, /toolEntry = null/);
-  assert.match(immersive, /toolEntry=\{<PlayerMoreMenu/);
 });
 
 test('daily suggestions stay auth-gated and persist versioned scoped browser data', () => {
@@ -492,8 +436,6 @@ test('daily suggestions stay auth-gated and persist versioned scoped browser dat
   const hook = readSource('./hooks/useRandomSongs.js');
   const cache = readSource('./randomSongCache.js');
   const request = readSource('./randomSongRequest.js');
-  const worker = readSource('../../server/src/instance/httpRouter.js');
-  const songs = readSource('../../server/src/routes/localMusicDiscovery.js');
 
   assert.match(cache, /RANDOM_SONGS_CACHE_KEY = 'musicPlayer_xiaoa_random_songs_v3'/);
   assert.match(cache, /isValidRandomSongCache\(payload\.songs\)/);
@@ -501,7 +443,6 @@ test('daily suggestions stay auth-gated and persist versioned scoped browser dat
   assert.match(cache, /isValidSongLanguage\(song\.language\)/);
   assert.match(request, /\/api\/tracks\/random/);
   assert.match(hook, /buildRandomSongsUrl\(apiBase, excludeIds\)/);
-  assert.match(songs, /CASE WHEN s\.id IN/);
   assert.match(hook, /credentials: 'include'/);
   assert.match(hook, /import \{ getApiBaseUrl \} from '\.\.\/services\/apiBase\.js'/);
   assert.match(hook, /getApiBaseUrl\(\)/);
@@ -510,11 +451,6 @@ test('daily suggestions stay auth-gated and persist versioned scoped browser dat
   assert.match(mainContent, /handleRefreshRandomSongs/);
   assert.match(mainContent, /randomSongs=\{randomSongs\}/);
   assert.match(home, /randomSongs/);
-  assert.match(worker, /handleLocalMusicDiscoveryRoute\(request/);
-  assert.match(worker, /decideApiAccess\(/);
-  assert.match(songs, /isRandom = pathname === '\/api\/songs\/random' && request\.method === 'GET'/);
-  assert.match(songs, /if \(isRandom\) return randomSongs/);
-  assert.match(songs, /s\.audio_url IS NOT NULL AND TRIM\(s\.audio_url\) <> ''/);
 });
 
 test('stale queue resolves authoritative language before playback', () => {
@@ -539,13 +475,9 @@ test('player context waits for identity and never repairs or persists an anonymo
   );
 });
 
-// The retired built-in roam source-shape contract is covered by behavior tests
-// in plugins/roam, store/queueContinuation and components/roamIntegration.
-
 test('playlist requests live in the DOM-free payload loader while MainContent keeps navigation orchestration', () => {
   const main = readSource('./components/MainContent.jsx');
   const home = readSource('./components/HomeOverview.jsx');
-  const homeCollections = readSource('./components/HomeCollectionSections.jsx');
   const playlistLoader = readSource('./services/playlistPayloadLoader.js');
   const cover = readSource('./components/PlaylistCover.jsx');
   const trackRow = readSource('./components/TrackRow.jsx');
@@ -571,7 +503,7 @@ test('playlist requests live in the DOM-free payload loader while MainContent ke
   assert.match(shelf, /<CollectionCard/);
   assert.match(readSource('./components/catalog/CollectionCard.jsx'), /<PlaylistCover/);
   assert.match(cover, /<LazyImage/);
-  for (const presentational of [cover, detail, shelf, trackRow, homeCollections]) {
+  for (const presentational of [cover, detail, shelf, trackRow]) {
     assert.doesNotMatch(presentational, /\bfetch\s*\(/);
     assert.doesNotMatch(presentational, /createLatestRequestGuard|createExpiringAsyncCache|revalidateExpiringCache/);
   }
@@ -599,14 +531,10 @@ test('Phase 51D account playlist management is member-only, lazy, inert and hist
 });
 
 test('identity-aware song reads include credentials and rely on the global session gate', () => {
-  const app = readSource('./app.jsx');
   const songApi = readSource('./services/songApi.js');
   const songResolver = readSource('./resolveSongs.js');
   const lyrics = readSource('./hooks/useLyricsFetcher.js');
 
-  const worker = readSource('../../server/src/instance/httpRouter.js');
-  const songs = readSource('../../server/src/routes/localMusicRead.js');
-  const artistPhotos = readSource('./hooks/useArtistPhotos.js');
   assert.match(songApi, /api\/tracks\/\$\{encodeURIComponent\(normalizedId\)\}[\s\S]{0,160}credentials: 'include',[\s\S]{0,80}cache: 'no-store'/);
   assert.match(songResolver, /\/api\/tracks\/resolve[\s\S]*credentials: 'include'/);
   assert.doesNotMatch(lyrics, /songUrl/);
@@ -615,20 +543,16 @@ test('identity-aware song reads include credentials and rely on the global sessi
   assert.match(lyrics, /credentials: 'include',[\s\S]{0,80}cache: 'no-store'/);
   assert.match(lyrics, /'Accept-Language': getLocale\(\)/);
   assert.doesNotMatch(lyrics, /\/api\/lyrics\/translation|source=/);
-  assert.match(artistPhotos, /api\/artists\/|api\/artist-photo/);
-  // Decode sharing, concurrency and timeout behaviour are exercised by
-  // artistPhotoResources.test.js; this contract only guards the session API.
+  assert.equal(existsSync(new URL('./hooks/useArtistPhotos.js', import.meta.url)), false);
+  const artistDetail = readSource('./components/ArtistDetailView.jsx');
+  const manageDialog = readSource('./components/ArtistManageDialog.jsx');
+  const recentCard = readSource('./components/search/RecentSearchCard.jsx');
+  assert.doesNotMatch(artistDetail, /\/api\/artist-photo/);
+  assert.doesNotMatch(manageDialog, /\/api\/artist-photo|artists\/links/);
+  assert.doesNotMatch(recentCard, /\/api\/artist-photo|authenticatedFetch/);
+  assert.match(manageDialog, /artists\/\$\{encodeURIComponent\(photoTargetId\)\}\/photos/);
 
   assert.equal(existsSync(new URL('./utils/xiaoaSongResolver.js', import.meta.url)), false);
-  assert.doesNotMatch(worker, /handleGetSongById|searchParams\.get\('id'\)/);
-  assert.match(worker, /handleLocalMusicDiscoveryRoute\(request/);
-  assert.match(worker, /handleLocalMetadataReadRoute\(request/);
-  assert.match(worker, /decideApiAccess\(/);
-  assert.match(worker, /if \(!session && access\.category !== 'setup'/);
-  assert.doesNotMatch(worker, /checkGuestRateLimit|checkRateLimit\(/);
-  assert.doesNotMatch(songs, /visibleSongSql|requires_login/);
-  assert.match(songs, /WHERE s\.id = \?/);
-  assert.match(songs, /private, no-store/);
   assert.equal(existsSync(new URL('../../server/src/utils/songVisibility.js', import.meta.url)), false);
   assert.equal(existsSync(new URL('../public/data/songs.json', import.meta.url)), false);
 });
@@ -648,19 +572,6 @@ test('library view displays full playlists and shelf management while home focus
   assert.match(allPlaylists, /资料库|全部歌单/);
   assert.doesNotMatch(allPlaylists, /\bfetch\s*\(/);
   assert.doesNotMatch(allPlaylists, /createLatestRequestGuard|createExpiringAsyncCache|revalidateExpiringCache/);
-});
-
-test('catalog explore shelf supports 6 categories with carousel navigation and responsive scroll track', () => {
-  const homeCollections = readSource('./components/HomeCollectionSections.jsx');
-  const trackCss = readSource('./styles/track.css');
-
-  assert.match(homeCollections, /className="explore-shelf"/);
-  assert.match(homeCollections, /<HorizontalScrollButtons variant="header"/);
-  assert.match(homeCollections, /handleScroll/);
-  assert.match(trackCss, /grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(trackCss, /scroll-snap-type:\s*x mandatory/);
-  assert.doesNotMatch(homeCollections, /explore-shelf--single-row/);
-  assert.doesNotMatch(trackCss, /explore-shelf--single-row/);
 });
 
 test('add to playlist modal and multi-page track actions integrate across random picks, playlist details, and search', () => {
@@ -688,20 +599,16 @@ test('add to playlist modal and multi-page track actions integrate across random
 test('retired assistant branding stays absent while empty playlists fall back to search', () => {
   const sidebar = readSource('./components/AppSidebar.jsx');
   const moreMenu = readSource('./components/PlayerMoreMenu.jsx');
-  const immersive = readSource('./components/fullscreen/ImmersiveChrome.jsx');
   const detail = readSource('./components/PlaylistDetailView.jsx');
   const app = readSource('./app.jsx');
   const gate = readSource('./instance/InstanceGate.jsx');
 
-  assert.match(sidebar, /usePluginMenu\('sidebar.primary'\)/);
-  assert.equal(getPlugin('assistant'), null);
-  assert.doesNotMatch(sidebar, /<span>小A<\/span>|data-tooltip="小A"/);
+  assert.doesNotMatch(sidebar, /<span>小A<\/span>|data-tooltip="小A"|usePluginMenu/);
   assert.doesNotMatch(moreMenu, /<span>助手<\/span>|data-ai-entry|setIsAiReviewOpen/);
-  assert.doesNotMatch(immersive, /onOpenAssistant|data-ai-entry/);
   assert.match(detail, /搜索歌曲/);
   assert.doesNotMatch(app, /AiReviewDrawer|isAiReviewOpen|hasOpenedAiDrawer/);
   assert.doesNotMatch(
-    `${moreMenu}\n${immersive}\n${detail}\n${app}\n${gate}`,
+    `${moreMenu}\n${detail}\n${app}\n${gate}`,
     /小A/,
   );
 });
@@ -722,17 +629,13 @@ test('protected pages rely on the app auth gate without shipping visitor UI bran
   assert.match(main, /useRandomSongs\(isAuthenticated, \{/);
 });
 
-test('Explore library section is gated for authenticated members only on client and server', () => {
+test('Explore library section is gated for authenticated members only on client', () => {
   const main = readSource('./components/MainContent.jsx');
   const categories = readSource('./components/DiscoverView.jsx');
-  const worker = readSource('../../server/src/instance/httpRouter.js');
 
-  // Catalog browsing remains in the authenticated host, independently of roam.
+  // Catalog browsing remains in the authenticated host.
   assert.match(main, /<CatalogBrowserView route=\{activeRoute\}/);
   assert.doesNotMatch(categories, /counts=language|useSongLanguageCounts|discover-pill__count/);
-  // Server applies one session gate before all Tune business routes.
-  assert.match(worker, /decideApiAccess\(/);
-  assert.match(worker, /if \(!session && access\.category !== 'setup'/);
 });
 
 test('vertical volume control uses the standardized range direction', () => {

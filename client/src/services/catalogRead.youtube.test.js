@@ -23,6 +23,51 @@ test('existing catalog transport preserves mixed source identity, server paginat
   } finally { globalThis.fetch=original; }
 });
 
+test('browsing passes the source filter without a keyword and keeps unavailable recordings visible', async () => {
+  const original = globalThis.fetch, requests = [];
+  const disabled = { id: 'trk_youtube_QBtVFL0Qefs', title: 'Disabled', source: 'youtube',
+    mediaUrl: '', availability: { status: 'available' } };
+  globalThis.fetch = async url => {
+    requests.push(new URL(url, 'https://tune.example'));
+    return Response.json({ ok: true, data: { tracks: [{ id: 'trk_loc_playable', title: 'Playable',
+      mediaUrl: '/media/tracks/trk_loc_playable', availability: { status: 'available' } }, disabled],
+      sourceWarnings: [{ source: 'youtube', code: 'unavailable' }] } });
+  };
+  try {
+    const page = await readCatalog('songs', { source: 'youtube', limit: 20 });
+    assert.equal(requests[0].pathname, '/api/tracks');
+    assert.equal(requests[0].searchParams.get('source'), 'youtube');
+    assert.equal(requests[0].searchParams.get('q'), null);
+    assert.equal(page.items.length, 2, 'a disabled-source recording stays in the browse list');
+    assert.equal(page.items[1].audio_url, '', 'the disabled recording is not streamable');
+    assert.equal(page.sourceWarnings.length, 1);
+
+    const artists = await readCatalog('artists', { source: 'youtube' });
+    assert.equal(requests[1].pathname, '/api/artists');
+    assert.equal(requests[1].searchParams.get('source'), 'youtube');
+    assert.deepEqual(artists.items, [], 'artist browsing forwards the filter unchanged');
+
+    const searched = await readCatalog('songs', { query: 'Disabled', source: 'youtube' });
+    assert.equal(requests[2].pathname, '/api/tracks/search');
+    assert.equal(requests[2].searchParams.get('source'), 'youtube');
+    assert.deepEqual(searched.items.map(song => song.id), ['trk_loc_playable'],
+      'search results still drop unplayable rows');
+  } finally { globalThis.fetch = original; }
+});
+
+test('detail reads keep disabled-source recordings for greyed-out rows', async () => {
+  const original = globalThis.fetch;
+  const disabled = { id: 'trk_youtube_QBtVFL0Qefs', title: 'Disabled', source: 'youtube', mediaUrl: '' };
+  globalThis.fetch = async () => Response.json({ ok: true, data: { name: 'Artist', tracks: [disabled],
+    sourceWarnings: [{ source: 'youtube', code: 'unavailable' }] } });
+  try {
+    const artist = await readArtist('art_youtube_UCtest');
+    assert.equal(artist.songs.length, 1, 'an unavailable recording is not silently dropped');
+    assert.equal(artist.songs[0].audio_url, '');
+    assert.deepEqual(artist.sourceWarnings, [{ source: 'youtube', code: 'unavailable' }]);
+  } finally { globalThis.fetch = original; }
+});
+
 test('existing detail transport encodes YouTube ids without treating them as local numeric ids', async () => {
   const original=globalThis.fetch, requests=[];
   globalThis.fetch=async url=>{
@@ -91,5 +136,30 @@ test('a later same-named artist or an unavailable source prevents guessing a leg
     assert.deepEqual(requests, [null, 'next']);
     unavailable = true;
     await assert.rejects(resolveArtistByName('Same Artist'), /all requested sources/u);
+  } finally { globalThis.fetch = original; }
+});
+
+test('case-preserving spelling disambiguates case variants while identical duplicates stay ambiguous', async () => {
+  const original = globalThis.fetch;
+  const bestie = { id: 'art_kugou_91411', source: 'kugou', name: 'BESTie' };
+  const variants = [
+    { id: 'art_kugou_8704519', source: 'kugou', name: 'BESTiE' },
+    bestie,
+    { id: 'art_kugou_17537573', source: 'kugou', name: 'Bestie' },
+  ];
+  let duplicateExact = false;
+  globalThis.fetch = async () => Response.json({
+    ok: true,
+    data: {
+      artists: duplicateExact ? [bestie, { ...bestie, id: 'art_kugou_99999' }] : variants,
+      nextCursor: null,
+    },
+  });
+  try {
+    assert.deepEqual(await resolveArtistByName('BESTie', { source: 'kugou' }), bestie);
+    assert.deepEqual(await resolveArtistByName('Bestie', { source: 'kugou' }), variants[2]);
+    assert.equal(await resolveArtistByName('bestie', { source: 'kugou' }), null);
+    duplicateExact = true;
+    assert.equal(await resolveArtistByName('BESTie', { source: 'kugou' }), null);
   } finally { globalThis.fetch = original; }
 });

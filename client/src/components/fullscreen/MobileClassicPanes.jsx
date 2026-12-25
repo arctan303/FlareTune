@@ -37,7 +37,7 @@ export function MobileLyricsPane({
           <div className="flex items-center justify-between gap-2">
             <div onClick={onExit} className="truncate font-bold text-white text-base sm:text-lg tracking-tight cursor-pointer" title={t("点击返回大封面视图")}>{localizeUnknownTitle(currentSong?.title)}</div>
             <div className="flex items-center gap-2 shrink-0 relative">
-              <PlayerMoreMenu direction="down" showPlayerModes />
+              <PlayerMoreMenu direction="down" />
             </div>
           </div>
           <div className="truncate text-xs sm:text-sm text-gray-400 font-medium mt-0.5">
@@ -49,7 +49,7 @@ export function MobileLyricsPane({
         <LyricsScroller {...lyricsScrollerProps} controlsBottomOffset={0} isControlsHidden={!controlsVisible} onWakeControls={onWakeControls} surfaceVisible={surfaceVisible} />
       </div>
       <div className={`mobile-lyrics-controls-container w-full pb-1 sm:pb-1.5 shrink-0 ${!controlsVisible ? 'is-hidden' : ''}`} aria-hidden={!controlsVisible || undefined} inert={!controlsVisible ? '' : undefined}>
-        <PlayerControls {...playerControlsProps} hideMetadata showPlayerModes />
+        <PlayerControls {...playerControlsProps} hideMetadata />
       </div>
     </div>
   );
@@ -125,7 +125,7 @@ export function MobileSongPane({
           </div>
         )}
       </div>
-      <div className="classic-player__controls-slot w-full pb-1 sm:pb-1.5 shrink-0 flex flex-col items-center"><PlayerControls {...playerControlsProps} hideMetadata={false} showPlayerModes /></div>
+      <div className="classic-player__controls-slot w-full pb-1 sm:pb-1.5 shrink-0 flex flex-col items-center"><PlayerControls {...playerControlsProps} hideMetadata={false} /></div>
     </>
   );
 }

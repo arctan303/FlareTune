@@ -1,8 +1,6 @@
-import { SettingsInput } from './SettingsReadOnly.jsx';
 import React from 'react';
-import { Settings2 } from 'lucide-react';
+import { Check, Copy, Settings2 } from 'lucide-react';
 import { instanceRequest, messageForError } from '../instance/api.js';
-import { AUTH_SESSION_INVALIDATED_EVENT } from '../authNavigation.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { t, useLocale } from '../i18n/index.js';
 import SettingsSection from './SettingsSection.jsx';
@@ -75,25 +73,30 @@ export function GoogleAccountSettings({ session }) {
   useLocale();
   const [busy, setBusy] = React.useState(false);
   const [action, setAction] = React.useState('');
-  const [password, setPassword] = React.useState('');
   const [message, setMessage] = React.useState(() => googleReturnMessage());
   const accountId = session.user.accountId;
   const load = React.useCallback(signal => instanceRequest('account/google', { expectedAccountId: accountId, signal }), [accountId]);
   const { data: status, loading, error: loadError, refresh } = useSettingsResource(load);
-  const close = () => { if (busy) return; setAction(''); setPassword(''); setMessage(''); };
+  const close = () => { if (busy) return; setAction(''); setMessage(''); };
   const submit = async event => {
-    event.preventDefault(); if (busy) return;
+    event?.preventDefault(); if (busy) return;
     setBusy(true); setMessage('');
     try {
-      const result = await instanceRequest(`account/google/${action}`, { method: 'POST', body: { currentPassword: password },
-        csrfToken: session.csrfToken, expectedAccountId: accountId });
-      setPassword('');
+      const result = await instanceRequest(`account/google/${action}`, { method: 'POST', expectedAccountId: accountId, body: {} });
       if (useUIStore.getState().authSession.user?.accountId !== accountId) return;
-      if (action === 'bind') window.location.assign(result.url);
-      else window.dispatchEvent(new Event(AUTH_SESSION_INVALIDATED_EVENT));
+      if (action === 'bind') {
+        window.location.assign(result.url);
+      } else {
+        setAction('');
+        await refresh().catch(() => {});
+        setMessage('已解绑 Google 账号');
+      }
     } catch (cause) {
-      setMessage(cause.code === 'invalid_credentials' ? '当前密码不正确。' : messageForError(cause));
-      setPassword(''); setBusy(false);
+      setMessage(cause.code === 'LOCAL_PASSWORD_REQUIRED'
+        ? '请先设置本地密码后再解绑 Google 账号。'
+        : messageForError(cause));
+    } finally {
+      setBusy(false);
     }
   };
   return <SettingsSection title={t('Google 登录')}>
@@ -114,16 +117,14 @@ export function GoogleAccountSettings({ session }) {
       <p>{t('无法读取 Google 绑定状态，请重试。')}</p>
       <SettingsButton disabled={loading} onClick={() => void refresh().catch(() => {})}>{t('重试')}</SettingsButton>
     </div>}
-    {message && <p role="status" className="mt-3 text-xs">{t(message)}</p>}
-    {action && <SettingsEditDialog title={t('验证当前密码')} onClose={close} busy={busy} size="small">
+    {message && !action && <p role="status" className="mt-3 text-xs">{t(message)}</p>}
+    {action && <SettingsEditDialog title={t(action === 'unbind' ? '解绑 Google' : '绑定 Google')} onClose={close} busy={busy} size="small">
       <form onSubmit={submit} className="space-y-4">
-        <p className="text-sm text-[var(--muted)] leading-relaxed">{t(action === 'unbind' ? '解绑后将退出所有设备，需要重新登录。' : '验证本站密码后，前往 Google 绑定此账号。')}</p>
-        <label className="block"><span className="settings-field-label">{t('当前密码')}</span><SettingsInput autoFocus type="password" required autoComplete="current-password"
-          className={inputClass} value={password} disabled={busy} onChange={event => setPassword(event.target.value)} /></label>
+        <p className="text-sm text-[var(--muted)] leading-relaxed">{t(action === 'unbind' ? '确定解绑当前 Google 账号？解绑不会影响已登录设备。' : '将前往 Google 授权并绑定当前账号。')}</p>
         {message && <p role="alert" className="text-sm text-[var(--danger)]">{t(message)}</p>}
         <SettingsActions className="settings-actions--footer">
           <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>
-          <SettingsButton type="submit" variant="primary" disabled={busy}>{t(busy ? '正在验证…' : '继续')}</SettingsButton>
+          <SettingsButton type="submit" variant={action === 'unbind' ? 'danger' : 'primary'} disabled={busy}>{t(busy ? '请稍候…' : '确认')}</SettingsButton>
         </SettingsActions>
       </form>
     </SettingsEditDialog>}
@@ -136,19 +137,88 @@ export function GoogleAdminSettings({ session }) {
   const [secret, setSecret] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState('');
+  const [copiedRedirect, setCopiedRedirect] = React.useState(false);
+  const [copyError, setCopyError] = React.useState('');
+  const copyTimerRef = React.useRef(null);
+  const mountedRef = React.useRef(true);
+
+  const clearCopyTimer = React.useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearCopyTimer();
+    };
+  }, [clearCopyTimer]);
+
+  const copyRedirectUri = async (value) => {
+    clearCopyTimer();
+    setCopyError('');
+    let ok = false;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(value);
+        ok = true;
+      } catch {
+        // Fall through to execCommand fallback.
+      }
+    }
+    if (!ok && typeof document !== 'undefined' && document.body) {
+      const focus = document.activeElement;
+      const input = document.createElement('textarea');
+      input.value = String(value);
+      input.readOnly = true;
+      input.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+      document.body.appendChild(input);
+      try {
+        input.select();
+        ok = Boolean(document.execCommand?.('copy'));
+      } catch {
+        ok = false;
+      } finally {
+        input.remove();
+        if (focus?.isConnected) focus.focus?.({ preventScroll: true });
+      }
+    }
+    if (!mountedRef.current) return;
+    if (ok) {
+      setCopiedRedirect(true);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopiedRedirect(false);
+      }, 1800);
+    } else {
+      setCopiedRedirect(false);
+      setCopyError(t('复制失败，请手动复制'));
+    }
+  };
+
   const load = React.useCallback(async signal => {
     const result = await instanceRequest('admin/google', { expectedAccountId: session.user.accountId, signal });
     return { ...result, callbackOrigin: result.callbackOrigin || window.location.origin };
   }, [session.user.accountId]);
   const { data: config, setData: setConfig, loading, error: loadError, refresh } = useSettingsResource(load);
-  const close = () => { if (!busy) { setDraft(null); setSecret(''); setMessage(''); } };
+  const close = () => {
+    if (busy) return;
+    clearCopyTimer();
+    setCopiedRedirect(false);
+    setCopyError('');
+    setDraft(null);
+    setSecret('');
+    setMessage('');
+  };
   const edit = (enabled = config.enabled) => { setMessage(''); setSecret(''); setDraft({ ...config, enabled }); };
   const persist = async (next, clientSecret = '') => {
     if (busy) return; setBusy(true); setMessage('');
     try {
-      const result = await instanceRequest('admin/google', { method: 'PUT', body: { enabled: next.enabled, clientId: next.clientId,
-        callbackOrigin: next.callbackOrigin.trim(), clientSecret, revision: next.revision }, csrfToken: session.csrfToken,
-        expectedAccountId: session.user.accountId });
+      const result = await instanceRequest('admin/google', { method: 'PUT', expectedAccountId: session.user.accountId, body: { enabled: next.enabled, clientId: next.clientId,
+        callbackOrigin: next.callbackOrigin.trim(), clientSecret, revision: next.revision } });
       if (useUIStore.getState().authSession.user?.accountId !== session.user.accountId) return;
       setConfig(result); setDraft(null);
     } catch (cause) {
@@ -163,14 +233,13 @@ export function GoogleAdminSettings({ session }) {
   const update = (field, value) => setDraft(current => ({ ...current, [field]: value }));
   return <SettingsSection title={t('Google 登录')} action={config && <SettingsActions>
     {config.ready && <SettingsButton variant="icon" title={t('修改配置')} aria-label={t('修改配置')} disabled={busy || Boolean(draft)} onClick={() => edit()}><Settings2 size={18} aria-hidden="true" /></SettingsButton>}
-    <SettingsInput type="checkbox" role="switch" aria-label={t('启用 Google 登录')} className="settings-switch"
+    <input type="checkbox" role="switch" aria-label={t('启用 Google 登录')} className="settings-switch"
       checked={Boolean(config?.enabled)} disabled={!config?.ready || busy || Boolean(draft)} onChange={event => toggle(event.target.checked)} />
   </SettingsActions>}>
     {!config && loading ? <SettingsSkeleton compact rows={1} label="正在读取…" /> : config && !config.ready ? <p className="text-xs text-[var(--muted)]">{t('请管理员先完成数据库补充迁移。')}</p> : config && (
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className={`inline-block w-2 h-2 rounded-full shrink-0 ${config.enabled ? 'bg-emerald-500' : 'bg-[var(--muted)]'}`} />
             <span className="font-semibold text-[var(--ink)]">
               {config.enabled ? t('已启用') : t('未启用')}
             </span>
@@ -189,17 +258,43 @@ export function GoogleAdminSettings({ session }) {
     {draft && <SettingsEditDialog title={t('修改 Google 登录配置')} size="medium" message={message} busy={busy} onClose={close}>
       <form onSubmit={event => { event.preventDefault(); persist(draft, secret); }} className="space-y-4">
         <div className="settings-form-grid">
-          <label className="block min-w-0"><span className="settings-field-label">Client ID</span><SettingsInput className={inputClass} value={draft.clientId} disabled={busy} maxLength={255}
+          <label className="block min-w-0"><span className="settings-field-label">Client ID</span><input className={inputClass} value={draft.clientId} disabled={busy} maxLength={255}
             onChange={event => update('clientId', event.target.value.trim())} placeholder="….apps.googleusercontent.com" /></label>
-          <label className="block min-w-0"><span className="settings-field-label">Client Secret</span><SettingsInput type="password" autoComplete="off" className={inputClass} value={secret} disabled={busy} maxLength={512}
+          <label className="block min-w-0"><span className="settings-field-label">Client Secret</span><input type="password" autoComplete="off" className={inputClass} value={secret} disabled={busy} maxLength={512}
             onChange={event => setSecret(event.target.value)} placeholder={t(draft.secretConfigured ? '留空保留已有密钥' : '请输入 Google Client Secret')} /></label>
         </div>
         {draft.secretConfigured && !draft.secretReady && <p role="alert" className="text-sm text-[var(--danger)]">{t('已有密钥无法解密，请重新录入 Client Secret。')}</p>}
-        <label className="block"><span className="settings-field-label">{t('回调来源')}</span><SettingsInput type="url" required className={inputClass} value={draft.callbackOrigin} disabled={busy}
+        <label className="block"><span className="settings-field-label">{t('回调来源')}</span><input type="url" required className={inputClass} value={draft.callbackOrigin} disabled={busy}
           onChange={event => update('callbackOrigin', event.target.value)} /></label>
         <div className="space-y-1.5">
           <p className="text-xs text-[var(--muted)] leading-relaxed">{t('将以下完整地址添加到 Google 控制台的 Authorized redirect URIs。')}</p>
-          <code className="block break-all rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-xs font-mono text-[var(--ink)]">{draft.callbackOrigin.replace(/\/+$/, '')}/auth/google/callback</code>
+          {(() => {
+            const redirectUri = `${draft.callbackOrigin.replace(/\/+$/, '')}/auth/google/callback`;
+            return (
+              <div className="flex items-stretch gap-2">
+                <code className="min-w-0 flex-1 break-all rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-xs font-mono text-[var(--ink)]">{redirectUri}</code>
+                <button
+                  type="button"
+                  aria-label={t('复制回调地址')}
+                  onClick={() => { void copyRedirectUri(redirectUri); }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] cursor-pointer"
+                >
+                  {copiedRedirect ? (
+                    <>
+                      <Check size={14} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      <span className="text-emerald-600 dark:text-emerald-400">{t('已复制')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} className="text-[var(--muted)]" aria-hidden="true" />
+                      <span>{t('复制')}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            );
+          })()}
+          {copyError && <p role="alert" className="text-xs text-[var(--danger)]">{copyError}</p>}
         </div>
         <SettingsActions className="settings-actions--footer">
           <SettingsButton closeDialog variant="quiet" disabled={busy}>{t('取消')}</SettingsButton>

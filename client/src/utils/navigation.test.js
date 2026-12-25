@@ -29,7 +29,6 @@ test('parsePathname resolves standard primary pages', () => {
   assert.deepEqual(parsePathname('/history'), { type: 'page', page: 'history' });
   assert.deepEqual(parsePathname('/search'), { type: 'page', page: 'search' });
   assert.deepEqual(parsePathname('/roam'), { type: 'page', page: 'discover', view: 'overview', language: 'all' });
-  assert.equal(formatPath({ type: 'page', page: 'roam' }), '/discover');
   assert.deepEqual(parsePathname('/library'), { type: 'page', page: 'library' });
   assert.deepEqual(parsePathname('/settings'), { type: 'page', page: 'settings', section: 'appearance' });
   assert.deepEqual(parsePathname('/assistant'), { type: 'page', page: DEFAULT_PAGE });
@@ -164,6 +163,18 @@ test('music browser routes round-trip through direct URLs', () => {
     { type: 'page', page: 'search', query: 'caixukun', view: 'albums', language: 'zh' });
   assert.equal(formatPath({ type: 'page', page: 'search', query: '周杰伦', view: 'songs', language: 'zh' }),
     '/search?q=%E5%91%A8%E6%9D%B0%E4%BC%A6&type=songs&lang=zh');
+  assert.equal(formatPath({ type: 'page', page: 'search', query: '周杰伦', source: 'kugou' }),
+    '/search?q=%E5%91%A8%E6%9D%B0%E4%BC%A6&source=kugou');
+  assert.deepEqual(parseAppLocation({ pathname: '/search', search: '?q=jay&source=kugou' }),
+    { type: 'page', page: 'search', query: 'jay', view: 'overview', language: 'all', source: 'kugou' });
+  assert.equal(formatPath({ type: 'artist', id: 'art_loc_jay', name: '周杰伦', sourceFilter: 'kugou' }),
+    '/artist/art_loc_jay?filter=kugou');
+  assert.deepEqual(parseAppLocation({ pathname: '/artist/art_loc_jay/songs', search: '?filter=youtube' }),
+    { type: 'artist', name: 'art_loc_jay', id: 'art_loc_jay', source: 'local', view: 'songs', sourceFilter: 'youtube' });
+  assert.equal(formatPath({ type: 'artist', name: 'Jay Chou', source: 'youtube', sourceFilter: 'kugou' }),
+    '/artist/Jay%20Chou?source=youtube&filter=kugou');
+  assert.deepEqual(parseAppLocation({ pathname: '/artist/Jay%20Chou', search: '?source=youtube&filter=kugou' }),
+    { type: 'artist', name: 'Jay Chou', source: 'youtube', view: 'overview', sourceFilter: 'kugou' });
 });
 
 test('returnToParentRoute goes back to an actual parent entry and preserves its scroll history', () => {

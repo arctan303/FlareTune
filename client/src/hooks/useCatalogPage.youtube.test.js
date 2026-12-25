@@ -123,3 +123,33 @@ test('source changes invalidate a catalog page restored from persistent storage 
   assert.deepEqual(Array.from(fixture.render().items, item => item.id), [local.id]);
   fixture.unmount();
 });
+
+test('source filter isolates search cache entries and forwards source to readCatalog', async () => {
+  const requests = [];
+  const harness = createBackgroundModuleHarness({
+    file: new URL('./useCatalogPage.js', import.meta.url),
+    exportName: 'useCatalogPage',
+    modules: {
+      '../services/catalogRead.js': {
+        readCatalog: async (_type, options) => {
+          requests.push({ source: options.source, cursor: options.cursor });
+          const id = options.source === 'kugou' ? 'art_kugou_1' : 'art_youtube_1';
+          return { items: [{ id, name: 'Jay', source: options.source || 'youtube' }], hasMore: false, nextCursor: null };
+        },
+      },
+      '../services/apiBase.js': { getApiBaseUrl: () => 'source-filter-catalog-pages' },
+      '../store/useUIStore.js': { useUIStore },
+    },
+    globals: { AbortController },
+    render: (exports, props) => exports.useCatalogPage('artists', props),
+  });
+  harness.render({ query: 'Jay', language: 'all', source: 'youtube' });
+  await flushBackgroundAsync();
+  assert.deepEqual(Array.from(harness.render().items, item => item.id), ['art_youtube_1']);
+
+  harness.render({ query: 'Jay', language: 'all', source: 'kugou' });
+  await flushBackgroundAsync();
+  assert.deepEqual(Array.from(harness.render().items, item => item.id), ['art_kugou_1']);
+  assert.deepEqual(requests, [{ source: 'youtube', cursor: undefined }, { source: 'kugou', cursor: undefined }]);
+  harness.unmount();
+});

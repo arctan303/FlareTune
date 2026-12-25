@@ -1,20 +1,17 @@
 import generated from './en.auto.js';
 import account from './en.account.js';
 import database from './database.js';
-import plugins from './plugins.js';
 import youtube from './youtube.js';
-import pluginDelivery from './pluginDelivery.js';
 import uiRepairs from './uiRepairs.js';
-import pluginCatalog from './pluginCatalog.js';
-import pluginOverview from './pluginOverview.js';
-import systemUpdate from './systemUpdate.js';
 import desktopListening from './desktopListening.js';
 import catalogIdentity from './catalogIdentity.js';
+import artistGroups from './artistGroups.js';
+import uiPolish from './en.ui-polish.js';
 
 // Chinese source copy is the stable key until every screen has migrated.
 // Feature catalogs share the same Chinese source keys and translation rules.
 export default Object.freeze({
-  ...catalogIdentity,
+  ...catalogIdentity, ...artistGroups,
   "中文简繁转换": "Chinese script",
   "保持原文": "Keep original",
   "统一简体": "Simplified Chinese",
@@ -50,34 +47,29 @@ export default Object.freeze({
   "没有修改共享歌词的权限。": "You do not have permission to edit shared lyrics.",
   "导入期间草稿已修改，保留当前修改；需要时可重新导入": "Your draft changed during import. Your edits were kept; import again if needed.",
   "共享歌词已在别处更新，草稿已保留。": "The shared lyrics changed elsewhere. Your draft has been kept.",
-  ...systemUpdate,
-  ...pluginCatalog,
-  ...pluginOverview,
-  ...plugins,
+  "歌词有未保存的修改或位移草稿，导入新内容将覆盖当前草稿，确定继续吗？": "Your lyrics have unsaved edits or timing shifts. Importing will overwrite your current draft. Continue?",
+  "以当前草稿覆盖最新版": "Overwrite latest with draft",
+  "载入最新版": "Load latest",
+  "已清除草稿译文，保存后生效": "Cleared draft translations. Save to apply.",
+  "候选已过期，请重新搜索。": "This candidate has expired. Please search again.",
+  "当前写真已是最新。": "The current photo is already up to date.",
+  "已解绑 Google 账号": "Google account unlinked",
+  "确认": "Confirm",
+  "请先设置本地密码后再解绑 Google 账号。": "Set a local password before unlinking your Google account.",
+  "确定解绑当前 Google 账号？解绑不会影响已登录设备。": "Unlink your Google account? Signed-in devices will stay signed in.",
+  "将前往 Google 授权并绑定当前账号。": "Continue to Google to authorize and link this account.",
   ...youtube,
-  ...pluginDelivery,
   ...uiRepairs,
-  "插件": "Plugins",
-  "我的插件": "My plugins",
-  "返回插件列表": "Back to plugins",
-  "概览": "Overview",
-  "账号连接": "Account connection",
-  "插件列表加载失败，请重试。": "Could not load plugins. Please try again.",
-  "插件状态已变化，请刷新后重试。": "The plugin state has changed. Refresh and try again.",
-  "插件安装状态未保存，请重试。": "The plugin installation state could not be saved. Please try again.",
-  "卸载插件": "Uninstall plugin",
-  "安装插件": "Install plugin",
-  "仅管理员可管理站点插件。": "Only administrators can manage site plugins.",
-  "演示模式无法安装或管理插件。": "Plugins cannot be installed or managed in Demo mode.",
-  "当前版本未注册此插件。": "This plugin is not registered in the current version.",
-  "已安装": "Installed",
-  "未安装": "Not installed",
-  "插件默认不安装；安装与卸载作用于整个站点。账号授权属于本人，不共享凭据。": "Plugins are not installed by default. Installation and removal apply to the entire site. Account authorization belongs to each user; credentials are never shared.",
-  "管理站点安装": "Manage site installation",
-  "查看插件": "View plugin",
-  "暂无可用插件。": "No plugins are available.",
-  "站点尚未安装可用插件，请联系管理员。": "No plugins are installed on this site. Contact your administrator.",
-  "插件内容加载失败，请重试。": "Could not load this plugin. Please try again.",
+  "系统维护中": "System maintenance",
+  "实例正在维护，暂时暂停提供音乐服务，请稍后刷新重试。": "This instance is undergoing maintenance and music service is paused. Refresh later to retry.",
+  "刷新状态": "Refresh status",
+  "刮削写真": "Scraped photo",
+  "刮削挑选": "Browse candidates",
+  "没有找到合适的高清横图，可尝试刮削挑选或上传。": "No suitable high-resolution landscape photo found. Try browsing candidates or uploading one.",
+  "未入库 · 暂不可固定写真": "Not in library · photo cannot be pinned yet",
+  "未入库歌手暂不支持固定写真；入库或合并后即可保存。": "Unindexed artists cannot pin a photo yet; add to library or merge first.",
+  "来源": "Source",
+  "来源暂不可用": "Source unavailable",
   ...desktopListening,
   "上游暂时限制了请求，请稍后重试。": "The lyric service is temporarily limiting requests. Try again later.",
   "本次检索已达到请求上限，请减少来源后重试。": "This search reached its request limit. Select fewer sources and try again.",
@@ -399,7 +391,6 @@ export default Object.freeze({
   '浅色模式': 'Light',
   '深色模式': 'Dark',
   '经典播放器': 'Classic player',
-  '歌手写真': 'Artist photos',
   '外观模式': 'Appearance mode',
   '设置分类': 'Settings sections',
   '返回': 'Back',
@@ -959,7 +950,6 @@ export default Object.freeze({
   "播放与外观": "Playback & appearance",
   "服务与来源": "Services & sources",
   "曲库来源": "Library sources",
-  "面板质感": "Panel texture",
   "在歌单中搜索…": "Search this playlist…",
   "关闭搜索": "Close search",
   "已连接": "Connected",
@@ -968,5 +958,32 @@ export default Object.freeze({
   "歌词设置": "Lyrics settings",
   "AI 设置": "AI settings",
   "系统设置": "System settings",
-  "清除失败，请重试": "Failed to clear. Try again."
+  "清除失败，请重试": "Failed to clear. Try again.",
+  "{p0} 搜索结果不完整，可以稍后继续加载。": "{p0} search results are incomplete. You can load more later.",
+  "{p0} 暂不提供可靠的歌曲语种筛选，请选择全部语种查看结果。": "{p0} does not provide reliable song-language filters. Select all languages to see its results.",
+  "{p0} 请求过于频繁，请稍后重试。": "Too many {p0} requests. Try again later.",
+  "{p0} 暂时不可用。": "{p0} is temporarily unavailable.",
+  "配置酷狗音乐": "Configure KuGou Music",
+  "启用酷狗音乐": "Enable KuGou Music",
+  "无法读取酷狗音乐状态。": "Could not load KuGou Music status.",
+  "扫码登录": "Scan QR to sign in",
+  "重新扫码": "Scan again",
+  "刷新二维码": "Refresh QR code",
+  "取消扫码": "Cancel scan",
+  "酷狗登录二维码": "KuGou sign-in QR code",
+  "等待扫码，请使用酷狗音乐 App 扫描二维码": "Waiting for scan. Scan this QR code with the KuGou Music app.",
+  "已扫码，请在酷狗 App 确认": "Scanned. Please confirm in the KuGou app.",
+  "登录成功": "Signed in successfully",
+  "二维码已过期，请刷新二维码": "QR code expired. Please refresh it.",
+  "二维码获取失败，请稍后重试。": "Could not load QR code. Please try again later.",
+  "断开酷狗音乐": "Disconnect KuGou Music",
+  "断开后，成员将无法播放酷狗音乐，直到管理员重新扫码登录。": "Members cannot play KuGou Music after disconnecting until an administrator signs in again.",
+  "打开扫码链接": "Open QR login link",
+  "在线音源音质": "Online source audio quality",
+  "标准": "Standard",
+  "高品质": "High quality",
+  "无损": "Lossless",
+  "仅保存在当前设备，作用于在线音源；遇到不支持的格式会自动向下兼容；切换后从下一首生效，本地曲库始终播放原文件。": "Saved on this device only and applies to online sources. Unsupported formats fall back automatically. Changes take effect from the next track; local library files always play as-is.",
+  "别名：{p0}": "Also known as: {p0}",
+  ...uiPolish
 });

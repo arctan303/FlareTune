@@ -21,8 +21,7 @@ test('source test discovery includes every source area and excludes old/generate
   }
   for (const relative of ['output/old.test.js', 'dist/old.test.mjs', 'demo/old.test.js',
     'client/node_modules/vendor.test.js', 'server/.wrangler/old.test.js',
-    'tooling/output/snapshot.test.mjs', 'shared/plugins/.delivery/vendor/package.test.js',
-    'server/src/plugins/.generated/vendor.test.js', 'tooling/plugins/.delivery-recovery/old.test.js', 'tests/nested/helper.js']) {
+    'tooling/output/snapshot.test.mjs', 'tests/nested/helper.js']) {
     const file = join(directory, relative);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, '');
@@ -30,7 +29,7 @@ test('source test discovery includes every source area and excludes old/generate
   assert.deepEqual(sourceTestFiles(directory), expected.sort());
 });
 
-test('the release suite retains fresh HTTP, auth, media, source and web tests', () => {
+test('the active suite retains fresh HTTP, auth, media, source and web tests', () => {
   const paths = releaseTestFiles().map(file => file.replaceAll('\\', '/'));
   for (const test of [
     'tooling/verify/fresh-install-http.test.mjs', 'tooling/verify/fresh-account-avatar-http.test.mjs',
@@ -48,8 +47,4 @@ test('the release suite retains fresh HTTP, auth, media, source and web tests', 
     'server/src/sources/youtube/youtube.test.js',
     'client/src/components/SearchView.test.js',
   ]) assert.ok(paths.some(path => path.endsWith('/' + test)), test);
-  for (const test of ['tooling/verify/roam-worker.test.mjs', 'tooling/verify/system-update-edge-fetch.test.mjs',
-    'tooling/verify/worker-auth-http.test.mjs', 'server/src/instance/upgradeDatabase.test.js']) {
-    assert.ok(!paths.some(path => path.endsWith('/' + test)), test);
-  }
 });

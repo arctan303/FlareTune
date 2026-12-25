@@ -12,6 +12,5 @@ test('music bootstrap only gates the two overview pages', () => {
   for (const type of ['playlist', 'album', 'artist', 'explore', 'top-songs', 'top-artists']) {
     assert.equal(musicOverviewNeedsBootstrap({ activePage: 'home', activeRoute: { type } }), false, type);
   }
-  assert.equal(musicOverviewNeedsBootstrap({ activePage: 'home', isViewingAdmin: true }), false);
   assert.equal(musicOverviewNeedsBootstrap({ activePage: 'home', isArtistDrawerOpen: true }), false);
 });

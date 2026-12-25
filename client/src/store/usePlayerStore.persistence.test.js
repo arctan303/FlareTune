@@ -62,6 +62,39 @@ test('actual player actions skip progress serialization and persist queue and pr
   }
 });
 
+test('external currentSong with a quality URL keeps persistence dedupe across frequent progress updates', () => {
+  const external = {
+    id: 'trk_youtube_quality1',
+    source: 'youtube',
+    title: 'External quality',
+    audio_url: '/media/tracks/trk_youtube_quality1?quality=lossless',
+  };
+  usePlayerStore.setState({ currentSong: external, playlist: [{ ...external, audio_url: '/media/tracks/trk_youtube_quality1' }], audioRef: null });
+  const nativeStringify = JSON.stringify;
+  const saved = [];
+  JSON.stringify = function (value, ...args) {
+    const text = nativeStringify(value, ...args);
+    if (value?.state && Array.isArray(value.state.playlist)) saved.push(JSON.parse(text));
+    return text;
+  };
+  try {
+    for (let index = 0; index < 120; index += 1) {
+      const state = usePlayerStore.getState();
+      state.setProgress(index * 0.25);
+      state.setCurrentLyricIndex(index % 3);
+      state.setIsPlaying(index % 2 === 0);
+    }
+    assert.equal(saved.length, 0);
+    usePlayerStore.getState().setVolume(0.25);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].state.currentSong.audio_url, '/media/tracks/trk_youtube_quality1');
+    assert.equal(saved[0].state.playlist[0].audio_url, '/media/tracks/trk_youtube_quality1');
+  } finally {
+    JSON.stringify = nativeStringify;
+    usePlayerStore.setState({ currentSong: null, playlist: [], audioRef: null });
+  }
+});
+
 test('existing version-one JSON hydrates queue and preferences without restoring autoplay authorization', async () => {
   const songs = [song('restore-a'), song('restore-b')];
   values.set('musicPlayer_player', JSON.stringify({ version: 1, state: {
@@ -79,6 +112,4 @@ test('existing version-one JSON hydrates queue and preferences without restoring
   assert.equal(state.translationEnabled, true);
   assert.equal(state.randomRoam, undefined);
   assert.equal(state.queueContextReady, false);
-  assert.deepEqual(state.getLegacyPluginPreferences('roam'), { language: 'ja', batchSize: 7 });
-  assert.equal(state.getQueueSnapshot().waitingForContinuation, false);
 });

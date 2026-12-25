@@ -35,20 +35,12 @@ function parseAppliedReceipt(value) {
 function readAppliedCheckpoint(subject, storage) {
   if (!subject) return null;
   try {
-    const legacy = validRevision(Number(storage?.getItem?.(`flaretune:checkpoint-applied:v1:${subject}`)));
-    const previous = parseAppliedReceipt(storage?.getItem?.(`flaretune:checkpoint-applied:v2:${subject}`));
-    const legacyApplied = Math.max(legacy, validRevision(previous?.revision));
-    const legacyClosed = validRevision(Number(storage?.getItem?.(`flaretune:checkpoint-closed:v1:${subject}`)));
     const stored = parseAppliedReceipt(storage?.getItem?.(appliedStorageKey(subject)));
     const explicitClose = validRevision(Number(storage?.getItem?.(closedStorageKey(subject))));
-    const revision = Math.max(legacyApplied, legacyClosed, validRevision(stored?.revision), explicitClose);
+    const revision = Math.max(validRevision(stored?.revision), explicitClose);
     if (!revision) return null;
-    if (explicitClose === revision || (legacyClosed === revision && legacyClosed === legacyApplied)) {
-      return { revision, fingerprint: null };
-    }
-    const applied = [stored, previous].find(receipt => receipt?.revision === revision && typeof receipt.fingerprint === 'string');
-    if (applied) return applied;
-    // A legacy close without an applied queue may be a failed restore. Keep the revision as a retryable floor.
+    if (explicitClose === revision) return { revision, fingerprint: null };
+    if (stored?.revision === revision && typeof stored.fingerprint === 'string') return stored;
     return { revision };
   } catch {
     return null;

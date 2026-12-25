@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { measureAudioFile, requireFfmpeg } from '../ingest-agent/audio-analysis.mjs';
+import { measureAudioFile, requireFfmpeg } from './audio-analysis.mjs';
 
 const MAX_ANALYSIS_BYTES = 1024 * 1024 * 1024;
 const DEFAULT_BATCH_SIZE = 50;
@@ -103,8 +103,7 @@ export class FreshCatalogClient {
         'X-Requested-With': 'FlareTune',
         ...(isMutation ? { Origin: this.origin } : {}),
         ...(this.cookie ? { Cookie: this.cookie } : {}),
-        ...(isMutation && this.csrf ? {
-          'X-CSRF-Token': this.csrf,
+        ...(isMutation && this.accountId ? {
           'X-FlareTune-Expected-Account': this.accountId,
         } : {}),
         ...headers,
@@ -139,11 +138,10 @@ export class FreshCatalogClient {
         : 'Administrator sign-in failed.');
     }
     const rawCookie = response.headers.get('set-cookie')?.split(';', 1)[0] || '';
-    if (!/^(?:__Host-)?ft_session=/.test(rawCookie) || !data.csrfToken || !data.user?.accountId) {
+    if (!/^(?:__Host-)?ft_session=/.test(rawCookie) || !data.user?.accountId) {
       throw new Error('The instance did not return a usable administrator session.');
     }
     this.cookie = rawCookie;
-    this.csrf = data.csrfToken;
     this.accountId = data.user.accountId;
     return data.user;
   }

@@ -1,19 +1,19 @@
--- FlareTune 1.0.0 empty-instance baseline schema.
+-- FlareTune 1.1.0 empty-instance baseline schema (schema_version = 2).
 -- Single authoritative DDL for fresh D1/SQLite initialization.
 
 -- ============================================================================
--- 2.1 Instance, Settings, Extensions & Audit
+-- 1. Instance, Settings, Extensions & Audit
 -- ============================================================================
 
 CREATE TABLE ft_instance (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version >= 1),
+  schema_version INTEGER NOT NULL DEFAULT 2 CHECK (schema_version >= 1),
   initialized_at TEXT,
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1)
 );
 
 INSERT INTO ft_instance (id, schema_version, initialized_at, revision)
-VALUES (1, 1, NULL, 1);
+VALUES (1, 2, NULL, 1);
 
 CREATE TABLE instance_settings (
   key TEXT PRIMARY KEY,
@@ -40,12 +40,12 @@ CREATE TABLE extensions (
 CREATE INDEX idx_extensions_kind_enabled ON extensions(kind, enabled);
 
 INSERT INTO extensions (id, kind, enabled, epoch, status, config_json, revision, updated_at, updated_by) VALUES
-  ('local',            'source',   1, '1', 'ready',    '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
-  ('youtube',          'source',   0, '0', 'disabled', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
-  ('xiaomi',           'output',   0, '0', 'disabled', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
-  ('subsonic',         'protocol', 0, '0', 'disabled', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
-  ('ai-gateway',       'ai',       0, '0', 'disabled', '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
-  ('lyrics-workbench', 'feature',  1, '1', 'ready',    '{}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system');
+  ('local',            'source',   1, '1', 'ready',    '{}',                          1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('youtube',          'source',   0, '0', 'disabled', '{}',                          1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('kugou',            'source',   0, '0', 'disabled', '{"preferredQuality":"flac"}', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('subsonic',         'protocol', 0, '0', 'disabled', '{}',                          1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('ai-gateway',       'ai',       0, '0', 'disabled', '{}',                          1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system'),
+  ('lyrics-workbench', 'feature',  1, '1', 'ready',    '{}',                          1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'system');
 
 CREATE TABLE audit_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,7 +63,7 @@ CREATE INDEX idx_audit_events_action_target ON audit_events(action, target_id, c
 CREATE INDEX idx_audit_events_action_username ON audit_events(action, json_extract(detail_json, '$.usernameBucket'), created_at);
 
 -- ============================================================================
--- 2.2 Accounts, Sessions, Google OAuth, Protocols, Output & AI
+-- 2. Accounts, Sessions, Google OAuth, Protocols & AI
 -- ============================================================================
 
 CREATE TABLE accounts (
@@ -92,7 +92,6 @@ CREATE TABLE account_credentials (
 CREATE TABLE account_sessions (
   token_hash TEXT PRIMARY KEY,
   account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
-  csrf_token TEXT NOT NULL,
   mode TEXT NOT NULL DEFAULT 'browser',
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
@@ -101,13 +100,6 @@ CREATE TABLE account_sessions (
 
 CREATE INDEX idx_account_sessions_account ON account_sessions(account_id, expires_at);
 CREATE INDEX idx_account_sessions_expires ON account_sessions(expires_at);
-
-CREATE TABLE offline_device_proofs (
-  proof_hash TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1))
-);
-CREATE INDEX idx_offline_device_proofs_account ON offline_device_proofs(account_id);
 
 CREATE TABLE account_google_links (
   google_sub TEXT PRIMARY KEY,
@@ -137,14 +129,6 @@ CREATE TABLE subsonic_credentials (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE xiaomi_connections (
-  account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
-  credentials_enc TEXT NOT NULL,
-  credentials_iv TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'ready',
-  updated_at TEXT NOT NULL
-);
-
 CREATE TABLE ai_providers (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -170,7 +154,7 @@ CREATE TABLE ai_model_profiles (
 CREATE INDEX idx_ai_model_profiles_purpose ON ai_model_profiles(purpose, is_default);
 
 -- ============================================================================
--- 2.3 Unified Multi-Source Catalog & FTS5 Search
+-- 3. Unified Multi-Source Catalog, Artist Groups & FTS5 Search
 -- ============================================================================
 
 CREATE TABLE artists (
@@ -190,6 +174,7 @@ CREATE TABLE artists (
 
 CREATE INDEX idx_artists_source_name_norm ON artists(source, name_norm, id);
 CREATE INDEX idx_artists_name_norm ON artists(name_norm, id);
+CREATE INDEX idx_artists_identity_name ON artists(name_norm, source, id);
 
 CREATE TABLE albums (
   id TEXT PRIMARY KEY,
@@ -212,6 +197,7 @@ CREATE TABLE albums (
 CREATE INDEX idx_albums_source_title_norm ON albums(source, title_norm, id);
 CREATE INDEX idx_albums_artist_id ON albums(artist_id, year DESC, id);
 CREATE INDEX idx_albums_title_norm ON albums(title_norm, id);
+CREATE INDEX idx_albums_identity_name ON albums(title_norm, source, artist_id, year);
 
 CREATE VIRTUAL TABLE artists_fts USING fts5(
   name_norm, romanized_norm, search_grams, content='artists', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
@@ -247,6 +233,51 @@ CREATE TRIGGER trg_albums_fts_update AFTER UPDATE OF title_norm, romanized_norm,
   INSERT INTO albums_fts(rowid, title_norm, romanized_norm, search_grams) VALUES (new.rowid, new.title_norm, new.romanized_norm, new.search_grams);
 END;
 
+CREATE TABLE artist_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  name_norm TEXT NOT NULL DEFAULT '',
+  romanized_norm TEXT NOT NULL DEFAULT '',
+  search_grams TEXT NOT NULL DEFAULT '',
+  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_artist_groups_name_norm ON artist_groups(name_norm, id);
+
+CREATE TABLE artist_group_members (
+  group_id TEXT NOT NULL REFERENCES artist_groups(id) ON DELETE CASCADE,
+  artist_id TEXT NOT NULL UNIQUE REFERENCES artists(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL DEFAULT 0,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, artist_id)
+);
+
+CREATE INDEX idx_artist_group_members_group ON artist_group_members(group_id, position);
+CREATE INDEX idx_artist_group_members_artist ON artist_group_members(artist_id);
+
+CREATE VIRTUAL TABLE artist_groups_fts USING fts5(
+  name_norm, romanized_norm, search_grams, content='artist_groups', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER trg_artist_groups_fts_insert AFTER INSERT ON artist_groups BEGIN
+  INSERT INTO artist_groups_fts(rowid, name_norm, romanized_norm, search_grams)
+  VALUES (new.rowid, new.name_norm, new.romanized_norm, new.search_grams);
+END;
+
+CREATE TRIGGER trg_artist_groups_fts_delete AFTER DELETE ON artist_groups BEGIN
+  INSERT INTO artist_groups_fts(artist_groups_fts, rowid, name_norm, romanized_norm, search_grams)
+  VALUES ('delete', old.rowid, old.name_norm, old.romanized_norm, old.search_grams);
+END;
+
+CREATE TRIGGER trg_artist_groups_fts_update AFTER UPDATE OF name_norm, romanized_norm, search_grams ON artist_groups BEGIN
+  INSERT INTO artist_groups_fts(artist_groups_fts, rowid, name_norm, romanized_norm, search_grams)
+  VALUES ('delete', old.rowid, old.name_norm, old.romanized_norm, old.search_grams);
+  INSERT INTO artist_groups_fts(rowid, name_norm, romanized_norm, search_grams)
+  VALUES (new.rowid, new.name_norm, new.romanized_norm, new.search_grams);
+END;
+
 CREATE TABLE tracks (
   id TEXT PRIMARY KEY,
   media_type TEXT NOT NULL DEFAULT 'audio' CHECK (media_type IN ('audio','video')),
@@ -276,6 +307,8 @@ CREATE TABLE tracks (
   album_norm TEXT NOT NULL DEFAULT '',
   romanized_norm TEXT NOT NULL DEFAULT '',
   search_grams TEXT NOT NULL DEFAULT '',
+  replaygain_track_db REAL,
+  replaygain_track_peak REAL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(source, source_id)
@@ -289,8 +322,29 @@ CREATE INDEX idx_tracks_album_id ON tracks(album_id, disc_number, track_number, 
 CREATE INDEX idx_tracks_avail_source ON tracks(availability, source, id);
 CREATE INDEX idx_tracks_cataloged_source ON tracks(source, availability, cataloged_at DESC, id)
   WHERE cataloged_at IS NOT NULL;
+CREATE INDEX idx_tracks_cataloged_external_browse ON tracks(availability, cataloged_at DESC, id)
+  WHERE source <> 'local' AND cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL;
 CREATE INDEX idx_tracks_browse_avail_created ON tracks(availability, created_at DESC, id)
   WHERE source = 'local' OR (cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL);
+CREATE INDEX idx_tracks_browse_language_created ON tracks(
+  availability,
+  (CASE WHEN language IN ('zh', 'en', 'ja', 'ko', 'instrumental') THEN language ELSE 'other' END),
+  created_at DESC,
+  id ASC
+) WHERE source = 'local' OR (cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL);
+CREATE INDEX idx_tracks_browse_language_oldest ON tracks(
+  availability,
+  (CASE WHEN language IN ('zh', 'en', 'ja', 'ko', 'instrumental') THEN language ELSE 'other' END),
+  created_at ASC,
+  id ASC
+) WHERE source = 'local' OR (cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL);
+CREATE INDEX idx_tracks_browse_avail_oldest ON tracks(availability, created_at ASC, id ASC)
+  WHERE source = 'local' OR (cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL);
+CREATE INDEX idx_tracks_browse_recently_added ON tracks(
+  availability,
+  (CASE WHEN source = 'local' THEN created_at ELSE cataloged_at END) DESC,
+  id ASC
+) WHERE source = 'local' OR (cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL);
 
 CREATE TABLE track_audio_properties (
   track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
@@ -328,6 +382,39 @@ CREATE TRIGGER trg_tracks_fts_update AFTER UPDATE OF title_norm, artist_norm, al
   VALUES (new.rowid, new.title_norm, new.artist_norm, new.album_norm, new.romanized_norm, new.search_grams);
 END;
 
+CREATE TABLE track_contributors (
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK(position BETWEEN 1 AND 31),
+  artist_id TEXT NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+  PRIMARY KEY (track_id, position),
+  UNIQUE (track_id, artist_id)
+);
+
+CREATE INDEX idx_contributors_artist ON track_contributors(artist_id, track_id);
+
+CREATE TABLE catalog_aliases (
+  kind TEXT NOT NULL CHECK(kind IN ('artist','album')),
+  entity_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  normalized TEXT NOT NULL,
+  PRIMARY KEY (kind, entity_id, name)
+);
+
+CREATE INDEX idx_catalog_alias_lookup ON catalog_aliases(kind, normalized, entity_id);
+
+CREATE TABLE local_artist_defaults (
+  name_norm TEXT PRIMARY KEY,
+  artist_id TEXT NOT NULL REFERENCES artists(id) ON DELETE CASCADE
+);
+
+CREATE TRIGGER trg_artist_alias_delete AFTER DELETE ON artists BEGIN
+  DELETE FROM catalog_aliases WHERE kind = 'artist' AND entity_id = old.id;
+END;
+
+CREATE TRIGGER trg_album_alias_delete AFTER DELETE ON albums BEGIN
+  DELETE FROM catalog_aliases WHERE kind = 'album' AND entity_id = old.id;
+END;
+
 CREATE TABLE catalog_upload_receipts (
   client_request_id TEXT NOT NULL,
   track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
@@ -340,7 +427,7 @@ CREATE TABLE catalog_upload_receipts (
 CREATE INDEX idx_catalog_upload_receipts_track ON catalog_upload_receipts(track_id);
 
 -- ============================================================================
--- 2.4 Personal Library, Playlists, Play Events & Structured R2 Lyrics
+-- 4. Personal Library, Playlists, Playback, History & Independent R2 Lyrics
 -- ============================================================================
 
 CREATE TABLE member_playlists (
@@ -412,6 +499,18 @@ CREATE TABLE member_library_refs (
 
 CREATE INDEX idx_member_library_refs_order ON member_library_refs(account_id, ref_type, sort_order, ref_id);
 
+CREATE TABLE member_playback_checkpoint (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL,
+  position_sec REAL NOT NULL DEFAULT 0 CHECK (position_sec >= 0),
+  queue_track_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(queue_track_ids_json)),
+  queue_index INTEGER NOT NULL DEFAULT 0 CHECK (queue_index >= 0),
+  device_id TEXT NOT NULL DEFAULT '',
+  device_label TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  updated_at INTEGER NOT NULL CHECK (updated_at >= 0)
+) WITHOUT ROWID;
+
 CREATE TABLE member_play_events (
   account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
   event_id TEXT NOT NULL,
@@ -460,16 +559,77 @@ CREATE TRIGGER trg_member_play_events_delete AFTER DELETE ON member_play_events 
   WHERE account_id = old.account_id;
 END;
 
-CREATE TABLE member_play_event_ranges (
+CREATE TABLE member_play_context (
   account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
-  stream_key TEXT NOT NULL,
-  range_start INTEGER NOT NULL,
-  range_end INTEGER NOT NULL,
-  PRIMARY KEY (account_id, stream_key, range_start)
+  event_id TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK(mode IN ('manual','auto','repeat')),
+  origin_kind TEXT CHECK(origin_kind IN ('artist','album','playlist')),
+  origin_id TEXT,
+  PRIMARY KEY (account_id,event_id),
+  CHECK((origin_kind IS NULL) = (origin_id IS NULL))
 );
 
+CREATE TABLE member_history (
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('track','artist','album','playlist')),
+  item_id TEXT NOT NULL,
+  played_at TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  play_count INTEGER NOT NULL,
+  manual_count INTEGER NOT NULL,
+  last_manual_at TEXT,
+  PRIMARY KEY (account_id,kind,item_id)
+);
+
+CREATE INDEX idx_history_recent ON member_history(account_id,kind,played_at DESC,item_id);
+
+CREATE TABLE member_history_state (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
+  clears INTEGER NOT NULL DEFAULT 0,
+  operation_id TEXT NOT NULL
+);
+
+CREATE TABLE member_history_clears (
+  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('track','artist','album','playlist')),
+  item_id TEXT NOT NULL DEFAULT '',
+  cleared_at TEXT NOT NULL,
+  PRIMARY KEY (account_id,kind,item_id)
+);
+
+CREATE TRIGGER trg_member_listening_history AFTER INSERT ON member_play_events BEGIN
+  INSERT INTO member_history(account_id,kind,item_id,played_at,event_id,play_count,manual_count,last_manual_at)
+  SELECT new.account_id, h.kind, h.item_id, min(new.played_at, new.received_at), new.event_id, 1,
+    CASE WHEN h.mode = 'manual' THEN 1 ELSE 0 END,
+    CASE WHEN h.mode = 'manual' THEN min(new.played_at, new.received_at) END
+  FROM (
+    SELECT 'track' AS kind, new.track_id AS item_id,
+      (SELECT mode FROM member_play_context WHERE account_id = new.account_id AND event_id = new.event_id) AS mode
+    UNION ALL
+    SELECT origin_kind, origin_id, mode FROM member_play_context
+      WHERE account_id = new.account_id AND event_id = new.event_id AND origin_kind IS NOT NULL
+  ) h
+  WHERE NOT EXISTS (SELECT 1 FROM member_history_clears c
+    WHERE c.account_id = new.account_id AND c.kind = h.kind AND c.item_id IN ('', h.item_id)
+      AND c.cleared_at >= min(new.played_at,new.received_at))
+  ON CONFLICT(account_id,kind,item_id) DO UPDATE SET
+    play_count = member_history.play_count + 1,
+    manual_count = member_history.manual_count + excluded.manual_count,
+    last_manual_at = CASE WHEN excluded.last_manual_at > COALESCE(member_history.last_manual_at,'')
+      THEN excluded.last_manual_at ELSE member_history.last_manual_at END,
+    event_id = CASE WHEN (excluded.played_at, excluded.event_id) > (member_history.played_at, member_history.event_id)
+      THEN excluded.event_id ELSE member_history.event_id END,
+    played_at = max(member_history.played_at, excluded.played_at);
+END;
+
+CREATE TRIGGER trg_member_listening_playlist AFTER DELETE ON member_playlists BEGIN
+  DELETE FROM member_history WHERE account_id = old.account_id AND kind = 'playlist' AND item_id = old.id;
+END;
+
+-- Lyrics are decoupled from tracks(id) so lookup/preview/save and withdrawal
+-- of external tracks never lose saved lyric artifacts.
 CREATE TABLE lyric_records (
-  track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  track_id TEXT PRIMARY KEY,
   recording_version TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('ready','not_found','instrumental')),
   source TEXT,
@@ -480,3 +640,204 @@ CREATE TABLE lyric_records (
   retry_after TEXT,
   updated_at TEXT NOT NULL
 );
+
+-- ============================================================================
+-- 5. Sync Revisions & Active Catalog / Library Sync Triggers
+-- ============================================================================
+
+CREATE TABLE catalog_sync (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL CHECK (revision >= 1)
+);
+
+INSERT INTO catalog_sync (id, revision) VALUES (1, 1) ON CONFLICT(id) DO NOTHING;
+
+CREATE TABLE member_library_sync (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL CHECK (revision >= 1)
+) WITHOUT ROWID;
+
+CREATE TRIGGER trg_catalog_sync_track_insert AFTER INSERT ON tracks
+WHEN new.availability <> 'deleted'
+  AND (new.source = 'local' OR (new.cataloged_at IS NOT NULL AND new.source_verified_at IS NOT NULL))
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_track_update AFTER UPDATE ON tracks
+WHEN ((new.availability <> 'deleted'
+      AND (new.source = 'local' OR (new.cataloged_at IS NOT NULL AND new.source_verified_at IS NOT NULL)))
+   OR (old.availability <> 'deleted'
+      AND (old.source = 'local' OR (old.cataloged_at IS NOT NULL AND old.source_verified_at IS NOT NULL))))
+  AND (new.id, new.source, new.source_id, new.media_type, new.recording_version, new.title,
+    new.artist_display, new.album_display, new.artist_id, new.album_id, new.track_number, new.disc_number,
+    new.duration_sec, new.language, new.mime_type, new.file_size, new.media_ref, new.cover_ref,
+    new.capabilities_json, new.availability, new.created_at, new.cataloged_at, new.source_verified_at IS NOT NULL,
+    new.title_norm, new.artist_norm, new.album_norm, new.romanized_norm, new.search_grams,
+    new.replaygain_track_db, new.replaygain_track_peak)
+  IS NOT (old.id, old.source, old.source_id, old.media_type, old.recording_version, old.title,
+    old.artist_display, old.album_display, old.artist_id, old.album_id, old.track_number, old.disc_number,
+    old.duration_sec, old.language, old.mime_type, old.file_size, old.media_ref, old.cover_ref,
+    old.capabilities_json, old.availability, old.created_at, old.cataloged_at, old.source_verified_at IS NOT NULL,
+    old.title_norm, old.artist_norm, old.album_norm, old.romanized_norm, old.search_grams,
+    old.replaygain_track_db, old.replaygain_track_peak)
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_track_delete AFTER DELETE ON tracks
+WHEN old.availability <> 'deleted'
+  AND (old.source = 'local' OR (old.cataloged_at IS NOT NULL AND old.source_verified_at IS NOT NULL))
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_artist_insert AFTER INSERT ON artists
+WHEN new.source = 'local' OR new.cover_ref IS NOT NULL
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_artist_update AFTER UPDATE ON artists
+WHEN (new.id, new.source, new.source_id, new.name, new.name_norm, new.romanized_norm, new.search_grams, new.cover_ref,
+    json_remove(new.metadata_json, '$.artistPhotos', '$.artworkRetryAfter'),
+    COALESCE(json_extract(new.metadata_json, '$.artistPhotos.revision'), 0),
+    json_extract(new.metadata_json, '$.artistPhotos.photo'))
+  IS NOT (old.id, old.source, old.source_id, old.name, old.name_norm, old.romanized_norm, old.search_grams, old.cover_ref,
+    json_remove(old.metadata_json, '$.artistPhotos', '$.artworkRetryAfter'),
+    COALESCE(json_extract(old.metadata_json, '$.artistPhotos.revision'), 0),
+    json_extract(old.metadata_json, '$.artistPhotos.photo'))
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_artist_delete AFTER DELETE ON artists
+WHEN old.source = 'local' OR old.cover_ref IS NOT NULL
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_album_insert AFTER INSERT ON albums
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_album_update AFTER UPDATE ON albums
+WHEN (new.id, new.source, new.source_id, new.title, new.title_norm, new.romanized_norm, new.search_grams,
+    new.artist_display, new.artist_id, new.year, new.cover_ref, new.metadata_json)
+  IS NOT (old.id, old.source, old.source_id, old.title, old.title_norm, old.romanized_norm, old.search_grams,
+    old.artist_display, old.artist_id, old.year, old.cover_ref, old.metadata_json)
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_album_delete AFTER DELETE ON albums
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_source_insert AFTER INSERT ON extensions
+WHEN new.kind = 'source'
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_source_update AFTER UPDATE ON extensions
+WHEN (old.kind = 'source' OR new.kind = 'source')
+  AND (new.id, new.kind, new.enabled, new.epoch, new.status, new.config_json)
+  IS NOT (old.id, old.kind, old.enabled, old.epoch, old.status, old.config_json)
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_source_delete AFTER DELETE ON extensions
+WHEN old.kind = 'source'
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_contributor_sync_insert AFTER INSERT ON track_contributors BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_contributor_sync_delete AFTER DELETE ON track_contributors BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_artist_group_insert AFTER INSERT ON artist_groups BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_artist_group_update AFTER UPDATE ON artist_groups
+WHEN (new.id, new.name, new.name_norm, new.romanized_norm, new.search_grams,
+    json_remove(new.metadata_json, '$.artistPhotos', '$.artworkRetryAfter'),
+    COALESCE(json_extract(new.metadata_json, '$.artistPhotos.revision'), 0),
+    json_extract(new.metadata_json, '$.artistPhotos.photo'))
+  IS NOT (old.id, old.name, old.name_norm, old.romanized_norm, old.search_grams,
+    json_remove(old.metadata_json, '$.artistPhotos', '$.artworkRetryAfter'),
+    COALESCE(json_extract(old.metadata_json, '$.artistPhotos.revision'), 0),
+    json_extract(old.metadata_json, '$.artistPhotos.photo'))
+BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_artist_group_delete AFTER DELETE ON artist_groups BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_artist_group_member_insert AFTER INSERT ON artist_group_members BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_artist_group_member_update AFTER UPDATE ON artist_group_members
+WHEN (new.group_id, new.artist_id, new.position) IS NOT (old.group_id, old.artist_id, old.position) BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_catalog_sync_artist_group_member_delete AFTER DELETE ON artist_group_members BEGIN
+  UPDATE catalog_sync SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER trg_library_sync_playlist_insert AFTER INSERT ON member_playlists
+BEGIN
+  INSERT INTO member_library_sync (account_id, revision) VALUES (new.account_id, 1)
+  ON CONFLICT(account_id) DO UPDATE SET revision = revision + 1;
+END;
+
+CREATE TRIGGER trg_library_sync_playlist_update AFTER UPDATE ON member_playlists
+WHEN (new.id, new.account_id, new.kind, new.name, new.description, new.cover_ref, new.revision, new.created_at)
+  IS NOT (old.id, old.account_id, old.kind, old.name, old.description, old.cover_ref, old.revision, old.created_at)
+BEGIN
+  INSERT INTO member_library_sync (account_id, revision) VALUES (new.account_id, 1)
+  ON CONFLICT(account_id) DO UPDATE SET revision = revision + 1;
+  INSERT INTO member_library_sync (account_id, revision) SELECT old.account_id, 1 WHERE old.account_id <> new.account_id
+  ON CONFLICT(account_id) DO UPDATE SET revision = revision + 1;
+END;
+
+CREATE TRIGGER trg_library_sync_playlist_delete AFTER DELETE ON member_playlists
+BEGIN
+  INSERT INTO member_library_sync (account_id, revision) SELECT account_id, 1 FROM accounts WHERE account_id = old.account_id
+  ON CONFLICT(account_id) DO UPDATE SET revision = revision + 1;
+END;
+
+CREATE TRIGGER trg_library_sync_layout_insert AFTER INSERT ON member_library_refs
+BEGIN
+  INSERT INTO member_library_sync (account_id, revision) VALUES (new.account_id, 1)
+  ON CONFLICT(account_id) DO UPDATE SET revision = revision + 1;
+END;
+
+CREATE TRIGGER trg_library_sync_layout_update AFTER UPDATE ON member_library_refs
+WHEN (new.account_id, new.ref_type, new.ref_id, new.sort_order, new.metadata_json, new.created_at)
+  IS NOT (old.account_id, old.ref_type, old.ref_id, old.sort_order, old.metadata_json, old.created_at)
+BEGIN
+  INSERT INTO member_library_sync (account_id, revision) VALUES (new.account_id, 1)
+  ON CONFLICT(account_id) DO UPDATE SET revision = revision + 1;
+  INSERT INTO member_library_sync (account_id, revision) SELECT old.account_id, 1 WHERE old.account_id <> new.account_id
+  ON CONFLICT(account_id) DO UPDATE SET revision = revision + 1;
+END;
+
+CREATE TRIGGER trg_library_sync_layout_delete AFTER DELETE ON member_library_refs
+BEGIN
+  INSERT INTO member_library_sync (account_id, revision) SELECT account_id, 1 FROM accounts WHERE account_id = old.account_id
+  ON CONFLICT(account_id) DO UPDATE SET revision = revision + 1;
+END;

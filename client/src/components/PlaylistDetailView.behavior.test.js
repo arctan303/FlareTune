@@ -4,8 +4,12 @@ import { createBackgroundModuleHarness } from '../test/fullscreenBackgroundHarne
 import { isPlayableSong } from '../utils.js';
 import { playlistSongView } from '../utils/playlistSongView.js';
 
-const flatten = tree => tree && typeof tree === 'object'
-  ? [tree, ...(tree.props?.children || []).flat(Infinity).flatMap(flatten)] : [];
+const flatten = tree => {
+  if (!tree || typeof tree !== 'object') return [];
+  const p = tree.props || {};
+  const extra = [p.topRight, p.cover, p.titleNode, p.subtitleNode, p.metaNode, p.actions, p.mainHeader, p.children];
+  return [tree, ...extra.flat(Infinity).flatMap(flatten)];
+};
 const ids = list => Array.from(list, song => song.id);
 const song = { title: '夜曲', artist: '周杰伦', artists: [{ name: 'Jay Chou' }], album: 'November', audio_url: '/a' };
 const songs = [
@@ -16,19 +20,19 @@ const songs = [
   { ...song, id: 'other', source: 'kg', album: 'Live' },
 ];
 
-function detail(kind = 'regular', mutations = {}) {
+function detail(kind = 'regular', mutations = {}, catalogSongs = songs) {
   const calls = [], origins = [];
   const capture = (options, ...args) => {
     origins.push(options?.origin && [options.origin.kind, options.origin.id, options.origin.title]);
     calls.push(args);
   };
   const props = {
-    isViewingPlaylist: true, isPersonalPlaylist: true, playlistInfo: {}, playlistSongs: songs,
-    playlist: { id: 'p', name: 'My mix', kind, source: 'member', revision: 7, songCount: songs.length },
-    currentSong: songs[1], isPlaying: true, isSongLiked: s => s.id === 'local',
+    isViewingPlaylist: true, isPersonalPlaylist: true, playlistInfo: {}, playlistSongs: catalogSongs,
+    playlist: { id: 'p', name: 'My mix', kind, source: 'member', revision: 7, songCount: catalogSongs.length },
+    currentSong: catalogSongs[1], isPlaying: true, isSongLiked: s => s.id === 'local',
     onPlaySong: (track, list, options) => capture(options, 'play', track.id, ids(list)),
   };
-  const player = { playbackCollectionKey: 'playlist:member:p', playlist: songs.filter(isPlayableSong),
+  const player = { playbackCollectionKey: 'playlist:member:p', playlist: catalogSongs.filter(isPlayableSong),
     togglePlay: () => calls.push(['toggle']) };
   const store = {
     removeSongs: async (id, tracks, rev) => calls.push(['delete', id, [...tracks], rev]),
@@ -42,7 +46,11 @@ function detail(kind = 'regular', mutations = {}) {
       '../i18n/index.js': { t: value => value }, 'lucide-react': {},
       './PlaylistEditableTracks.jsx': 'editor',
       './PageBackButton.jsx': 'back', './PlaylistCover': 'cover', './TrackRow': 'track', './UserImageEditor.jsx': 'image-editor',
+      './catalog/CollectionDetailPage.jsx': 'collection-detail-page',
       './catalog/BatchSongBar.jsx': 'batch', './catalog/DetailMoreMenu.jsx': 'menu',
+      './ArtistSourceFilterButton.jsx': 'source-filter',
+      '../utils/catalogIdentity.js': { sourceLabel: value => value },
+      './catalog/ActionCircleButton.jsx': 'action-btn',
       './PlaylistDetailSupport.jsx': { cleanPlaylistDescription: value => value, PendingPlaylistDetail: 'pending', PlaylistDescriptionDrawer: 'description' },
       '../accountPlaylists.js': { accountPlaylistsStore: { getState: () => store } },
       '../services/playerActions.js': { enqueueWithFeedback: (list, _event, options) => capture(options, 'enqueue', ids(list)),
@@ -54,16 +62,37 @@ function detail(kind = 'regular', mutations = {}) {
     globals: { window: { confirm: () => true, addEventListener() {}, removeEventListener() {} } },
   });
   const all = type => flatten(harness.render(props)).filter(node => node.type === type).map(node => node.props);
-  const item = key => all('menu').flatMap(menu => menu.items).find(option => option.key === key);
-  const button = label => all('button').find(btn => btn['aria-label'] === label);
-  return { props, all, calls, origins, item, button, unmount: harness.unmount };
+  const button = label => all('button').find(btn => btn['aria-label'] === label) || all('action-btn').find(btn => btn.label === label);
+  const rootItems = () => all('menu').flatMap(menu => menu.items).filter(Boolean);
+  const item = key => {
+    for (const entry of rootItems()) {
+      if (entry.key === key) return entry;
+      if (Array.isArray(entry.submenuItems)) {
+        const nested = entry.submenuItems.find(sub => sub?.key === key);
+        if (nested) return nested;
+      }
+    }
+    return undefined;
+  };
+  const filter = () => item('source')?.submenuItems?.filter(option => option?.key?.startsWith('source-')) || [];
+  const sortItem = key => item('sort')?.submenuItems?.find(option => option?.key === `sort-${key}`);
+  return { props, all, calls, origins, rootItems, item, button, filter, sortItem, unmount: harness.unmount };
 }
 
-test('ordinary FT playlists keep editing and favorites stay read-only for details', () => {
+test('ordinary FT playlists keep editing and favorites stay read-only for details, with compact root menu and grouped submenus', () => {
   for (const kind of ['regular', 'favorite']) {
     const view = detail(kind);
     assert.equal(Boolean(view.item('edit')), kind === 'regular');
     assert.equal(view.item('sync'), undefined);
+    for (const included of ['play', 'shuffle', 'select', 'enqueue', 'sort', 'source']) {
+      assert.ok(view.rootItems().some(entry => entry.key === included), `expected ${included} on root menu`);
+    }
+    assert.equal(view.rootItems().some(entry => entry.key.startsWith('sort-') || entry.key.startsWith('source-')), false,
+      'sort/source radio options must stay inside secondary submenus');
+    assert.ok(view.item('sort').submenuItems.some(sub => sub.key === 'sort-reverse'));
+    assert.ok(view.item('source').submenuItems.some(sub => sub.key === 'source-youtube'));
+    assert.equal(view.all('action-btn').filter(btn => btn.label === '多选').length, 0);
+    assert.equal(view.all('source-filter').length, 0);
     view.unmount();
   }
 });
@@ -83,16 +112,17 @@ test('500 mixed songs remain distinct, searchable by credits, and keep their sto
 });
 
 test('play, shuffle, enqueue and row click use the visible playable queue, even if a larger queue is active', () => {
-  const { all, calls, origins, item, button, unmount } = detail();
+  const { all, calls, origins, item, button, sortItem, unmount } = detail();
   item('source-youtube').onClick();
   button('在歌单中搜索').onClick();
   all('input')[0].onChange({ target: { value: 'jay november' } });
-  item('reverse').onClick();
+  sortItem('reverse').onClick();
+  assert.equal(sortItem('reverse').checked, true);
   const rows = all('track');
   assert.deepEqual(rows.map(row => row.song.id), ['remote', 'missing', 'trk_youtube_legacy']);
   const expected = ['remote', 'trk_youtube_legacy'];
   button('播放全部歌曲').onClick();
-  item('shuffle').onClick();
+  button('随机播放').onClick();
   item('enqueue').onClick();
   rows[2].playSong(rows[2].song, rows[2].songs);
   assert.deepEqual(calls, [['play', 'remote', expected], ['shuffle', expected], ['enqueue', expected], ['play', 'trk_youtube_legacy', expected]]);
@@ -111,6 +141,7 @@ test('favorite multi-select prunes hidden selections and removes unavailable son
   assert.equal(item('edit'), undefined);
   assert.equal(item('delete'), undefined);
   item('select').onClick();
+  assert.equal(item('select').label, '退出多选');
   all('batch')[0].onToggleSelectAll();
   item('source-youtube').onClick();
   button('在歌单中搜索').onClick();
@@ -124,7 +155,7 @@ test('favorite multi-select prunes hidden selections and removes unavailable son
 });
 
 test('the regular playlist draft always uses complete membership, keeps unavailable IDs and can be cancelled', async () => {
-  const { all, calls, item, button, unmount } = detail();
+  const { all, calls, item, button, props, unmount } = detail();
   item('source-local').onClick();
   item('edit').onClick();
   assert.deepEqual(ids(all('editor')[0].songs), ids(songs));
@@ -155,8 +186,8 @@ test('a stale removal refreshes membership once without reapplying the delete or
   unmount();
 });
 
-test('the playlist top-bar search clears and closes with Escape while composing, and the source menu reports its checked state', () => {
-  const { all, item, button, unmount } = detail();
+test('the playlist top-bar search clears and closes with Escape while composing, and the filter menu reports its checked state', () => {
+  const { all, button, item, unmount } = detail();
   button('在歌单中搜索').onClick();
   all('input')[0].onChange({ target: { value: '周杰伦' } });
   assert.equal(all('track').length, 4);
@@ -167,9 +198,31 @@ test('the playlist top-bar search clears and closes with Escape while composing,
   assert.equal(all('input').length, 0);
   assert.ok(button('在歌单中搜索'));
   assert.equal(all('track').length, songs.length);
+  assert.equal(item('source-all').checked, true);
   item('source-youtube').onClick();
   assert.equal(item('source-youtube').checked, true);
-  assert.equal(item('source-local').checked, false);
   assert.deepEqual(all('track').map(row => row.song.id), ['trk_youtube_legacy', 'missing', 'remote']);
+  item('source-all').onClick();
+  assert.equal(item('source-all').checked, true);
   unmount();
+});
+
+test('playlist detail row source labels follow mixed visible sources instead of only playable rows', () => {
+  const base = { title: '夜曲', artist: '周杰伦', album: 'November', audio_url: '/a', duration: 200 };
+  const mixed = detail('regular', {}, [
+    { ...base, id: 'local-a', source: 'local' },
+    { ...base, id: 'remote-unavailable', source: 'youtube', audio_url: '' },
+  ]);
+  const mixedRows = mixed.all('track');
+  assert.equal(mixedRows.length, 2);
+  assert.ok(mixedRows.every(row => row.showTrackSource === true), 'mixed visible list keeps source labels even when only local rows play');
+  mixed.unmount();
+  const single = detail('regular', {}, [
+    { ...base, id: 'local-a', source: 'local' },
+    { ...base, id: 'local-b', source: 'local' },
+  ]);
+  const singleRows = single.all('track');
+  assert.ok(singleRows.length > 0);
+  assert.ok(singleRows.every(row => row.showTrackSource === false), 'single-source playlist hides source labels');
+  single.unmount();
 });

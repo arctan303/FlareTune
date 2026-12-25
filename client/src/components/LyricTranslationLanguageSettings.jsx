@@ -1,6 +1,6 @@
 import React from 'react';
 import { LYRIC_TRANSLATION_TARGETS } from '../../../shared/lyricSources.js';
-import { translationTargetLabel } from '../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js';
+import { translationTargetLabel } from '../../../shared/translationLanguages.js';
 import { t, useLocale } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
@@ -46,7 +46,7 @@ export default function LyricTranslationLanguageSettings({ session, policyResour
     setError('');
     try {
       const updated = await instanceRequest(path, {
-        method: 'PUT', csrfToken: session.csrfToken, expectedAccountId: accountId,
+        method: 'PUT',
         body: { value: { ...data.value, ...draft }, expectedRevision: data.revision },
       });
       setData(updated);

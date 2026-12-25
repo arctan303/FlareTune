@@ -1,25 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { getInstanceStatus, getSession, instanceRequest, InstanceApiError, login, messageForError, setupInstance, verifySetupSecret } from './api.js';
+import {
+  getInstanceStatus, getSession, getUpgradeStatus, instanceRequest, InstanceApiError, login,
+  messageForError, runUpgradeStepRequest, setupInstance,
+} from './api.js';
 
 const respond = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
 test('all instance requests stay on same-origin API and never put secrets into URL', async () => {
   const calls = [];
   const fetchImpl = async (...args) => { calls.push(args); return respond({ ok: true, data: {} }); };
-  await verifySetupSecret({ setupSecret: 'private-value' }, fetchImpl);
-  await setupInstance({ proof: 'signed-proof', username: 'admin', password: 'long-password' }, fetchImpl);
+  await setupInstance({ setupSecret: 'private-value', username: 'admin', password: 'long-password' }, fetchImpl);
   await login({ username: 'admin', password: 'long-password' }, fetchImpl);
-  assert.equal(calls[0][0], '/api/auth/verify-setup');
-  assert.equal(calls[1][0], '/api/auth/setup');
-  assert.equal(calls[2][0], '/api/auth/login');
+  assert.equal(calls[0][0], '/api/auth/setup');
+  assert.equal(calls[1][0], '/api/auth/login');
   assert.equal(calls[0][1].credentials, 'same-origin');
   assert.equal(calls[0][1].headers['X-Requested-With'], 'FlareTune');
   assert.equal(calls[0][1].headers['X-CSRF-Token'], undefined);
   assert.match(calls[0][1].body, /private-value/);
   assert.doesNotMatch(calls[0][0], /private-value/);
-  assert.doesNotMatch(calls[1][1].body, /private-value/);
 });
 
 test('changing credentials cancels older session probes before the login request', async () => {
@@ -38,13 +38,15 @@ test('changing credentials cancels older session probes before the login request
   await assert.rejects(probe, { name: 'AbortError' });
 });
 
-test('authenticated mutation sends session CSRF token', async () => {
+test('authenticated mutation sends X-Requested-With without CSRF token', async () => {
   const calls = [];
   await instanceRequest('auth/change-password', {
-    method: 'POST', body: { currentPassword: 'old', newPassword: 'new' }, csrfToken: 'csrf-value',
+    method: 'POST', body: { currentPassword: 'old', newPassword: 'new' }, expectedAccountId: 'account-a',
     fetchImpl: async (...args) => { calls.push(args); return respond({ ok: true, data: {} }); },
   });
-  assert.equal(calls[0][1].headers['X-CSRF-Token'], 'csrf-value');
+  assert.equal(calls[0][1].headers['X-Requested-With'], 'FlareTune');
+  assert.equal(calls[0][1].headers['X-FlareTune-Expected-Account'], 'account-a');
+  assert.equal(calls[0][1].headers['X-CSRF-Token'], undefined);
 });
 
 test('a heartbeat response preserves the final lyric conflict for the caller', async () => {
@@ -64,10 +66,42 @@ test('instance reports the single current database version through the normal re
   const status = await getInstanceStatus(async (url, init) => {
     assert.equal(url, '/api/instance/status');
     assert.equal(init.credentials, 'same-origin');
-    return respond({ ok: true, data: { schemaVersion: 1, targetVersion: 1, state: 'ready' } });
+    return respond({
+      ok: true,
+      data: {
+        schemaVersion: 2,
+        targetVersion: 2,
+        serverVersion: '1.1.0',
+        requiredDbVersion: '1.1.0',
+        minClientVersion: '1.1.0',
+        state: 'ready',
+      },
+    });
   });
-  assert.equal(status.schemaVersion, 1);
+  assert.equal(status.schemaVersion, 2);
+  assert.equal(status.serverVersion, '1.1.0');
   assert.equal(status.state, 'ready');
+});
+
+test('upgrade requests pass X-FlareTune-Setup-Secret header and parse nested error codes', async () => {
+  const calls = [];
+  const fetchImpl = async (...args) => {
+    calls.push(args);
+    return respond({ ok: true, data: { completed: false, nextStep: 'schema_and_groups', steps: [] } });
+  };
+  await getUpgradeStatus('secret-123', fetchImpl);
+  await runUpgradeStepRequest({ setupSecret: 'secret-123', step: 'schema_and_groups' }, fetchImpl);
+  assert.equal(calls[0][0], '/api/instance/upgrade/status');
+  assert.equal(calls[0][1].headers['X-FlareTune-Setup-Secret'], 'secret-123');
+  assert.equal(calls[1][0], '/api/instance/upgrade/step');
+  assert.equal(calls[1][1].headers['X-FlareTune-Setup-Secret'], 'secret-123');
+  assert.equal(calls[1][1].body, JSON.stringify({ step: 'schema_and_groups' }));
+  await assert.rejects(
+    () => instanceRequest('tracks', {
+      fetchImpl: async () => respond({ ok: false, error: { code: 'UPGRADE_REQUIRED', message: 'Upgrade required' } }, 503),
+    }),
+    { status: 503, code: 'UPGRADE_REQUIRED' },
+  );
 });
 
 test('an account-bound read includes the expected account header without a mutation token', async () => {

@@ -63,14 +63,6 @@ const recordingScope = includeExternal => includeExternal
   ? "(t.source = 'local' OR (t.cataloged_at IS NOT NULL AND t.source_verified_at IS NOT NULL))"
   : "t.source = 'local'";
 
-function browseEntitySource(table, relation, language, filter, params, scope) {
-  if (!browseLanguages.includes(language)) return table;
-  // An empty bucket has no matching entity, so avoid scanning the parent list.
-  params.push(...filter.bindings);
-  return `(SELECT 1 FROM tracks t WHERE ${scope} AND t.availability = 'available'
-    AND t.${relation} IS NOT NULL AND ${filter.sql} LIMIT 1) AS matching_language CROSS JOIN ${table}`;
-}
-
 const usableThumbnail = column => `NULLIF(NULLIF(TRIM(${column}), ''), '/placeholder-album.svg')`;
 const thumbnailRef = `COALESCE(${usableThumbnail('t.cover_ref')}, ${usableThumbnail('l.cover_ref')})`;
 const artistCardCover = alias => `(SELECT ${thumbnailRef}
@@ -192,26 +184,39 @@ export class LocalSourceProvider {
     }
 
     if (searchArtists) {
-      const from = `FROM artists_fts
+      const links = ctx.catalogArtistLinks;
+      const artistRows = `SELECT a.id, a.name_norm FROM artists_fts
         CROSS JOIN artists a ON a.rowid = artists_fts.rowid
         WHERE artists_fts MATCH ? AND a.source = 'local'
           ${exact ? 'AND a.id NOT IN (SELECT id FROM artist_matches)' : ''}`;
-      const args = [ftsQuery, safeLimit + 1, offset];
+      // Group custom names live in artist_groups_fts; surface one local member
+      // row per matched group so the existing link collapse turns it into a card.
+      const groupRows = links ? ` UNION SELECT a.id, a.name_norm
+        FROM artist_groups_fts
+        CROSS JOIN artist_groups g ON g.rowid = artist_groups_fts.rowid
+        CROSS JOIN artist_group_members m ON m.group_id = g.id
+        CROSS JOIN artists a ON a.id = m.artist_id
+        WHERE artist_groups_fts MATCH ? AND a.source = 'local'
+          ${exact ? 'AND a.id NOT IN (SELECT id FROM artist_matches)' : ''}` : '';
       // Collapse local hits before LIMIT. A run of aliases no longer creates
       // empty pages. The outer cursor still handles later external channels.
-      const links = ctx.catalogArtistLinks;
       queries.artists = links ? db.prepare(`
         ${exact ? exact + ',' : 'WITH'} ranked AS (
-          SELECT a.id, a.name_norm, ROW_NUMBER() OVER (
-            PARTITION BY COALESCE(json_extract(?, '$."' || a.id || '"'), a.id)
-            ORDER BY a.name_norm, a.id) AS ordinal
-          ${from})
+          SELECT id, name_norm, ROW_NUMBER() OVER (
+            PARTITION BY COALESCE(json_extract(?, '$."' || id || '"'), id)
+            ORDER BY name_norm, id) AS ordinal
+          FROM (${artistRows}${groupRows}))
         SELECT a.*, ${artistCardCover('a')}
         FROM (SELECT id FROM ranked WHERE ordinal = 1 ORDER BY name_norm, id LIMIT ? OFFSET ?) hits
         CROSS JOIN artists a ON a.id = hits.id
-        ORDER BY a.name_norm, a.id`).bind(...bindings, JSON.stringify(links), ...args)
-        : db.prepare(`${exact} SELECT a.*, ${artistCardCover('a')} ${from}
-          ORDER BY a.name_norm ASC, a.id ASC LIMIT ? OFFSET ?`).bind(...bindings, ...args);
+        ORDER BY a.name_norm, a.id`).bind(...bindings, JSON.stringify(links),
+          ftsQuery, ...(groupRows ? [ftsQuery] : []), safeLimit + 1, offset)
+        : db.prepare(`${exact} SELECT a.*, ${artistCardCover('a')}
+          FROM artists_fts
+          CROSS JOIN artists a ON a.rowid = artists_fts.rowid
+          WHERE artists_fts MATCH ? AND a.source = 'local'
+            ${exact ? 'AND a.id NOT IN (SELECT id FROM artist_matches)' : ''}
+          ORDER BY a.name_norm ASC, a.id ASC LIMIT ? OFFSET ?`).bind(...bindings, ftsQuery, safeLimit + 1, offset);
     }
 
     if (searchAlbums) {
@@ -323,18 +328,27 @@ export class LocalSourceProvider {
 
   async listTracks(ctx, {
     limit = 50, cursor = null, artistId = null, albumId = null, includeUnavailable = false, language = null, sort = 'desc',
-    includeExternal = false, includeTotal = false, missingLoudness = false,
+    includeExternal = false, source = null, includeTotal = false, missingLoudness = false,
   } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
     const safeLimit = clampLimit(limit, 50);
     const decoded = decodeCursor(cursor);
-    const where = [includeExternal ? `(${catalogMembership})` : "source = 'local'"];
+    const where = [];
     const params = [];
     const direction = sort === 'asc' ? 'ASC' : 'DESC';
     const comparison = sort === 'asc' ? '>' : '<';
     const sortColumn = sort === 'recently_added' ? `(${catalogAddedAt})` : 'created_at';
+    if (!includeExternal) {
+      where.push("source = 'local'");
+    } else if (source && source !== 'all') {
+      if (source === 'local') where.push("source = 'local'");
+      else {
+        where.push("(source = ? AND cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL)");
+        params.push(source);
+      }
+    } else where.push(`(${catalogMembership})`);
 
     if (!includeUnavailable) {
       where.push('availability = \'available\'');
@@ -385,48 +399,82 @@ export class LocalSourceProvider {
     };
   }
 
-  async listArtists(ctx, { limit = 50, cursor = null, language = null, includeExternal = false } = {}) {
+  async listArtists(ctx, { limit = 50, cursor = null, language = null, includeExternal = false, source = null } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
     const safeLimit = clampLimit(limit, 50);
     const decoded = decodeCursor(cursor);
-    const params = [];
-
     const filter = browseLanguageFilter(language, 't.language');
     const scope = recordingScope(includeExternal);
-    const where = includeExternal && filter.sql ? [] : ["source = 'local'"];
-    const source = browseEntitySource('artists', 'artist_id', language, filter, params, scope);
+    const memberWhere = [];
+    const memberParams = [];
+    if (!includeExternal) memberWhere.push("a.source = 'local'");
+    else if (source && source !== 'all') {
+      memberWhere.push('a.source = ?');
+      memberParams.push(source);
+    }
     if (filter.sql) {
-      where.push(`(EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = artists.id
+      memberWhere.push(`(EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = a.id
         AND ${scope} AND t.availability = 'available' AND ${filter.sql})
         OR EXISTS (SELECT 1 FROM track_contributors c JOIN tracks t ON t.id = c.track_id
-          WHERE c.artist_id = artists.id AND ${scope} AND t.availability = 'available' AND ${filter.sql}))`);
-      params.push(...filter.bindings, ...filter.bindings);
+          WHERE c.artist_id = a.id AND ${scope} AND t.availability = 'available' AND ${filter.sql}))`);
+      memberParams.push(...filter.bindings, ...filter.bindings);
     }
-    if (decoded?.nameNorm !== undefined && decoded?.id) {
-      where.push('name_norm >= ?');
-      where.push('(name_norm > ? OR (name_norm = ? AND id > ?))');
-      params.push(decoded.nameNorm, decoded.nameNorm, decoded.nameNorm, decoded.id);
-    }
-
+    const artistClause = memberWhere.length ? `AND ${memberWhere.join(' AND ')}` : '';
+    const groupMemberClause = memberWhere.length ? `AND ${memberWhere.join(' AND ')}` : '';
+    const cursorClause = decoded?.nameNorm !== undefined && decoded?.id
+      ? 'WHERE name_norm >= ? AND (name_norm > ? OR (name_norm = ? AND id > ?))'
+      : '';
+    const cursorParams = cursorClause ? [decoded.nameNorm, decoded.nameNorm, decoded.nameNorm, decoded.id] : [];
+    // Fold artist groups in SQL before ordering and cursor pagination so merged artists
+    // sort under their custom group name and never duplicate across page boundaries.
     const { results = [] } = await db.prepare(`
-      SELECT artists.*, ${artistCardCover('artists')} FROM ${source}
-      WHERE ${where.join(' AND ')}
+      WITH entries(id, name_norm, kind, member_id) AS (
+        SELECT a.id, a.name_norm, 'artist', a.id
+        FROM artists a
+        WHERE NOT EXISTS (SELECT 1 FROM artist_group_members gm WHERE gm.artist_id = a.id)
+          ${artistClause}
+        UNION ALL
+        SELECT g.id, g.name_norm, 'group',
+          (SELECT a.id FROM artist_group_members gm JOIN artists a ON a.id = gm.artist_id
+            WHERE gm.group_id = g.id ${groupMemberClause}
+            ORDER BY gm.position, a.id LIMIT 1) AS member_id
+        FROM artist_groups g
+        WHERE EXISTS (SELECT 1 FROM artist_group_members gm JOIN artists a ON a.id = gm.artist_id
+          WHERE gm.group_id = g.id ${groupMemberClause})
+      )
+      SELECT id, name_norm, kind, member_id FROM entries
+      ${cursorClause}
       ORDER BY name_norm ASC, id ASC
       LIMIT ?
-    `).bind(...params, safeLimit + 1).all();
+    `).bind(...memberParams, ...memberParams, ...memberParams, ...cursorParams, safeLimit + 1).all();
 
     const hasMore = results.length > safeLimit;
-    const rows = results.slice(0, safeLimit);
-    const last = rows[rows.length - 1];
+    const pageRows = results.slice(0, safeLimit);
+    const last = pageRows[pageRows.length - 1];
+    const artistIds = pageRows.filter(row => row.kind === 'artist').map(row => row.id);
+    const groupMemberIds = pageRows.filter(row => row.kind === 'group').map(row => row.member_id).filter(Boolean);
+    const fetchIds = [...new Set([...artistIds, ...groupMemberIds])];
+    const byId = new Map();
+    if (fetchIds.length) {
+      const { results: artistRows = [] } = await db.prepare(`
+        SELECT artists.*, ${artistCardCover('artists')} FROM artists
+        WHERE id IN (SELECT value FROM json_each(?))
+      `).bind(JSON.stringify(fetchIds)).all();
+      for (const row of artistRows) byId.set(row.id, formatUnifiedArtist(row));
+    }
+    const artists = pageRows.map(row => {
+      if (row.kind === 'artist') return byId.get(row.id) ?? null;
+      return byId.get(row.member_id) ?? null;
+    }).filter(Boolean);
     return {
-      artists: rows.map(formatUnifiedArtist),
+      artists,
       nextCursor: hasMore && last ? encodeCursor({ nameNorm: last.name_norm, id: last.id }) : null,
     };
   }
 
-  async listAlbums(ctx, { limit = 50, cursor = null, artistId = null, language = null, includeExternal = false } = {}) {
+  async listAlbums(ctx, { limit = 50, cursor = null, artistId = null, language = null, includeExternal = false, source = null } = {}) {
     const db = ctx?.db;
     if (!db?.prepare) throw new SourceError('INTERNAL_ERROR', 'Database binding is required', 500);
 
@@ -435,9 +483,12 @@ export class LocalSourceProvider {
     const params = [];
     const filter = browseLanguageFilter(language, 't.language');
     const scope = recordingScope(includeExternal);
-    const where = includeExternal && filter.sql ? [] : ["source = 'local'"];
-    const source = browseEntitySource('albums', 'album_id', language, filter, params, scope);
-
+    const where = [];
+    if (!includeExternal) where.push("source = 'local'");
+    else if (source && source !== 'all') {
+      where.push('source = ?');
+      params.push(source);
+    }
     if (artistId) {
       where.push('artist_id = ?');
       params.push(artistId);
@@ -454,8 +505,8 @@ export class LocalSourceProvider {
     }
 
     const { results = [] } = await db.prepare(`
-      SELECT albums.* FROM ${source}
-      WHERE ${where.join(' AND ')}
+      SELECT albums.* FROM albums
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
       ORDER BY title_norm ASC, id ASC
       LIMIT ?
     `).bind(...params, safeLimit + 1).all();
@@ -781,9 +832,14 @@ export class LocalSourceProvider {
     if (await inUse()) throw trackInUse();
 
     try {
-      const res = await db.prepare(`DELETE FROM tracks WHERE id = ? AND source = 'local' AND updated_at = ?
-        AND NOT ${trackReference('tracks.id')}`).bind(id, existing.updated_at).run();
-      if ((res?.meta?.changes ?? 0) > 0) return { deleted: true, id };
+      const results = await db.batch([
+        db.prepare(`DELETE FROM lyric_records WHERE track_id = ?
+          AND EXISTS (SELECT 1 FROM tracks WHERE id = ? AND source = 'local' AND updated_at = ?
+            AND NOT ${trackReference('tracks.id')})`).bind(id, id, existing.updated_at),
+        db.prepare(`DELETE FROM tracks WHERE id = ? AND source = 'local' AND updated_at = ?
+          AND NOT ${trackReference('tracks.id')} RETURNING id`).bind(id, existing.updated_at),
+      ]);
+      if (results[1]?.results?.[0]) return { deleted: true, id };
       // The row survived the atomic guard: either a reference was added after
       // the read above, or the track changed/was removed. Report which one.
       if (await inUse()) throw trackInUse();

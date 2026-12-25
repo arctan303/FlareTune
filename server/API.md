@@ -18,7 +18,8 @@
 | `GET /api/tracks/search` | 搜索曲目、歌手和专辑，使用 `q`、`type`、`cursor`，可按来源或语种筛选 |
 | `GET /api/tracks`、`/api/artists`、`/api/albums` | 浏览曲库，使用 `nextCursor` 继续分页。省略 `language` 浏览全部。`other` 包含五个主要语种之外及未标语种的条目。曲目请求可用 `sort=recently_added` 按实际入库时间浏览。 |
 | `GET /api/tracks/{id}`、`/api/artists/{id}`、`/api/albums/{id}` | 读取曲目、歌手或专辑详情 |
-| `GET /api/artists/links?includeCandidates=0` | 只读实例歌手关联映射与修订。打开合并界面后由原候选入口查找歌手。 |
+| `GET /api/artist-groups`、`GET /api/artist-groups/candidates?q=&online=1` | 读取实例总歌手列表（含 `revision`）与合并候选。写入使用 `POST /api/artist-groups`、`PATCH/DELETE /api/artist-groups/{id}`、`POST /api/artist-groups/{id}/members`、`DELETE /api/artist-groups/{id}/members/{artistId}`，均校验 `expectedRevision`。旧 `/api/artists/links` 与总歌手封面上传已移除。 |
+| `GET /api/artists/{id}/photos` | 读取歌手或总歌手的固定写真工作区 `{revision, managed, photo, mode}`（单个 `photo` 或 `null`）。`POST .../candidates` 挂削候选，`POST .../automatic` 自动匹配，`PUT .../photos` 选定候选，`PUT .../photos/upload?expectedRevision=` 上传（Web）；媒体为 `GET /media/artist-photos/{id}?v=revision`。旧 `/api/artist-photo` 与旧写真路径已移除。 |
 | `/api/account/playlists`、`/api/account/library` | 操作当前账号的歌单、收藏和个人资料库 |
 | [曲库身份、收听历史与混合歌单](api/multisource.md) | 管理曲库录音与署名、收听回执、站内歌单权限 |
 | `GET /api/account/sync-state` | 正常会话读取 `catalogRevision`、本账号 `libraryRevision`、`historyRevision` 及轻量 `playbackCheckpoint` 摘要（单行主键点查，含 `revision`、`updatedAt`、`trackId`、`positionSec`、`deviceId`、`deviceLabel`，无检查点时为 `null`）。浏览版本对账可用 `includePlaybackCheckpoint=0` 省略摘要。 |
@@ -28,6 +29,7 @@
 | `GET / PATCH /api/account/listening-preferences` | `GET` 返回 `data.preferences`，含 `songClickAction`（`insert` 或 `replace`，默认 `insert`）与 `showLyricInterludes`（布尔值，默认 `true`）。每次 `PATCH` 更新一个已知字段，`data` 返回已保存的字段和值。会话按实例和登录账号校验。 |
 | [原生歌词](api/lyrics.md) | 读取、查词、选用候选、调时和补译 |
 | `/api/admin/catalog/tracks`、`/api/admin/extensions/youtube` | 管理员维护实例曲库及 YouTube Music。曲库列表可显式传 `includeTotal=1` 取得精确总数。Web 操作见[管理指南](https://flaretune.arcinks.com/docs/administration/)。 |
+| `/api/admin/accounts`、`/api/admin/accounts/{id}` | 管理员列出、创建和更新账号；`DELETE /api/admin/accounts/{id}` 永久删除账号，请求体须含 `confirmDelete: true` 与当前 `expectedUpdatedAt`。本人账号不可删除（409 `SELF_DELETE_FORBIDDEN`），最后一位可用管理员受保护，版本不符返回 409。删除在同一事务清除账号行及级联的个人数据（凭据、会话、Google/Subsonic 凭证、歌单、收藏、历史、播放接力），并清理个人语言/收听偏好/图片槽位与图片记录、`google_oauth_states`、`catalog_upload_receipts`，追加 `account.delete` 审计；共享曲库不受影响。随后尽力删除 R2 `users/<accountId>/` 前缀对象。`offline_device_proofs` 行保留并标记 `deleted = 1`，客户端携带离线凭证请求 `/api/auth/session` 时可读到 `offlineAccountState.state = "deleted"`。 |
 | [Subsonic 接入](api/subsonic.md) | 兼容客户端的认证、媒体、歌单和歌词 |
 
 D1 达到账号日读行限制时，普通业务入口返回 HTTP 503、`D1_READ_QUOTA_EXCEEDED` 和距 UTC 日界的 `Retry-After` 秒数。客户端可沿用现有缓存和待传操作，并推迟自动探测。

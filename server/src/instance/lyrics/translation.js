@@ -1,5 +1,5 @@
 import { isValidLyricTranslationTarget } from '../../../../shared/lyricSources.js';
-import { translationTargetEnglishName } from '../../../../shared/extensions/web/lyrics-workbench/shared/translation-languages.js';
+import { translationTargetEnglishName } from '../../../../shared/translationLanguages.js';
 import { lyricLanguageScript } from '../../services/lyricAutomaticSelection.js';
 import {
   buildLyricTranslationDecision, isEchoedTranslationLine, meaningfulLyricLines,
@@ -11,7 +11,7 @@ import { computeHash, isNonLyricText } from '../../utils/lyricsParsing.js';
 import { SONG_LANGUAGES } from '../../utils/songLanguage.js';
 import { prepareLyricsAi } from '../freshAi.js';
 import { InstanceRequestError } from '../freshAuth.js';
-import { invalid, lyricRevision } from './storage.js';
+import { invalid } from './storage.js';
 
 const encoder = new TextEncoder();
 const interactiveCompletionMs = 90_000;
@@ -19,7 +19,6 @@ const minRepairBudgetMs = 3_000;
 const maxRepairItems = 60;
 const maxRepairPayloadBytes = 32 * 1024;
 const maxTranslateChunkLines = 100;
-const receiptLifetimeMs = 15 * 60_000;
 const detectionSampleSize = 12;
 const detectionLineLimit = 160;
 const detectionLanguages = SONG_LANGUAGES.filter(language => !['other', 'instrumental'].includes(language));
@@ -30,49 +29,7 @@ const detectionPrompt = [
   'Use zh for Mandarin and yue for Cantonese. Use unknown if the evidence is insufficient or no language clearly predominates.',
   `Return only JSON {"language":"<code>"} using one of: ${detectionLanguages.join(', ')}, unknown.`,
 ].join(' ');
-const toBase64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '');
-const fromBase64 = value => Uint8Array.from(atob(value.replace(/-/gu, '+').replace(/_/gu, '/')), char => char.charCodeAt(0));
 const badModel = () => new InstanceRequestError('INVALID_LYRIC_AI_OUTPUT', 502, 'The model did not return an aligned lyric translation');
-
-async function receiptKey(secret) {
-  if (typeof secret !== 'string' || secret.length < 32) return null;
-  return crypto.subtle.importKey('raw', encoder.encode(`FlareTune lyric decision receipt v2:${secret}`),
-    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
-}
-
-function scopedReceipt(context, record) {
-  return { songId: record.id, accountId: context.accountId, ...lyricRevision(record) };
-}
-
-async function signDecision(context, record, decision, translated) {
-  if (!decision) return null;
-  const key = await receiptKey(context.env.SETUP_SECRET);
-  if (!key) return null;
-  const payload = encoder.encode(JSON.stringify({ ...scopedReceipt(context, record), decision,
-    ...(translated && { translationHash: await computeHash(JSON.stringify(translated)) }),
-    expires: Date.now() + receiptLifetimeMs }));
-  const signature = await crypto.subtle.sign('HMAC', key, payload);
-  return `${toBase64(payload)}.${toBase64(new Uint8Array(signature))}`;
-}
-
-export async function verifiedLyricDecision(context, record, token, artifact) {
-  if (typeof token !== 'string' || token.length > 4096 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(token)) return null;
-  try {
-    const [payload, signature] = token.split('.').map(fromBase64);
-    const key = await receiptKey(context.env.SETUP_SECRET);
-    if (!key || !await crypto.subtle.verify('HMAC', key, signature, payload)) return null;
-    const saved = JSON.parse(new TextDecoder().decode(payload));
-    if (saved.expires < Date.now() || saved.decision?.textHash !== artifact.textHash
-      || Object.entries(scopedReceipt(context, record)).some(([name, value]) => saved[name] !== value)
-      || saved.decision.status === 'translated' && saved.decision.targetLanguage !== artifact.translation?.language) return null;
-    const decision = buildLyricTranslationDecision(artifact, record, saved.decision);
-    const matchesTranslation = typeof saved.translationHash === 'string' && artifact.translation
-      && saved.translationHash === await computeHash(JSON.stringify(artifact.translation.lines));
-    return { decision, matchesTranslation };
-  } catch {
-    return null;
-  }
-}
 
 function jsonReply(text) {
   if (typeof text !== 'string' || text.length > 128_000) return null;
@@ -128,21 +85,19 @@ function alignedLines(reply, lineCount) {
   return output;
 }
 
-function alignedChunkTranslation(reply, chunkIndexes) {
+function alignedChunkTranslation(reply, chunkIndexes, translatableIndexes) {
   const values = reply?.lines;
   if (!values) return null;
   const allowed = new Set(chunkIndexes);
   const mapped = new Map();
-  let hasAny = false;
   if (Array.isArray(values)) {
     if (values.length !== chunkIndexes.length) return null;
     for (let pos = 0; pos < values.length; pos++) {
       const clean = sanitizeTranslatedText(values[pos]);
       if (clean === null) return null;
-      if (clean) hasAny = true;
       mapped.set(chunkIndexes[pos], clean);
     }
-    return hasAny ? mapped : null;
+    return mapped;
   }
   if (typeof values !== 'object') return null;
   for (const [key, raw] of Object.entries(values)) {
@@ -151,10 +106,12 @@ function alignedChunkTranslation(reply, chunkIndexes) {
     if (!allowed.has(index)) continue;
     const clean = sanitizeTranslatedText(raw);
     if (clean === null) return null;
-    if (clean) hasAny = true;
     mapped.set(index, clean);
   }
-  return hasAny ? mapped : null;
+  for (const index of chunkIndexes) {
+    if (translatableIndexes.has(index) && !mapped.has(index)) return null;
+  }
+  return mapped;
 }
 
 const nonLatinTargetScript = targetLanguage => (
@@ -272,7 +229,7 @@ export async function completeLyricLines(context, record, lines, targetLanguage,
       const chunkResult = await modelReply(context, [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: JSON.stringify({ lines: indexedInput }) },
-      ], reply => alignedChunkTranslation(reply, chunkIndexes), { ...modelOptions, stage: 'translate' });
+      ], reply => alignedChunkTranslation(reply, chunkIndexes, translatableIndexes), { ...modelOptions, stage: 'translate' });
       for (const [index, text] of chunkResult.entries()) {
         translated[index] = text;
       }
@@ -296,7 +253,7 @@ export async function completeLyricLines(context, record, lines, targetLanguage,
   const textHash = await computeHash(lyricTextForHash(draft));
   const decision = buildLyricTranslationDecision({ status: 'ready', textHash, original: { lines: draft } }, record,
     { status, targetLanguage, sourceLanguage, basis });
-  return { status, lines: draft, translationLanguage: targetLanguage, decision, receipt: await signDecision(context, record, decision, translated) };
+  return { status, lines: draft, translationLanguage: targetLanguage, decision };
 }
 
 export async function completePublishedLyric(context, record, artifact, targetLanguage, options) {

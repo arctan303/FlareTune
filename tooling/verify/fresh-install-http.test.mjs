@@ -108,9 +108,8 @@ test('artist photo routes match a catalog recording and let normal members choos
   });
   const call = client(worker);
   const { DB, MEDIA_BUCKET } = await worker.getBindings('fresh-install');
-  const setup = await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 200);
   await inspect(await call('/api/auth/setup', {
-    method: 'POST', body: { proof: setup.proof, username: 'owner', password: adminPassword },
+    method: 'POST', body: { setupSecret, username: 'owner', password: adminPassword },
   }), 201);
   const admin = await signIn(call, 'owner', adminPassword);
   await inspect(await call('/api/admin/accounts', { method: 'POST', session: admin,
@@ -147,16 +146,19 @@ test('artist photo routes match a catalog recording and let normal members choos
     await DB.prepare('UPDATE tracks SET album_id = ? WHERE artist_id = ?').bind(album, artist).run();
   }
   await DB.prepare('UPDATE tracks SET album_id = ? WHERE id = ?').bind('alb_a', 'trk_01_auto').run();
-  const old = '/api/artist-photo?name=Fixture%20Singer';
-  await inspect(await call(old), 401);
+  const workspacePath = artistId => `/api/artists/${artistId}/photos`;
+  for (const legacy of ['/api/artist-photo?name=Fixture%20Singer', '/api/artists/links?includeCandidates=0']) {
+    await inspect(await call(legacy, { session: member }), 404);
+  }
+  await inspect(await call(workspacePath(autoId)), 401);
   await inspect(await call('/api/artists/resolve?name=Fixture+Singer'), 401);
   assert.deepEqual(await inspect(await call('/api/artists/resolve?name=fixture+singer', { session: member }), 200),
     { artist: { id: autoId, name: 'Fixture Singer', source: 'local' }, status: 'found' });
   assert.deepEqual(await inspect(await call('/api/artists/resolve?name=Fixture+Sing', { session: member }), 200),
     { artist: null, status: 'not_found' });
-  assert.deepEqual((await inspect(await call('/api/artist-photo?name=Not+in+catalog', { session: member }), 200)).photos, []);
   const memberRead = { session: member };
-  assert.deepEqual((await inspect(await call(old, memberRead), 200)).photos, []);
+  assert.deepEqual((await inspect(await call(workspacePath(autoId), memberRead), 200)),
+    { revision: 0, managed: true, photo: null, mode: null });
   await inspect(await call(`/api/artists/${autoId}?limit=1`, memberRead), 200);
   await inspect(await call('/api/tracks/search?q=Fixture&source=local', memberRead), 200);
   await inspect(await call(`/api/artists/${autoId}?visit=1`, memberRead), 200);
@@ -165,70 +167,81 @@ test('artist photo routes match a catalog recording and let normal members choos
   assert.equal(seen.length, 0);
   const memberVisit = { ...memberRead, headers: { 'X-Requested-With': 'FlareTune', 'Sec-Fetch-Site': 'same-origin' } };
   const visited = await inspect(await call(`/api/artists/${autoId}?visit=1`, memberVisit), 200);
-  const early = await inspect(await call(old, { session: member }), 200);
-  assert.equal(early.photos.length, 1, JSON.stringify(seen));
-  assert.equal(visited.coverUrl, early.primary);
-  assert.equal(early.photos[0].credit, 'Fixture Credit');
-  assert.ok(early.primary.startsWith(`/media/artist-photos/${autoId}/`));
-  assert.ok(await MEDIA_BUCKET.head(`media/${early.primary.slice('/media/'.length)}`));
+  const early = await inspect(await call(workspacePath(autoId), { session: member }), 200);
+  assert.equal(early.managed, true);
+  assert.ok(early.photo, JSON.stringify(seen));
+  assert.equal(visited.coverUrl, early.photo.url);
+  assert.equal(early.photo.credit, 'Fixture Credit');
+  assert.ok(early.photo.url.startsWith(`/media/artist-photos/${autoId}?v=`));
+  assert.ok(await MEDIA_BUCKET.head(`media/artist-photos/${autoId}`));
   const before = seen.length;
-  const again = await inspect(await call(old, { session: member }), 200);
-  assert.equal(again.primary, early.primary);
-  const alias = await inspect(await call('/api/artist-photo?name=fixture+singer', { session: member }), 200);
-  assert.equal(alias.artist, 'fixture singer');
-  assert.deepEqual(alias.artistNames, ['Fixture Singer']);
+  const again = await inspect(await call(workspacePath(autoId), { session: member }), 200);
+  assert.equal(again.photo.url, early.photo.url);
   assert.equal(seen.length, before);
   const catalog = await inspect(await call('/api/artists?limit=5', { session: member }), 200);
-  assert.equal(catalog.artists.find(artist => artist.id === autoId).coverUrl, early.primary);
-  assert.deepEqual(catalog.artists.find(artist => artist.id === autoId).metadata.artistPhotos, { photo: {
+  const catalogArtist = catalog.artists.find(artist => artist.id === autoId);
+  assert.equal(catalogArtist.coverUrl, early.photo.url);
+  assert.equal(catalogArtist.metadata.artistPhotos, undefined);
+  assert.deepEqual({
+    source: catalogArtist.photo.source, credit: catalogArtist.photo.credit, license: catalogArtist.photo.license,
+    licenseUrl: catalogArtist.photo.licenseUrl, pageUrl: catalogArtist.photo.pageUrl,
+  }, {
     source: 'commons', credit: 'Fixture Credit', license: 'CC BY 4.0', licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
     pageUrl: 'https://commons.wikimedia.org/wiki/File:Fixture_Portrait.png',
-  } });
-  assert.deepEqual(early.photos.map(({ width, height }) => [width, height]), [[1600, 900]]);
+  });
+  assert.deepEqual([early.photo.width, early.photo.height], [1600, 900]);
   const linkedId = 'art_youtube_UCFIXTUREartistP0123456789';
   await DB.prepare(`INSERT INTO artists (id, source, source_id, name, name_norm, created_at, updated_at)
     VALUES (?, 'youtube', ?, 'Fixture Singer', 'fixture singer', ?, ?)`).bind(linkedId, linkedId.slice('art_youtube_'.length), stamp, stamp).run();
-  const linkPath = '/api/artists/links';
-  const writeLink = async (canonicalArtistId, expectedRevision, session) => inspect(await call(linkPath, {
-    method: 'PUT', session, body: { artistId: linkedId, canonicalArtistId, expectedRevision },
-  }), 200);
-  const candidates = await inspect(await call(`${linkPath}?q=Fixture+Singer`, memberRead), 200);
-  assert.ok(candidates.artists.some(artist => artist.id === linkedId && artist.canonicalArtistId === linkedId));
-  await inspect(await call(linkPath, { method: 'PUT', body: { artistId: linkedId, canonicalArtistId: autoId, expectedRevision: 0 } }), 401);
-  assert.deepEqual(await writeLink(autoId, 0, member), { revision: 1, links: { [linkedId]: autoId } });
+  const candidates = await inspect(await call('/api/artist-groups/candidates?q=Fixture+Singer', memberRead), 200);
+  assert.ok(candidates.candidates.some(artist => artist.id === linkedId && artist.groupId === null));
+  await inspect(await call('/api/artist-groups', { method: 'POST', body: { memberIds: [autoId, linkedId], expectedRevision: 0 } }), 401);
+  const created = await inspect(await call('/api/artist-groups', {
+    method: 'POST', session: member, body: { memberIds: [autoId, linkedId], expectedRevision: 0 },
+  }), 201);
+  assert.equal(created.revision, 1);
+  const groupId = created.group.id;
+  assert.match(groupId, /^art_grp_[0-9a-f-]{36}$/u);
+  assert.deepEqual(created.group.members.map(member => member.id).sort(), [autoId, linkedId].sort());
   const grouped = await inspect(await call(`/api/artists/${linkedId}`, { session: admin }), 200);
-  assert.equal(grouped.canonicalArtistId, autoId);
-  assert.equal(grouped.coverUrl, early.primary);
-  assert.deepEqual(grouped.artistAliases.map(artist => artist.id), [autoId, linkedId]);
-  assert.deepEqual(await writeLink(null, 1, member), { revision: 2, links: {} });
-  assert.deepEqual((await inspect(await call(`/api/artist-photo?id=${noResultId}`, { session: member }), 200)).photos, []);
+  assert.equal(grouped.canonicalArtistId, groupId);
+  assert.equal(grouped.coverUrl, early.photo.url);
+  assert.deepEqual([...grouped.members.map(artist => artist.id)].sort(), [autoId, linkedId].sort());
+  const afterUnlink = await inspect(await call(`/api/artist-groups/${groupId}/members/${linkedId}`, {
+    method: 'DELETE', session: member, body: { expectedRevision: 1 },
+  }), 200);
+  assert.equal(afterUnlink.revision, 2);
+  assert.deepEqual(afterUnlink.group.members.map(member => member.id), [autoId]);
+  assert.deepEqual(await inspect(await call(workspacePath(noResultId), { session: member }), 200),
+    { revision: 0, managed: true, photo: null, mode: null });
   await inspect(await call(`/api/artists/${noResultId}?visit=1`, memberVisit), 200);
   await inspect(await call(`/api/artists/${noResultId}?visit=1`, memberVisit), 200);
   assert.equal(seen.length, before + 1);
 
-  const workspace = `/api/artists/${manualId}/photos`;
+  const workspace = workspacePath(manualId);
   const automatic = artistId => `/api/artists/${artistId}/photos/automatic`;
   const upload = `${workspace}/upload?expectedRevision=1`;
   await inspect(await call(workspace), 401);
   await inspect(await call(automatic(autoId), { method: 'POST', body: { expectedRevision: 1 } }), 401);
   await inspect(await call(`${workspace}/candidates`, { method: 'POST', body: {} }), 401);
-  assert.deepEqual(await inspect(await call(workspace, { session: member }), 200), { revision: 0, photos: [], mode: null });
+  assert.deepEqual(await inspect(await call(workspace, { session: member }), 200),
+    { revision: 0, managed: true, photo: null, mode: null });
   const { candidates: [candidate] } = await inspect(await call(`${workspace}/candidates`, { method: 'POST', session: member, body: {} }), 200);
   assert.equal(candidate.width, 1600);
   await inspect(await call(`/api/artists/${noResultId}/photos`, {
-    method: 'PUT', session: member, body: { expectedRevision: 0, candidateId: candidate.id },
+    method: 'PUT', session: member, body: { expectedRevision: 0, candidate: { source: 'commons', url: 'https://evil.example/a.jpg' } },
   }), 400);
   const chosen = await inspect(await call(workspace, {
-    method: 'PUT', session: member, body: { expectedRevision: 0, candidateId: candidate.id },
+    method: 'PUT', session: member, body: { expectedRevision: 0, candidate },
   }), 200);
   assert.equal(chosen.revision, 1);
   assert.equal(chosen.mode, 'manual');
-  assert.equal(chosen.photos[0].source, 'commons');
+  assert.equal(chosen.photo.source, 'commons');
   await inspect(await call(workspace, { method: 'PUT', session: member,
-    body: { expectedRevision: 0, candidateId: candidate.id },
+    body: { expectedRevision: 0, candidate },
   }), 409);
-  assert.equal((await call(chosen.photos[0].url)).status, 401);
-  assert.equal((await call(chosen.photos[0].url, { session: member, method: 'HEAD' })).headers.get('Content-Type'), 'image/png');
+  assert.equal((await call(chosen.photo.url)).status, 401);
+  assert.equal((await call(chosen.photo.url, { session: member, method: 'HEAD' })).headers.get('Content-Type'), 'image/png');
   await inspect(await call(upload, { method: 'PUT', body: rgba, headers: { 'Content-Type': 'image/png' } }), 401);
   await inspect(await call(upload, { method: 'PUT', session: member, body: new Uint8Array(16), headers: { 'Content-Type': 'image/png' } }), 415);
   const oversized = Buffer.from(rgba);
@@ -239,23 +252,27 @@ test('artist photo routes match a catalog recording and let normal members choos
     headers: { 'Content-Type': 'image/png', 'X-FlareTune-Media-Size': String(rgba.length) },
   }), 200);
   assert.equal(replaced.revision, 2);
-  assert.notEqual(replaced.photos[0].url, chosen.photos[0].url);
-  assert.equal(replaced.photos[0].source, 'upload');
-  assert.equal((await call(chosen.photos[0].url, { session: member })).status, 404);
-  const current = await call(replaced.photos[0].url, { session: member });
+  assert.equal(replaced.photo.url, `/media/artist-photos/${manualId}?v=2`);
+  assert.equal(chosen.photo.url, `/media/artist-photos/${manualId}?v=1`);
+  assert.equal(replaced.photo.source, 'upload');
+  // 固定文件名覆盖写：旧 ?v= 地址仍命中同一 R2 对象，并返回覆盖后的最新字节。
+  const staleUrlResponse = await call(chosen.photo.url, { session: member });
+  assert.equal(staleUrlResponse.status, 200);
+  assert.deepEqual(Buffer.from(await staleUrlResponse.arrayBuffer()), rgba);
+  const current = await call(replaced.photo.url, { session: member });
   assert.equal(current.status, 200);
   assert.deepEqual(Buffer.from(await current.arrayBuffer()), rgba);
   const requests = seen.length;
-  assert.equal((await inspect(await call(`/api/artist-photo?id=${manualId}`, { session: member }), 200)).primary, replaced.photos[0].url);
+  assert.equal((await inspect(await call(workspace, { session: member }), 200)).photo.url, replaced.photo.url);
   assert.equal(requests, seen.length);
 
-  const exactWorkspace = `/api/artists/${autoId}/photos`;
+  const exactWorkspace = workspacePath(autoId);
   const { candidates: exactCandidates } = await inspect(await call(`${exactWorkspace}/candidates`, {
     method: 'POST', session: member, body: {},
   }), 200);
   assert.deepEqual(exactCandidates.map(photo => [photo.source, photo.width, photo.height]), [['commons', 1600, 900], ['commons', 1280, 1280]]);
   const squareChoice = await inspect(await call(exactWorkspace, {
-    method: 'PUT', session: member, body: { expectedRevision: 1, candidateId: exactCandidates[1].id },
+    method: 'PUT', session: member, body: { expectedRevision: 1, candidate: exactCandidates[1] },
   }), 200);
   assert.equal(squareChoice.mode, 'manual');
   await inspect(await call(automatic(autoId), { method: 'POST', session: member, body: { expectedRevision: 1 } }), 409);
@@ -263,7 +280,7 @@ test('artist photo routes match a catalog recording and let normal members choos
   assert.equal(restored.outcome, 'updated');
   assert.equal(restored.revision, 3);
   assert.equal(restored.mode, 'automatic');
-  assert.equal(restored.photos[0].width, 1600);
+  assert.equal(restored.photo.width, 1600);
   assert.equal((await inspect(await call(automatic(autoId), {
     method: 'POST', session: member, body: { expectedRevision: 3 },
   }), 200)).outcome, 'unchanged');
@@ -277,9 +294,9 @@ test('artist photo routes match a catalog recording and let normal members choos
   const localChoice = await inspect(await call(automatic(albumId), { method: 'POST', session: member, body: { expectedRevision: 0 } }), 200);
   assert.equal(localChoice.outcome, 'updated');
   assert.equal(localChoice.mode, 'automatic');
-  const [{ source, albumTitle, width, height, isRealArtist, url }] = localChoice.photos;
-  assert.deepEqual({ source, albumTitle, width, height, isRealArtist }, {
-    source: 'local_album', albumTitle: 'Own wide cover', width: 1600, height: 900, isRealArtist: false,
+  const { source, albumTitle, width, height, url } = localChoice.photo;
+  assert.deepEqual({ source, albumTitle, width, height }, {
+    source: 'local_album', albumTitle: 'Own wide cover', width: 1600, height: 900,
   });
   assert.deepEqual(Buffer.from(await (await call(url, { session: member })).arrayBuffer()), landscape);
   assert.equal((await inspect(await call(automatic(albumId), {
@@ -294,7 +311,8 @@ test('artist photo routes match a catalog recording and let normal members choos
   depictsUnavailable = true;
   await DB.prepare(`INSERT INTO tracks (id, source, source_id, artist_id, title, created_at, updated_at)
     VALUES ('trk_partial_auto', 'local', 'partial', 'art_loc_same_name', 'Fixture Song', ?, ?)`).bind(stamp, stamp).run();
-  assert.deepEqual((await inspect(await call('/api/artist-photo?id=art_loc_same_name', { session: member }), 200)).photos, []);
+  assert.deepEqual(await inspect(await call(workspacePath('art_loc_same_name'), { session: member }), 200),
+    { revision: 0, managed: true, photo: null, mode: null });
   await inspect(await call('/api/artists/art_loc_same_name?visit=1', memberVisit), 200);
   const pending = await DB.prepare("SELECT json_extract(metadata_json, '$.artistPhotos.retryAfter') AS retryAfter FROM artists WHERE id = 'art_loc_same_name'").first();
   assert.ok(pending.retryAfter > Date.now() && pending.retryAfter <= Date.now() + 300_000);
@@ -312,7 +330,7 @@ test('artist photo routes match a catalog recording and let normal members choos
     method: 'POST', session: member, body: { expectedRevision: 4 },
   }), 200);
   assert.equal(fromFastSource.outcome, 'updated');
-  assert.deepEqual(fromFastSource.photos.map(photo => [photo.width, photo.height]), [[1600, 900]]);
+  assert.deepEqual([fromFastSource.photo.width, fromFastSource.photo.height], [1600, 900]);
 
   depictsDelay = 0;
   depictsUnavailable = false;
@@ -325,21 +343,21 @@ test('artist photo routes match a catalog recording and let normal members choos
   const fromKugou = await inspect(await call(automatic(autoId), {
     method: 'POST', session: member, body: { expectedRevision: 5 },
   }), 200);
-  const [winner] = fromKugou.photos;
+  const winner = fromKugou.photo;
   assert.equal(winner.source, 'kugou');
   assert.equal(winner.pageUrl, 'https://pc.service.kugou.com/yueku/v9/singer/home/3520-0-1-o.html');
   assert.equal(winner.remoteRef, undefined);
   assert.deepEqual(Buffer.from(await (await call(winner.url, { session: member })).arrayBuffer()), kugouLandscape);
   const secondKugouPhoto = multiSource.find(photo => photo.source === 'kugou' && photo.width === 1600);
   const manualKugou = await inspect(await call(exactWorkspace, {
-    method: 'PUT', session: member, body: { expectedRevision: 6, candidateId: secondKugouPhoto.id },
+    method: 'PUT', session: member, body: { expectedRevision: 6, candidate: secondKugouPhoto },
   }), 200);
-  assert.equal(manualKugou.photos[0].pageUrl, winner.pageUrl);
+  assert.equal(manualKugou.photo.pageUrl, winner.pageUrl);
   const betterKugou = await inspect(await call(automatic(autoId), {
     method: 'POST', session: member, body: { expectedRevision: 7 },
   }), 200);
-  assert.equal(betterKugou.photos[0].width, 1920);
-  assert.notEqual(betterKugou.photos[0].url, manualKugou.photos[0].url);
+  assert.equal(betterKugou.photo.width, 1920);
+  assert.notEqual(betterKugou.photo.url, manualKugou.photo.url);
 
   const duplicateId = 'art_loc_single_recording';
   await DB.prepare(`INSERT INTO artists (id, source, source_id, name, name_norm, created_at, updated_at)
@@ -385,9 +403,8 @@ test('native lyrics use the admin-configured model and publish a member draft on
   });
   const call = client(worker);
   const { DB, MEDIA_BUCKET } = await worker.getBindings('fresh-install');
-  const setup = await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 200);
   await inspect(await call('/api/auth/setup', {
-    method: 'POST', body: { proof: setup.proof, username: 'owner', password: adminPassword },
+    method: 'POST', body: { setupSecret, username: 'owner', password: adminPassword },
   }), 201);
   const admin = await signIn(call, 'owner', adminPassword);
   await inspect(await call('/api/admin/accounts', { method: 'POST', session: admin,
@@ -403,27 +420,22 @@ test('native lyrics use the admin-configured model and publish a member draft on
     body: { expectedRevision: policy.revision, value: { ...policy.value, onlineEnabled: false, targetLanguage: 'zh' } },
   }), 200);
   assert.equal(configuredPolicy.revision, policy.revision + 1);
-  const providerPath = '/api/admin/ai/providers';
-  await inspect(await call(providerPath, { session: member }), 403);
-  const provider = await inspect(await call(providerPath, { method: 'POST', session: admin,
-    body: { kind: 'deepseek', name: 'Fixture provider', apiKey: providerKey },
-  }), 201);
-  assert.equal(provider.hasKey, true);
-  assert.doesNotMatch(JSON.stringify(provider), /synthetic-deepseek-test-key/);
-  const encrypted = await DB.prepare('SELECT api_key_enc, api_key_iv FROM ai_providers WHERE id = ?').bind(provider.id).first();
-  assert.ok(encrypted.api_key_iv);
-  assert.notEqual(encrypted.api_key_enc, providerKey);
-  const legacyPlan = await inspect(await call('/api/admin/ai/profiles', { method: 'POST', session: admin,
-    body: { providerId: provider.id, model: 'deepseek-chat', purpose: 'lyrics_translation', isDefault: true },
-  }), 201);
+  await inspect(await call('/api/admin/ai/providers', { session: admin }), 404);
+  await inspect(await call('/api/admin/ai/profiles', { session: admin }), 404);
   const plansPath = '/api/admin/ai/plans';
   await inspect(await call(plansPath, { session: member }), 403);
-  const available = await inspect(await call(plansPath, { session: admin }), 200);
-  assert.equal(available.plans[0].id, legacyPlan.id);
-  assert.equal(available.plans[0].hasKey, true);
   const plan = await inspect(await call(plansPath, { method: 'POST', session: admin,
     body: { name: 'Unified fixture', kind: 'deepseek', model: 'deepseek-chat', apiKey: providerKey },
   }), 201);
+  assert.equal(plan.hasKey, true);
+  assert.doesNotMatch(JSON.stringify(plan), /synthetic-deepseek-test-key/);
+  const encrypted = await DB.prepare(`SELECT p.api_key_enc, p.api_key_iv FROM ai_providers p
+    JOIN ai_model_profiles m ON m.provider_id = p.id WHERE m.id = ?`).bind(plan.id).first();
+  assert.ok(encrypted.api_key_iv);
+  assert.notEqual(encrypted.api_key_enc, providerKey);
+  const available = await inspect(await call(plansPath, { session: admin }), 200);
+  assert.equal(available.plans[0].id, plan.id);
+  assert.equal(available.plans[0].hasKey, true);
   assert.equal(plan.model, 'deepseek-chat');
   assert.equal(plan.isDefault, false);
   const selected = await inspect(await call(policyPath, { method: 'PUT', session: admin,
@@ -502,6 +514,37 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
         provider_url: 'https://www.youtube.com/',
         html: '<iframe src="https://www.youtube.com/embed/' + id + '?feature=oembed"></iframe>' });
     }
+    if (url.hostname === 'www.youtube.com' && url.pathname === '/sw.js_data') {
+      const deviceInfo = [];
+      deviceInfo[0] = 'en';
+      deviceInfo[1] = 'US';
+      deviceInfo[13] = 'CgtmaXh0dXJlVmlzaXQ%3D';
+      deviceInfo[16] = '2.20260101.00.00';
+      deviceInfo[17] = 'Windows';
+      deviceInfo[18] = '10.0';
+      return new Response(`)]}'\n${JSON.stringify([[null, null, [[deviceInfo], 'fixture-yt-key']]])}`, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if ((url.hostname === 'music.youtube.com' || url.hostname === 'youtubei.googleapis.com' || url.hostname === 'www.youtube.com')
+      && url.pathname === '/youtubei/v1/next') {
+      return Response.json({});
+    }
+    if ((url.hostname === 'music.youtube.com' || url.hostname === 'youtubei.googleapis.com' || url.hostname === 'www.youtube.com')
+      && url.pathname === '/youtubei/v1/player') {
+      return Response.json({
+        playabilityStatus: { status: 'OK' },
+        videoDetails: {
+          videoId: publicVideo,
+          title: 'Verified lyrics-only fixture',
+          author: 'Fixture Artist',
+          channelId: 'UCfixtureChannel0000001',
+          lengthSeconds: '213',
+          thumbnail: { thumbnails: [] },
+        },
+      });
+    }
     if (url.hostname === 'test.googlevideo.com' && url.pathname === '/media-fixture') {
       mediaCalls++;
       assert.equal(request.headers.get('Range'), 'bytes=0-3');
@@ -516,12 +559,17 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   const call = client(worker);
   const { DB, MEDIA_BUCKET, YTM_KV } = await worker.getBindings('fresh-install');
   assert.deepEqual(await inspect(await call('/api/instance/status'), 200),
-    { state: 'setup_required', schemaVersion: 0, targetVersion: 1 });
-  const setup = await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 200);
-  assert.ok(setup.proof);
+    {
+      state: 'setup_required',
+      schemaVersion: 0,
+      targetVersion: 2,
+      serverVersion: '1.1.0',
+      requiredDbVersion: '1.1.0',
+      minClientVersion: '1.1.0',
+    });
   assert.equal(await DB.prepare("SELECT name FROM sqlite_schema WHERE name = 'accounts'").first(), null);
   const claims = await Promise.all(['owner', 'other-admin'].map(username =>
-    call('/api/auth/setup', { method: 'POST', body: { proof: setup.proof, username, password: adminPassword } })));
+    call('/api/auth/setup', { method: 'POST', body: { setupSecret, username, password: adminPassword } })));
   const statuses = claims.map(response => response.status).sort((a, b) => a - b);
   assert.deepEqual(statuses, [201, 409], await Promise.all(claims.map(r => r.text())));
   assert.equal((await DB.prepare('SELECT COUNT(*) AS total FROM accounts').first()).total, 1);
@@ -659,6 +707,10 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   for (const path of ['/api/tracks', '/api/tracks/random']) {
     assert.ok(!(await readSharedCatalog(path, admin)).includes(publicTrackId));
   }
+  const admitted = await inspect(await call('/api/tracks/admit', { method: 'POST', session: member, body: {
+    trackId: publicTrackId,
+  } }), 200);
+  assert.deepEqual(admitted.admitted, [publicTrackId]);
   const admission = await inspect(await call('/api/account/play-events', { method: 'POST', session: member, body: {
     events: [{ eventId: 'admit-shared-fixture', trackId: publicTrackId, playedAt: Date.now() }],
   } }), 200);
@@ -678,12 +730,9 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   const ownLibrary = await inspect(await call('/api/account/playlists', { session: admin }), 200);
   assert.equal(ownLibrary.playlists[0].kind, 'favorite');
   await inspect(await call(`/api/account/playlists/${ownLibrary.playlists[0].id}`, { session: member }), 404);
-  const deviceHeaders = { 'X-FlareTune-Expected-Account': member.data.user.accountId, 'X-FlareTune-Offline-Device': '1' };
-  const { offlineDeviceToken } = await inspect(await call('/api/auth/session', { session: member, headers: deviceHeaders }), 200);
-  assert.match(offlineDeviceToken, /^[a-f0-9]{64}$/u);
-  deviceHeaders['X-FlareTune-Offline-Device'] = offlineDeviceToken;
-  assert.equal((await inspect(await call('/api/auth/session', { session: member, headers: deviceHeaders }), 200)).offlineDeviceToken,
-    offlineDeviceToken);
+  const sessionProbe = await inspect(await call('/api/auth/session', { session: member }), 200);
+  assert.equal(sessionProbe.offlineDeviceToken, undefined);
+  assert.equal(sessionProbe.csrfToken, undefined);
 
   const filename = '0123456789abcdef.mp3';
   const bytes = new Uint8Array([73, 68, 51, 4, 5, 6, 7, 8, 9, 10]);
@@ -831,8 +880,9 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   assert.deepEqual([...new Uint8Array(await coverResponse.arrayBuffer())], [255, 216, 255, 224]);
   await inspect(await call('/api/auth/logout', { method: 'POST', session: member }), 200);
   await inspect(await call(url, { session: member }), 401);
-  assert.deepEqual((await inspect(await call('/api/auth/session', { headers: deviceHeaders }), 200)).offlineAccountState,
-    { accountId: member.data.user.accountId, state: 'reauthenticate' });
+  const loggedOut = await inspect(await call('/api/auth/session', { session: member }), 200);
+  assert.equal(loggedOut.authenticated, false);
+  assert.equal(loggedOut.offlineAccountState, undefined);
 
   const renewed = await signIn(call, 'listener', memberPassword);
   const change = (currentPassword, newPassword) => call('/api/auth/change-password', {
@@ -855,15 +905,14 @@ test('real Worker renews a returning device, saves progress and rejects it after
   const worker = await runtime(t);
   const call = client(worker);
   const { DB } = await worker.getBindings('fresh-install');
-  const setup = await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 200);
   await inspect(await call('/api/auth/setup', {
-    method: 'POST', body: { proof: setup.proof, username: 'owner', password: adminPassword },
+    method: 'POST', body: { setupSecret, username: 'owner', password: adminPassword },
   }), 201);
   const session = await signIn(call, 'owner', adminPassword);
   await DB.prepare('UPDATE account_sessions SET expires_at=?').bind(new Date(Date.now() + 60000).toISOString()).run();
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await call('/api/auth/session', { session });
-    assert.equal((await inspect(response, 200)).csrfToken, session.data.csrfToken);
+    assert.equal((await inspect(response, 200)).authenticated, true);
     const cookie = response.headers.get('Set-Cookie');
     assert.equal(cookie.split(';')[0], session.cookie);
     assert.ok(Number(/Max-Age=(\d+)/u.exec(cookie)[1]) > 179 * 86400);
@@ -888,7 +937,7 @@ test('unknown existing D1 content fails closed and is preserved', { timeout: 10_
   await DB.prepare('INSERT INTO unrelated VALUES (42)').run();
   const call = client(worker);
   assert.equal((await inspect(await call('/api/instance/status'), 200)).state, 'recovery_required');
-  await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 503);
+  await inspect(await call('/api/auth/setup', { method: 'POST', body: { setupSecret, username: 'owner', password: adminPassword } }), 503);
   assert.deepEqual(await DB.prepare('SELECT value FROM unrelated').first(), { value: 42 });
   assert.equal(await DB.prepare("SELECT name FROM sqlite_schema WHERE name = 'ft_instance'").first(), null);
 });

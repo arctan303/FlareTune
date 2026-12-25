@@ -25,6 +25,7 @@ const cleanAssetUrl = (value) => {
     try {
         const url = new URL(raw, window.location.origin);
         url.searchParams.delete('_c');
+        url.searchParams.delete('quality');
         return /^https?:/i.test(raw) ? url.href : `${url.pathname}${url.search}${url.hash}`;
     } catch {
         return raw;

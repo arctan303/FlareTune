@@ -7,6 +7,7 @@ test('WebGL texture authorization accepts relative oversized source and expires 
   let ready = cover;
   const registry = {
     isPrivateMediaUrl: (url) => url === cover,
+    shouldLoadPrivately: () => true,
     getReadySource: () => ready,
   };
   const authorization = { coverUrl: cover, routeRevision: 1, source: cover };

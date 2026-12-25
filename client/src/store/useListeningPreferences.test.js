@@ -3,7 +3,7 @@ import test from 'node:test';
 import { useListeningPreferences } from './useListeningPreferences.js';
 import { useUIStore } from './useUIStore.js';
 
-const session = accountId => ({ authenticated: true, csrfToken: `csrf-${accountId}`, user: { accountId } });
+const session = accountId => ({ authenticated: true, user: { accountId } });
 const reply = data => Response.json({ ok: true, data });
 
 test('preferences cache by account, patch one field, and ignore a previous account response', async (t) => {
@@ -39,7 +39,8 @@ test('preferences cache by account, patch one field, and ignore a previous accou
   const save = app.change('showLyricInterludes', false);
   assert.equal(requests[1].init.method, 'PATCH');
   assert.deepEqual(JSON.parse(requests[1].init.body), { showLyricInterludes: false });
-  assert.equal(requests[1].init.headers['X-CSRF-Token'], alice.csrfToken);
+  assert.equal(requests[1].init.headers['X-Requested-With'], 'FlareTune');
+  assert.equal(requests[1].init.headers['X-CSRF-Token'], undefined);
 
   const bob = session('bob');
   useUIStore.setState({ authSession: bob });

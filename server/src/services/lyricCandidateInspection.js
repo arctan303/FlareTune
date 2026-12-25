@@ -133,8 +133,8 @@ const copyOriginalLine = (line) => {
   return result;
 };
 
-async function projectDocument(candidate, rawDocument, projectDetails) {
-  const document = createLyricDocument(rawDocument);
+async function projectDocument(candidate, rawDocument, projectDetails, isAllowedSource) {
+  const document = createLyricDocument(rawDocument, { isAllowedSource });
   const actualId = document.providerMeta?.providerLyricId;
   if (document.source !== candidate.source || actualId !== candidate.providerLyricId) {
     throw new LyricCandidateInspectionError(
@@ -301,7 +301,7 @@ export async function inspectLyricCandidates(song, candidates, {
           items[index] = await runTimed(
             async (operationSignal) => projectDocument(candidate, await sourceSnapshot.snapshot.loadDocument(
               candidate.providerLyricId, { signal: operationSignal, requestBudget: budgets.get(candidate.source), executionContext },
-            ), projectDetails),
+            ), projectDetails, isCandidateSource),
             { signal: batchController.signal, timeoutMs },
           );
         } catch (error) {

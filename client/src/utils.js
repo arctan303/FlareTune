@@ -1,3 +1,5 @@
+import { effectiveAvailability } from './services/sourceAvailability.js';
+
 export const getBaseUrl = () => {
     return '/media/';
 };
@@ -22,11 +24,19 @@ export const hydrateSong = (song) => {
     };
 };
 
-export const isPlayableSong = (song) => Boolean(
+// Structural queue membership (has a playable media reference). Runtime source
+// switches must not strip queued songs, so queue storage uses this predicate.
+export const hasStreamReference = (song) => Boolean(
     song
     && song.id != null
     && typeof song.audio_url === 'string'
     && song.audio_url.trim()
+    && song.capabilities?.stream !== false
+);
+
+// Current playability combines the stream reference with live source availability.
+export const isPlayableSong = (song) => Boolean(
+    hasStreamReference(song) && effectiveAvailability(song).status === 'available'
 );
 
 export const hydratePlayableSong = (song) => {
@@ -36,10 +46,10 @@ export const hydratePlayableSong = (song) => {
 
 export function trackToSong(track) {
     if (!track?.id) return null;
-    const canStream = track.capabilities?.stream !== false && track.availability?.status === 'available';
+    const canStream = track.capabilities?.stream !== false;
     return hydrateSong({
         ...track,
-        audio_url: canStream ? track.mediaUrl : '',
+        audio_url: canStream ? (track.mediaUrl || track.audio_url || '') : '',
         cover_url: track.coverUrl,
     });
 }

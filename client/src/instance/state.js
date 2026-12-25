@@ -1,5 +1,5 @@
 import { normalizeUiLanguage } from '../../../shared/uiLanguages.js';
-export const INSTANCE_STATES = new Set(['setup_required', 'ready', 'maintenance', 'recovery_required']);
+export const INSTANCE_STATES = new Set(['setup_required', 'upgrade_required', 'ready', 'maintenance', 'recovery_required']);
 
 export function normalizeInstanceStatus(value) {
   const state = value?.state;
@@ -8,16 +8,19 @@ export function normalizeInstanceStatus(value) {
     state,
     schemaVersion: Number.isSafeInteger(value.schemaVersion) ? value.schemaVersion : null,
     targetVersion: Number.isSafeInteger(value.targetVersion) ? value.targetVersion : null,
+    ...(typeof value.serverVersion === 'string' ? { serverVersion: value.serverVersion } : {}),
+    ...(typeof value.requiredDbVersion === 'string' ? { requiredDbVersion: value.requiredDbVersion } : {}),
+    ...(typeof value.minClientVersion === 'string' ? { minClientVersion: value.minClientVersion } : {}),
     phase: typeof value.phase === 'string' ? value.phase : null,
     ...(state === 'maintenance' && value.reason === 'system_update_running' ? { reason: 'system_update_running' } : {}),
   };
 }
 
 export function normalizeSession(value) {
-  if (!value || value.authenticated !== true) return { authenticated: false, mustChangePassword: false, user: null, csrfToken: null };
+  if (!value || value.authenticated !== true) return { authenticated: false, mustChangePassword: false, user: null };
   const user = value.user;
   if (typeof user?.accountId !== 'string' || !user.accountId || typeof user.username !== 'string' || !user.username) {
-    return { authenticated: false, mustChangePassword: false, user: null, csrfToken: null };
+    return { authenticated: false, mustChangePassword: false, user: null };
   }
   return {
     authenticated: true,
@@ -30,7 +33,6 @@ export function normalizeSession(value) {
       uiLanguage: normalizeUiLanguage(user.uiLanguage),
       ...(user.avatar ? { avatar: user.avatar } : {}),
     },
-    csrfToken: typeof value.csrfToken === 'string' && value.csrfToken.length > 0 ? value.csrfToken : null,
   };
 }
 
@@ -39,7 +41,6 @@ export function toShellAuthSession(session) {
     authenticated: session?.authenticated === true && session.mustChangePassword !== true && Boolean(session.user?.accountId),
     user: session?.authenticated === true && session.mustChangePassword !== true ? session.user : null,
     initialized: true,
-    csrfToken: session?.csrfToken || null,
     error: null,
   };
 }
@@ -47,6 +48,7 @@ export function toShellAuthSession(session) {
 export function screenFor(status, session) {
   if (!status || status.state === 'unavailable') return 'unavailable';
   if (status.state === 'setup_required') return 'setup';
+  if (status.state === 'upgrade_required') return 'upgrade_required';
   if (status.state === 'maintenance') return 'maintenance';
   if (status.state === 'recovery_required') return 'instance_error';
   if (!session) return 'unavailable';

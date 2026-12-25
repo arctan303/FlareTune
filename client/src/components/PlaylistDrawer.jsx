@@ -1,7 +1,8 @@
 import { t } from '../i18n/index.js';
 import { trackSourceLabel } from '../utils/catalogIdentity.js';
+import { listHasMixedSources } from '../utils/musicSource.js';
 import React from 'react';
-import { X, Trash2, ListMusic, Compass, Loader2, GripVertical, Disc, MoreVertical, ListPlus } from 'lucide-react';
+import { X, Trash2, ListMusic, Loader2, GripVertical, MoreVertical, ListPlus } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { showToast, useUIStore } from '../store/useUIStore';
 import { accountPlaylistsStore } from '../accountPlaylists.js';
@@ -23,9 +24,8 @@ import { getCenteredQueueScrollTop } from '../utils/queueScroll';
 import useVerticalReorderDrag from '../hooks/useVerticalReorderDrag.js';
 import DrawerFrame from './drawers/DrawerFrame';
 import { useDrawerTransition } from './drawers/useDrawerTransition';
-import { usePluginContribution } from '../plugins/contributions.js';
-
-const inactiveQueueControls = Object.freeze({ available: false, actions: Object.freeze({}) });
+import { isPlayableSong } from '../utils.js';
+import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js';
 
 
 export default function PlaylistDrawer() {
@@ -46,8 +46,6 @@ export default function PlaylistDrawer() {
         removePlaylistSong: state.removePlaylistSong,
         reorderPlaylist: state.reorderPlaylist,
     })));
-    const randomRoam = usePluginContribution('roam', 'queue-controls', inactiveQueueControls);
-    const QueueFooter = randomRoam.renderers?.footer;
     const { isPlaylistOpen, setIsPlaylistOpen, isFullScreen, authenticated, openAddToPlaylist } = useUIStore(useShallow((state) => ({
         isPlaylistOpen: state.isPlaylistOpen,
         setIsPlaylistOpen: state.setIsPlaylistOpen,
@@ -55,6 +53,30 @@ export default function PlaylistDrawer() {
         authenticated: Boolean(state.authSession.authenticated),
         openAddToPlaylist: state.openAddToPlaylist,
     })));
+    const handleRemoveQueueSong = React.useCallback((index) => {
+        const targetSong = playlist[index];
+        if (!targetSong) return;
+        const playerState = usePlayerStore.getState();
+        const wasCurrent = String(currentSong?.id) === String(targetSong.id);
+        const previousProgress = playerState.progress;
+        const wasPlaying = playerState.isPlaying;
+        const removed = removePlaylistSong(index);
+        if (!removed) return;
+        showToast(t('已从播放队列移除《{p0}》', { p0: targetSong.title || t('歌曲') }), 5000, {
+            action: {
+                label: '撤销',
+                onAction: () => {
+                    usePlayerStore.getState().restorePlaylistSong(targetSong, index, {
+                        wasCurrent,
+                        previousProgress,
+                        wasPlaying,
+                    });
+                    showToast(t('已撤销'));
+                },
+            },
+        });
+    }, [currentSong?.id, playlist, removePlaylistSong]);
+
     const { favoriteSongIds, toggleFavorite } = useFavoriteSongAction();
     const [openMenuSongId, setOpenMenuSongId] = React.useState(null);
     const activeMenuAnchorRef = React.useRef(null);
@@ -65,6 +87,8 @@ export default function PlaylistDrawer() {
     const saveInputRef = React.useRef(null);
     const saveRequestKeyRef = React.useRef('');
     const saveableQueue = React.useMemo(() => extractSaveableQueueTrackIds(playlist), [playlist]);
+    const showQueueSource = React.useMemo(() => listHasMixedSources(playlist), [playlist]);
+    useSourceAvailabilityRevision();
 
     const { mounted, visible, onPanelTransitionEnd } = useDrawerTransition(isPlaylistOpen);
     const closeButtonRef = React.useRef(null);
@@ -111,7 +135,6 @@ export default function PlaylistDrawer() {
         edgeThreshold: 48,
         edgeMaxSpeed: 16,
     });
-    const handleManualRoamAppend = () => randomRoam.actions.appendFromQueue?.();
 
     React.useEffect(() => {
         if (!isPlaylistOpen) {
@@ -261,7 +284,7 @@ export default function PlaylistDrawer() {
                     <div className="w-full flex items-center justify-between gap-2">
                         <div className="min-w-0">
                             <h2 id="playlist-drawer-title" className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-                                <ListMusic size={17} aria-hidden="true" />{' '}{t("当前播放")}{' '}<span className="text-xs text-[var(--muted)]">({playlist.length})</span>
+                                <ListMusic size={17} aria-hidden="true" />{' '}{t("当前播放")}{' '}<span className="text-xs text-[var(--muted)] tabular-nums">({playlist.length})</span>
                             </h2>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
@@ -284,38 +307,12 @@ export default function PlaylistDrawer() {
                                 <div className="theme-empty text-center py-20 flex flex-col items-center justify-center">
                                     <ListMusic size={48} className="mx-auto mb-4 opacity-30" strokeWidth={1} />
                                     <p className="text-sm text-[var(--muted)] mb-3">{t("列表是空的")}</p>
-                                    {randomRoam.available && <button
-                                        type="button"
-                                        onClick={handleManualRoamAppend}
-                                        disabled={randomRoam.status === 'loading'}
-                                        className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast,white)] text-xs font-semibold hover:opacity-90 transition-all cursor-pointer shadow-sm disabled:opacity-50"
-                                    >
-                                        <span>{randomRoam.status === 'loading' ? t("正在载入漫游歌曲…") : t("开启随机漫游 ({p0} 首)", { p0: (randomRoam.batchSize || 10) })}</span>
-                                    </button>}
-                                    {randomRoam.status === 'loading' && (
-                                        <div className="mt-6 w-full max-w-xs animate-roam-loading-expand space-y-2 text-left">
-                                            {[1, 2].map((n) => (
-                                                <div
-                                                    key={`empty-skeleton-${n}`}
-                                                    className="relative overflow-hidden flex items-center gap-3 p-2 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5"
-                                                >
-                                                    <div className="absolute inset-0 -translate-x-full animate-roam-shimmer bg-gradient-to-r from-transparent via-white/10 dark:via-white/5 to-transparent pointer-events-none" />
-                                                    <div className="w-9 h-9 rounded-lg bg-black/10 dark:bg-white/10 shrink-0 flex items-center justify-center text-current/30">
-                                                        <Disc size={16} className="animate-spin-slow opacity-40" />
-                                                    </div>
-                                                    <div className="flex-1 space-y-1.5 py-0.5">
-                                                        <div className="h-3 bg-black/15 dark:bg-white/15 rounded-md w-3/5" />
-                                                        <div className="h-2 bg-black/10 dark:bg-white/10 rounded-md w-2/5" />
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
                                 </div>
                             ) : (
                                 <div className="flex flex-col gap-1.5">
                                     {playlist.map((song, index) => {
                                         const isActive = currentSong?.id === song.id;
+                                        const songPlayable = isPlayableSong(song);
                                         const isDraggingCard = Boolean(dragState && !dragState.settling && index === dragState.startIndex);
                                         const isNewlyAdded = newlyAddedCutoff !== null && index >= newlyAddedCutoff && !isDraggingCard;
 
@@ -332,14 +329,15 @@ export default function PlaylistDrawer() {
                                                 }}
                                                 className={`queue-row group relative flex items-center gap-3 rounded-xl p-2 transition-colors ${
                                                     isActive ? 'is-active' : ''
-                                                } ${isDraggingCard ? 'is-drag-active' : ''} ${
+                                                } ${songPlayable ? '' : 'opacity-55'} ${isDraggingCard ? 'is-drag-active' : ''} ${
                                                     isNewlyAdded ? 'animate-roam-song-enter' : ''
                                                 }`}
                                             >
                                                 {/* 封面与播放态指示 */}
                                                 <button type="button" tabIndex={-1} aria-hidden="true"
-                                                    onClick={() => playSong(song)}
-                                                    className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-current/10 cursor-pointer"
+                                                    disabled={!songPlayable}
+                                                    onClick={() => { if (songPlayable) playSong(song); }}
+                                                    className={`relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-current/10 ${songPlayable ? 'cursor-pointer' : 'cursor-default'}`}
                                                 >
                                                     <LazyImage
                                                         src={song.cover_url || '/placeholder-album.svg'}
@@ -359,16 +357,17 @@ export default function PlaylistDrawer() {
 
                                                 {/* 歌曲信息 */}
                                                 <button type="button"
-                                                    onClick={() => playSong(song)}
+                                                    disabled={!songPlayable}
+                                                    onClick={() => { if (songPlayable) playSong(song); }}
                                                     aria-label={t("播放 {p0} - {p1}", { p0: song.title, p1: song.artist })}
                                                     aria-current={isActive ? 'true' : undefined}
-                                                    className="min-w-0 flex-1 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                                    className={`min-w-0 flex-1 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${songPlayable ? 'cursor-pointer' : 'cursor-default'}`}
                                                 >
                                                     <div className="flex items-center gap-1.5">
                                                         <p className="queue-row__title truncate text-sm font-medium">{song.title}</p>
                                                         <QualityBadge song={song} />
                                                     </div>
-                                                    <p className="queue-row__artist truncate text-xs">{[song.artist, trackSourceLabel(song)].filter(Boolean).join(' · ')}</p>
+                                                    <p className="queue-row__artist truncate text-xs">{[song.artist, showQueueSource ? trackSourceLabel(song) : ''].filter(Boolean).join(' · ')}</p>
                                                 </button>
 
                                                 {/* 移出播放列表按钮 */}
@@ -376,9 +375,9 @@ export default function PlaylistDrawer() {
                                                     type="button"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        removePlaylistSong(index);
+                                                        handleRemoveQueueSong(index);
                                                     }}
-                                                    className="queue-row__action queue-row__remove z-[2] p-1.5 rounded-lg text-current/50 hover:text-red-400 hover:bg-current/10 transition-colors flex-shrink-0"
+                                                    className="queue-row__action queue-row__remove relative z-[2] p-1.5 rounded-lg text-current/50 hover:text-red-400 hover:bg-current/10 transition-colors flex-shrink-0"
                                                     title={t("从播放列表移出")}
                                                     aria-label={t("从播放列表移出 {p0}", { p0: (song.title) })}
                                                 >
@@ -413,12 +412,12 @@ export default function PlaylistDrawer() {
                                                         onClose={() => setOpenMenuSongId(null)}
                                                         isLiked={favoriteSongIds.has(String(song.id))}
                                                         onToggleLiked={toggleFavorite}
-                                                        onInsertNext={insertNextWithFeedback}
+                                                        onInsertNext={songPlayable ? insertNextWithFeedback : undefined}
                                                         onAddToPlaylist={(target, event) => {
                                                             event?.stopPropagation();
                                                             openAddToPlaylist(target);
                                                         }}
-                                                        onRemove={() => removePlaylistSong(index)}
+                                                        onRemove={() => handleRemoveQueueSong(index)}
                                                         removeLabel={t("从播放队列移除")}
                                                     />
                                                 )}
@@ -448,66 +447,6 @@ export default function PlaylistDrawer() {
                                             </div>
                                         );
                                     })}
-
-                                    {/* 歌曲队列尾部手动补充按钮与加载骨架过渡 */}
-                                    <div className="pt-3 pb-2 px-1 space-y-3">
-                                        {randomRoam.status === 'loading' && (
-                                            <div className="animate-roam-loading-expand space-y-2 rounded-2xl bg-[var(--surface-raised)]/90 border border-[var(--line)] p-3 backdrop-blur-md shadow-xs">
-                                                {/* 动态微型均衡器与状态提示 */}
-                                                <div className="flex items-center justify-between text-xs text-[var(--accent)] font-medium px-1">
-                                                    <span className="flex items-center gap-2">
-                                                        <span className="relative flex h-2 w-2">
-                                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--accent)] opacity-75" />
-                                                            <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--accent)]" />
-                                                        </span>
-                                                        <span>{t("正在漫游探索新歌…")}</span>
-                                                    </span>
-                                                    <div className="flex items-end gap-0.5 h-3">
-                                                        <span className="w-0.5 h-2 bg-[var(--accent)] rounded-full animate-bounce" style={{ animationDuration: '0.6s' }} />
-                                                        <span className="w-0.5 h-3 bg-[var(--accent)] rounded-full animate-bounce" style={{ animationDuration: '0.8s', animationDelay: '0.2s' }} />
-                                                        <span className="w-0.5 h-1.5 bg-[var(--accent)] rounded-full animate-bounce" style={{ animationDuration: '0.7s', animationDelay: '0.4s' }} />
-                                                    </div>
-                                                </div>
-
-                                                {/* 发光流光占位卡片 */}
-                                                <div className="space-y-1.5">
-                                                    {[1, 2].map((n) => (
-                                                        <div
-                                                            key={`roam-skeleton-${n}`}
-                                                            className="relative overflow-hidden flex items-center gap-3 p-2 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5"
-                                                        >
-                                                            <div className="absolute inset-0 -translate-x-full animate-roam-shimmer bg-gradient-to-r from-transparent via-white/10 dark:via-white/5 to-transparent pointer-events-none" />
-                                                            <div className="w-9 h-9 rounded-lg bg-black/10 dark:bg-white/10 shrink-0 flex items-center justify-center text-current/30">
-                                                                <Disc size={16} className="animate-spin-slow opacity-40" />
-                                                            </div>
-                                                            <div className="flex-1 space-y-1.5 py-0.5">
-                                                                <div className="h-3 bg-black/15 dark:bg-white/15 rounded-md w-3/5" />
-                                                                <div className="h-2 bg-black/10 dark:bg-white/10 rounded-md w-2/5" />
-                                                            </div>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        )}
-                                        {randomRoam.available && <button
-                                            type="button"
-                                            onClick={handleManualRoamAppend}
-                                            disabled={randomRoam.status === 'loading'}
-                                            className="w-full py-2.5 px-4 rounded-xl border border-[var(--line)] hover:border-[var(--accent)]/50 bg-[var(--surface-raised)] hover:bg-[var(--surface)] text-[var(--ink)] hover:text-[var(--accent)] text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer disabled:opacity-60 active:scale-[0.99]"
-                                        >
-                                            {randomRoam.status === 'loading' ? (
-                                                <span className="flex items-center gap-2">
-                                                    <Loader2 size={14} className="animate-spin text-[var(--accent)] shrink-0" />
-                                                    <span>{t("正在补充漫游歌曲…")}</span>
-                                                </span>
-                                            ) : (
-                                                <span className="flex items-center gap-2">
-                                                    <Compass size={14} className="text-[var(--accent)] shrink-0" />
-                                                    <span>{t("漫游补充 {p0} 首歌曲", { p0: (randomRoam.batchSize || 10) })}</span>
-                                                </span>
-                                            )}
-                                        </button>}
-                                    </div>
                                 </div>
                             )}
                         </div>
@@ -522,7 +461,7 @@ export default function PlaylistDrawer() {
                                     <label htmlFor="queue-save-playlist-name" className="text-xs font-semibold text-[var(--ink)]">
                                         {t("将当前播放队列存为个人歌单")}
                                     </label>
-                                    <span className="text-[11px] text-[var(--muted)]">
+                                    <span className="text-[11px] text-[var(--muted)] tabular-nums">
                                         {saveableQueue.trackIds.length}
                                     </span>
                                 </div>
@@ -574,11 +513,8 @@ export default function PlaylistDrawer() {
                             </form>
                         )}
 
-                        {/* 底部 - 队尾续播、存为歌单与清空按钮 */}
+                        {/* 底部 - 存为歌单与清空按钮 */}
                         <div className="theme-drawer__footer px-4 py-3.5 pb-[max(16px,env(safe-area-inset-bottom))] flex items-center justify-between gap-2 min-h-[64px] bg-[var(--surface-raised)]/90 backdrop-blur-md border-t border-[var(--line)]">
-                            {/* 续播漫游开关 */}
-                            {QueueFooter && <QueueFooter authenticated={authenticated} actions={randomRoam.actions} />}
-
                             <div className="ml-auto flex items-center gap-2 shrink-0">
                                 {authenticated && saveableQueue.trackIds.length > 0 && (
                                     <button

@@ -1,10 +1,10 @@
 import { encodeCursor, decodeCursor } from '../sources/cursor.js';
-import { normalizeSearchText } from '../sources/normalize.js';
+import { buildFtsMatchQuery, normalizeSearchText } from '../sources/normalize.js';
 import { browseLanguageFilter } from '../sources/local/index.js';
 import { formatUnifiedAlbum, formatUnifiedArtist, formatUnifiedTrack } from '../sources/registry.js';
-import { unavailableYouTubeTrackState } from '../sources/youtube/extension-store.js';
+import { resolveUnavailableStates } from './sourceContext.js';
 import { InstanceRequestError } from './freshAuth.js';
-import { artistLinksStatement, decodeArtistLinks } from './freshArtistLinks.js';
+import { artistGroupRevisionStatement, artistGroupRowsStatement, buildArtistGroupState } from './artistGroups.js';
 import { joinedTrackColumns, readSourceRows } from '../sources/catalogRows.js';
 import { withLinkedArtistCards } from './freshArtistCatalog.js';
 
@@ -12,25 +12,41 @@ import { withLinkedArtistCards } from './freshArtistCatalog.js';
 // use the same indexed sets in SQLite, so no set of names can displace another.
 export async function lookupCatalog(db, { query, type, source }) {
   const norm = normalizeSearchText(query);
+  const ftsQuery = buildFtsMatchQuery(query);
+  const groupFtsHit = ftsQuery
+    ? ` OR EXISTS (
+        SELECT 1 FROM artist_groups g
+        WHERE g.rowid IN (SELECT rowid FROM artist_groups_fts WHERE artist_groups_fts MATCH ?)
+          AND NOT EXISTS (
+            SELECT 1 FROM artist_group_members gm
+            JOIN artists a ON a.id = gm.artist_id
+            WHERE gm.group_id = g.id
+              AND a.source = 'local'
+              AND (? IS NULL OR ? = 'local')
+              AND a.rowid IN (SELECT rowid FROM artists_fts WHERE artists_fts MATCH ?)))` : '';
   // A corrected title may have no upstream matches. The source/title index
   // bounds this prefix probe even if local providers have a large library.
   const searchTitles = source !== 'local' && (type === 'all' || type === 'tracks');
+  const scopedExternal = Boolean(source && source !== 'all' && source !== 'local');
   const titleSql = searchTitles
-    ? `SELECT id FROM tracks WHERE source = 'youtube' AND title_norm >= ? AND title_norm < ?
+    ? `SELECT id FROM tracks WHERE ${scopedExternal ? 'source = ?' : "source <> 'local'"} AND title_norm >= ? AND title_norm < ?
         AND availability = 'available' AND cataloged_at IS NOT NULL AND source_verified_at IS NOT NULL`
     : 'SELECT NULL WHERE 0';
-  const titleArgs = searchTitles ? [norm, norm + '\u{10ffff}'] : [];
-  const { state, hits } = await readSourceRows(db, {
-    state: artistLinksStatement(db),
+  const titleArgs = searchTitles ? [...(scopedExternal ? [source] : []), norm, norm + '\u{10ffff}'] : [];
+  const { groupRows = [], revisionRows = [], hits } = await readSourceRows(db, {
+    groupRows: artistGroupRowsStatement(db),
+    revisionRows: artistGroupRevisionStatement(db),
     hits: norm && db.prepare(`SELECT
       (EXISTS (SELECT 1 FROM artists WHERE name_norm = ?) OR
-       EXISTS (SELECT 1 FROM catalog_aliases WHERE kind = 'artist' AND normalized = ?)) AS artists,
+       EXISTS (SELECT 1 FROM artist_groups WHERE name_norm = ?) OR
+       EXISTS (SELECT 1 FROM catalog_aliases WHERE kind = 'artist' AND normalized = ?)${groupFtsHit}) AS artists,
       (EXISTS (SELECT 1 FROM albums WHERE title_norm = ?) OR
        EXISTS (SELECT 1 FROM catalog_aliases WHERE kind = 'album' AND normalized = ?)) AS albums,
        EXISTS (${titleSql}) AS titles`)
-      .bind(norm, norm, norm, norm, ...titleArgs),
+      .bind(norm, norm, norm, ...(ftsQuery ? [ftsQuery, source ?? null, source ?? null, ftsQuery] : []), norm, norm, ...titleArgs),
   });
-  const decoded = decodeArtistLinks(state[0]);
+  const groupState = buildArtistGroupState(groupRows, revisionRows[0]?.revision ?? 0);
+  const decoded = { revision: groupState.revision, links: groupState.links, groups: groupState.groups };
   const artists = type !== 'albums' && hits?.[0].artists;
   const albums = type !== 'artists' && hits?.[0].albums;
   const titles = hits?.[0].titles;
@@ -38,10 +54,14 @@ export async function lookupCatalog(db, { query, type, source }) {
   const bindings = [];
   const sets = [];
   if (artists) {
+    const groupFts = ftsQuery
+      ? ` UNION SELECT g.id FROM artist_groups g WHERE g.rowid IN
+          (SELECT rowid FROM artist_groups_fts WHERE artist_groups_fts MATCH ?)` : '';
     sets.push(`named_artists(id) AS (
       SELECT id FROM artists WHERE name_norm = ?
-      UNION SELECT entity_id FROM catalog_aliases WHERE kind = 'artist' AND normalized = ?)`);
-    bindings.push(norm, norm);
+      UNION SELECT id FROM artist_groups WHERE name_norm = ?
+      UNION SELECT entity_id FROM catalog_aliases WHERE kind = 'artist' AND normalized = ?${groupFts})`);
+    bindings.push(norm, norm, norm, ...(ftsQuery ? [ftsQuery] : []));
     if (Object.keys(decoded.links).length) {
       sets.push(`pairs(id, owner) AS MATERIALIZED (SELECT key, value FROM json_each(?)),
         roots(id) AS MATERIALIZED (
@@ -103,10 +123,11 @@ async function matchingPage(context, opts, matches, offset, size) {
     const cards = source ? `SELECT COALESCE(MIN(CASE WHEN m.id = m.owner THEN m.id END), MIN(m.id)) AS id
       FROM artist_matches m CROSS JOIN artists t ON t.id = m.id
       WHERE t.source = ? GROUP BY m.owner`
-      : 'SELECT id FROM artist_matches WHERE owner = id';
+      : `SELECT MIN(m.id) AS id FROM artist_matches m
+        CROSS JOIN artists t ON t.id = m.id GROUP BY m.owner`;
     queries.artists = db.prepare(`${sql}, cards AS (${cards})
       SELECT t.* FROM cards CROSS JOIN artists t ON t.id = cards.id
-      ORDER BY t.id LIMIT ? OFFSET ?`).bind(...bindings, ...args, size + 1, offset);
+      ORDER BY t.name_norm ASC, t.id ASC LIMIT ? OFFSET ?`).bind(...bindings, ...args, size + 1, offset);
   }
   if (matches.albums && allowed(type, 'albums')) {
     queries.albums = db.prepare(`${sql}
@@ -114,9 +135,10 @@ async function matchingPage(context, opts, matches, offset, size) {
       WHERE 1 = 1${scoped} ORDER BY t.id LIMIT ? OFFSET ?`).bind(...bindings, ...args, size + 1, offset);
   }
   const { tracks = [], artists = [], albums = [] } = await readSourceRows(db, queries);
-  const state = tracks.some(t => t.source === 'youtube') && await unavailableYouTubeTrackState(context);
+  const externalSources = [...new Set(tracks.filter(t => t.source !== 'local').map(t => t.source))];
+  const unavailableMap = externalSources.length ? await resolveUnavailableStates(context, externalSources) : new Map();
   data.tracks = tracks.map(t => formatUnifiedTrack(t, t.source === 'local' ? undefined
-    : (t.source === 'youtube' && state) || { enabled: t.ext_enabled === 1, status: t.ext_status }));
+    : unavailableMap.get(t.source) || { enabled: t.ext_enabled === 1, status: t.ext_status }));
   data.artists = artists.map(formatUnifiedArtist);
   data.albums = albums.map(formatUnifiedAlbum);
   if (['tracks', 'artists', 'albums'].some(key => data[key].length > size)) data.nextCursor = offset + size;
@@ -186,29 +208,57 @@ function artistPages(links, revision, page) {
 }
 
 export async function searchCatalog(context, registry, opts) {
-  const { links, revision, matches } = await lookupCatalog(context.db, opts);
-  const { cursor, source } = opts;
+  const normalizedSource = opts.source === 'all' ? null : opts.source;
+  const normalizedOpts = normalizedSource === opts.source ? opts : { ...opts, source: normalizedSource };
+  const { links, revision, groups: groupState, matches } = await lookupCatalog(context.db, normalizedOpts);
+  const { cursor, source } = normalizedOpts;
   const page = cursor?.startsWith('ident_') ? decodeCursor(cursor.slice(6)) : null;
   if (cursor?.startsWith('ident_') && (!page || (page.offset !== null && (!Number.isSafeInteger(page.offset)
     || page.offset < 0 || page.offset > 1_000_000)) || page.provider !== null && typeof page.provider !== 'string'
     || page.provider === null && page.offset === null)) throw badCursor();
   const groups = artistPages(links, revision, page);
-  const searchContext = Object.keys(links).length && allowed(opts.type, 'artists')
+  const searchContext = Object.keys(links).length && allowed(normalizedOpts.type, 'artists')
     ? { ...context, catalogArtistLinks: links } : context;
   const size = Math.min(100, Math.max(1, Number.parseInt(opts.limit, 10) || 20));
   const registered = matches && (!cursor || page);
+  // Give every live provider a fair first-screen slice, including external
+  // single-source searches, so online results are never starved by a full D1
+  // page. D1 only takes the whole page once the provider stream is exhausted;
+  // any remaining online budget shortfall is refilled from the next D1 slice.
+  const snapshotCap = Math.max(1, Math.ceil(size / 4));
   let offset = registered ? page ? page.offset : 0 : null;
   let provider = page ? page.provider : cursor || '';
   // Skip pages containing only previously returned identities, with a hard
   // bound on provider calls even for a pathological continuation stream.
   for (let attempt = 0; ; attempt++) {
-    const reserved = offset === null ? 0 : provider === null ? size : Math.ceil(size / 2);
-    const [stored, live] = await Promise.all([
-      matchingPage(context, opts, matches, offset, reserved),
-      provider !== null && size > reserved ? registry.searchAll(registered ? { ...searchContext, catalogMatches: matches } : searchContext,
-        { ...opts, cursor: provider || null, limit: size - reserved }) : { ...empty(), nextCursor: provider },
-    ]);
+    const storedLimit = offset === null ? 0
+      : provider === null ? size : Math.min(size, snapshotCap);
+    let stored = offset === null
+      ? empty()
+      : await matchingPage(context, normalizedOpts, matches, offset, storedLimit);
+    const storedCount = Math.max(stored.tracks.length, stored.artists.length, stored.albums.length);
+    const remaining = Math.max(0, size - storedCount);
+    // Query the provider budget only after knowing how many stored rows filled
+    // this page, so an under-filled D1 bucket never wastes online quota.
+    const live = provider !== null && remaining > 0
+      ? await registry.searchAll(registered ? { ...searchContext, catalogMatches: matches } : searchContext,
+        { ...normalizedOpts, cursor: provider || null, limit: remaining })
+      : { ...empty(), nextCursor: provider };
     if (registered) await omitArchivedDuplicates(context.db, live, matches);
+    // Live providers already received their priority share. If they still
+    // return fewer rows than the remaining budget, fill the page from the next
+    // stored slice instead of showing a short first screen.
+    const liveCount = Math.max(live.tracks.length, live.artists.length, live.albums.length);
+    if (offset !== null && liveCount < remaining && stored.nextCursor !== null) {
+      const extra = await matchingPage(context, normalizedOpts, matches, stored.nextCursor, remaining - liveCount);
+      stored = {
+        ...empty(),
+        tracks: [...stored.tracks, ...extra.tracks],
+        artists: [...stored.artists, ...extra.artists],
+        albums: [...stored.albums, ...extra.albums],
+        nextCursor: extra.nextCursor,
+      };
+    }
     const data = { ...live };
     for (const key of ['tracks', 'artists', 'albums']) data[key] = [...stored[key], ...live[key]];
     // Reuse only cards hydrated from this request's D1 rows. A live remote
@@ -216,7 +266,7 @@ export async function searchCatalog(context, registry, opts) {
     const known = key => new Map([...stored[key], ...live[key].filter(item => item.source === 'local')]
       .map(item => [item.id, item]));
     const cards = { artists: known('artists'), albums: known('albums') };
-    const result = await withLinkedArtistCards(context, data, source, links, cards.artists);
+    const result = await withLinkedArtistCards(context, data, source, { links, groups: groupState }, cards.artists);
     result.artists = result.artists.filter(groups.accept);
     offset = stored.nextCursor;
     provider = live.nextCursor;
@@ -224,6 +274,6 @@ export async function searchCatalog(context, registry, opts) {
     result.nextCursor = provider === null && offset === null ? null
       : registered || state ? 'ident_' + encodeCursor({ offset, provider, ...state }) : provider;
     if (!result.nextCursor || result.artists.length || result.tracks.length || result.albums.length
-      || result.sourceWarnings.length || attempt >= 2 || !data.artists.length) return { data: result, links, cards };
+      || result.sourceWarnings.length || attempt >= 2 || !data.artists.length) return { data: result, links, groups: groupState, cards };
   }
 }

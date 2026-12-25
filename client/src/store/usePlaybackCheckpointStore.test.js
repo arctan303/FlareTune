@@ -572,10 +572,10 @@ test('a failed Android restore can recover the same revision and then preserve a
   assert.equal(detailReads, 2);
 });
 
-test('an intentional close from the previous format remains effective for an applied revision', async () => {
+test('an intentional close remains effective for an applied revision', async () => {
   const storage = createMemoryStorage();
-  storage.setItem('flaretune:checkpoint-applied:v2:accA', JSON.stringify({ revision: 49, fingerprint: '["pad",["pad"]]' }));
-  storage.setItem('flaretune:checkpoint-closed:v1:accA', '49');
+  storage.setItem('flaretune:checkpoint-applied:v3:accA', JSON.stringify({ revision: 49, fingerprint: '["pad",["pad"]]' }));
+  storage.setItem('flaretune:checkpoint-closed:v2:accA', '49');
   const webSong = { id: 'web_selection', audio_url: '/web.mp3' };
   const { player } = createMockPlayer({ currentSong: webSong, playlist: [webSong] });
   let detailReads = 0;
@@ -634,7 +634,7 @@ test('a Web tab with an older receipt protects a local choice from another tabâ€
     return store;
   };
   const first = createMockPlayer({ currentSong: android, playlist: [android, web] }).player;
-  storage.setItem('flaretune:checkpoint-applied:v1:accA', '27');
+  storage.setItem('flaretune:checkpoint-applied:v3:accA', JSON.stringify({ revision: 27, fingerprint: '["android-current",["android-current","web-selection"]]' }));
   const localTab = open(first);
   assert.equal(localTab.getState().appliedCheckpoint.revision, 27);
   const tabWithRestoredQueue = open(first);

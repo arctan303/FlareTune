@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pencil, Plus } from 'lucide-react';
-import { AI_PROTOCOLS, AI_SOURCES, effectiveAiBaseUrl } from '../../../shared/extensions/web/ai-gateway/shared/aiProtocols.js';
+import { AI_PROTOCOLS, AI_SOURCES, effectiveAiBaseUrl } from '../../../shared/aiProtocols.js';
 import { formatNumber, t } from '../i18n/index.js';
 import { instanceRequest } from '../instance/api.js';
 import { useSettingsResource } from '../hooks/useSettingsResource.js';
@@ -9,7 +9,6 @@ import SettingsSection, { SettingsListLink } from './SettingsSection.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 import SelectControl from './SelectControl.jsx';
 import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsControls.jsx';
-import { SettingsInput } from './SettingsReadOnly.jsx';
 
 const path = 'admin/ai/plans';
 const fieldLabel = value => <span className="settings-field-label">{t(value)}</span>;
@@ -48,7 +47,6 @@ export default function NativeAiSettings({ session, onManage }) {
     try {
       const result = await instanceRequest(plan ? path + '/' + encodeURIComponent(plan.id) : path, {
         method: removal ? 'DELETE' : plan ? 'PATCH' : 'POST', body: removal ? version : { ...draft, ...version },
-        csrfToken: session.csrfToken, expectedAccountId: accountId,
       });
       setData(current => ({ plans: [...current.plans.filter(item => item.id !== plan?.id), ...(!removal ? [result] : [])]
         .sort((a, b) => a.name.localeCompare(b.name) || a.model.localeCompare(b.model)) }));
@@ -92,7 +90,7 @@ export default function NativeAiSettings({ session, onManage }) {
       </div> : <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(false); }}>
         <AiPlanFields draft={editor.draft} plan={editor.plan} edit={edit} busy={busy}
           fetchModels={(body, signal) => instanceRequest(path + '/models', {
-            method: 'POST', body, signal, csrfToken: session.csrfToken, expectedAccountId: accountId,
+            method: 'POST', body, signal,
           })} />
         <SettingsActions className="settings-actions--footer">
           {editor.plan && <SettingsButton className="settings-actions__start" variant="danger" disabled={busy}
@@ -145,7 +143,7 @@ function AiPlanFields({ draft, plan, edit, busy, fetchModels }) {
   }
 
   return <>
-    <label className="block">{fieldLabel('名称')}<SettingsInput className="settings-field" value={draft.name} maxLength={80} required
+    <label className="block">{fieldLabel('名称')}<input className="settings-field" value={draft.name} maxLength={80} required
       disabled={busy} onChange={event => edit({ name: event.target.value })} /></label>
     <div className="settings-form-grid">
       <div className="min-w-0">{fieldLabel('供应商')}
@@ -162,10 +160,10 @@ function AiPlanFields({ draft, plan, edit, busy, fetchModels }) {
         </SelectControl>
       </div>
     </div>
-    <label className="block">{fieldLabel('服务地址')}<SettingsInput className="settings-field" type="url" value={draft.baseUrl}
+    <label className="block">{fieldLabel('服务地址')}<input className="settings-field" type="url" value={draft.baseUrl}
       placeholder={effectiveAiBaseUrl(draft.kind, '', draft.protocol)} required={!effectiveAiBaseUrl(draft.kind, '', draft.protocol)}
       disabled={busy} onChange={event => changeConnection({ baseUrl: event.target.value })} /></label>
-    <label className="block">{fieldLabel('API Key')}<SettingsInput className="settings-field" type="password" autoComplete="new-password"
+    <label className="block">{fieldLabel('API Key')}<input className="settings-field" type="password" autoComplete="new-password"
       value={draft.apiKey} required={keyRequired} disabled={busy}
       onChange={event => changeConnection({ apiKey: event.target.value })} /></label>
     <div className="space-y-1.5">
@@ -176,7 +174,7 @@ function AiPlanFields({ draft, plan, edit, busy, fetchModels }) {
         </SettingsButton>
       </div>
       <div className="model-input" ref={modelField}>
-        <SettingsInput id="native-ai-plan-model" className={'settings-field' + (models.length ? ' pr-11' : '')} value={draft.model}
+        <input id="native-ai-plan-model" className={'settings-field' + (models.length ? ' pr-11' : '')} value={draft.model}
           placeholder={t('获取模型后选择，或手动填写模型 ID')} maxLength={160} required disabled={busy}
           onChange={event => edit({ model: event.target.value })} />
         {!!models.length && <SelectControl aria-label={t('选择模型')} className="model-input__choices" menuAnchorRef={modelField}

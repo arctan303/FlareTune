@@ -1,6 +1,7 @@
 import { getApiBaseUrl } from './apiBase.js';
 import { authenticatedFetch } from './authenticatedFetch.js';
 import { isPlayableSong, trackToSong } from '../utils.js';
+import { stripAudioQuality } from '../../../shared/audioQuality.js';
 
 export const MAX_CHECKPOINT_QUEUE_TRACKS = 50;
 export const MAX_CHECKPOINT_POSITION_SEC = 86_400;
@@ -106,8 +107,7 @@ export async function putPlaybackCheckpoint(
   } = {},
 ) {
   const accountId = authSession?.user?.accountId || '';
-  const csrfToken = authSession?.csrfToken || '';
-  if (!authSession?.authenticated || !accountId || !csrfToken) return null;
+  if (!authSession?.authenticated || !accountId) return null;
 
   const response = await authenticatedFetch(
     `${base}/api/account/playback-checkpoint`,
@@ -120,7 +120,6 @@ export async function putPlaybackCheckpoint(
         Accept: 'application/json',
         'Content-Type': 'application/json',
         'X-Requested-With': 'FlareTune',
-        'X-CSRF-Token': csrfToken,
         'X-FlareTune-Expected-Account': accountId,
       },
       body: JSON.stringify(payload),
@@ -170,7 +169,9 @@ function playableCheckpointSong(track, unavailableSet) {
   }
   const unified = Object.hasOwn(track, 'mediaUrl');
   if (unified && (typeof track.mediaUrl !== 'string' || !track.mediaUrl.trim())) return null;
-  const song = unified ? trackToSong(track) : track;
+  const rawSong = unified ? trackToSong(track) : track;
+  const audioUrl = typeof rawSong?.audio_url === 'string' ? stripAudioQuality(rawSong.audio_url) : rawSong?.audio_url;
+  const song = audioUrl !== rawSong?.audio_url ? { ...rawSong, audio_url: audioUrl } : rawSong;
   return isPlayableSong(song) ? song : null;
 }
 

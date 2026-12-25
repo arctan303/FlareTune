@@ -367,37 +367,6 @@
 }
 
 /* ── 漫游补充流式动效与入场过渡 ── */
-@keyframes roam-loading-expand {
-  0% {
-    opacity: 0;
-    max-height: 0;
-    transform: translateY(-6px);
-  }
-  100% {
-    opacity: 1;
-    max-height: 220px;
-    transform: translateY(0);
-  }
-}
-
-.animate-roam-loading-expand {
-  animation: roam-loading-expand 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  overflow: hidden;
-}
-
-@keyframes roam-shimmer-sweep {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(100%);
-  }
-}
-
-.animate-roam-shimmer {
-  animation: roam-shimmer-sweep 1.8s ease-in-out infinite;
-}
-
 @keyframes roam-song-enter {
   0% {
     opacity: 0;

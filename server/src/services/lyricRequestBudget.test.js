@@ -5,7 +5,6 @@ import { fetchLyricsDocumentWithFallback, fetchLyricsAuditEvidenceWithFallback,
   createCachedSourceDocumentFetcher, createSingleFlightDocumentFetcher } from './lyricSourceLoader.js';
 import { listLyricsResolutionCandidates } from './lyricResolution.js';
 import { inspectLyricCandidates } from './lyricCandidateInspection.js';
-import { fetchUpgradeDocument } from './lyricAssetUpgrade.js';
 import { createLyricRequestBudget } from './lyricRequestBudget.js';
 
 const SONG = { id: 'budget-song', title: 'Song (feat. Guest)', artist: 'Artist / Singer', duration: 200.6 };
@@ -54,14 +53,6 @@ test('manual candidate inspection bounds concurrent fresh searches across eight 
     { createProviderSnapshot: loader.createCandidateInspectionSnapshot });
   assert.ok(calls.length <= 32, `${calls.length} external requests`);
   assert.ok(result.items.some(item => item.error?.code === 'search_request_budget_exceeded'));
-});
-
-test('background upgrade bounds parallel source searches while retaining reliable completed LRCLIB', async () => {
-  const { loader, calls } = fixture();
-  const result = await fetchUpgradeDocument(SONG, loader.fetchSourceDocument,
-    { enabledSources: loader.enabledSources });
-  assert.ok(calls.length <= 32, `${calls.length} external requests`);
-  assert.equal(result?.source, 'lrclib');
 });
 
 test('audit resolution shares the allowance and still captures the built-in ranked snapshot', async () => {
@@ -150,16 +141,4 @@ test('automatic source resolution retains its completed reliable candidate when 
   assert.equal(calls, 3);
   assert.equal(result.providerMeta.providerLyricId, 'first');
   assert.equal(result.lines[0].text, 'Completed reliable lyric');
-});
-
-test('background work continues the caller allowance instead of resetting the same operation', async () => {
-  const { loader, calls } = fixture();
-  const requestBudget = createLyricRequestBudget();
-  await listLyricsResolutionCandidates(SONG, { enabledSources: [SOURCES[0].id],
-    listCandidates: loader.listSourceCandidates, requestBudget });
-  assert.equal(calls.length, 12);
-  const result = await fetchUpgradeDocument(SONG, loader.fetchSourceDocument,
-    { enabledSources: loader.enabledSources, requestBudget });
-  assert.equal(result.source, 'lrclib');
-  assert.equal(calls.length, 32);
 });

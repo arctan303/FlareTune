@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, FileText, FolderPlus, Info, Languages, Monitor, MoreVertical, Pencil, Puzzle, RefreshCw, Sparkles, Star, Timer } from 'lucide-react';
+import { Check, FileText, FolderPlus, Info, Languages, MoreVertical, RefreshCw, Sparkles, Star, Timer, X } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { showToast, useUIStore } from '../store/useUIStore';
@@ -7,12 +7,9 @@ import { formatSleepTimerRemaining, SLEEP_TIMER_PRESET_MINUTES, useSleepTimerSto
 import { canReferenceAccountSong, canEditCatalogSong } from '../utils/musicSource.js';
 import { useFavoriteSongAction } from '../hooks/useFavoriteSongAction.js';
 import { usePlayerInteractionLock } from '../hooks/usePlayerAutoHide.js';
-import { usePluginMenu } from '../hooks/usePluginMenu.js';
 import { applyPublishedLyricsToPlayback } from '../hooks/useLyricsFetcher.js';
 import { beginPlayerLyricAction, loadPlayerLyricAction } from '../instance/lyrics/playerLyricActions.js';
 import { createNativeLyricsWorkspaceApi } from '../instance/lyrics/workspaceApi.js';
-import PlayerModeChoices from './PlayerModeChoices.jsx';
-import PluginActionDialog from './PluginActionDialog.jsx';
 import FloatingTrackMenu, { TrackMenuGroup } from './catalog/FloatingTrackMenu.jsx';
 import SongInfoMenuItems from './catalog/SongInfoMenuItems.jsx';
 
@@ -70,7 +67,7 @@ function PlayerLyricMenuItems({ onRefresh, onRescrape, onOpenWorkspace, pending 
     </p>
     <PlayerAction icon={Sparkles} aria-describedby={warningId}
       onClick={onRescrape}>{t('确认重新挂削')}</PlayerAction>
-    <PlayerAction buttonRef={cancelButton} onClick={() => { returnFocus.current = true; setConfirming(false); }}>{t('取消')}</PlayerAction>
+    <PlayerAction icon={X} buttonRef={cancelButton} onClick={() => { returnFocus.current = true; setConfirming(false); }}>{t('取消')}</PlayerAction>
   </>;
 
   return <>
@@ -88,7 +85,7 @@ const lyricActionErrors = {
   LYRIC_ONLINE_DISABLED: '此服务器已关闭联网查词。',
 };
 
-export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = false }) {
+export default function PlayerMoreMenu({ direction = 'up' }) {
   const [isOpen, setIsOpen] = React.useState(false);
   const [lyricAction, setLyricAction] = React.useState(null);
   const moreButtonRef = React.useRef(null);
@@ -101,10 +98,7 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
   const openAddToPlaylist = useUIStore((state) => state.openAddToPlaylist);
   const openQuickSongEdit = useUIStore((state) => state.openQuickSongEdit);
   const openLyricsWorkspace = useUIStore((state) => state.openLyricsWorkspace);
-  const playerMode = useUIStore((state) => state.playerMode);
-  const setPlayerMode = useUIStore((state) => state.setPlayerMode);
   const { isFavorite, toggleFavorite, pendingSongIds } = useFavoriteSongAction();
-  const pluginMenu = usePluginMenu('menu.player');
   usePlayerInteractionLock(isOpen);
 
   const closeMenu = React.useCallback((restoreFocus = true) => {
@@ -116,12 +110,12 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
     if (lyricAction || !currentSong?.id) return;
     const session = useUIStore.getState().authSession;
     const { playbackOwnershipGeneration, lyricsRefreshRevision, lyricsResultRef } = usePlayerStore.getState();
-    if (!session?.authenticated || session.mustChangePassword || !session.user?.accountId || !session.csrfToken) return;
+    if (!session?.authenticated || session.mustChangePassword || !session.user?.accountId) return;
     const isCurrent = () => {
       const active = useUIStore.getState().authSession;
       const player = usePlayerStore.getState();
       return active?.authenticated && !active.mustChangePassword && active.user?.accountId === session.user.accountId
-        && active.csrfToken === session.csrfToken && player.currentSong === currentSong
+        && player.currentSong === currentSong
         && player.playbackOwnershipGeneration === playbackOwnershipGeneration
         && player.lyricsRefreshRevision === lyricsRefreshRevision;
     };
@@ -179,11 +173,11 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
         </PlayerAction>
       </>}
       {currentSong?.id && <TrackMenuGroup label={t('歌曲信息')} icon={Info}>
-        <SongInfoMenuItems song={currentSong} closeMenu={closeMenu} />
-        {isAdmin && canEditCatalogSong(currentSong) &&
-          <PlayerAction icon={Pencil} onClick={() => { closeMenu(false); openQuickSongEdit(currentSong, moreButtonRef.current); }}>
-            {t('编辑歌曲信息')}
-          </PlayerAction>}
+        <SongInfoMenuItems
+          song={currentSong}
+          closeMenu={closeMenu}
+          onEditSongInfo={isAdmin && canEditCatalogSong(currentSong) ? () => openQuickSongEdit(currentSong, moreButtonRef.current) : undefined}
+        />
       </TrackMenuGroup>}
       {isAuthenticated && currentSong?.id && <TrackMenuGroup label={t('歌词工具')} icon={FileText}>
         <PlayerLyricMenuItems key={`${currentSong.id}:${playbackOwner}`}
@@ -193,16 +187,6 @@ export default function PlayerMoreMenu({ direction = 'up', showPlayerModes = fal
           onOpenWorkspace={() => { closeMenu(false); openLyricsWorkspace(currentSong); }} />
       </TrackMenuGroup>}
       <SleepTimerMenu closeMenu={closeMenu} />
-      {showPlayerModes && <TrackMenuGroup label={t('播放器形态')} icon={Monitor}>
-        <PlayerModeChoices currentMode={playerMode}
-          onSelect={(mode) => { closeMenu(); if (mode !== playerMode) setPlayerMode(mode); }} />
-      </TrackMenuGroup>}
-      {pluginMenu.entries.map(entry => <PlayerAction key={entry.pluginId + ':' + entry.id} icon={entry.icon || Puzzle}
-        onClick={() => { closeMenu(false); pluginMenu.open(entry); }}>
-        {entry.labelKey ? entry.label : t(entry.label)}
-      </PlayerAction>)}
     </FloatingTrackMenu>}
-    {pluginMenu.selection && <PluginActionDialog selection={pluginMenu.selection}
-      onClose={() => { pluginMenu.close(); moreButtonRef.current?.focus({ preventScroll: true }); }} />}
   </div>;
 }

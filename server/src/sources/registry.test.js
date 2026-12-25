@@ -81,17 +81,20 @@ test('0001_baseline.sql initializes clean schema, extensions, playlist count & p
   for (const required of [
     'ft_instance', 'instance_settings', 'extensions', 'audit_events',
     'accounts', 'account_credentials', 'account_sessions', 'account_google_links',
-    'google_oauth_states', 'subsonic_credentials', 'xiaomi_connections',
+    'google_oauth_states', 'subsonic_credentials',
     'ai_providers', 'ai_model_profiles',
-    'artists', 'albums', 'tracks', 'track_audio_properties', 'tracks_fts',
+    'artists', 'albums', 'artist_groups', 'artist_group_members', 'artist_groups_fts',
+    'tracks', 'track_audio_properties', 'tracks_fts',
     'catalog_upload_receipts',
     'member_playlists', 'member_playlist_items', 'member_library_refs',
     'member_play_events', 'member_track_plays', 'member_play_receipt_counts',
-    'member_play_event_ranges', 'lyric_records',
+    'lyric_records',
   ]) {
     assert.ok(tables.includes(required), `Missing table ${required}`);
   }
-  assert.equal(tables.includes('account_track_registrations'), false);
+  for (const retired of ['account_track_registrations', 'xiaomi_connections', 'offline_device_proofs', 'member_play_event_ranges']) {
+    assert.equal(tables.includes(retired), false, `Retired table ${retired} must not be in baseline`);
+  }
   const trackColumns = db.sqlite.prepare('PRAGMA table_info(tracks)').all().map(row => row.name);
   assert.ok(trackColumns.includes('cataloged_at'));
   assert.ok(trackColumns.includes('source_verified_at'));
@@ -300,4 +303,154 @@ test('combined search returns every result exactly once as sources exhaust at di
     assert.deepEqual(ids.sort(), ['l1', 'l2', 'y1', 'y2', 'y3']);
     assert.equal(calls.filter(([id, cursor]) => id === 'local' && cursor === null).length, 1);
   }
+});
+
+test('SourceRegistry multi-source contract helpers: metadata defaults, resolveById, isColdExternalTrackId, availability & readiness', async () => {
+  const { createYouTubeSourceProvider } = await import('./youtube/index.js');
+  const registry = new SourceRegistry();
+
+  const localProvider = {
+    id: 'local',
+    alwaysEnabled: true,
+    getStatus: async () => ({ enabled: true, status: 'ready' }),
+    search: async () => ({ tracks: [] }),
+    getTrack: async () => null,
+    streamMedia: async () => new Response(null, { status: 200 }),
+  };
+
+  const ytProvider = createYouTubeSourceProvider();
+
+  let mockStatus = { enabled: true, status: 'ready' };
+  let mockUnavailable = undefined;
+  const mockSrcProvider = {
+    id: 'mocksrc',
+    alwaysEnabled: false,
+    getStatus: async () => mockStatus,
+    getUnavailableTrackState: async () => mockUnavailable,
+    search: async () => ({ tracks: [] }),
+    getTrack: async () => null,
+    streamMedia: async () => new Response(null, { status: 200 }),
+  };
+
+  let frozenStatus = { enabled: false, status: 'disabled' };
+  const frozenMinimalProvider = Object.freeze({
+    id: 'frozensrc',
+    getStatus: async () => frozenStatus,
+    search: async () => ({ tracks: [] }),
+    getTrack: async () => null,
+    streamMedia: async () => new Response(null, { status: 200 }),
+  });
+
+  registry
+    .register(localProvider)
+    .register(ytProvider)
+    .register(mockSrcProvider)
+    .register(frozenMinimalProvider);
+
+  // Normalized metadata defaults (extensible providers populated; frozen provider accepted safely)
+  assert.equal(localProvider.isExternal, false);
+  assert.equal(localProvider.displayName, 'local');
+  assert.deepEqual(localProvider.idPrefixes, { track: 'trk_loc_', artist: 'art_loc_', album: 'alb_loc_' });
+
+  assert.equal(mockSrcProvider.isExternal, true);
+  assert.equal(mockSrcProvider.displayName, 'mocksrc');
+  assert.deepEqual(mockSrcProvider.idPrefixes, { track: 'trk_mocksrc_', artist: 'art_mocksrc_', album: 'alb_mocksrc_' });
+
+  assert.deepEqual(registry.validSourceIds(), ['local', 'youtube', 'mocksrc', 'frozensrc']);
+  assert.deepEqual(registry.externalProviders().map((p) => p.id), ['youtube', 'mocksrc', 'frozensrc']);
+
+  // resolveById across youtube (custom parseId), mocksrc (default prefixes), and local (trk_loc_*)
+  assert.deepEqual(registry.resolveById('trk_youtube_dQw4w9WgXcQ', 'track'), { provider: ytProvider, sourceId: 'dQw4w9WgXcQ' });
+  assert.deepEqual(registry.resolveById('art_youtube_UC1234567890abcdef', 'artist'), { provider: ytProvider, sourceId: 'UC1234567890abcdef' });
+  assert.deepEqual(registry.resolveById('alb_youtube_MPREb_1234567890', 'album'), { provider: ytProvider, sourceId: 'MPREb_1234567890' });
+  assert.equal(registry.resolveById('trk_youtube_bad', 'track'), null);
+  assert.equal(registry.resolveById('art_youtube_bad', 'artist'), null);
+  assert.equal(registry.resolveById('alb_youtube_bad', 'album'), null);
+
+  assert.deepEqual(registry.resolveById('trk_mocksrc_song42', 'track'), { provider: mockSrcProvider, sourceId: 'song42' });
+  assert.deepEqual(registry.resolveById('art_mocksrc_a9', 'artists'), { provider: mockSrcProvider, sourceId: 'a9' });
+  assert.deepEqual(registry.resolveById('alb_mocksrc_b9', 'albums'), { provider: mockSrcProvider, sourceId: 'b9' });
+  assert.deepEqual(registry.resolveById('trk_frozensrc_f1', 'tracks'), { provider: frozenMinimalProvider, sourceId: 'f1' });
+
+  // 11-char local ID must resolve to local, never hijacked by YouTube's 11-char videoId rule
+  assert.deepEqual(registry.resolveById('trk_loc_abc', 'track'), { provider: localProvider, sourceId: 'abc' });
+  assert.deepEqual(registry.resolveById('art_loc_123', 'artist'), { provider: localProvider, sourceId: '123' });
+  assert.deepEqual(registry.resolveById('alb_loc_456', 'album'), { provider: localProvider, sourceId: '456' });
+
+  assert.equal(registry.resolveById('trk_unknown_1', 'track'), null);
+  assert.equal(registry.resolveById('trk_mocksrc_', 'track'), null);
+  assert.equal(registry.resolveById('trk_mocksrc_song42', 'playlist'), null);
+  assert.equal(registry.resolveById(null, 'track'), null);
+
+  // isColdExternalTrackId
+  assert.equal(registry.isColdExternalTrackId('trk_youtube_dQw4w9WgXcQ'), true);
+  assert.equal(registry.isColdExternalTrackId('trk_mocksrc_song42'), true);
+  assert.equal(registry.isColdExternalTrackId('trk_frozensrc_f1'), true);
+  assert.equal(registry.isColdExternalTrackId('trk_loc_abc'), false);
+  assert.equal(registry.isColdExternalTrackId('trk_youtube_bad'), false);
+  assert.equal(registry.isColdExternalTrackId('trk_unknown_1'), false);
+  assert.equal(registry.isColdExternalTrackId('art_mocksrc_a9'), false);
+
+  // resolveUnavailableStates & readyExternalSources with multi-source registry
+  const multi = new SourceRegistry();
+  let ytStatus = { enabled: true, status: 'ready', connected: false };
+  let ytUnavailable = { status: 'temporarily_unavailable', reason: 'YOUTUBE_NOT_CONNECTED' };
+  multi
+    .register(localProvider)
+    .register({
+      id: 'youtube',
+      isExternal: true,
+      getStatus: async () => ytStatus,
+      getUnavailableTrackState: async () => ytUnavailable,
+      search: async () => ({ tracks: [] }),
+      getTrack: async () => null,
+      streamMedia: async () => new Response(null, { status: 200 }),
+    })
+    .register(mockSrcProvider)
+    .register(frozenMinimalProvider);
+
+  // mocksrc is ready/available; youtube is not connected; frozensrc is disabled (falls back to getStatus)
+  const unavailableMap = await multi.resolveUnavailableStates({}, ['local', 'youtube', 'mocksrc', 'frozensrc', 'unknown']);
+  assert.equal(unavailableMap.has('local'), false);
+  assert.equal(unavailableMap.has('mocksrc'), false);
+  assert.equal(unavailableMap.has('unknown'), false);
+  assert.deepEqual(unavailableMap.get('youtube'), { status: 'temporarily_unavailable', reason: 'YOUTUBE_NOT_CONNECTED' });
+  assert.equal(unavailableMap.get('frozensrc')?.status, 'source_disabled');
+
+  assert.deepEqual(await multi.readyExternalSources({}), ['mocksrc']);
+
+  // Transition youtube to connected & frozensrc to ready, mocksrc to auth_expired
+  ytStatus = { enabled: true, status: 'ready', connected: true };
+  ytUnavailable = undefined;
+  mockStatus = { enabled: true, status: 'auth_expired' };
+  mockUnavailable = { status: 'auth_expired', reason: 'SOURCE_AUTH_EXPIRED' };
+  frozenStatus = { enabled: true, status: 'ready' };
+
+  const updatedUnavailable = await multi.resolveUnavailableStates({}, new Set(['youtube', 'mocksrc', 'frozensrc']));
+  assert.equal(updatedUnavailable.size, 1);
+  assert.deepEqual(updatedUnavailable.get('mocksrc'), { status: 'auth_expired', reason: 'SOURCE_AUTH_EXPIRED' });
+  assert.deepEqual(await multi.readyExternalSources({}), ['youtube', 'frozensrc']);
+});
+
+test('SourceRegistry.searchAll rebalances all-source budgets and gives a single-source query its full page quota', async (t) => {
+  const db = createMemoryD1(t);
+  const calls = [];
+  const make = id => ({
+    id,
+    alwaysEnabled: id === 'local',
+    getStatus: async () => ({ enabled: true, status: 'ready', connected: true }),
+    async search(_ctx, opts) { calls.push([id, opts.limit, opts.source]); return { tracks: [], artists: [], albums: [], nextCursor: null }; },
+    getTrack: async () => null,
+    streamMedia: async () => new Response(null, { status: 200 }),
+  });
+  const registry = new SourceRegistry().register(make('local')).register(make('youtube')).register(make('kugou'));
+  await registry.setExtensionState(db, 'youtube', { enabled: true, status: 'ready' });
+  await registry.setExtensionState(db, 'kugou', { enabled: true, status: 'ready', kind: 'source' });
+
+  await registry.searchAll({ db }, { query: 'sakura', type: 'tracks', limit: 15 });
+  assert.deepEqual(calls.map(([id, limit]) => [id, limit]), [['local', 5], ['youtube', 5], ['kugou', 5]]);
+
+  calls.length = 0;
+  await registry.searchAll({ db }, { query: 'sakura', type: 'tracks', source: 'youtube', limit: 20 });
+  assert.deepEqual(calls.map(([id, limit]) => [id, limit]), [['youtube', 20]]);
 });

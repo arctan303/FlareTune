@@ -7,16 +7,15 @@ import { resolveCoverUrl } from '../utils.js';
 import { entityName, identitySummary, sourceLabel } from '../utils/catalogIdentity.js';
 import PrivateCoverImage from './PrivateCoverImage.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
-import { SettingsInput } from './SettingsReadOnly.jsx';
 import SelectControl from './SelectControl.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 
-export function CatalogIdentity({ item, kind, compact = false, disambiguate = false }) {
+export function CatalogIdentity({ item, kind, compact = false, disambiguate = false, shortSource = false }) {
   const artist = kind === 'artists';
   const Placeholder = artist ? UserRound : Disc3;
-  const cover = item.photoUrl || item.coverUrl;
+  const cover = item.coverUrl;
   const shape = (compact ? 'h-8 w-8' : 'h-10 w-10') + ' shrink-0 object-cover ' + (artist ? 'rounded-full' : 'rounded-lg');
-  const summary = identitySummary(item, { disambiguate });
+  const summary = identitySummary(item, { disambiguate, shortSource });
   return <>
     {cover ? <PrivateCoverImage alt="" src={resolveCoverUrl(cover)} className={shape} /> :
       <span className={shape + ' grid place-items-center bg-[var(--surface)] text-[var(--muted)]'}>
@@ -32,14 +31,23 @@ export function CatalogIdentity({ item, kind, compact = false, disambiguate = fa
 
 const pageSize = 40;
 
-export default function CatalogEntityList({ kind, fixedSource = '', initialQuery = '', revision, onCreate, onSelect, excluded = [], liveSearch = false, quickCreate = false }) {
+export default function CatalogEntityList({ kind, fixedSource = '', sources = null, initialQuery = '', revision, onCreate, onSelect, excluded = [], liveSearch = false, quickCreate = false, artistId = '', allowAllAlbums = false, onManageAlbums = null }) {
   const [query, setQuery] = React.useState(initialQuery);
   const [page, setPage] = React.useState({ q: initialQuery, source: fixedSource, offset: 0 });
+  const [allAlbums, setAllAlbums] = React.useState(false);
   const [creatingQuick, setCreatingQuick] = React.useState(false);
   const [inlineCreateOpen, setInlineCreateOpen] = React.useState(false);
   const [inlineCreateName, setInlineCreateName] = React.useState('');
   const [createError, setCreateError] = React.useState('');
-  const load = React.useCallback(signal => listCatalogEntities(kind, { ...page, limit: pageSize, signal }), [kind, page, revision]);
+  const previousArtistId = React.useRef(artistId);
+  React.useEffect(() => {
+    if (previousArtistId.current === artistId) return;
+    previousArtistId.current = artistId;
+    setAllAlbums(false);
+    setPage(previous => previous.offset === 0 ? previous : { ...previous, offset: 0 });
+  }, [artistId]);
+  const scopedArtistId = kind === 'albums' && artistId && !(allowAllAlbums && allAlbums) ? artistId : '';
+  const load = React.useCallback(signal => listCatalogEntities(kind, { ...page, artistId: scopedArtistId, limit: pageSize, signal }), [kind, page, revision, scopedArtistId]);
   const { data, error, loading, refresh } = useSettingsResource(load);
   const items = data?.[kind] ?? [];
 
@@ -69,7 +77,10 @@ export default function CatalogEntityList({ kind, fixedSource = '', initialQuery
     setCreatingQuick(true);
     setCreateError('');
     try {
-      const payload = kind === 'artists' ? { name: clean } : { title: clean };
+      const payload = kind === 'artists' ? { name: clean } : {
+        title: clean,
+        ...(artistId ? { artistId } : {}),
+      };
       const created = await createCatalogEntity(kind, payload);
       window.dispatchEvent(new CustomEvent('flaretune:catalog-song-updated', { detail: { identityChanged: false } }));
       setInlineCreateOpen(false);
@@ -81,6 +92,16 @@ export default function CatalogEntityList({ kind, fixedSource = '', initialQuery
       setCreatingQuick(false);
     }
   }
+  const sourceOptions = React.useMemo(() => {
+    const seen = new Set(Array.isArray(sources) && sources.length ? sources : ['local']);
+    if (!Array.isArray(sources) || !sources.length) {
+      for (const item of items) {
+        if (item?.source) seen.add(item.source);
+      }
+      if (page.source) seen.add(page.source);
+    }
+    return [...seen].sort((a, b) => (a === 'local' ? -1 : b === 'local' ? 1 : a.localeCompare(b)));
+  }, [sources, items, page.source]);
   const nameCounts = React.useMemo(() => {
     const counts = new Map();
     for (const item of items) {
@@ -96,32 +117,42 @@ export default function CatalogEntityList({ kind, fixedSource = '', initialQuery
   };
   const searchLabel = kind === 'artists' ? t('搜索歌手') : t('搜索专辑');
   const previous = Math.max(0, page.offset - pageSize);
+  const createLabel = kind === 'artists' ? t('新建本地歌手') : artistId ? t('在此歌手下新建专辑') : t('新建本地专辑');
+  const scopedCreateLabel = kind === 'artists'
+    ? t('新建本地歌手')
+    : artistId ? t('在此歌手下新建专辑') : t('新建本地专辑');
   return <div className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center gap-2">
       <form onSubmit={search} className="flex min-w-0 flex-1 basis-52 items-center gap-2">
-        <SettingsInput type="search" className="settings-field min-w-0 flex-1" value={query} maxLength={256}
-          aria-label={searchLabel} placeholder={searchLabel} allowInReadOnly onChange={event => setQuery(event.target.value)} />
+        <input type="search" className="settings-field min-w-0 flex-1" value={query} maxLength={256}
+          aria-label={searchLabel} placeholder={searchLabel} onChange={event => setQuery(event.target.value)} />
         <SettingsButton type="submit" aria-label={t('搜索')} title={t('搜索')}><Search size={16} /></SettingsButton>
       </form>
       {!fixedSource && <SelectControl className="settings-field w-auto max-w-full" aria-label={t('曲库源')}
         value={page.source} onChange={event => setPage({ ...page, source: event.target.value, offset: 0 })}>
         <option value="">{t('全部来源')}</option>
-        {['local', 'youtube'].map(id => <option value={id} key={id}>{sourceLabel(id)}</option>)}
+        {sourceOptions.map(id => <option value={id} key={id}>{sourceLabel(id)}</option>)}
       </SelectControl>}
+      {kind === 'albums' && artistId && allowAllAlbums && (
+        <SettingsButton type="button" aria-pressed={allAlbums} variant={allAlbums ? 'primary' : 'secondary'}
+          onClick={() => { setAllAlbums(value => !value); setPage(previous => ({ ...previous, offset: 0 })); }}>
+          {t('切换全部专辑')}
+        </SettingsButton>
+      )}
       {!quickCreate && onCreate && (!page.source || page.source === 'all' || page.source === 'local') &&
-        <SettingsButton readOnlyAction onClick={() => onCreate(query.trim())}>
-        {kind === 'artists' ? t('新建本地歌手') : t('新建本地专辑')}
+        <SettingsButton onClick={() => onCreate(query.trim())}>
+        {scopedCreateLabel}
       </SettingsButton>}
       {quickCreate && !trimmedQuery && !inlineCreateOpen && (
-        <SettingsButton readOnlyAction onClick={() => { setInlineCreateOpen(true); setInlineCreateName(''); setCreateError(''); }}>
-          {kind === 'artists' ? t('新建本地歌手') : t('新建本地专辑')}
+        <SettingsButton onClick={() => { setInlineCreateOpen(true); setInlineCreateName(''); setCreateError(''); }}>
+          {createLabel}
         </SettingsButton>
       )}
     </div>
     {quickCreate && inlineCreateOpen && !trimmedQuery && (
       <form onSubmit={event => { event.preventDefault(); event.stopPropagation(); void handleQuickCreate(inlineCreateName); }}
         className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5">
-        <SettingsInput className="settings-field min-w-0 flex-1" autoFocus maxLength={256}
+        <input className="settings-field min-w-0 flex-1" autoFocus maxLength={256}
           aria-label={kind === 'artists' ? t('歌手名称') : t('专辑名称')}
           placeholder={kind === 'artists' ? t('歌手名称') : t('专辑名称')}
           value={inlineCreateName} disabled={creatingQuick}
@@ -142,7 +173,8 @@ export default function CatalogEntityList({ kind, fixedSource = '', initialQuery
         <span className="min-w-0 flex-1 break-words">
           {kind === 'artists'
             ? t('新建本地歌手“{p0}”并选用', { p0: trimmedQuery })
-            : t('新建本地专辑“{p0}”并选用', { p0: trimmedQuery })}
+            : artistId ? t('在此歌手下新建专辑“{p0}”并选用', { p0: trimmedQuery })
+              : t('新建本地专辑“{p0}”并选用', { p0: trimmedQuery })}
         </span>
       </button>
     )}
@@ -160,12 +192,17 @@ export default function CatalogEntityList({ kind, fixedSource = '', initialQuery
     <div className="divide-y divide-[var(--line)]" aria-busy={loading}>
       {items.map(item => {
         const key = `${entityName(item).toLowerCase()}\u0000${item.source || ''}`;
-        return <button type="button" key={item.id} disabled={excluded.includes(item.id)}
-          onClick={() => onSelect(item)} title={item.id}
-          className="flex w-full min-w-0 items-center gap-3 rounded-lg px-2 py-3 hover:bg-[var(--surface)] focus-visible:outline-[var(--accent)] disabled:opacity-50">
-          <CatalogIdentity item={item} kind={kind} disambiguate={(nameCounts.get(key) || 0) > 1} />
-          <ChevronRight size={16} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
-        </button>;
+        const manageAlbums = kind === 'artists' && onManageAlbums;
+        return <div key={item.id} className="flex min-w-0 items-center gap-1">
+          <button type="button" disabled={excluded.includes(item.id)}
+            onClick={() => onSelect(item)} title={item.id}
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-3 hover:bg-[var(--surface)] focus-visible:outline-[var(--accent)] disabled:opacity-50">
+            <CatalogIdentity item={item} kind={kind} disambiguate={(nameCounts.get(key) || 0) > 1} shortSource />
+            <ChevronRight size={16} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
+          </button>
+          {manageAlbums && <SettingsButton variant="quiet"
+            onClick={() => onManageAlbums(item)}>{t('管理专辑')}</SettingsButton>}
+        </div>;
       })}
     </div>
     {(page.offset > 0 || data?.nextOffset != null) && <SettingsActions>

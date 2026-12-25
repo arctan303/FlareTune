@@ -66,17 +66,13 @@ test('classic lyrics tool wrapper stops event propagation so tool clicks do not 
   assert.match(source, /handleVolumeButtonClick\s*=\s*React\.useCallback\(\(e\)\s*=>\s*\{[\s\S]*?e\?\.stopPropagation\?\.?\(\);/);
 });
 
-test('classic lyrics mounts InterludeHost in-place exclusively while other lyric components stay untouched', () => {
+test('classic lyrics mounts InterludeHost in-place while the compact player bar stays untouched', () => {
   // 1. 传统播放器引入了 InterludeHost 原地包裹组件
   assert.match(source, /import InterludeHost from '\.\/lyrics\/InterludeHost'/);
   assert.match(source, /<InterludeHost[\s\S]*?isUserScrolling=\{isUserScrolling\}/);
   assert.match(source, /<InterludeHost[\s\S]*?syncMode=\{lyricSyncMode\}/);
 
-  // 2. 沉浸式全屏单行播放器保持纯净，绝不引入 InterludeHost 或 InterludeDots
-  const immersiveSource = readFileSync(new URL('./fullscreen/ImmersiveLyrics.jsx', import.meta.url), 'utf8');
-  assert.doesNotMatch(immersiveSource, /InterludeHost|InterludeDots/);
-
-  // 3. 底部播放栏保持纯净，绝不引入 InterludeHost 或 InterludeDots
+  // 2. 底部播放栏保持纯净，绝不引入 InterludeHost 或 InterludeDots
   const playerBarSource = readFileSync(new URL('./PlayerBar.jsx', import.meta.url), 'utf8');
   assert.doesNotMatch(playerBarSource, /InterludeHost|InterludeDots/);
 });

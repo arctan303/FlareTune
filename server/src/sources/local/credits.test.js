@@ -86,3 +86,34 @@ test('resolveCatalogCredits respects DB exact matches, aliases, whitelisted band
     0,
   );
 });
+
+test('album tags fall back to the primary artist and reuse one matching local album', async (t) => {
+  const { db, admin } = await freshApi(t);
+  const local = new LocalSourceProvider();
+
+  // A whitespace-only album artist tag falls back to the primary performer.
+  const fallback = (await local.createTrackIdempotent({ db },
+    { title: 'Fallback', artist: '周杰伦', album: '范特西', albumArtist: '   ', year: 2001 })).track;
+  const album = db.sqlite.prepare('SELECT artist_id, artist_display, year FROM albums WHERE id = ?')
+    .get(fallback.albumId);
+  assert.equal(album.artist_id, fallback.artistId);
+  assert.equal(album.artist_display, '周杰伦');
+  assert.equal(album.year, 2001);
+
+  // A single pre-existing manual album is reused instead of split in two.
+  const manual = await admin('admin/catalog/albums', 'POST', { title: '七里香', artistId: fallback.artistId }, 201);
+  const reused = (await local.createTrackIdempotent({ db },
+    { title: 'Reused', artist: '周杰伦', album: '七里香' })).track;
+  assert.equal(reused.albumId, manual.id);
+  assert.equal(db.sqlite.prepare(`SELECT COUNT(*) AS n FROM albums WHERE source = 'local'
+    AND title_norm = (SELECT title_norm FROM albums WHERE id = ?)`).get(manual.id).n, 1);
+
+  // With two same-named local albums under one artist, the deterministic
+  // identity still applies instead of silently picking either manual entry.
+  await admin('admin/catalog/albums', 'POST', { title: '七里香', artistId: fallback.artistId }, 201);
+  const ambiguous = (await local.createTrackIdempotent({ db },
+    { title: 'Ambiguous', artist: '周杰伦', album: '七里香' })).track;
+  assert.notEqual(ambiguous.albumId, manual.id);
+  assert.match(ambiguous.albumId, /^alb_loc_/);
+  assert.deepEqual(db.sqlite.prepare('PRAGMA foreign_key_check').all(), []);
+});

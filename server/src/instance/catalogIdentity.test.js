@@ -39,8 +39,10 @@ test('catalog editing keeps identity, ordered collaborators, explicit edition, c
   const duet = await add({ title: '合唱', artistIds: [c.id, a.id], albumArtistId: a.id, album: '七里香', year: 2004 });
   const second = await add({ title: '另一版', artist: '周杰伦', album: '七里香', year: 2024 });
   assert.equal(first.albumId, duet.albumId);
-  assert.notEqual(first.albumId, second.albumId);
-  assert.equal((await add({ title: '年份不明', artist: '周杰伦', album: '七里香' })).albumId, null);
+  assert.equal(first.albumId, second.albumId);
+  assert.equal((await add({ title: '年份不明', artist: '周杰伦', album: '七里香' })).albumId, first.albumId);
+  const manual = await admin(albums, 'POST', { title: '七里香 别版', artistId: a.id, year: 2024 }, 201);
+  assert.notEqual(manual.id, first.albumId);
   const release = await admin(albums + '/' + first.albumId);
   await pin(member, release);
   await admin(albums + '/' + first.albumId, 'PATCH', { expectedUpdatedAt: release.updatedAt, displayName: '七里香 2004' });
@@ -56,10 +58,10 @@ test('catalog editing keeps identity, ordered collaborators, explicit edition, c
   assert.equal((await member('artists/' + a.id)).tracks.some(track => track.id === duet.id), false);
   await admin(songs + duet.id, 'PUT', { expectedUpdatedAt: before.updatedAt, artistIds: [a.id] }, 409);
   await admin(songs + duet.id, 'PUT', { expectedUpdatedAt: after.updatedAt, artistIds: [c.id, c.id] }, 400);
-  const edited = await admin(songs + first.id, 'PUT', { expectedUpdatedAt: first.updatedAt, albumId: second.albumId });
+  const edited = await admin(songs + first.id, 'PUT', { expectedUpdatedAt: first.updatedAt, albumId: manual.id });
   assert.equal(edited.coverUrl, first.coverUrl);
   assert.equal(edited.title, '七里香');
-  assert.equal(edited.albumId, second.albumId);
+  assert.equal(edited.albumId, manual.id);
   const cleared = await admin(songs + first.id, 'PUT', { expectedUpdatedAt: edited.updatedAt, albumId: null });
   assert.equal(cleared.albumId, null);
   assert.equal(cleared.album, '');
@@ -72,29 +74,30 @@ test('catalog editing keeps identity, ordered collaborators, explicit edition, c
   assert.deepEqual(db.sqlite.prepare('PRAGMA foreign_key_check').all(), []);
 });
 
-test('edition matching survives unknown years, later corrections, same-year duplicates and concurrent imports', async t => {
+test('local albums classify deterministically by title and album artist across years and collaborators', async t => {
   const { db, admin } = await freshApi(t);
   const provider = new LocalSourceProvider();
-  const add = async (title, year) => (await provider.createTrackIdempotent({ db },
-    { title, artist: 'Person', album: 'Edition', year })).track;
-  const unknown = await add('Old tags');
-  const a = await add('Early', 1999);
-  const b = await add('Later', 2024);
-  assert.equal(new Set([unknown.albumId, a.albumId, b.albumId]).size, 3);
-  assert.equal((await add('Same edition', 1999)).albumId, a.albumId);
-  assert.equal((await add('No evidence')).albumId, null);
-  const info = await admin(albums + '/' + a.albumId);
-  await admin(albums + '/' + a.albumId, 'PATCH', { expectedUpdatedAt: info.updatedAt, year: 2000 });
-  const [first, second] = await Promise.all([add('Original A', 1999), add('Original B', 1999)]);
+  const add = async payload => (await provider.createTrackIdempotent({ db }, payload)).track;
+  const person = await admin(people, 'POST', { name: 'Person' }, 201);
+  const guest = await admin(people, 'POST', { name: 'Guest' }, 201);
+  const unknown = await add({ title: 'Old tags', artist: 'Person', album: 'Edition' });
+  const first = await add({ title: 'Early', artist: 'Person', album: 'Edition', year: 1999 });
+  const later = await add({ title: 'Later', artist: 'Person', album: 'Edition', year: 2024 });
+  const duet = await add({ title: 'Duet', artistIds: [guest.id, person.id], albumArtistId: person.id, album: 'Edition' });
   assert.ok(first.albumId);
-  assert.notEqual(first.albumId, a.albumId);
-  assert.equal(first.albumId, second.albumId);
-  assert.equal((await add('Corrected year', 2000)).albumId, a.albumId);
-  assert.equal((await admin(songs + a.id)).albumId, a.albumId);
-  const changed = await provider.updateTrack({ db }, unknown.id, { year: 1999 });
-  assert.equal(changed.albumId, first.albumId);
-  await admin(albums, 'POST', { title: 'Edition', artistId: a.artistId, year: 1999 }, 201);
-  assert.equal((await add('Two possible editions', 1999)).albumId, null);
+  assert.equal(unknown.albumId, first.albumId);
+  assert.equal(later.albumId, first.albumId);
+  assert.equal(duet.albumId, first.albumId);
+  assert.equal(new Set([unknown.albumId, first.albumId, later.albumId, duet.albumId]).size, 1);
+  const otherArtist = await add({ title: 'Another release', artist: 'Someone Else', album: 'Edition' });
+  assert.ok(otherArtist.albumId);
+  assert.notEqual(otherArtist.albumId, first.albumId);
+  const otherAlbumArtist = await add({ title: 'Split billing', artist: 'Person', albumArtistId: guest.id, album: 'Edition' });
+  assert.ok(otherAlbumArtist.albumId);
+  assert.notEqual(otherAlbumArtist.albumId, first.albumId);
+  const manual = await admin(albums, 'POST', { title: 'Edition', artistId: person.id, year: 1999 }, 201);
+  assert.notEqual(manual.id, first.albumId);
+  assert.equal((await add({ title: 'After manual entry', artist: 'Person', album: 'Edition' })).albumId, first.albumId);
   assert.deepEqual(db.sqlite.prepare('PRAGMA foreign_key_check').all(), []);
 });
 
@@ -105,16 +108,29 @@ test('partial artist queries carry one canonical hit across pages and do not los
   const others = [await create('Jay Chen'), await create('Jay Chinese')];
   for (let i = 0; i < 8; i++) others.push(await create('Jay Concert ' + i));
   const unrelated = await create('Jay Wong');
-  const join = (id, target, revision) => member('artists/links', 'PUT', {
-    artistId: id, canonicalArtistId: target, expectedRevision: revision,
-  });
+  let joinedGroupId = null;
+  const join = async (id, target, revision) => {
+    if (target === null) {
+      return member(`artist-groups/${joinedGroupId}/members/${id}`, 'DELETE', { expectedRevision: revision });
+    }
+    if (joinedGroupId) {
+      return member(`artist-groups/${joinedGroupId}/members`, 'POST', { expectedRevision: revision, artistId: id }, 201);
+    }
+    const created = await member('artist-groups', 'POST', {
+      expectedRevision: revision, memberIds: [target, id],
+    }, 201);
+    joinedGroupId = created.group.id;
+    return created;
+  };
   for (const [i, other] of others.entries()) await join(other.id, main.id, i);
   const get = (cursor, source, status = 200) => member('tracks/search?' + new URLSearchParams({
     q: 'Jay', type: 'artists', limit: 1, ...(source && { source }), ...(cursor && { cursor }),
   }), 'GET', undefined, status);
   for (const source of [null, 'local']) {
     const first = await get(null, source);
-    assert.equal(first.artists[0].canonicalArtistId, main.id);
+    const groupId = first.artists[0].canonicalArtistId;
+    assert.match(groupId, /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
+    if (!source) assert.equal(first.artists[0].id, groupId);
     assert.ok(first.nextCursor);
     const next = await get(first.nextCursor, source);
     assert.deepEqual(next.artists.map(a => a.id), [unrelated.id]);
@@ -124,6 +140,27 @@ test('partial artist queries carry one canonical hit across pages and do not los
   await join(others[0].id, null, others.length);
   await get(old.nextCursor, null, 409);
   assert.equal((await get(null)).artists[0].id, others[0].id);
+});
+
+test('renamed artist group custom names are searchable by prefix and substring', async t => {
+  const { admin, member } = await freshApi(t);
+  const a = await admin(people, 'POST', { name: 'Alpha Member' }, 201);
+  const b = await admin(people, 'POST', { name: 'Beta Member' }, 201);
+  const created = await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [a.id, b.id], name: '原始组合名',
+  }, 201);
+  const groupId = created.group.id;
+  const renamed = await member(`artist-groups/${groupId}`, 'PATCH', {
+    expectedRevision: 1, name: 'Phoenix 星尘乐队',
+  });
+  assert.equal(renamed.revision, 2);
+  const search = async q => (await member('tracks/search?' + new URLSearchParams({ q, type: 'artists' }))).artists;
+  const prefix = await search('Pho');
+  assert.ok(prefix.some(artist => artist.id === groupId && artist.name === 'Phoenix 星尘乐队'), JSON.stringify(prefix));
+  const substring = await search('乐队');
+  assert.ok(substring.some(artist => artist.id === groupId && artist.name === 'Phoenix 星尘乐队'), JSON.stringify(substring));
+  const old = await search('原始组合名');
+  assert.ok(!old.some(artist => artist.id === groupId), 'renamed group should not match the old name');
 });
 
 test('exact matches page by kind without an identity cut-off or duplicates from FTS', async t => {
@@ -168,9 +205,9 @@ test('exact matches page by kind without an identity cut-off or duplicates from 
   check(mixed.albums, 128);
   assert.deepEqual(mixed.tracks, [track.id]);
 
-  await member('artists/links', 'PUT', {
-    artistId: 'art_loc_person1', canonicalArtistId: person.id, expectedRevision: 0,
-  });
+  await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [person.id, 'art_loc_person1'],
+  }, 201);
   const scoped = await all('all', 'local');
   check(scoped.artists, 128);
   assert.ok(scoped.artists.includes(person.id));
@@ -192,13 +229,17 @@ test('alias search pages are read-only, group pins are reversible per account an
   }
   for (const p of [b, d, c]) await pin(admin, p);
   for (const p of [c, a]) await pin(member, p);
-  const merge = (id, primary, version) => member('artists/links', 'PUT',
-    { artistId: id, canonicalArtistId: primary, expectedRevision: version });
-  await merge(b.id, c.id, 0);
-  await merge(c.id, a.id, 1);
+  const created = await member('artist-groups', 'POST', {
+    expectedRevision: 0, memberIds: [a.id, b.id],
+  }, 201);
+  await member(`artist-groups/${created.group.id}/members`, 'POST', { expectedRevision: 1, artistId: c.id }, 201);
+  const merge = (id, primary, version) => primary === null
+    ? member(`artist-groups/${created.group.id}/members/${id}`, 'DELETE', { expectedRevision: version })
+    : Promise.reject(new Error('only unlink is used'));
   const old = await member('artists/' + b.id);
   assert.equal(old.id, b.id);
-  assert.equal(old.canonicalArtistId, a.id);
+  const groupId = old.canonicalArtistId;
+  assert.match(groupId, /^art_grp_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
   assert.equal(old.name, a.name);
   assert.equal(old.tracks.length, 9);
   const initialWrites = db.sqlite.prepare('SELECT total_changes() AS n').get().n;
@@ -216,21 +257,24 @@ test('alias search pages are read-only, group pins are reversible per account an
       cursor = result.nextCursor;
       assert.ok(++pages <= 8);
     } while (cursor);
-    assert.deepEqual(found, [a.id], q);
+    assert.deepEqual(found, [groupId], q);
     assert.deepEqual(tracks.sort(), [...expected].sort(), q);
   }
   assert.equal(db.sqlite.prepare('SELECT total_changes() AS n').get().n, initialWrites);
   const pins = async user => (await user('account/library')).items.filter(i => i.kind === 'artist').map(i => i.id);
-  assert.deepEqual(await pins(admin), [a.id, d.id]);
-  assert.deepEqual(await pins(member), [a.id]);
+  // Member pins stay distinct from each other and from a group pin.
+  assert.deepEqual(await pins(admin), [b.id, d.id, c.id]);
+  assert.deepEqual(await pins(member), [c.id, a.id]);
   const current = await admin('account/library');
-  assert.equal((await pin(admin, a)).revision, current.revision);
-  await admin('account/library', 'PUT', { expectedRevision: current.revision,
-    items: [...current.items].reverse().map(({ kind, id }) => ({ kind, id })) });
-  await pin(member, b, 'remove');
+  const withAnchor = await pin(admin, a);
+  assert.equal(withAnchor.revision, current.revision + 1);
+  await admin('account/library', 'PUT', { expectedRevision: withAnchor.revision,
+    items: [...withAnchor.items].reverse().map(({ kind, id }) => ({ kind, id })) });
+  await pin(member, c, 'remove');
+  await pin(member, a, 'remove');
   await merge(b.id, null, 2);
   await merge(c.id, null, 3);
-  assert.deepEqual(await pins(admin), [d.id, b.id, c.id]);
+  assert.deepEqual(await pins(admin), [a.id, c.id, d.id, b.id]);
   assert.deepEqual(await pins(member), []);
   assert.equal((await member('tracks/' + expected[1])).artistId, b.id);
 });
@@ -252,7 +296,7 @@ test('per-request search cards agree with a fresh projection for merged duets, e
              ('art_youtube_UCTwo','youtube','UCTwo','Saved second','saved second','2026','2026');
     INSERT INTO albums(id,source,source_id,title,title_norm,artist_id,created_at,updated_at)
       VALUES ('alb_youtube_remote','youtube','remote','Saved album','saved album','art_youtube_UCJay','2026','2026')`);
-  await member('artists/links', 'PUT', { artistId: 'art_youtube_UCJay', canonicalArtistId: main.id, expectedRevision: 0 });
+  await member('artist-groups', 'POST', { expectedRevision: 0, memberIds: [main.id, 'art_youtube_UCJay'] }, 201);
   const remote = { searchAll: async () => ({
     artists: [{ id: 'art_youtube_UCTwo', name: 'Stale name', source: 'youtube' }],
     albums: [{ id: 'alb_youtube_remote', title: 'Stale title', source: 'youtube' }],
@@ -369,7 +413,15 @@ test('only unambiguous original audio languages can label a track', () => {
   const audio = language => ({ has_audio: true, is_original: true, language });
   const parse = (...formats) => originalAudioLanguage({ streaming_data: { adaptive_formats: formats } });
   assert.equal(parse(audio('zh-Hant'), audio('zh-CN'), { ...audio('en'), is_dubbed: true }), 'zh');
+  assert.equal(parse(audio('cmn-Hans')), 'zh');
+  assert.equal(parse(audio('yue-HK')), 'yue');
+  assert.equal(parse(audio('ar-EG'), audio('ar')), 'other');
+  assert.equal(parse(audio('hi-IN')), 'other');
+  assert.equal(parse(audio('ar'), audio('hi')), null);
   assert.equal(parse(audio('ko'), audio('es')), null);
   assert.equal(parse({ ...audio('fr'), has_text: true }, { ...audio('ja'), is_secondary: true }), null);
   assert.equal(parse(audio('und')), null);
+  assert.equal(parse(audio('zxx')), null);
+  assert.equal(parse(audio('mul')), null);
+  assert.equal(parse(audio('qaa')), null);
 });

@@ -1,70 +1,81 @@
 import { decodeCursor, encodeCursor } from '../sources/cursor.js';
-import { formatUnifiedArtist } from '../sources/registry.js';
 import { InstanceRequestError } from './freshAuth.js';
-import { readArtistLinks } from './freshArtistLinks.js';
+import {
+  groupProfile, isGroupArtistId, readArtistLinksState,
+} from './artistGroups.js';
 
-async function storedArtists(db, ids) {
-  if (!ids.length) return [];
-  const { results } = await db.prepare(`SELECT * FROM artists WHERE id IN (SELECT value FROM json_each(?))`)
-    .bind(JSON.stringify(ids)).all();
-  return results.map(formatUnifiedArtist);
+const distinctArtistsCatalogItems = items => [...new Map(items.map(item => [item.id, item])).values()];
+
+const remotePageSize = 3;
+const badCursor = () => new InstanceRequestError('INVALID_REQUEST', 400, 'Invalid artist cursor');
+
+function groupProfileFromState(artist, group, sourceFilter) {
+  if (!group) return artist;
+  const profile = groupProfile(group);
+  const { photo: _ignoredPhoto, ...artistBase } = artist;
+  if (sourceFilter) {
+    return {
+      ...artistBase,
+      ...profile,
+      id: artist.id,
+      source: artist.source ?? null,
+      sourceId: artist.sourceId ?? artist.id,
+      coverUrl: profile.coverUrl || artist.coverUrl || null,
+    };
+  }
+  return { ...artistBase, ...profile, coverUrl: profile.coverUrl || artist.coverUrl || null };
 }
 
-export async function withLinkedArtistCards(context, data, sourceFilter, knownLinks, knownArtists) {
+export async function withLinkedArtistCards(context, data, sourceFilter, knownState, knownArtists) {
   if (!data.artists?.length) return data;
-  const { links } = knownLinks ? { links: knownLinks } : await readArtistLinks(context);
-  const primaryIds = new Set(Object.values(links));
-  const visiblePrimary = data.artists.map(artist => links[artist.id] ?? artist.id).filter(id => primaryIds.has(id));
-  if (!visiblePrimary.length) return data;
-  const primary = knownArtists ?? new Map();
-  const missing = [...new Set(visiblePrimary)].filter(id => !primary.has(id));
-  for (const artist of await storedArtists(context.db, missing)) primary.set(artist.id, artist);
+  const state = knownState?.links ? knownState : await readArtistLinksState(context.db);
+  const { links, groups } = state;
+  if (!Object.keys(links).length) return data;
   const artists = new Map();
   for (const artist of data.artists) {
     const owner = links[artist.id] ?? artist.id;
-    const group = primaryIds.has(owner) ? primary.get(owner) : undefined;
-    const id = group?.id ?? artist.id;
+    const group = groups[owner];
+    if (!group) {
+      if (!artists.has(artist.id)) artists.set(artist.id, artist);
+      else if (!artists.get(artist.id).coverUrl && artist.coverUrl) {
+        artists.set(artist.id, { ...artists.get(artist.id), coverUrl: artist.coverUrl });
+      }
+      continue;
+    }
+    const id = group.id;
     if (!artists.has(id)) {
-      const display = sourceFilter ? artist : group ?? artist;
-      artists.set(id, group ? { ...display, coverUrl: display.coverUrl || artist.coverUrl, canonicalArtistId: group.id, canonicalSource: group.source, merged: true } : artist);
-    } else if (!artists.get(id).coverUrl && artist.coverUrl) {
-      artists.set(id, { ...artists.get(id), coverUrl: artist.coverUrl });
+      artists.set(id, groupProfileFromState(artist, group, sourceFilter));
+    } else {
+      const current = artists.get(id);
+      const cover = current.coverUrl || artist.coverUrl;
+      if (cover && cover !== current.coverUrl) artists.set(id, { ...current, coverUrl: cover });
     }
   }
   return { ...data, artists: [...artists.values()] };
 }
 
-const distinctArtistsCatalogItems = items => [...new Map(items.map(item => [item.id, item])).values()];
-
-const remotePageSize = 3;
-
 // Local credits are loaded together. Visit only a bounded set of provider
 // channels per request and resume their cursors before opening new channels.
-function memberPage(cursor, remote, requested, revision) {
+function memberPage(cursor, remote, revision, source) {
   let start = 0;
   const active = new Map();
-  if (cursor && /^\d{1,9}$/u.test(cursor)) {
-    const member = requested.source === 'local' ? remote[0] : requested;
-    if (member) active.set(member.id, cursor);
-    start = remote.length;
-  } else if (cursor) {
-    const bad = () => new InstanceRequestError('INVALID_REQUEST', 400, 'Invalid artist cursor');
-    if (!/^group_[\w-]{1,4096}$/u.test(cursor)) throw bad();
+  if (cursor) {
+    if (!/^group_[\w-]{1,4096}$/u.test(cursor)) throw badCursor();
     const state = decodeCursor(cursor.slice(6));
-    const legacy = Array.isArray(state);
-    if (!legacy && state?.revision !== revision) {
-      if (!Number.isSafeInteger(state?.revision)) throw bad();
-      throw new InstanceRequestError('REVISION_CONFLICT', 409, 'Artist links changed');
+    if (!state || typeof state !== 'object' || Array.isArray(state)) throw badCursor();
+    if (state.revision !== revision) {
+      if (!Number.isSafeInteger(state.revision)) throw badCursor();
+      throw new InstanceRequestError('REVISION_CONFLICT', 409, 'Artist groups changed');
     }
-    const entries = legacy ? state : state.pages;
-    start = legacy ? remote.length : state.start;
+    if ((state.source ?? null) !== (source ?? null)) throw badCursor();
+    start = state.start;
     if (!Number.isSafeInteger(start) || start < 0 || start > remote.length
-      || !Array.isArray(entries) || entries.length > remotePageSize) throw bad();
-    for (const entry of entries) {
+      || !Array.isArray(state.pages) || state.pages.length > remotePageSize) throw badCursor();
+    for (const entry of state.pages) {
       if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[1] !== 'string'
-        || !/^[\x21-\x7e]{1,512}$/u.test(entry[1])) throw bad();
+        || !/^[\x21-\x7e]{1,512}$/u.test(entry[1])) throw badCursor();
       const id = entry[0];
-      if (active.has(id) || !remote.slice(0, start).some(member => member.id === id)) throw bad();
+      if (active.has(id) || !remote.slice(0, start).some(member => member.id === id)) throw badCursor();
       active.set(id, entry[1]);
     }
   }
@@ -72,63 +83,120 @@ function memberPage(cursor, remote, requested, revision) {
   const next = profiles => {
     const pages = profiles.filter(profile => profile.source !== 'local' && profile.nextCursor)
       .map(profile => [profile.id, String(profile.nextCursor)]);
-    return pages.length || start < remote.length ? 'group_' + encodeCursor({ revision, start, pages }) : null;
+    return pages.length || start < remote.length
+      ? 'group_' + encodeCursor({ revision, source: source ?? null, start, pages }) : null;
   };
   return { active, next, pending: start < remote.length };
 }
 
-export async function readArtistCatalog(context, id, options, { registry, visit, loadRequested }) {
-  const { links, revision } = await readArtistLinks(context);
-  const canonicalId = links[id] ?? id;
-  const siblings = Object.keys(links).filter(key => links[key] === canonicalId);
-  if (!siblings.length || (!visit && options.limit === '1')) return loadRequested(options);
-
-  const groupOrder = [canonicalId, ...siblings];
-  const order = new Map(groupOrder.map((key, index) => [key, index]));
-  const members = (await storedArtists(context.db, groupOrder)).sort((a, b) => order.get(a.id) - order.get(b.id));
-  const primary = members.find(artist => artist.id === canonicalId);
-  const requested = members.find(artist => artist.id === id);
-  if (!primary || !requested || members.length < 2) return loadRequested(options);
-
-  const localIds = members.filter(member => member.source === 'local').map(m => m.id);
-  const localId = requested.source === 'local' ? id : localIds[0];
-  const group = memberPage(options.cursor, members.filter(m => m.source !== 'local'), requested, revision);
-  const current = members.filter(m => m.source === 'local' ? !options.cursor && m.id === localId : group.active.has(m.id));
+async function loadGroupMembers(context, group, activeMembers, options, { registry, state, requestedId, loadRequested }) {
+  const localMembers = activeMembers.filter(member => member.source === 'local');
+  const externalMembers = activeMembers.filter(member => member.source !== 'local');
+  const localIds = localMembers.map(member => member.id);
+  const firstPage = !options.cursor;
+  const page = memberPage(options.cursor, externalMembers, state.revision, options.source ?? null);
+  const order = new Map(activeMembers.map((member, index) => [member.id, index]));
+  // The local provider accepts the whole set of local member IDs and returns
+  // their combined credits, so one call covers every local member.
+  const localTarget = localMembers.find(member => member.id === requestedId) ?? localMembers[0];
+  const current = [
+    ...(firstPage && localTarget ? [localTarget] : []),
+    ...externalMembers.filter(member => page.active.has(member.id)),
+  ].sort((left, right) => order.get(left.id) - order.get(right.id));
   const pages = await Promise.allSettled(current.map(async member => {
     const deadline = member.source === 'local' ? null : AbortSignal.timeout(5500);
     const signal = deadline && options.signal ? AbortSignal.any([options.signal, deadline]) : deadline ?? options.signal;
-    const page = { ...options, signal, cursor: group.active.get(member.id) ?? null,
-      ...(member.source === 'local' && localIds.length > 1 && { localArtistIds: localIds }) };
-    const read = member.id === id ? loadRequested : readOptions => {
-      const provider = registry.get(member.source);
-      if (!provider?.getArtist) return null;
-      return provider.getArtist(context, member.id, readOptions);
+    const memberOptions = {
+      ...options, signal,
+      cursor: member.source === 'local' ? null : page.active.get(member.id) ?? null,
+      ...(member.source === 'local' && localIds.length > 1 && { localArtistIds: localIds }),
     };
-    const profile = await read(page);
+    const read = requestedId && member.id === requestedId && loadRequested ? loadRequested
+      : readOptions => {
+        const provider = registry.get(member.source);
+        if (!provider?.getArtist) return null;
+        return provider.getArtist(context, member.id, readOptions);
+      };
+    const profile = await read(memberOptions);
     return profile?.id === member.id ? profile : null;
   }));
-  const profiles = pages.flatMap(page => page.status === 'fulfilled' && page.value ? [page.value] : []);
-  if (!profiles.length && !group.pending) {
-    const error = pages.find(page => page.status === 'rejected');
-    if (error) throw error.reason;
-    return null;
+  const profiles = pages.flatMap(entry => entry.status === 'fulfilled' && entry.value ? [entry.value] : []);
+  const warnings = pages.flatMap((entry, index) => entry.status === 'rejected'
+    ? [{ source: current[index].source, code: entry.reason?.code || 'SOURCE_UNAVAILABLE' }]
+    : entry.value?.sourceWarnings ?? []);
+  const sourceWarnings = [...new Map(warnings.map(item => [item.source + '/' + item.code, item])).values()];
+  if (!profiles.length) {
+    const error = pages.find(entry => entry.status === 'rejected');
+    if (error && firstPage && !page.pending) {
+      return { tracks: [], albums: [], nextCursor: null, sourceWarnings, total: 0, profileCover: null };
+    }
+    if (!page.pending) {
+      if (error) throw error.reason;
+      return { tracks: [], albums: [], nextCursor: null, sourceWarnings, total: 0, profileCover: null };
+    }
   }
-  const display = profiles.find(profile => profile.id === canonicalId);
-  const primaryCover = primary.source === 'local' ? display?.coverUrl || primary.coverUrl : primary.coverUrl || display?.coverUrl;
-  // A requested offline member may have returned its stored identity rather
-  // than throwing. Preserve that warning whichever group link was opened.
-  const warnings = pages.flatMap((page, index) => page.status === 'rejected'
-    ? [{ source: current[index].source, code: page.reason?.code || 'SOURCE_UNAVAILABLE' }]
-    : page.value?.sourceWarnings ?? []);
-  const sourceWarnings = [...new Map(warnings.map(w => [w.source + '/' + w.code, w])).values()];
   const tracks = distinctArtistsCatalogItems(profiles.flatMap(profile => profile.tracks ?? []));
-  const nextCursor = group.next(profiles);
-  return { ...requested, name: primary.name,
-    coverUrl: primaryCover || members.find(member => member.coverUrl)?.coverUrl || profiles.find(profile => profile.coverUrl)?.coverUrl || null,
-    canonicalArtistId: primary.id, canonicalSource: primary.source,
-    artistAliases: members,
-    tracks,
-    albums: distinctArtistsCatalogItems(profiles.flatMap(profile => profile.albums ?? [])),
+  const albums = distinctArtistsCatalogItems(profiles.flatMap(profile => profile.albums ?? []));
+  const nextCursor = page.next(profiles);
+  return {
+    tracks, albums, nextCursor, sourceWarnings,
     total: profiles.reduce((total, profile) => total + (profile.total ?? profile.tracks?.length ?? 0), 0),
-    nextCursor, hasMore: Boolean(nextCursor), sourceWarnings };
+    profileCover: profiles.find(profile => profile.coverUrl)?.coverUrl ?? null,
+  };
+}
+
+export async function readArtistCatalog(context, id, options, { registry, visit, loadRequested }) {
+  const state = await readArtistLinksState(context.db);
+  const { links, groups } = state;
+  const groupId = isGroupArtistId(id) ? id : links[id];
+  const group = groupId ? groups[groupId] : null;
+
+  if (isGroupArtistId(id)) {
+    if (!group) return null;
+    const members = group.members;
+    const activeMembers = options.source
+      ? members.filter(member => member.source === options.source) : members;
+    const loaded = await loadGroupMembers(context, group, activeMembers, options, {
+      registry, state, requestedId: null, loadRequested,
+    });
+    const profile = groupProfile(group, { includeMembers: true });
+    const coverUrl = profile.coverUrl || loaded.profileCover || null;
+    return {
+      ...profile,
+      coverUrl,
+      tracks: loaded.tracks,
+      albums: loaded.albums,
+      ...( !options.cursor && { total: loaded.total }),
+      nextCursor: loaded.nextCursor,
+      hasMore: Boolean(loaded.nextCursor),
+      sourceWarnings: loaded.sourceWarnings,
+    };
+  }
+
+  if (!group) return loadRequested(options);
+  if (!visit && options.limit === '1') return loadRequested(options);
+
+  const requestedMember = group.members.find(member => member.id === id) ?? { id, source: null };
+  const activeMembers = options.source
+    ? group.members.filter(member => member.source === options.source) : group.members;
+  const loaded = await loadGroupMembers(context, group, activeMembers, options, {
+    registry, state, requestedId: id, loadRequested,
+  });
+  const profile = groupProfile(group, { includeMembers: true });
+  const coverUrl = profile.coverUrl || loaded.profileCover || null;
+  const { photo: _memberPhoto, ...requestedBase } = requestedMember;
+  return {
+    ...requestedBase,
+    ...profile,
+    id,
+    source: requestedMember.source ?? null,
+    sourceId: requestedMember.sourceId ?? id,
+    coverUrl,
+    tracks: loaded.tracks,
+    albums: loaded.albums,
+    ...(!options.cursor && { total: loaded.total }),
+    nextCursor: loaded.nextCursor,
+    hasMore: Boolean(loaded.nextCursor),
+    sourceWarnings: loaded.sourceWarnings,
+  };
 }

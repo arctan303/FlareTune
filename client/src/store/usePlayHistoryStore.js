@@ -1,10 +1,11 @@
-import { isYouTubeEntity, songSourceMetadata } from '../utils/musicSource.js';
+import { isExternalEntity, parseEntitySource, songSourceMetadata } from '../utils/musicSource.js';
 import { getApiBaseUrl } from '../services/apiBase.js';
 import { createAccountHistory } from './accountHistory.js';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { createResilientStorage } from '../utils/browserStorage.js';
 import { formatDateTime, formatRelative, t } from '../i18n/index.js';
+import { stripAudioQuality } from '../../../shared/audioQuality.js';
 
 export { MAX_HISTORY_COUNT, MAX_ARTIST_HISTORY_COUNT, MAX_COLLECTION_HISTORY_COUNT } from './accountHistory.js';
 export const MAX_PAST_QUEUES_COUNT = 20;
@@ -33,14 +34,16 @@ function serializeSongEntry(song, playedAt = Date.now()) {
     artist: song.artist || '未知艺术家',
     album: song.album || '',
     duration: Number(song.duration) || 0,
-    audio_url: song.audio_url || '',
+    audio_url: stripAudioQuality(song.audio_url || ''),
     cover_url: song.cover_url || '',
     language: song.language || null,
     playedAt,
     ...songSourceMetadata(song),
-    ...(isYouTubeEntity(song) ? {
-      source: 'youtube',
-      sourceId: song.sourceId || song.source_id || songId.slice(3),
+    ...(isExternalEntity(song) ? {
+      source: parseEntitySource(song),
+      ...((song.sourceId || song.source_id || (songId.startsWith('yt:') ? songId.slice(3) : ''))
+        ? { sourceId: song.sourceId || song.source_id || songId.slice(3) }
+        : {}),
     } : {}),
   };
 }

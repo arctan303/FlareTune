@@ -17,17 +17,13 @@ test('draft AI repairs malformed language detection once, then translates and si
   assert.match(requested[0], /Identify/u);
   assert.match(requested[1], /Identify/u);
   assert.match(requested[2], /Translate/u);
-  assert.ok(draft.receipt);
+  assert.equal(draft.receipt, undefined, 'Wave 3 removed SETUP_SECRET HMAC aiReceipt');
   assert.equal(current(), undefined);
   assert.equal(files.size, 0);
-  const saved = await saveTrackLyrics(first, trackId, { ...newRevision, lines: draft.lines, translationLanguage: 'zh',
-    aiReceipt: draft.receipt }, { workspace: true });
-  assert.equal(saved.asset.translationDecision.sourceLanguage, 'en');
-  assert.equal(saved.asset.translationDecision.status, 'translated');
-  assert.equal(saved.song.language, 'en');
-  const row = sqlite.prepare('SELECT language, metadata_json FROM tracks WHERE id = ?').get(trackId);
-  assert.equal(row.language, 'en');
-  assert.equal(JSON.parse(row.metadata_json).languageSource, 'lyrics');
+  const saved = await saveTrackLyrics(first, trackId, { ...newRevision, lines: draft.lines, translationLanguage: 'zh' },
+    { workspace: true });
+  assert.equal(saved.asset.original.lines[0].text, 'Hello');
+  assert.equal(saved.asset.translation.lines[0], '你好');
   assert.equal(requested.length, 3);
 });
 
@@ -196,11 +192,17 @@ test('malformed or empty translations retry once then keep the saved lyrics avai
   const { first } = fixture(t);
   const saved = await saveTrackLyrics(first, trackId, { ...newRevision,
     lines: [{ time: 1, text: 'I still need you', tlyric: '我仍然需要你' }, { time: 4, text: 'Until morning', tlyric: '直到天亮' }] });
-  for (const invalidReply of ['invalid JSON', '{"lines":["你好"]}', '{"lines":{"0":123}}', '{"lines":[" ",""]}']) {
+  for (const [invalidReply, expectedCalls] of [
+    ['invalid JSON', 2],
+    ['{"lines":["你好"]}', 2],
+    ['{"lines":{"0":123}}', 2],
+    // A valid all-empty chunk reply passes chunk validation and fails song-level emptiness check without retry.
+    ['{"lines":[" ",""]}', 1],
+  ]) {
     let calls = 0;
     await assert.rejects(() => translateTrackLyrics(first, trackId, { resultRef: saved.resultRef },
       { complete: async () => { calls++; return invalidReply; } }), { code: 'INVALID_LYRIC_AI_OUTPUT' });
-    assert.equal(calls, 2);
+    assert.equal(calls, expectedCalls);
   }
   const read = await readTrackLyrics(first, trackId);
   assert.equal(read.etag, saved.etag);
@@ -332,7 +334,7 @@ test('reading a stored dirty artifact strips echoed translation lines without br
 
   const workspace = await readLyricWorkspace(first, trackId);
   assert.deepEqual(workspace.lyrics.lines.map(line => line.tlyric ?? ''), ['留在我身边吧', '']);
-  assert.equal(workspace.lyrics.tlyric, '留在我身边吧\n');
+  assert.equal(workspace.lyrics.tlyric, '[00:01.000]留在我身边吧');
 
   // If every stored translation line was an echo, playback hides the fake ready layer.
   stored.translation.lines = ['내 곁에 있어줘', "Don't you let me go"];

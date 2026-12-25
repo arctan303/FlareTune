@@ -1,8 +1,9 @@
 import { buildTrackSearchFields, normalizeSearchText } from '../sources/normalize.js';
 import { formatUnifiedAlbum, formatUnifiedArtist } from '../sources/registry.js';
 import { InstanceRequestError, liveAdmin as live } from './freshAuth.js';
-import { readArtistLinks } from './freshArtistLinks.js';
+import { readArtistLinksState } from './artistGroups.js';
 import { readBoundedJson } from './httpSecurity.js';
+import { resolveRegistry } from './sourceContext.js';
 
 const reject = message => new InstanceRequestError('INVALID_REQUEST', 400, message);
 const conflict = () => new InstanceRequestError('REVISION_CONFLICT', 409, 'Catalog entry changed');
@@ -37,7 +38,8 @@ async function list(context, table, spec, url, id) {
   const size = Number(url.searchParams.get('limit') ?? 40);
   if (![size, offset].every(Number.isSafeInteger) || size < 1 || size > 100 || offset < 0 || offset > 1000000) throw reject('Invalid page');
   const source = url.searchParams.get('source') ?? 'all';
-  if (!['all', 'local', 'youtube'].includes(source)) throw reject('Invalid source');
+  const validSources = new Set(['all', ...resolveRegistry(context).validSourceIds()]);
+  if (!validSources.has(source)) throw reject('Invalid source');
   const filter = [];
   const args = [];
   if (id) { filter.push('e.id = ?'); args.push(id); }
@@ -47,9 +49,11 @@ async function list(context, table, spec, url, id) {
       (SELECT entity_id FROM catalog_aliases WHERE kind = ? AND instr(normalized, ?) > 0))`);
     args.push(q, url.searchParams.get('q').trim().toLowerCase(), spec.kind, q);
   }
-  if (url.searchParams.get('artistId') && table === 'albums') {
+  const artistId = table === 'albums' ? (url.searchParams.get('artistId') ?? '') : '';
+  if (artistId && !/^art_[\w-]{1,252}$/u.test(artistId)) throw reject('Invalid album artist');
+  if (artistId) {
     filter.push('e.artist_id = ?');
-    args.push(url.searchParams.get('artistId'));
+    args.push(artistId);
   }
   const identityField = table === 'artists'
     ? ', EXISTS (SELECT 1 FROM local_artist_defaults d WHERE d.name_norm = e.name_norm AND d.artist_id = e.id) AS is_default'
@@ -58,7 +62,7 @@ async function list(context, table, spec, url, id) {
     db.prepare(`SELECT e.*${identityField} FROM ${table} e
       ${filter.length ? 'WHERE ' + filter.join(' AND ') : ''}
       ORDER BY e.${spec.norm}, e.source, e.id LIMIT ? OFFSET ?`).bind(...args, size + 1, offset).all(),
-    table === 'artists' ? readArtistLinks(context) : { links: {} },
+    table === 'artists' ? readArtistLinksState(db) : { links: {} },
   ]);
   const entries = results.slice(0, size).map(row => present(row, spec, links));
   if (id && !entries.length) throw missing();

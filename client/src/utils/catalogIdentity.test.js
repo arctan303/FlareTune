@@ -37,4 +37,7 @@ test('identitySummary omits internal hashes by default and includes them only wh
   assert.doesNotMatch(identitySummary(ytArtist), /UCJay/);
   assert.match(identitySummary(localArtist, { disambiguate: true }), /#0d8255d4/);
   assert.match(identitySummary(ytArtist, { disambiguate: true }), /UCJay/);
+  assert.match(identitySummary(ytArtist), /YouTube Music/);
+  assert.match(identitySummary(ytArtist, { shortSource: true }), /^YT$/);
+  assert.match(identitySummary({ id: 'art_kugou_1', source: 'kugou', name: 'A' }, { shortSource: true }), /^KG$/);
 });

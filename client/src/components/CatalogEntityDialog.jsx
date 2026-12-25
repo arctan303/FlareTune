@@ -7,15 +7,15 @@ import { identityChanges, identityDraft } from '../utils/catalogIdentity.js';
 import CatalogEntityList, { CatalogIdentity } from './CatalogEntityList.jsx';
 import { SettingsActions, SettingsButton, SettingsToggle } from './SettingsControls.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
-import { SettingsInput, SettingsTextarea } from './SettingsReadOnly.jsx';
 
 function titleFor(kind, create) {
   if (kind === 'artists') return create ? t('新建本地歌手') : t('编辑歌手');
   return create ? t('新建本地专辑') : t('编辑专辑');
 }
 
-function EntityForm({ kind, item, initialName, fromPicker, onClose, onSaved, reload }) {
-  const [draft, setDraft] = React.useState(() => identityDraft(item, initialName));
+function EntityForm({ kind, item, initialName, fromPicker, artistId = '', artistName = '', onClose, onSaved, reload }) {
+  const [draft, setDraft] = React.useState(() => identityDraft(
+    item || (kind === 'albums' && artistId ? { artistId, artist: artistName || artistId } : null), initialName));
   const [picking, setPicking] = React.useState(false);
   const [failure, setFailure] = React.useState(null);
   const [saving, setSaving] = React.useState(false);
@@ -55,17 +55,17 @@ function EntityForm({ kind, item, initialName, fromPicker, onClose, onSaved, rel
         <CatalogIdentity kind={kind} item={item} />
       </div> : <label className="block">
         <span className="settings-field-label">{artist ? t('歌手名称') : t('专辑名称')}</span>
-        <SettingsInput className="settings-field" required maxLength={256} value={draft.originalName}
+        <input className="settings-field" required maxLength={256} value={draft.originalName}
           onChange={event => update({ originalName: event.target.value })} />
       </label>}
       {!linked && <label className="block">
         <span className="settings-field-label">{t('展示名')}</span>
-        <SettingsInput className="settings-field" maxLength={256} value={draft.displayName}
+        <input className="settings-field" maxLength={256} value={draft.displayName}
           placeholder={draft.originalName} onChange={event => update({ displayName: event.target.value })} />
       </label>}
       <label className="block">
         <span className="settings-field-label">{t('别名，每行一个')}</span>
-        <SettingsTextarea className="settings-field min-h-20 resize-y" rows={3} value={draft.aliases}
+        <textarea className="settings-field min-h-20 resize-y" rows={3} value={draft.aliases}
           onChange={event => update({ aliases: event.target.value })} />
       </label>
       {local && artist && <SettingsToggle label={t('导入时优先匹配这位同名歌手')}
@@ -73,7 +73,7 @@ function EntityForm({ kind, item, initialName, fromPicker, onClose, onSaved, rel
       {!artist && <>
         <label className="block">
           <span className="settings-field-label">{t('发行年份')}</span>
-          <SettingsInput className="settings-field" type="number" inputMode="numeric" min="1000" max="9999"
+          <input className="settings-field" type="number" inputMode="numeric" min="1000" max="9999"
             value={draft.year} onChange={event => update({ year: event.target.value })} />
         </label>
         <div>
@@ -119,12 +119,14 @@ export function CatalogEntityDialog(props) {
   return props.id ? <EntityDetails {...props} /> : <EntityForm {...props} />;
 }
 
-export function CatalogPicker({ kind, initialQuery, excluded, onSelect, onClose, source = '' }) {
+export function CatalogPicker({ kind, initialQuery, excluded, onSelect, onClose, source = '', artistId = '', artistName = '', allowAllAlbums = false }) {
   const [creating, setCreating] = React.useState(null);
   if (creating !== null) return <EntityForm kind={kind} initialName={creating} fromPicker
+    artistId={kind === 'albums' ? artistId : ''} artistName={artistName}
     onClose={() => setCreating(null)} onSaved={onSelect} />;
   return <SettingsEditDialog title={kind === 'artists' ? t('选择歌手') : t('选择专辑')} onClose={onClose}>
     <CatalogEntityList kind={kind} fixedSource={source} initialQuery={initialQuery} excluded={excluded}
+      artistId={kind === 'albums' ? artistId : ''} allowAllAlbums={allowAllAlbums}
       onCreate={!source || source === 'local' ? setCreating : null} onSelect={onSelect} />
   </SettingsEditDialog>;
 }

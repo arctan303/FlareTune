@@ -3,6 +3,8 @@ import { InstanceRequestError } from '../freshAuth.js';
 
 export const chineseScriptSql = `(SELECT CASE WHEN json_valid(value_json) THEN json_extract(value_json, '$.chineseScript') END
   FROM instance_settings WHERE key = 'lyrics.ai')`;
+export const targetLanguageSql = `(SELECT CASE WHEN json_valid(value_json) THEN json_extract(value_json, '$.targetLanguage') END
+  FROM instance_settings WHERE key = 'lyrics.ai')`;
 
 export const isChineseScript = value => ['original', 'simplified', 'traditional'].includes(value);
 export const isLyricAiProfileId = value => typeof value === 'string' && /^[a-z0-9_-]{1,80}$/iu.test(value);

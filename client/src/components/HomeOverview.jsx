@@ -1,6 +1,6 @@
 import { formatPlayCount, localizeUnknownArtist, localizeUnknownTitle, t } from '../i18n/index.js';
 import React from 'react';
-import { ArrowRight, ChevronRight, Pause, Play, RefreshCw } from 'lucide-react';
+import { ChevronRight, Pause, Play, RefreshCw } from 'lucide-react';
 import LazyImage from './LazyImage.jsx';
 import HistoryCoverStack from './HistoryCoverStack.jsx';
 import TrackRow from './TrackRow.jsx';
@@ -18,15 +18,20 @@ import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { CatalogRefreshStatus } from './catalog/CatalogReadState.jsx';
 import { useUIStore } from '../store/useUIStore.js';
 import { playFromDiscovery } from '../services/playerActions.js';
-import editorialArtBg from '../assets/editorial-art-bg.jpg';
+import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js';
 
-function shuffleList(list, offset = 1) {
-  const result = [...list];
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = (i * 7 + offset * 11) % (i + 1);
-    [result[i], result[j]] = [result[j], result[i]];
-  }
-  return result;
+function CoverArtGroup({ covers }) {
+  const items = covers.filter(Boolean).slice(0, 3);
+  if (!items.length) return null;
+  return (
+    <div className="editorial-card__art-group" aria-hidden="true">
+      {items.map((url) => (
+        <span key={url} className="editorial-card__art-item">
+          <LazyImage src={url} fallback="/placeholder-album.svg" alt="" />
+        </span>
+      ))}
+    </div>
+  );
 }
 
 function HomeCardShelf({ children, title, label = title, className = '', viewportClassName = '', pageStep = 'overlap', style }) {
@@ -129,6 +134,7 @@ export default function HomeOverview({
   accountError,
   onRetryAccount,
 }) {
+  const sourceAvailabilityRevision = useSourceAvailabilityRevision();
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const queue = usePlayerStore((s) => s.playlist);
   const history = usePlayHistoryStore((s) => s.history);
@@ -168,33 +174,20 @@ export default function HomeOverview({
   const localizedLeadPlaylistTitle = leadPlaylistTitle === '我的收藏' ? t('我的收藏') : leadPlaylistTitle;
   const leadPlaylistCover = getPlaylistCoverUrls({ ...leadPlaylist, songs: leadPlaylistSongs }, songsMap)[0];
 
-  const leadPlaylistCovers = React.useMemo(() => {
+  const leadGroupCovers = React.useMemo(() => {
     const urls = [];
-    const seen = new Set();
-    const addCover = (url) => {
-      if (url && typeof url === 'string' && url !== '/placeholder-album.svg' && !url.includes('placeholder') && !seen.has(url)) {
-        seen.add(url);
+    for (const song of leadPlaylistSongs) {
+      const url = song?.cover_url;
+      if (url && typeof url === 'string' && url !== '/placeholder-album.svg' && !url.includes('placeholder') && !urls.includes(url)) {
         urls.push(url);
       }
-    };
-    for (const song of leadPlaylistSongs) { addCover(song?.cover_url); if (urls.length >= 10) break; }
-    if (urls.length < 8) { for (const song of resolvedTopSongs) { addCover(song?.cover_url); if (urls.length >= 10) break; } }
-    if (urls.length < 8) { for (const song of randomSongs) { addCover(song?.cover_url); if (urls.length >= 10) break; } }
-    const preview = leadPlaylist?.previewCovers || leadPlaylist?.preview_covers;
-    if (Array.isArray(preview)) { for (const url of preview) { addCover(url); if (urls.length >= 10) break; } }
+      if (urls.length >= 3) break;
+    }
+    if (!urls.length && leadPlaylistCover && leadPlaylistCover !== '/placeholder-album.svg' && !leadPlaylistCover.includes('placeholder')) {
+      urls.push(leadPlaylistCover);
+    }
     return urls;
-  }, [leadPlaylistSongs, leadPlaylist, resolvedTopSongs, randomSongs]);
-
-  const marqueeRows = React.useMemo(() => {
-    if (leadPlaylistCovers.length < 3) return null;
-    const pool = leadPlaylistCovers.slice(0, 10);
-    let base = [...pool];
-    while (base.length < 6) base = base.concat(pool);
-    return {
-      row1: shuffleList(base, 3).slice(0, 6),
-      row2: shuffleList(base, 7).slice(0, 6),
-    };
-  }, [leadPlaylistCovers]);
+  }, [leadPlaylistSongs, leadPlaylistCover]);
 
   const leadKey = leadPlaylist?.id ? 'playlist:member:' + leadPlaylist.id : null;
   const isLeadPlaylistActive = Boolean(leadKey && playbackCollectionKey === leadKey && currentSong
@@ -222,7 +215,7 @@ export default function HomeOverview({
   // 随机推荐单曲（最多 16 首，对齐 Android Random picks）
   const randomPickSongs = React.useMemo(
     () => randomSongs.map(hydrateSong).filter(isPlayableSong).slice(0, 16),
-    [randomSongs],
+    [randomSongs, sourceAvailabilityRevision],
   );
 
   // The retained home page changes its mix on entry, not on every timeupdate
@@ -248,7 +241,7 @@ export default function HomeOverview({
     const playlist = { ...matched, source: 'member' };
     return [{ ...item, playlist, title: playlist.kind === 'favorite' ? t('我的收藏') : playlist.name,
       cover: getPlaylistCoverUrls(playlist, songsMap)[0] || entry.coverUrl }];
-  }), [continueBatch, history, accountPlaylists, songsMap]);
+  }), [continueBatch, history, accountPlaylists, songsMap, sourceAvailabilityRevision]);
 
   const continueSongs = React.useMemo(
     () => continueItems.filter((item) => item.kind === 'song').map((item) => item.song),
@@ -282,6 +275,11 @@ export default function HomeOverview({
     [resolvedTopSongs],
   );
   const queueCover = currentSong?.cover_url || queue[0]?.cover_url || null;
+  const queueCovers = React.useMemo(() => queueFanoutSongs.map((song) => song.cover_url), [queueFanoutSongs]);
+  const statsCovers = React.useMemo(() => statsFanoutSongs.map((song) => song.cover_url), [statsFanoutSongs]);
+  const leadAmbientCover = leadGroupCovers[0] || leadPlaylistCover || null;
+  const queueAmbientCover = queueCovers[0] || queueCover || null;
+  const statsAmbientCover = statsCovers[0] || topSong?.cover_url || null;
 
   return (
     <div className="app-page home-overview pb-24">
@@ -303,37 +301,13 @@ export default function HomeOverview({
           data-playlist-id={leadPlaylist?.id}
           disabled={!leadPlaylist}
         >
-          {marqueeRows ? (
-            <div className="editorial-card__marquee" aria-hidden="true">
-              <div className="editorial-card__marquee-track">
-                <div className="editorial-card__marquee-row editorial-card__marquee-row--left">
-                  {marqueeRows.row1.map((url, idx) => (
-                    <div key={`mq1-${idx}-${url}`} className="editorial-card__marquee-item">
-                      <LazyImage src={url} fallback="/placeholder-album.svg" alt="" />
-                    </div>
-                  ))}
-                </div>
-                <div className="editorial-card__marquee-row editorial-card__marquee-row--right">
-                  {marqueeRows.row2.map((url, idx) => (
-                    <div key={`mq2-${idx}-${url}`} className="editorial-card__marquee-item">
-                      <LazyImage src={url} fallback="/placeholder-album.svg" alt="" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <span className="editorial-card__scrim editorial-card__scrim--marquee" />
+          {leadAmbientCover ? (
+            <div className="editorial-card__ambient" aria-hidden="true">
+              <LazyImage src={leadAmbientCover} fallback="/placeholder-album.svg" alt="" />
             </div>
-          ) : (
-            <>
-              <div className="editorial-card__art-backdrop" aria-hidden="true">
-                <img src={editorialArtBg} alt="" />
-              </div>
-              {leadPlaylistCover && leadPlaylistCover !== '/placeholder-album.svg' ? (
-                <LazyImage src={leadPlaylistCover} fallback="/placeholder-album.svg" alt="" className="editorial-card__image" />
-              ) : null}
-              <span className="editorial-card__scrim" />
-            </>
-          )}
+          ) : null}
+          <CoverArtGroup covers={leadGroupCovers} />
+          <span className="editorial-card__scrim" />
           <span className="editorial-card__copy">
             <strong>{localizedLeadPlaylistTitle}</strong>
             <span>
@@ -365,34 +339,13 @@ export default function HomeOverview({
           onClick={onOpenQueue}
           aria-label={t('打开播放队列')}
         >
-          {queueFanoutSongs.length >= 2 ? (
-            <>
-              <div className="editorial-card__art-backdrop" aria-hidden="true">
-                <img src={editorialArtBg} alt="" />
-              </div>
-              <div className="editorial-card__ambient-blur" aria-hidden="true">
-                <LazyImage src={queueFanoutSongs[0].cover_url} fallback="/placeholder-album.svg" alt="" />
-              </div>
-              <span className="editorial-card__scrim editorial-card__scrim--ambient" />
-              <div className="editorial-card__fanout-container" aria-hidden="true">
-                {queueFanoutSongs.map((song, idx) => (
-                  <div key={`qfan-${song.id || idx}`} className="editorial-card__fanout-card">
-                    <LazyImage src={song.cover_url || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" />
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="editorial-card__art-backdrop" aria-hidden="true">
-                <img src={editorialArtBg} alt="" />
-              </div>
-              {queueCover && queueCover !== '/placeholder-album.svg' ? (
-                <LazyImage src={queueCover} fallback="/placeholder-album.svg" alt="" className="editorial-card__image" />
-              ) : null}
-              <span className="editorial-card__scrim" />
-            </>
-          )}
+          {queueAmbientCover ? (
+            <div className="editorial-card__ambient" aria-hidden="true">
+              <LazyImage src={queueAmbientCover} fallback="/placeholder-album.svg" alt="" />
+            </div>
+          ) : null}
+          <CoverArtGroup covers={queueCovers} />
+          <span className="editorial-card__scrim" />
           <span className="editorial-card__copy">
             <strong>{t('播放队列')}</strong>
             <span>
@@ -403,7 +356,7 @@ export default function HomeOverview({
                   : t('列表是空的')}
             </span>
           </span>
-          <span className="editorial-card__play" aria-hidden="true"><ArrowRight size={19} strokeWidth={2.3} /></span>
+          <span className="editorial-card__play editorial-card__play--nav" aria-hidden="true"><ChevronRight size={20} strokeWidth={2.4} /></span>
         </button>
 
         {/* 卡片 3：播放历史 */}
@@ -423,7 +376,7 @@ export default function HomeOverview({
                 : t('播放过的歌曲会出现在这里')}
             </span>
           </span>
-          <span className="editorial-card__play" aria-hidden="true"><ArrowRight size={19} strokeWidth={2.3} /></span>
+          <span className="editorial-card__play editorial-card__play--nav" aria-hidden="true"><ChevronRight size={20} strokeWidth={2.4} /></span>
         </button>
 
         {/* 卡片 4：收听统计 */}
@@ -433,34 +386,13 @@ export default function HomeOverview({
           onClick={onOpenStats}
           aria-label={t('打开收听统计')}
         >
-          {statsFanoutSongs.length >= 2 ? (
-            <>
-              <div className="editorial-card__art-backdrop" aria-hidden="true">
-                <img src={editorialArtBg} alt="" />
-              </div>
-              <div className="editorial-card__ambient-blur" aria-hidden="true">
-                <LazyImage src={statsFanoutSongs[0].cover_url} fallback="/placeholder-album.svg" alt="" />
-              </div>
-              <span className="editorial-card__scrim editorial-card__scrim--ambient" />
-              <div className="editorial-card__fanout-container" aria-hidden="true">
-                {statsFanoutSongs.map((song, idx) => (
-                  <div key={`sfan-${song.id || idx}`} className="editorial-card__fanout-card">
-                    <LazyImage src={song.cover_url || '/placeholder-album.svg'} fallback="/placeholder-album.svg" alt="" />
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="editorial-card__art-backdrop" aria-hidden="true">
-                <img src={editorialArtBg} alt="" />
-              </div>
-              {topSong?.cover_url && topSong.cover_url !== '/placeholder-album.svg' ? (
-                <LazyImage src={topSong.cover_url} fallback="/placeholder-album.svg" alt="" className="editorial-card__image" />
-              ) : null}
-              <span className="editorial-card__scrim" />
-            </>
-          )}
+          {statsAmbientCover ? (
+            <div className="editorial-card__ambient" aria-hidden="true">
+              <LazyImage src={statsAmbientCover} fallback="/placeholder-album.svg" alt="" />
+            </div>
+          ) : null}
+          <CoverArtGroup covers={statsCovers} />
+          <span className="editorial-card__scrim" />
           <span className="editorial-card__copy">
             <strong>{t('收听统计')}</strong>
             <span>
@@ -469,7 +401,7 @@ export default function HomeOverview({
                 : t('暂无收听统计')}
             </span>
           </span>
-          <span className="editorial-card__play" aria-hidden="true"><ArrowRight size={19} strokeWidth={2.3} /></span>
+          <span className="editorial-card__play editorial-card__play--nav" aria-hidden="true"><ChevronRight size={20} strokeWidth={2.4} /></span>
         </button>
       </HomeCardShelf>
 
@@ -547,7 +479,7 @@ export default function HomeOverview({
             aria-label={recommendationRefreshing ? t('正在更新推荐…') : t('换一批')}
             title={recommendationRefreshing ? t('正在更新推荐…') : t('换一批')}
           >
-            <RefreshCw size={19} strokeWidth={2.1} className={recommendationRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
+            <RefreshCw size={16} strokeWidth={2.2} className={recommendationRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
           </button>
         </div>
         {recommendationError && (
@@ -598,7 +530,7 @@ export default function HomeOverview({
               aria-label={t('播放全部')}
               title={t('播放全部')}
             >
-              <Play size={18} fill="currentColor" className="ml-0.5" aria-hidden="true" />
+              <Play size={15} fill="currentColor" className="ml-0.5" aria-hidden="true" />
             </button>
           )}
         </div>

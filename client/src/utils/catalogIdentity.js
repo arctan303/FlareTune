@@ -1,24 +1,31 @@
 import { t } from '../i18n/index.js';
-import { isYouTubeEntity } from './musicSource.js';
+import { parseEntitySource, SOURCE_LABELS, SOURCE_SHORT_LABELS } from './musicSource.js';
+
+export { SOURCE_LABELS, SOURCE_SHORT_LABELS };
+
+export function shortSourceLabel(source) {
+  if (!source) return '';
+  if (source === 'local' || source === 'r2') return 'R2';
+  return Object.hasOwn(SOURCE_SHORT_LABELS, source) ? SOURCE_SHORT_LABELS[source] : source;
+}
 
 export function trackSourceLabel(song) {
-  if (isYouTubeEntity(song)) return 'YouTube Music';
-  if (song?.source === 'local' || String(song?.id).startsWith('trk_loc_')) return t('本地');
-  return song?.source || '';
+  return shortSourceLabel(parseEntitySource(song));
 }
 
 export function sourceLabel(source) {
-  if (source === 'local') return t('本地曲库');
-  return source === 'youtube' ? 'YouTube Music' : source || '';
+  if (!source) return '';
+  if (source === 'local' || source === 'r2') return t('本地曲库');
+  return Object.hasOwn(SOURCE_LABELS, source) ? t(SOURCE_LABELS[source]) : source;
 }
 
 export function entityName(entity) {
   return entity?.displayName || entity?.name || entity?.title || entity?.originalName || '';
 }
 
-export function identitySummary(entity, { disambiguate = false } = {}) {
+export function identitySummary(entity, { disambiguate = false, shortSource = false } = {}) {
   return [
-    sourceLabel(entity.source),
+    shortSource ? shortSourceLabel(entity.source) : sourceLabel(entity.source),
     entity.artist,
     entity.year,
     entity.originalName && entity.originalName !== entityName(entity) ? entity.originalName : '',
@@ -36,7 +43,7 @@ export function identityDraft(item, name = '') {
     defaultForName: Boolean(item?.defaultForName),
     year: String(item?.year ?? ''),
     artist: item?.artistId ? { id: item.artistId, name: item.artist || item.artistId,
-      source: item.artistSource ?? (isYouTubeEntity(item.artistId) ? 'youtube' : 'local') } : null,
+      source: item.artistSource ?? (parseEntitySource(item.artistId) || 'local') } : null,
   };
 }
 

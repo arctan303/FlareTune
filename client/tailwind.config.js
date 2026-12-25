@@ -11,12 +11,22 @@ export default {
       colors: {
         primary: '#18181b',
         secondary: '#71717a',
-        accent: '#1d1d1f',
+        accent: 'var(--accent)',
       },
       fontFamily: {
-        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
+        sans: ['Inter', '"Noto Sans SC"', '-apple-system', 'BlinkMacSystemFont', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
         serif: ['"Source Han Serif SC"', '"Songti SC"', 'STSong', 'serif'],
         mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+      },
+      spacing: {
+        'page-inline': 'var(--app-page-inline)',
+      },
+      borderRadius: {
+        badge: 'var(--radius-badge)',
+        chip: 'var(--radius-chip)',
+        control: 'var(--radius-control)',
+        card: 'var(--radius-card)',
+        dock: 'var(--radius-dock)',
       },
       animation: {
         marquee: 'marquee 15s linear infinite',

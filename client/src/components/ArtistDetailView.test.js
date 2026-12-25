@@ -13,9 +13,11 @@ test('ArtistDetailView provides full-width hero, photos, playback actions, and t
   assert.match(artist, /onBack/);
   assert.match(artist, /返回/);
 
-  // 歌手写真与标题
+  // 歌手写真与标题（CC 署名已移入歌手管理弹窗，不在 hero 顶部遮挡）
   assert.match(artist, /displayAvatar/);
-  assert.match(artist, /useArtistPhotos|getArtistPhotoApiBase/);
+  assert.doesNotMatch(artist, /ArtistPhotoCredit/);
+  assert.match(readSource('./artist-manage/ArtistPhotoPanel.jsx'), /ArtistPhotoCredit/);
+  assert.doesNotMatch(artist, /\/api\/artist-photo|useArtistPhotos|getArtistPhotoApiBase|profile\?\.group|artistAliases/);
   assert.match(artist, /\{artistName\}/);
   assert.doesNotMatch(artist, /已关注歌手/);
 
@@ -46,6 +48,10 @@ test('ArtistDetailView provides full-width hero, photos, playback actions, and t
   assert.match(artist, /<SectionHeading id="artist-tracks-title"/);
   assert.match(artist, /<SectionHeading id="artist-albums-title"/);
   assert.match(artist, /onOverflowChange=\{setSongScrollOverflow\}/);
+  assert.doesNotMatch(artist, /sources\.join\(' · '\)}{sources\.length > 0 && otherNames\.length > 0/);
+  assert.match(artist, /className="max-w-full truncate" title=\{sources\.join\(' · '\)\}/);
+  assert.match(artist, /className="max-w-full truncate" title=\{t\('别名：\{p0\}', \{ p0: otherNames\.join\(' \/ '\) \}\)\}/);
+  assert.match(artist, /<AlbumPreviewGrid[^>]*showSource=\{showSourceLabels\}/);
 });
 
 test('App.jsx does not treat isArtistDrawerOpen as secondaryModalOpen to prevent app-workspace inert lockup', () => {

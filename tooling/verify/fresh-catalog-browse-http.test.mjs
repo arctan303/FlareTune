@@ -9,9 +9,8 @@ const temporaryPassword = 'local-temp-fixture';
 test('language browse routes expose the same track-language membership in all three lists', { timeout: 30_000 }, async t => {
   const worker = await runtime(t);
   const call = client(worker);
-  const setup = await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 200);
   await inspect(await call('/api/auth/setup', {
-    method: 'POST', body: { proof: setup.proof, username: 'owner', password: adminPassword },
+    method: 'POST', body: { setupSecret, username: 'owner', password: adminPassword },
   }), 201);
   const admin = await signIn(call, 'owner', adminPassword);
   await inspect(await call('/api/admin/accounts', { method: 'POST', session: admin,
@@ -89,8 +88,8 @@ test('language browse routes expose the same track-language membership in all th
   const memberSync = await inspect(await call(syncPath, { session: member }), 200);
   assert.ok(adminSync.catalogRevision > 0);
   assert.equal(memberSync.catalogRevision, adminSync.catalogRevision);
-  const links = await inspect(await call('/api/artists/links?includeCandidates=0', { session: member }), 200);
-  assert.deepEqual(links, { revision: 0, links: {} });
+  const groups = await inspect(await call('/api/artist-groups', { session: member }), 200);
+  assert.deepEqual(groups, { revision: 0, groups: [] });
 
   const library = '/api/account/library';
   const shelf = '/api/account/playlist-shelf';
@@ -104,8 +103,8 @@ test('language browse routes expose the same track-language membership in all th
   await inspect(await call(library), 401);
   await inspect(await call(library, { session: member,
     headers: { 'X-FlareTune-Expected-Account': admin.data.user.accountId } }), 409);
-  await inspect(await call(library, { method: 'PUT',
-    session: { ...member, data: { ...member.data, csrfToken: 'incorrect' } },
+  await inspect(await call(library, { method: 'PUT', session: member,
+    headers: { Origin: 'https://evil.example' },
     body: { action: 'add', item: albumRef } }), 403);
   const initial = await list(member);
   assert.equal(initial.items.length, 1);
@@ -129,13 +128,9 @@ test('language browse routes expose the same track-language membership in all th
   await inspect(await update({ expectedRevision: 0, items: refs }), 409);
   const ordered = await inspect(await update({ expectedRevision: saved.revision, items: refs }), 200);
   assert.deepEqual(ids(ordered), refs.map(item => item.id));
-  const projection = (await inspect(await call(shelf, { session: member }), 200)).shelf;
-  assert.deepEqual(ids(projection), [created.id, favorite.id]);
-  await inspect(await update({ expectedRevision: projection.revision, items: [...projection.items].reverse() }, shelf), 200);
-  const projected = await list(member);
-  assert.deepEqual(ids(projected), [album.id, favorite.id, artist.id, created.id]);
+  await inspect(await call('/api/account/playlist-shelf', { session: member }), 404);
   const removed = await inspect(await update({ action: 'remove', item: artistRef }), 200);
-  assert.deepEqual(ids(removed), [album.id, favorite.id, created.id]);
+  assert.deepEqual(ids(removed), [album.id, created.id, favorite.id]);
   assert.deepEqual(await inspect(await update({ action: 'remove', item: artistRef }), 200), removed);
   assert.deepEqual(await list(member), removed);
 });
@@ -143,9 +138,8 @@ test('language browse routes expose the same track-language membership in all th
 test('mixed catalog management reads one indexed page and keeps source edits local to the instance', { timeout: 30_000 }, async t => {
   const worker = await runtime(t, undefined, { measureD1: true });
   const call = client(worker);
-  const setup = await inspect(await call('/api/auth/verify-setup', { method: 'POST', body: { setupSecret } }), 200);
   await inspect(await call('/api/auth/setup', {
-    method: 'POST', body: { proof: setup.proof, username: 'owner', password: adminPassword },
+    method: 'POST', body: { setupSecret, username: 'owner', password: adminPassword },
   }), 201);
   const session = await signIn(call, 'owner', adminPassword);
   const db = await worker.getD1Database('DB');

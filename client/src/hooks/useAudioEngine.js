@@ -15,6 +15,7 @@ import { findActiveLyricLineIndex, getNextLyricBoundary } from '../utils/lyricTi
 import { useSleepTimerStore } from '../store/useSleepTimerStore.js';
 import { usePlaybackCheckpointStore } from '../store/usePlaybackCheckpointStore.js';
 import { syncMediaSessionPositionState } from './useMediaSession.js';
+import { createTrackAdmissionClock, requestTrackAdmission } from '../services/trackAdmission.js';
 
 const HAVE_CURRENT_DATA = 2;
 
@@ -62,10 +63,15 @@ export function useAudioEngine({
     const consecutiveAudioErrorsRef = useRef(0);
     const clock = useRef(null);
     if (!clock.current) clock.current = createListeningClock();
+    const admissionClock = useRef(null);
+    if (!admissionClock.current) admissionClock.current = createTrackAdmissionClock();
     const anchorListening = useCallback(audio => {
         const state = usePlayerStore.getState();
         if (audio && state.currentSong) {
-            clock.current.anchor(state.listeningSession.current(state.currentSong), listeningAccount(), audio.currentTime);
+            const play = state.listeningSession.current(state.currentSong);
+            const account = listeningAccount();
+            clock.current.anchor(play, account, audio.currentTime);
+            admissionClock.current.anchor(play, account, audio.currentTime);
         }
     }, []);
 
@@ -131,6 +137,9 @@ export function useAudioEngine({
         if (activeSong?.id) {
             const session = state.listeningSession.current(activeSong);
             const account = listeningAccount();
+            if (admissionClock.current.sample(session, account, audio, state.duration || activeSong.duration)) {
+                void requestTrackAdmission(activeSong);
+            }
             if (clock.current.sample(session, account, audio, state.duration || activeSong.duration)) {
                 const event = usePlayStatsStore.getState().recordQualifiedPlay(activeSong.id, activeSong, session);
                 if (event) {
@@ -196,6 +205,14 @@ export function useAudioEngine({
 
     // === 结束与自动下一首 ===
     const handleEnded = useCallback((e) => {
+        const endedState = usePlayerStore.getState();
+        const endedSong = endedState.currentSong;
+        if (endedSong?.id) {
+            const play = endedState.listeningSession.current(endedSong);
+            if (admissionClock.current.ended(play, listeningAccount(), e.currentTarget, endedState.duration || endedSong.duration)) {
+                void requestTrackAdmission(endedSong);
+            }
+        }
         if (useSleepTimerStore.getState().consumeEndOfTrack()) {
             const state = usePlayerStore.getState();
             if (state.currentSong) state.listeningSession.begin(state.currentSong, { repeat: true });
@@ -215,6 +232,13 @@ export function useAudioEngine({
         const audio = audioRef.current;
         if (audio) {
             restorePosition(audio);
+            const state = usePlayerStore.getState();
+            if (state.currentSong?.id) {
+                const play = state.listeningSession.current(state.currentSong);
+                if (audio.currentTime >= 10 && admissionClock.current.seek(play, listeningAccount(), audio)) {
+                    void requestTrackAdmission(state.currentSong);
+                }
+            }
         }
         setPlaying(true);
         claimPlayback();
@@ -254,6 +278,13 @@ export function useAudioEngine({
             clearBuffering();
         }
         anchorListening(event.currentTarget);
+        const state = usePlayerStore.getState();
+        if (state.currentSong?.id) {
+            const play = state.listeningSession.current(state.currentSong);
+            if (admissionClock.current.seek(play, listeningAccount(), event.currentTarget)) {
+                void requestTrackAdmission(state.currentSong);
+            }
+        }
         persistSeekPosition();
     }, [anchorListening, clearBuffering, persistSeekPosition]);
 

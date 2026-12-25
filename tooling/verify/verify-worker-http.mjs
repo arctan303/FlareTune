@@ -27,16 +27,21 @@ export async function verifyWorkerHttp(base = 'http://127.0.0.1:8790', { fetchIm
   assert.match(home.headers.get('Content-Type') || '', /text\/html/iu);
   assert.match(await home.text(), /<html\b/iu);
   assert.deepEqual(await result(await call('/api/instance/status'), 200),
-    { state: 'setup_required', schemaVersion: 0, targetVersion: 1 });
+    {
+      state: 'setup_required',
+      schemaVersion: 0,
+      targetVersion: 2,
+      serverVersion: '1.1.0',
+      requiredDbVersion: '1.1.0',
+      minClientVersion: '1.1.0',
+    });
   assert.equal((await result(await call('/api/tracks'), 503)).error, 'INTERNAL_ERROR');
-  const { proof } = await result(await post('/api/auth/verify-setup', { setupSecret: PREVIEW_SETUP_SECRET }), 200);
-  assert.ok(proof);
-  await result(await post('/api/auth/setup', { proof, username: account, password }), 201);
+  await result(await post('/api/auth/setup', { setupSecret: PREVIEW_SETUP_SECRET, username: account, password }), 201);
   assert.equal((await result(await call('/api/instance/status'), 200)).state, 'ready');
   const response = await post('/api/auth/login', { username: account, password });
   const cookie = response.headers.get('Set-Cookie')?.split(';', 1)[0];
   const session = await result(response, 200);
-  assert.ok(cookie && session.authenticated && session.csrfToken);
+  assert.ok(cookie && session.authenticated);
   assert.equal((await result(await call('/api/auth/session', { headers: { Cookie: cookie } }), 200)).user.username, account);
   await result(await call('/api/tracks'), 401);
   assert.deepEqual((await result(await call('/api/tracks', { headers: { Cookie: cookie } }), 200)).tracks, []);
@@ -46,7 +51,7 @@ export async function verifyWorkerHttp(base = 'http://127.0.0.1:8790', { fetchIm
   assert.deepEqual(await deniedMedia.json(), { ok: false, error: 'UNAUTHORIZED', message: 'Sign in first' },
     'Denied media must return only an authorization error');
   // workerd on Windows can reset its preview connection after rejecting an unread POST body.
-  await result(await post('/api/auth/setup', { proof, username: account, password }), 409);
+  await result(await post('/api/auth/setup', { setupSecret: PREVIEW_SETUP_SECRET, username: account, password }), 409);
   return { ok: true };
 }
 

@@ -12,7 +12,6 @@ import PrivateCoverImage from './PrivateCoverImage.jsx';
 import QuickSongEditDialog from './QuickSongEditDialog.jsx';
 import { SettingsActions, SettingsButton } from './SettingsControls.jsx';
 import SettingsEditDialog from './SettingsEditDialog.jsx';
-import { SettingsInput, SettingsWriteButton } from './SettingsReadOnly.jsx';
 import SettingsSkeleton from './SettingsSkeleton.jsx';
 
 export default function AdminCatalogSection({ source = 'all' } = {}) {
@@ -106,8 +105,8 @@ export default function AdminCatalogSection({ source = 'all' } = {}) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <form className="flex min-w-0 flex-1 basis-52 items-center gap-2"
         onSubmit={event => { event.preventDefault(); applySearch(query); }}>
-        <SettingsInput type="text" className="settings-field min-w-0 flex-1" value={query} maxLength={256}
-          aria-label={searchLabel} placeholder={searchLabel} allowInReadOnly onChange={event => setQuery(event.target.value)} />
+        <input type="text" className="settings-field min-w-0 flex-1" value={query} maxLength={256}
+          aria-label={searchLabel} placeholder={searchLabel} onChange={event => setQuery(event.target.value)} />
         {(query || search) && <SettingsButton variant="quiet" aria-label={t('清除搜索条件')}
           onClick={() => applySearch('')}><X size={16} /></SettingsButton>}
         <SettingsButton type="submit" aria-label={t('搜索')} title={t('搜索')}><Search size={16} /></SettingsButton>
@@ -146,14 +145,14 @@ export default function AdminCatalogSection({ source = 'all' } = {}) {
             </p>}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            <SettingsWriteButton type="button" title={t('编辑歌曲信息')} aria-label={t('编辑歌曲信息') + ' · ' + item.title}
+            <button type="button" title={t('编辑歌曲信息')} aria-label={t('编辑歌曲信息') + ' · ' + item.title}
               className="grid h-10 w-10 place-items-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
-              onClick={() => { setMessage(''); setEditingId(item.id); }}><Edit3 size={16} /></SettingsWriteButton>
-            <SettingsWriteButton type="button" title={removeLabel} aria-label={removeLabel + ' · ' + item.title}
+              onClick={() => { setMessage(''); setEditingId(item.id); }}><Edit3 size={16} /></button>
+            <button type="button" title={removeLabel} aria-label={removeLabel + ' · ' + item.title}
               className="grid h-10 w-10 place-items-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--danger)]"
               onClick={() => { setMessage(''); setRemoveError(''); setRemoving(item); }}>
               {local ? <Trash2 size={16} /> : <CircleMinus size={16} />}
-            </SettingsWriteButton>
+            </button>
           </div>
         </div>;
       })}

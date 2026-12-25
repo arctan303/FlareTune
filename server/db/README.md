@@ -1,21 +1,33 @@
 # 数据库目录用途
 
-全新实例按 `migrations-flaretune/` 编号生成并执行内置 SQL。运行中的旧实例另按下方升级顺序处理，不能在旧投放入口仍服务时直接按编号清理专表。
+全新 `v1.1.0` 实例按 `migrations-flaretune/0001_baseline.sql` 生成并执行内置 SQL（`schema_version = 2`）。从 `v1.0.4`（`schema_version = 1`）跨代升级的现有实例，请使用内置升级通道或 FlareTune Manager，勿直接对旧库重复执行新基线。
 
-- `0001_baseline.sql` 建立新实例结构。初始化使用按编号从同一目录生成的 Worker SQL。
-- `0002_browse_read_indexes.sql` 新增曲库语种和入库时间索引。
-- `0003_sync_revisions.sql` 为现有 1.0.0 实例增加曲库和个人资料库修订跟踪，保留现有记录。
-- `0004_track_loudness.sql` 为曲目增加可空的 ReplayGain 增益和峰值列，回填已有测量值，并让曲库修订跟踪这两个字段的更改。
-- `0005_playback_checkpoint.sql` 增加每个账号的最近播放队列检查点，供已登录的同一账号跨端接续。
-- `0006_retire_xiaomi_output.sql` 在旧的米家投放入口和写入停用后执行，移除该输出配置和加密绑定专表。先确认目标环境和影响范围。保留通用账号、曲库、收听记录和接力，恢复旧投放能力需要重新绑定。
-- `0007_catalog_identities.sql` 增加合唱署名、别名索引、同名默认选择和外源登记触发器。保留已有歌曲、歌手和专辑 ID。
-- `0008_listening_history.sql` 将已有歌曲统计回填到账号历史，新增收听入口、清理边界、修订及后续事件触发器。保留原回执和累计统计，不猜旧入口。
+## 目录结构
 
-## 从已使用 0005 的实例升级
+- `migrations-flaretune/0001_baseline.sql`：`v1.1.0` 全新实例压平基线（含总歌手 `artist_groups` / `artist_group_members` / `artist_groups_fts`、独立无外键 `lyric_records`、内置 `youtube` / `kugou` 音源扩展、局部外源曲库索引 `idx_tracks_cataloged_external_browse`、`0014` 歌手写真同步触发器；已移除旧版 `csrf_token`、`offline_device_proofs`、`member_play_event_ranges`、`xiaomi` 及废弃触发器）。运行 `node tooling/build/generate-migration-bundle.mjs` 会将其编译至 `server/src/instance/baseline.generated.js`。
+- `upgrades/1.0.4-to-1.1.0.sql`：`1.0.4 → 1.1.0` 跨代升级的 SQL 参考说明。由于 SQLite / D1 中 `ALTER TABLE ... DROP COLUMN` 不可重复执行且部分步骤需要按当前表结构探测，**生产升级应通过新版 Worker 内置的幂等升级接口执行**，而非裸跑该参考脚本。
 
-1. 核对库名、绑定、实际表与触发器、已执行迁移和备份恢复点。旧实例可能由内置 SQL 初始化，不能仅凭迁移台账判断空库。
-2. 旧 Worker 仍运行时先应用待补的 `0007`、`0008`，核对外键、回执和历史总数。切换兼容 Worker，验证账号、曲库、普通音频的 Range 和旧入口停用。
-3. 确认无旧写入、清理范围和回退点后再执行 `0006`。这一步移除专用数据，之后禁止直接回退到依赖旧表和配置的版本。恢复旧数据库会影响恢复点以来的写入。
-4. 对缺少来源资料的旧曲目，使用[管理员分批核验](../api/multisource.md#曲库身份和管理)按游标补充。记录未决数量，避免无证据的重复查询。新装无需另跑清理或旧库回填。
+## 从 `v1.0.4` 升级至 `v1.1.0`
 
-已有实例先核对结构和迁移记录，备份后仅执行缺少的增量。先启用包含 `RETURNING` 写入确认的兼容 Worker，再启用 `0003` 的触发器。D1 的 `meta.changes` 会包含触发器写入，旧 Worker 直接回退可能将已成功的曲目、歌单和音源写入误报为冲突。回退先选择已验证的兼容版本，恢复旧 Worker 时先按该次部署的复核方案处理触发器。
+`v1.1.0` Worker 检测到 `ft_instance.schema_version < 2` 或存在未迁完的 `1.0.4` 结构（如缺少 `artist_groups` 表或 `account_sessions` 仍有 `csrf_token` 列）时，会自动进入 `upgrade_required` 状态：拦截所有业务与登录请求并返回 `503 UPGRADE_REQUIRED`，仅开放状态检查与受 `SETUP_SECRET` 保护的升级接口。
+
+### 推荐方式：FlareTune Manager 一键升级
+
+使用 **FlareTune Manager `v1.1.0`** 的升级向导：
+
+1. 自动核对目标发布包 `manifest.json`、远端版本与 Cloudflare 绑定；
+2. 强制导出本地 FTS5 兼容 D1 `.sql` 备份；
+3. 自动将老版 R2 歌手写真无损搬迁至固定路径并更新为 `'current'`；
+4. 上传预构建 Worker / Wasm / `dist/` Assets 并保留全部现有绑定；
+5. 携带 `SETUP_SECRET` 按序调用 `GET /api/instance/upgrade/status` 与 `POST /api/instance/upgrade/step` 完成 5 步幂等迁移并验活。
+
+### 备用方式：网页升级入口（无 CLI / 无 Manager）
+
+1. 先通过 Wrangler 或 Manager 备份现有 D1 数据库；
+2. 部署 `v1.1.0` 服务端；
+3. 打开站点首页，系统将自动展示「数据库需要升级」界面，输入 `SETUP_SECRET` 按步执行：
+   - `schema_and_groups`：补齐 `kugou` 扩展、清理 `xiaomi` 与废弃表/触发器、重建无外键 `lyric_records`、建立 `artist_groups` 并迁移 `catalog.artistLinks`、重建歌手写真同步触发器与外源分页索引；
+   - `backfill_media_refs`：从 `instance_settings` 回填 `accounts.avatar_ref` 与 `member_playlists.cover_ref` 并清理旧 slot/image/draft 键；
+   - `clear_unmigrated_legacy_photos`：仅重置尚未搬迁至 `'current'` 的旧版歌手写真字段，使其后续按需自动重抓（已由 Manager 搬迁的 `'current'` 记录原样保留）；
+   - `drop_csrf_column`：先查 `PRAGMA table_info(account_sessions)`，仅在列存在时删除 `csrf_token`；
+   - `finalize_version`：核对全部结构与关键表行数，原子将 `ft_instance.schema_version` 更新为 `2` 并恢复 `ready`。

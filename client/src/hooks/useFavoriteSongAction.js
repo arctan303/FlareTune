@@ -59,8 +59,34 @@ export function useFavoriteSongAction() {
 
     try {
       if (isRemoving) {
-        await accountPlaylistsStore.getState().removeSong(favoritePlaylist.id, id, favoriteDetail.revision);
-        showToast(getFavoriteActionSuccessMessage(song, { isRemoving: true }));
+        const playlistId = favoritePlaylist.id;
+        await accountPlaylistsStore.getState().removeSong(playlistId, id, favoriteDetail.revision);
+        showToast(getFavoriteActionSuccessMessage(song, { isRemoving: true }), 5000, {
+          action: {
+            label: '撤销',
+            onAction: async () => {
+              const latestState = accountPlaylistsStore.getState();
+              const latestDetail = latestState.details?.[playlistId];
+              const expectedRevision = latestDetail?.revision;
+              if (typeof expectedRevision !== 'number') {
+                showToast(t("我的收藏尚未加载，请重试"));
+                return;
+              }
+              try {
+                await latestState.addSongs(
+                  [{ playlistId, expectedRevision }],
+                  [id],
+                );
+                showToast(t('已撤销'));
+              } catch (undoError) {
+                if (undoError?.status === 409) {
+                  await accountPlaylistsStore.getState().loadDetail(playlistId).catch(() => {});
+                }
+                showToast(undoError?.status === 409 ? '歌单已更新，请重试' : '我的收藏更新失败');
+              }
+            },
+          },
+        });
       } else {
         const data = await accountPlaylistsStore.getState().addSongs(
           [{ playlistId: favoritePlaylist.id, expectedRevision: favoriteDetail.revision }],

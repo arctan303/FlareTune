@@ -1,8 +1,7 @@
-import { SettingsInput, useSettingsReadOnly } from './SettingsReadOnly.jsx';
 import React from 'react';
 import { Camera, Trash2 } from 'lucide-react';
 import { useUIStore } from '../store/useUIStore.js';
-import { uploadUserImage, saveUserImageSlot, imageErrorMessage, discardUserImage } from '../services/userImages.js';
+import { saveUserImage, imageErrorMessage } from '../services/userImages.js';
 import ImageCropDialog from './ImageCropDialog.jsx';
 import { t } from '../i18n/index.js';
 
@@ -15,7 +14,6 @@ export default function UserImageEditor({
   compact = false,
   className = '',
 }) {
-  const readOnly = useSettingsReadOnly();
   const session = useUIStore((state) => state.authSession);
   const owner = session.user?.accountId;
   const [file, setFile] = React.useState(null);
@@ -33,23 +31,10 @@ export default function UserImageEditor({
   }, [owner, targetId]);
 
   const save = async (blob) => {
-    let uploaded;
     try {
-      uploaded = blob ? await uploadUserImage(blob, purpose, session) : null;
-      if (!mounted.current) {
-        if (uploaded) void discardUserImage(uploaded.id, session);
-        return;
-      }
-      const next = await saveUserImageSlot(
-        purpose,
-        targetId,
-        uploaded?.id ?? null,
-        slot?.revision ?? 0,
-        session
-      );
+      const next = await saveUserImage(purpose, targetId, blob ?? null, session);
       if (mounted.current) onSaved(next);
     } catch (cause) {
-      if (uploaded) void discardUserImage(uploaded.id, session);
       throw new Error(imageErrorMessage(cause));
     }
   };
@@ -80,11 +65,11 @@ export default function UserImageEditor({
           <span className="text-xs font-semibold tracking-wide text-white drop-shadow-xs">
             {t(slot?.url ? '更换封面' : '上传封面')}
           </span>
-          <SettingsInput
+          <input
             className="sr-only"
             type="file"
             accept="image/jpeg,image/png,image/webp"
-            disabled={busy || readOnly}
+            disabled={busy}
             onChange={(e) => {
               setFile(e.target.files?.[0] || null);
               e.target.value = '';
@@ -95,14 +80,14 @@ export default function UserImageEditor({
           <button
             type="button"
             className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-black/40 px-2 py-0.5 text-[11px] font-medium text-red-300 transition-colors hover:bg-black/60 hover:text-red-200 cursor-pointer"
-            disabled={busy || readOnly}
+            disabled={busy}
             onClick={remove}
           >
             <Trash2 size={11} aria-hidden="true" />
             <span>{t('移除封面')}</span>
           </button>
         )}
-        {error && <p role="alert" className="mt-1 text-center text-xs font-medium text-red-400">{t(error)}</p>}
+        {error && <p role="alert" className="mt-1 text-center text-xs font-medium text-[var(--danger)]">{t(error)}</p>}
         {file && (
           <ImageCropDialog
             key={`${owner}:${targetId}`}
@@ -124,16 +109,16 @@ export default function UserImageEditor({
         <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-raised)] hover:border-[var(--line-strong)] transition-colors focus-within:ring-2 focus-within:ring-[var(--accent)] shadow-2xs ${isCompact ? 'px-3 py-1.5 text-xs font-semibold' : 'min-h-11 px-4 text-sm'}`}>
           <Camera size={isCompact ? 13 : 16} className="shrink-0 text-[var(--muted)]" />
           <span>{t(purpose === 'avatar' ? (slot?.url ? '更换头像' : '上传头像') : (slot?.url ? '更换封面' : '上传封面'))}</span>
-          <SettingsInput className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e => { setFile(e.target.files?.[0] || null); e.target.value = ''; }} />
+          <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e => { setFile(e.target.files?.[0] || null); e.target.value = ''; }} />
         </label>
         {slot?.url && (
-          <button type="button" className={`inline-flex items-center gap-1 rounded-xl text-red-500 hover:text-red-600 hover:bg-red-500/10 transition-colors font-medium cursor-pointer ${isCompact ? 'px-2.5 py-1.5 text-xs' : 'min-h-11 px-3 text-sm'}`} disabled={busy || readOnly} onClick={remove}>
+          <button type="button" className={`inline-flex items-center gap-1 rounded-xl text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] transition-colors font-medium cursor-pointer ${isCompact ? 'px-2.5 py-1.5 text-xs' : 'min-h-11 px-3 text-sm'}`} disabled={busy} onClick={remove}>
             <Trash2 size={isCompact ? 12 : 14} className="shrink-0" />
             <span>{t('移除图片')}</span>
           </button>
         )}
       </div>
-      {error && <p role="alert" className={`text-xs text-red-500 ${isCompact ? 'text-center' : ''}`}>{t(error)}</p>}
+      {error && <p role="alert" className={`text-xs text-[var(--danger)] ${isCompact ? 'text-center' : ''}`}>{t(error)}</p>}
       {file && <ImageCropDialog key={`${owner}:${targetId}`} file={file} purpose={purpose} onSave={save} onClose={() => setFile(null)} />}
     </div>
   );

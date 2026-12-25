@@ -14,7 +14,6 @@ export function createNativeLyricsWorkspaceApi({ session, signal, isCurrent, fet
     try {
       data = await instanceRequest(path + suffix, {
         method, body,
-        csrfToken: session.csrfToken,
         expectedAccountId: session.user.accountId,
         fetchImpl: (url, options) => authenticatedFetch(url, { ...options, signal: combinedSignal }, fetchImpl),
       });
@@ -43,16 +42,19 @@ export function createNativeLyricsWorkspaceApi({ session, signal, isCurrent, fet
       method: 'POST', body: { candidates, searchTitle: title, searchArtist: artist }, signal: requestSignal,
     }),
     prepareLyricsDraft: (songId, input) => request(`${workspacePath(songId)}/preview`, { method: 'POST', body: input }),
-    saveLyricsDocument: (songId, { lines, interludes, etag, expectedRevision, recordingVersion, translationLanguage, aiReceipt, offsetMs, restoreAsset, reset }) =>
+    saveLyricsTimeline: (songId, { deltaMs, etag }) => request(workspacePath(songId), {
+      method: 'PUT', body: { deltaMs, etag },
+    }),
+    saveLyricsDocument: (songId, { lines, interludes, etag, expectedRevision, recordingVersion, translationLanguage, offsetMs, restoreAsset, reset }) =>
       request(workspacePath(songId), {
         method: 'PUT', body: reset
           ? { etag, expectedRevision, recordingVersion, reset: true }
-          : { lines, interludes, etag, expectedRevision, recordingVersion, translationLanguage: translationLanguage || undefined, aiReceipt: aiReceipt || undefined,
+          : { lines, interludes, etag, expectedRevision, recordingVersion, translationLanguage: translationLanguage || undefined,
             offsetMs, restoreAsset: restoreAsset || undefined },
       }),
-    completeDraftLyrics: (songId, { lines, etag, expectedRevision, recordingVersion, cleanDirtyLyrics }) =>
+    completeDraftLyrics: (songId, { lines, etag, expectedRevision, recordingVersion, cleanDirtyLyrics }, { signal: requestSignal } = {}) =>
       request(`${workspacePath(songId)}/translate`, {
-        method: 'POST', body: { lines, etag, expectedRevision, recordingVersion, cleanDirtyLyrics },
+        method: 'POST', body: { lines, etag, expectedRevision, recordingVersion, cleanDirtyLyrics }, signal: requestSignal,
       }),
   };
 }

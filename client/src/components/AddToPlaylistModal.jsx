@@ -186,14 +186,23 @@ export default function AddToPlaylistModal() {
                         {playlistTargets.length === 0 && <p className="theme-empty py-3 text-center text-xs">{t("暂无可用歌单")}</p>}
                     </div>
                 )}
-                <button
-                    type="button"
-                    className="primary-button search-playlist-picker__submit"
-                    disabled={isLoading || songIds.length === 0 || selectedTargetIds.length === 0}
-                    onClick={handleConfirm}
-                >
-                    {isLoading ? t("正在加入...") : t("确定加入{p0}", { p0: (selectedTargetIds.length > 0 ? ` (${selectedTargetIds.length})` : '') })}
-                </button>
+                <div className="flex items-center justify-end gap-2">
+                    <button
+                        type="button"
+                        className="rounded-xl px-4 py-2 text-sm font-medium text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+                        onClick={closeAddToPlaylist}
+                    >
+                        {t("取消")}
+                    </button>
+                    <button
+                        type="button"
+                        className="primary-button search-playlist-picker__submit"
+                        disabled={isLoading || songIds.length === 0 || selectedTargetIds.length === 0}
+                        onClick={handleConfirm}
+                    >
+                        {isLoading ? t("正在加入...") : t("确定加入{p0}", { p0: (selectedTargetIds.length > 0 ? ` (${selectedTargetIds.length})` : '') })}
+                    </button>
+                </div>
             </section>
         </div>
     );

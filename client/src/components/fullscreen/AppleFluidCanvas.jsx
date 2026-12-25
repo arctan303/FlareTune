@@ -731,15 +731,6 @@ export default function AppleFluidCanvas({
         if (!coverUrl || coverUrl === lastCoverUrlRef.current) return;
         lastCoverWasPrivateRef.current = imageLoadRegistry.isPrivateMediaUrl(coverUrl);
         const shouldLoadPrivately = imageLoadRegistry.shouldLoadPrivately(coverUrl);
-        if (lastCoverWasPrivateRef.current && !shouldLoadPrivately) {
-            if (texturesRef.current.prev) gl.deleteTexture(texturesRef.current.prev);
-            texturesRef.current.prev = texturesRef.current.current;
-            texturesRef.current.current = createPaletteFallbackTexture(gl, palette);
-            crossfadeRef.current = { startTime: performance.now(), progress: 0.0 };
-            lastCoverUrlRef.current = coverUrl;
-            triggerRender();
-            return;
-        }
 
         const img = new Image();
         let cancelled = false;

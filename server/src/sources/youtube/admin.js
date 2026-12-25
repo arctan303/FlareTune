@@ -421,3 +421,25 @@ export async function disconnectConnection(ctx, options = {}) {
   const updated = await readExtensionState(ctx);
   return formatAdminStatus(updated, ctx);
 }
+
+export async function handleYouTubeAdminRoute(request, actionPath, ctx, helpers = {}) {
+  const { success, failure, readBoundedJson } = helpers;
+  const action = actionPath || '';
+  if (action === '' && request.method === 'GET') {
+    return success(await getYouTubeExtensionStatus(ctx));
+  }
+  const route = {
+    '/state': ['PUT', body => setYouTubeEnabled(ctx, body.enabled, body)],
+    '/config': ['PUT', body => updateYouTubeConfig(ctx, body.config, body)],
+    '/oauth/start': ['POST', body => startDeviceOAuth(ctx, body)],
+    '/oauth/poll': ['POST', body => pollDeviceOAuth(ctx, body)],
+    '/oauth/import': ['POST', body => importConnection(ctx, body)],
+    '/connection': ['DELETE', body => disconnectConnection(ctx, body)],
+  }[action];
+  if (!route || route[0] !== request.method) return null;
+  const body = await readBoundedJson(request, 24 * 1024);
+  if (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1) {
+    return failure('INVALID_REQUEST', 400, 'Invalid extension revision');
+  }
+  return success(await route[1](body));
+}

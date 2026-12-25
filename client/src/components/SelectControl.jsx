@@ -1,24 +1,56 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
-import { useSettingsReadOnly } from './SettingsReadOnly.jsx';
 
-const textOf = (children) => React.Children.toArray(children).map((child) =>
-  React.isValidElement(child) ? textOf(child.props.children) : String(child)).join('');
+const childArray = (children) => (React.Children?.toArray
+  ? React.Children.toArray(children)
+  : [children].flat(Infinity).filter((item) => item != null && item !== false && item !== true));
 
-const optionsOf = (children) => React.Children.toArray(children).flatMap((child) => {
-  if (!React.isValidElement(child)) return [];
-  if (child.type !== 'option') return optionsOf(child.props.children);
-  return [{ value: String(child.props.value ?? textOf(child.props.children)),
-    label: child.props.children, text: textOf(child.props.children), disabled: Boolean(child.props.disabled) }];
-});
+const isElement = (node) => (React.isValidElement
+  ? React.isValidElement(node)
+  : Boolean(node && typeof node === 'object' && typeof node.type !== 'undefined' && node.props));
+
+const textOf = (children) => childArray(children).map((child) =>
+  isElement(child) ? textOf(child.props.children) : String(child)).join('');
+
+export const parseSelectItems = (children) => {
+  const items = [];
+  const options = [];
+  const walk = (nodes, groupDisabled = false) => {
+    for (const child of childArray(nodes)) {
+      if (!isElement(child)) continue;
+      if (child.type === 'optgroup') {
+        const label = typeof child.props.label === 'string' ? child.props.label : '';
+        const nextDisabled = groupDisabled || Boolean(child.props.disabled);
+        const before = options.length;
+        if (label) items.push({ kind: 'group', label });
+        walk(child.props.children, nextDisabled);
+        if (label && options.length === before) items.pop();
+        continue;
+      }
+      if (child.type !== 'option') {
+        walk(child.props.children, groupDisabled);
+        continue;
+      }
+      const option = {
+        value: String(child.props.value ?? textOf(child.props.children)),
+        label: child.props.children,
+        text: textOf(child.props.children),
+        disabled: groupDisabled || Boolean(child.props.disabled),
+      };
+      const index = options.length;
+      options.push(option);
+      items.push({ kind: 'option', option, index });
+    }
+  };
+  walk(children);
+  return { items, options };
+};
 
 // Keeps the existing select callers and form values while sharing the visible UI.
-export default function SelectControl({ children, value, defaultValue, onChange, disabled, allowInReadOnly = false,
+export default function SelectControl({ children, value, defaultValue, onChange, disabled,
   className = '', name, id, form, menuAnchorRef, 'aria-label': label, 'aria-labelledby': labelledBy }) {
-  const readOnly = useSettingsReadOnly();
-  disabled = disabled || (readOnly && !allowInReadOnly);
-  const options = optionsOf(children);
+  const { items, options } = parseSelectItems(children);
   const [localValue, setLocalValue] = React.useState(defaultValue ?? options[0]?.value ?? '');
   const selectedValue = String(value ?? localValue);
   const selectedIndex = options.findIndex((option) => option.value === selectedValue);
@@ -39,7 +71,7 @@ export default function SelectControl({ children, value, defaultValue, onChange,
     const height = Math.min(280, Math.max(100, window.innerHeight - 24));
     const below = window.innerHeight - rect.bottom - 12;
     const above = rect.top - 12;
-    const upward = below < Math.min(height, options.length * 44 + 12) && above > below;
+    const upward = below < Math.min(height, items.length * 44 + 12) && above > below;
     const maxHeight = Math.min(height, Math.max(44, upward ? above : below));
     const width = Math.min(Math.max(rect.width, 192), window.innerWidth - 24);
     setPosition({ left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
@@ -57,7 +89,7 @@ export default function SelectControl({ children, value, defaultValue, onChange,
       document.removeEventListener('scroll', scroll, true);
       window.removeEventListener('resize', close);
     };
-  }, [open, options.length, menuAnchorRef]);
+  }, [open, items.length, menuAnchorRef]);
   React.useEffect(() => {
     if (open) menu.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [open, active]);
@@ -118,13 +150,15 @@ export default function SelectControl({ children, value, defaultValue, onChange,
     </button>
     {open && position && createPortal(<div ref={menu} id={listId} role="listbox" aria-label={label}
       className="select-control__menu" style={position}>
-      {options.map((option, index) => <div key={option.value} id={`${listId}-${index}`} role="option"
-        aria-selected={option.value === selectedValue} aria-disabled={option.disabled || undefined}
-        data-index={index} data-active={index === active} className="select-control__option"
-        onMouseDown={(event) => event.preventDefault()} onPointerMove={() => { if (!option.disabled) setActive(index); }}
-        onClick={(event) => { event.preventDefault(); event.stopPropagation(); choose(index); }}>
-        <span>{option.label}</span>{option.value === selectedValue && <Check size={16} aria-hidden="true" />}
-      </div>)}
+      {items.map((item, itemIndex) => item.kind === 'group'
+        ? <div key={`group-${itemIndex}`} role="presentation" className="select-control__group-label">{item.label}</div>
+        : <div key={item.option.value} id={`${listId}-${item.index}`} role="option"
+          aria-selected={item.option.value === selectedValue} aria-disabled={item.option.disabled || undefined}
+          data-index={item.index} data-active={item.index === active} className="select-control__option"
+          onMouseDown={(event) => event.preventDefault()} onPointerMove={() => { if (!item.option.disabled) setActive(item.index); }}
+          onClick={(event) => { event.preventDefault(); event.stopPropagation(); choose(item.index); }}>
+          <span>{item.option.label}</span>{item.option.value === selectedValue && <Check size={16} aria-hidden="true" />}
+        </div>)}
     </div>, trigger.current.closest('dialog') || document.body)}
   </span>;
 }

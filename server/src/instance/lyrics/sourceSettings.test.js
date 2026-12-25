@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { csrfTokenForSession, tokenDigest } from '../../auth/local/crypto.js';
+import { tokenDigest } from '../../auth/local/crypto.js';
 import { BASELINE_STATEMENTS } from '../baseline.generated.js';
 import { FRESH_SCHEMA_VERSION } from '../freshAuth.js';
 import { routeFreshRequest } from '../freshRouter.js';
@@ -47,10 +47,9 @@ async function service(t) {
       VALUES (?, 'pbkdf2-sha256-chain', 100000, ?, ?, ?)`)
       .run(actor, Buffer.alloc(16, byte).toString('base64url'), Buffer.alloc(32, byte).toString('base64url'), stamp);
     const token = Buffer.alloc(32, byte + 1).toString('base64url');
-    const csrf = await csrfTokenForSession(token);
-    db.prepare(`INSERT INTO account_sessions (token_hash, account_id, csrf_token, mode, created_at, expires_at)
-      VALUES (?, ?, ?, 'normal', ?, '2099-01-01T00:00:00.000Z')`).run(await tokenDigest(token), actor, csrf, stamp);
-    credentials[actor] = { Cookie: `__Host-ft_session=${token}`, 'X-CSRF-Token': csrf };
+    db.prepare(`INSERT INTO account_sessions (token_hash, account_id, mode, created_at, expires_at)
+      VALUES (?, ?, 'normal', ?, '2099-01-01T00:00:00.000Z')`).run(await tokenDigest(token), actor, stamp);
+    credentials[actor] = { Cookie: `__Host-ft_session=${token}` };
   }
   const objects = new Map();
   const env = { MEDIA_PREFIX: 'media', DB: { batch() {}, prepare(sql) {

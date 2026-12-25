@@ -6,7 +6,7 @@ import { getPlaylistCoverUrls } from './utils/playlistCover.js';
 const album = { kind: 'album', source: 'youtube', id: 'alb_youtube_MPREb_sample', title: 'Sample', subtitle: 'Artist' };
 const artist = { kind: 'artist', source: 'local', id: 'art_loc_sample', title: 'Artist' };
 const favorite = { kind: 'playlist', source: 'local', id: 'favorite-id', title: 'Favorites', playlistKind: 'favorite', songCount: 12 };
-const actor = id => ({ user: { accountId: id }, csrfToken: `csrf-${id}` });
+const actor = id => ({ user: { accountId: id } });
 
 test('a read started before a confirmed pin cannot replace the newer library ordering', async () => {
   let finishRead;
@@ -24,7 +24,6 @@ test('a read started before a confirmed pin cannot replace the newer library ord
   await read;
   assert.deepEqual(store.getState().data.items, [favorite, album]);
   assert.equal(calls[1].path, 'account/library');
-  assert.equal(calls[1].options.csrfToken, 'csrf-member');
   assert.equal(calls[1].options.expectedAccountId, 'member');
 });
 

@@ -126,6 +126,9 @@ export function createBackgroundModuleHarness({ file, exportName = 'default', mo
   const localModule = load(file);
   return {
     exports: localModule.exports,
+    // Exposes the sandbox's cached module instance so tests can drive the same
+    // module the component uses (e.g. applySourceStatus on sourceAvailability).
+    load,
     render(props = lastProps) {
       lastProps = props;
       for (let iteration = 0; iteration < 20; iteration++) {
@@ -137,44 +140,6 @@ export function createBackgroundModuleHarness({ file, exportName = 'default', mo
       throw new Error('Background hook did not settle');
     },
     unmount() { slots.forEach(slot => { if (slot.kind === 'effect') slot.cleanup?.(); }); },
-  };
-}
-
-export function createArtistPhotoHarness() {
-  const scheduler = createBackgroundScheduler();
-  const document = createVisibilityDocument();
-  const images = new Map(), requests = new Map();
-  const fetches = new Map();
-  class MockImage {
-    set src(url) {
-      images.set(url, this);
-      requests.set(url, (requests.get(url) || 0) + 1);
-    }
-    decode() { return Promise.resolve(); }
-  }
-  const hook = createBackgroundModuleHarness({
-    file: new URL('../hooks/useArtistPhotos.js', import.meta.url),
-    exportName: 'useArtistPhotos',
-    modules: {
-      '../services/apiBase.js': { getApiBaseUrl: () => '' },
-      '../services/authenticatedFetch.js': {
-        authenticatedFetch: url => new Promise(resolve => { fetches.set(url, resolve); }),
-      },
-      '../store/useUIStore.js': { useUIStore: selector => selector({ authSession: { authenticated: true } }) },
-    },
-    globals: { Image: MockImage, document, ...scheduler },
-  });
-  return {
-    ...hook, scheduler, images, requests, fetches, document,
-    cache(artist, urls) { hook.exports.ARTIST_PHOTO_CACHE.set(artist, urls.map(url => ({ url }))); },
-    async succeed(url) { await images.get(url).onload(); await flushBackgroundAsync(); },
-    async fail(url) { images.get(url).onerror(); await flushBackgroundAsync(); },
-    async answer(artist, urls) {
-      fetches.get(`/api/artist-photo?name=${encodeURIComponent(artist)}`)({
-        json: async () => ({ data: { photos: urls.map(url => ({ url })) } }),
-      });
-      await flushBackgroundAsync();
-    },
   };
 }
 

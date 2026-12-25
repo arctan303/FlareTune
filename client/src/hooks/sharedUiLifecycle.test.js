@@ -6,17 +6,13 @@ const read = (relativePath) => readFileSync(new URL(relativePath, import.meta.ur
 
 test('fullscreen players share one enter and close transition lifecycle', () => {
   const hook = read('./useFullscreenTransition.js');
-  const desktop = read('../components/fullscreen/DesktopImmersivePlayer.jsx');
   const mobile = read('../components/fullscreen/MobileClassicPlayer.jsx');
-  assert.match(desktop, /useFullscreenTransition\(\{/);
   assert.match(mobile, /useFullscreenTransition\(\{/);
   assert.match(hook, /FULLSCREEN_ENTER/);
   assert.match(hook, /FULLSCREEN_EXIT/);
   assert.match(hook, /event\.propertyName !== 'transform'/);
   assert.match(hook, /event\.key !== 'Escape'/);
-  for (const player of [desktop, mobile]) {
-    assert.doesNotMatch(player, /enterFallbackRef|closeFallbackRef|const completeEnter|const finishClose/);
-  }
+  assert.doesNotMatch(mobile, /enterFallbackRef|closeFallbackRef|const completeEnter|const finishClose/);
 });
 
 test('player controls share skip-button animation ownership', () => {

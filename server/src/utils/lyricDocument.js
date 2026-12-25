@@ -129,7 +129,7 @@ const lrcFractionToSeconds = (fraction = '') => {
   return Number(fraction.slice(0, 3).padEnd(3, '0')) / 1_000;
 };
 
-const formatLrcTimestamp = (seconds) => {
+export const formatLrcTimestamp = (seconds) => {
   const totalMilliseconds = Math.max(0, Math.round(seconds * 1_000));
   const minutes = Math.floor(totalMilliseconds / 60_000);
   const remainder = totalMilliseconds % 60_000;
@@ -211,7 +211,7 @@ function coalesceSameTimeLines(lines) {
     if (isStaticTranslationCandidate(previous, current)) {
       const translation = stripTranslationLabel(current.text);
       previous.tlyric = previous.tlyric
-        ? `${previous.tlyric}\n${translation}`
+        ? `${previous.tlyric} / ${translation}`
         : translation;
       continue;
     }
@@ -281,11 +281,14 @@ export function createLyricDocument({
   interludes,
   lrc = '',
   providerMeta,
-} = {}) {
-  // Native YouTube lyrics are a stored source, not a configurable scraper.
-  if (!isLyricSourceId(source) && !['manual', 'youtube'].includes(source)
-    && !/^plugin:[a-z][a-z0-9-]{0,79}$/u.test(source || '')
-    && !Object.hasOwn(LEGACY_LYRIC_SOURCES, source)) throw new TypeError('invalid lyric source');
+} = {}, { isAllowedSource } = {}) {
+  // Native external-source lyrics are a stored source, not a configurable scraper.
+  const admitted = isLyricSourceId(source)
+    || ['manual', 'youtube', 'kugou'].includes(source)
+    || /^plugin:[a-z][a-z0-9-]{0,79}$/u.test(source || '')
+    || Object.hasOwn(LEGACY_LYRIC_SOURCES, source)
+    || (typeof isAllowedSource === 'function' && Boolean(isAllowedSource(source)));
+  if (!admitted) throw new TypeError('invalid lyric source');
   if (!['krc', 'lyricsfile', 'lrc', 'plain'].includes(format)) throw new TypeError('invalid lyric format');
   if (!Array.isArray(lines)) throw new TypeError('lyrics lines must be an array');
   if (lines.length > MAX_LINES) throw new RangeError('lyrics exceed safe line count');

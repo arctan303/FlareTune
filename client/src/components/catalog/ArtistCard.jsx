@@ -1,30 +1,27 @@
-import { sourceLabel } from '../../utils/catalogIdentity.js';
+import { shortSourceLabel } from '../../utils/catalogIdentity.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
 import { User } from 'lucide-react';
 import LazyImage from '../LazyImage.jsx';
 import { resolveCoverUrl } from '../../utils.js';
-import { useArtistCardPhoto } from '../../hooks/useArtistCardPhoto.js';
 
-export default function ArtistCard({ artist, onOpen }) {
-  const subtitle = artist.songCount != null
-    ? t("{p0} 首歌曲", { p0: artist.songCount })
-    : artist.songs?.length
-      ? t("{p0} 首歌曲", { p0: artist.songs.length })
-      : t('歌手');
+export default function ArtistCard({ artist, onOpen, showSource = true }) {
+  const isGroupArtist = Boolean(artist.merged)
+    || String(artist.id || '').startsWith('art_grp_')
+    || (Array.isArray(artist.sources) && artist.sources.length > 1);
+  const metaText = !isGroupArtist && showSource
+    ? shortSourceLabel(artist.source || artist.sources?.[0])
+    : '';
 
-  const { containerRef, photoUrl } = useArtistCardPhoto(artist);
   const thumbnail = artist.thumbnailUrl && resolveCoverUrl(artist.thumbnailUrl);
-  const artwork = photoUrl || artist.photoUrl || artist.coverUrl;
-  const artworkSrc = artwork && resolveCoverUrl(artwork);
+  const artworkSrc = artist.coverUrl && resolveCoverUrl(artist.coverUrl);
   const [failedArtwork, setFailedArtwork] = React.useState(null);
   const cover = artworkSrc && failedArtwork !== artworkSrc ? artworkSrc : thumbnail;
 
   return (
     <button
       type="button"
-      ref={containerRef}
-      onClick={() => onOpen?.(photoUrl ? { ...artist, photoUrl } : artist)}
+      onClick={() => onOpen?.(artist)}
       className="artist-card group relative flex flex-col items-center text-center cursor-pointer select-none border-0 bg-transparent p-0 focus-visible:outline-none"
       aria-label={t("查看歌手 {p0}", { p0: (artist.name) })}
     >
@@ -46,9 +43,11 @@ export default function ArtistCard({ artist, onOpen }) {
         <span className="w-full truncate text-[14px] font-semibold text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
           {artist.name}
         </span>
-        <span className="mt-0.5 text-[12px] text-[var(--muted)] truncate">
-          {[artist.merged ? '' : sourceLabel(artist.source), subtitle].filter(Boolean).join(' · ')}
-        </span>
+        {metaText && (
+          <span className="mt-0.5 text-[12px] text-[var(--muted)] truncate">
+            {metaText}
+          </span>
+        )}
       </div>
     </button>
   );

@@ -7,11 +7,19 @@ import { localizeUnknownArtist, useLocale } from '../i18n/index.js';
 const DEFAULT_TITLE = 'FlareTune';
 const DEFAULT_FAVICON = '/favicon.svg';
 
+const MEDIA_ERROR_SENTINEL = '__flaretune_media_error__';
+
 export function selectPlaybackFavicon(coverUrl, resolvedCoverUrl, isPlaying, registry = imageLoadRegistry) {
   if (!isPlaying || !coverUrl) return DEFAULT_FAVICON;
   if (!registry.isPrivateMediaUrl(coverUrl)) return coverUrl;
-  return resolvedCoverUrl?.startsWith('blob:') && registry.getReadySource(coverUrl) === resolvedCoverUrl
-    ? resolvedCoverUrl : DEFAULT_FAVICON;
+  if (!resolvedCoverUrl) return DEFAULT_FAVICON;
+  if (registry.getReadySource(coverUrl) === resolvedCoverUrl) return resolvedCoverUrl;
+  if (registry.shouldLoadPrivately?.(coverUrl) === false && resolvedCoverUrl === coverUrl) {
+    return registry.getReadySource(coverUrl, MEDIA_ERROR_SENTINEL) === MEDIA_ERROR_SENTINEL
+      ? DEFAULT_FAVICON
+      : resolvedCoverUrl;
+  }
+  return DEFAULT_FAVICON;
 }
 
 export function updateFavicon(iconUrl, root = document) {
@@ -24,6 +32,8 @@ export function updateFavicon(iconUrl, root = document) {
       link.setAttribute('href', link.dataset.originalHref);
       if (link.dataset.originalType) link.setAttribute('type', link.dataset.originalType);
       else link.removeAttribute('type');
+      if (link.dataset.originalSizes) link.setAttribute('sizes', link.dataset.originalSizes);
+      else link.removeAttribute('sizes');
       return;
     }
 
@@ -31,9 +41,12 @@ export function updateFavicon(iconUrl, root = document) {
       link.dataset.originalHref = link.getAttribute('href') || DEFAULT_FAVICON;
       const type = link.getAttribute('type');
       if (type) link.dataset.originalType = type;
+      const sizes = link.getAttribute('sizes');
+      if (sizes) link.dataset.originalSizes = sizes;
     }
     link.setAttribute('href', iconUrl);
     link.removeAttribute('type');
+    link.removeAttribute('sizes');
   });
 }
 
@@ -42,6 +55,11 @@ export function usePlaybackPresentation(currentSong, isPlaying) {
   const lastFaviconRef = React.useRef(DEFAULT_FAVICON);
   const coverUrl = resolveCoverUrl(currentSong?.cover_url || '');
   const resolvedCoverUrl = usePrivateMediaSource(coverUrl);
+  const [registryRevision, setRegistryRevision] = React.useState(0);
+
+  React.useEffect(() => imageLoadRegistry.subscribeVisibility(() => {
+    setRegistryRevision((value) => value + 1);
+  }), []);
 
   React.useEffect(() => {
     const nextTitle = currentSong && isPlaying
@@ -77,7 +95,7 @@ export function usePlaybackPresentation(currentSong, isPlaying) {
       window.removeEventListener('pageshow', restorePlaybackTitle);
       window.clearTimeout(titleTimer);
     };
-  }, [currentSong, isPlaying, coverUrl, resolvedCoverUrl, locale]);
+  }, [currentSong, isPlaying, coverUrl, resolvedCoverUrl, locale, registryRevision]);
 
   React.useEffect(() => {
     return () => {

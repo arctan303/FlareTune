@@ -8,11 +8,6 @@ import {
   getDrawerVisibilityUpdate,
   getPlaylistVisibilityUpdate,
 } from '../utils/motionPerformance.js';
-import {
-  getInitialPlayerMode,
-  isPlayerMode,
-  writeStoredPlayerMode,
-} from '../constants/playerModes.js';
 import { accountPlaylistsStore } from '../accountPlaylists.js';
 import { personalLibraryStore } from '../personalLibrary.js';
 import { usePlayStatsStore } from './usePlayStatsStore.js';
@@ -20,11 +15,16 @@ import { usePlayHistoryStore } from './usePlayHistoryStore.js';
 import { discardUnownedSearchHistory } from '../utils/searchHistory.js';
 import { formatPath, syncBrowserHistory } from '../utils/navigation.js';
 
+// Only current UI preferences hydrate. Retired player-mode/immersive fields in
+// old localStorage payloads are silently ignored.
+const PERSISTED_UI_KEYS = new Set([
+  'compactPlayerPlacement',
+]);
+
 export const mergePersistedUISettings = (persistedState, currentState) => {
   const settings = persistedState && typeof persistedState === 'object'
-    ? { ...persistedState }
+    ? Object.fromEntries(Object.entries(persistedState).filter(([key]) => PERSISTED_UI_KEYS.has(key)))
     : {};
-  delete settings.immersiveBgMode;
   return { ...currentState, ...settings };
 };
 
@@ -56,13 +56,6 @@ export const useUIStore = create(
         }, 220);
       },
 
-      playerMode: getInitialPlayerMode(),
-      setPlayerMode: (mode) => {
-        if (!isPlayerMode(mode)) return;
-        writeStoredPlayerMode(mode);
-        set({ playerMode: mode });
-      },
-
       visualMotionPhase: VISUAL_MOTION_PHASE.IDLE,
       setVisualMotionPhase: (val) => set({
         visualMotionPhase: typeof val === 'function' ? val(get().visualMotionPhase) : val,
@@ -78,18 +71,6 @@ export const useUIStore = create(
 
       fullScreenMobileView: 'song',
       setFullScreenMobileView: (val) => set({ fullScreenMobileView: val }),
-
-      immersiveControlsPinned: true,
-      setImmersiveControlsPinned: (val) => set({ immersiveControlsPinned: typeof val === 'function' ? val(get().immersiveControlsPinned) : val }),
-
-      immersiveControlsVisible: true,
-      setImmersiveControlsVisible: (val) => set({ immersiveControlsVisible: typeof val === 'function' ? val(get().immersiveControlsVisible) : val }),
-
-      immersiveAmbientEnabled: true,
-      setImmersiveAmbientEnabled: (val) => set({ immersiveAmbientEnabled: typeof val === 'function' ? val(get().immersiveAmbientEnabled) : val }),
-
-      immersiveAmbientIntensity: 'subtle',
-      setImmersiveAmbientIntensity: (val) => set({ immersiveAmbientIntensity: val }),
 
       lyricsWorkspaceSong: null,
       lyricsWorkspaceBeforeCloseGuard: null,
@@ -187,24 +168,6 @@ export const useUIStore = create(
         if (returnFocus?.isConnected) requestAnimationFrame(() => returnFocus.focus());
       },
 
-      isViewingAdmin: false,
-      setIsViewingAdmin: (val) => {
-        const next = typeof val === 'function' ? val(get().isViewingAdmin) : val;
-        if (next && !get().authSession?.authenticated) return false;
-        set({
-          isViewingAdmin: next,
-          ...(next ? {
-            isViewingPlaylist: false,
-            viewingPlaylistData: null,
-            playlistSongs: [],
-            playlistInfo: null,
-            isPlaylistOpen: false,
-            isAccountPlaylistOpen: false,
-            isArtistDrawerOpen: false,
-          } : {}),
-        });
-        return true;
-      },
       isAddToPlaylistOpen: false,
       addToPlaylistSongs: [],
       openAddToPlaylist: (songsOrSong) => {
@@ -243,7 +206,6 @@ export const useUIStore = create(
           authSession: next,
           ...(!nextAccountId || previousAccountId !== nextAccountId ? {
             isAccountPlaylistOpen: false,
-            isViewingAdmin: false,
             accountPlaylistBeforeCloseGuard: null,
             isViewingPlaylist: false,
             viewingPlaylistData: null,
@@ -263,24 +225,9 @@ export const useUIStore = create(
       },
 
       toastMessage: '',
+      toastAction: null,
       setToastMessage: (val) => set({ toastMessage: val }),
-
-      assistantClearHandler: null,
-      setAssistantClearHandler: (handler) => set({
-        assistantClearHandler: typeof handler === 'function' ? handler : null,
-      }),
-      requestAssistantClear: () => get().assistantClearHandler?.(),
-
-      assistantEnableThinking: true,
-      xiaoaEnableThinking: true,
-      setAssistantEnableThinking: (val) => set((s) => {
-        const next = typeof val === 'function' ? val(s.assistantEnableThinking ?? s.xiaoaEnableThinking ?? true) : Boolean(val);
-        return { assistantEnableThinking: next, xiaoaEnableThinking: next };
-      }),
-      setXiaoaEnableThinking: (val) => set((s) => {
-        const next = typeof val === 'function' ? val(s.assistantEnableThinking ?? s.xiaoaEnableThinking ?? true) : Boolean(val);
-        return { assistantEnableThinking: next, xiaoaEnableThinking: next };
-      }),
+      setToastAction: (val) => set({ toastAction: val }),
     }),
     {
       name: 'musicPlayer_ui',
@@ -288,12 +235,7 @@ export const useUIStore = create(
       version: 1,
       migrate: () => undefined,
       partialize: (state) => ({
-        immersiveControlsPinned: state.immersiveControlsPinned,
-        immersiveAmbientEnabled: state.immersiveAmbientEnabled,
-        immersiveAmbientIntensity: state.immersiveAmbientIntensity,
         compactPlayerPlacement: state.compactPlayerPlacement,
-        assistantEnableThinking: state.assistantEnableThinking ?? state.xiaoaEnableThinking,
-        xiaoaEnableThinking: state.assistantEnableThinking ?? state.xiaoaEnableThinking,
       }),
       merge: mergePersistedUISettings,
     }
@@ -301,10 +243,23 @@ export const useUIStore = create(
 );
 
 let toastTimer = null;
-export const showToast = (msg, duration = 3000) => {
-    useUIStore.getState().setToastMessage(t(msg));
+export const dismissToast = () => {
+    if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+    }
+    useUIStore.setState({ toastMessage: '', toastAction: null });
+};
+
+export const showToast = (msg, duration = 3000, options = {}) => {
+    const action = options?.action && typeof options.action.onAction === 'function'
+        ? { label: t(options.action.label || '撤销'), onAction: options.action.onAction }
+        : null;
+    const effectiveDuration = action && duration === 3000 ? 5000 : duration;
+    useUIStore.setState({ toastMessage: t(msg), toastAction: action });
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-        useUIStore.getState().setToastMessage('');
-    }, duration);
+        toastTimer = null;
+        useUIStore.setState({ toastMessage: '', toastAction: null });
+    }, effectiveDuration);
 };

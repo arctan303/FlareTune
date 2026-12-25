@@ -1,4 +1,4 @@
-import { isLocalCatalogSong, isYouTubeEntity } from './musicSource.js';
+import { isLocalCatalogSong, parseEntitySource } from './musicSource.js';
 
 const editableFields = ['title', 'artist', 'album', 'language'];
 
@@ -9,7 +9,7 @@ const fieldValue = (key, value) => key === 'title'
 // A displayed artist can be a merged identity. An edit must preserve its original credit.
 export function songAssignmentDraft(song) {
   const credits = song.creditedArtists ?? song.artists;
-  const sourceOf = id => isYouTubeEntity(id) ? 'youtube' : /^(art|alb)_loc_/u.test(id) ? 'local' : song.source || 'local';
+  const sourceOf = id => parseEntitySource(id) || song.source || 'local';
   const creditedArtists = Array.isArray(credits) ? credits.map((artist, index) =>
     artist.id ? artist : { ...artist, keepIndex: index })
     : song.artistId ? [{ id: song.artistId, name: song.artist, source: song.artistSource || sourceOf(song.artistId) }] : [];
@@ -20,9 +20,10 @@ export function songAssignmentDraft(song) {
 export function createQuickSongPatch(song, draft, coverUrl) {
   const patch = {};
   const local = isLocalCatalogSong(song);
-  const before = local ? songAssignmentDraft(song) : null;
+  const editable = local || song?.cataloged === true;
+  const before = editable ? songAssignmentDraft(song) : null;
   for (const key of editableFields) {
-    if (!local && (key === 'artist' || key === 'album')) continue;
+    if (!editable && (key === 'artist' || key === 'album')) continue;
     if (key === 'artist' && draft.creditedArtists) {
       const credits = draft.creditedArtists;
       const keyOf = item => item.id ?? item.keepIndex;

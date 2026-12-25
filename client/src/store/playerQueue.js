@@ -1,10 +1,13 @@
-import { isPlayableSong } from '../utils.js';
+import { hasStreamReference, isPlayableSong } from '../utils.js';
 
+// Queue membership is structural: a temporarily disabled source keeps its entries
+// in the queue so re-enabling restores them. Playback entry points filter targets
+// by isPlayableSong() (current runtime availability).
 export function sanitizePlayableQueue(playlist) {
     if (!Array.isArray(playlist)) return [];
     const seen = new Set();
     return playlist.filter(song => {
-        if (!isPlayableSong(song) || seen.has(song.id)) return false;
+        if (!hasStreamReference(song) || seen.has(song.id)) return false;
         seen.add(song.id);
         return true;
     });
@@ -44,7 +47,7 @@ const sameQueue = (left, right) => (
 
 export function planQueueEdit(playlist, currentSong, targetSongs, operation = 'insert_next') {
     const playableQueue = sanitizePlayableQueue(playlist);
-    const playableTargets = sanitizePlayableQueue(targetSongs);
+    const playableTargets = sanitizePlayableQueue(targetSongs).filter(isPlayableSong);
     if (playableTargets.length === 0 || !['insert_next', 'append'].includes(operation)) {
         return { action: 'reject', playlist: playableQueue, affectedSongIds: [] };
     }

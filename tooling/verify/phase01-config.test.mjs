@@ -41,10 +41,9 @@ test('standard deployment template declares fresh resource defaults and only SET
   assert.deepEqual(declarations, ['SETUP_SECRET=']);
 });
 
-test('local, preview, and advanced migration profiles cannot silently reuse a production resource', () => {
+test('local and preview profiles cannot silently reuse a production resource', () => {
   const local = read('server/wrangler.local.toml');
   const preview = read('server/preview/wrangler.toml');
-  const migration = read('server/wrangler.migration.example.toml');
 
   assert.match(local, /^name = "flaretune-local"$/m);
   assert.match(local, /^main = "src\/flaretune\.js"$/m);
@@ -58,23 +57,20 @@ test('local, preview, and advanced migration profiles cannot silently reuse a pr
   assert.match(preview, /^migrations_dir = "\.\.\/db\/migrations-flaretune"$/m);
   assert.match(preview, /^remote = false$/m);
   assert.doesNotMatch(preview, /OAUTH_|CLIENT_SECRET|preview\.vars\.fixture/);
-  assert.match(migration, /REQUIRED_NEW_FLARETUNE_WORKER_NAME/);
-  assert.match(migration, /REQUIRED_NEW_FLARETUNE_D1_ID/);
-  assert.match(migration, /REQUIRED_EXISTING_R2_BUCKET_NAME/);
 });
 
 test('local web development sends same-origin media requests to the local Worker', () => {
   const development = read('.env.development');
   const production = read('.env.production');
   const vite = read('client/vite.config.js');
-  const contracts = read('server/src/utils/adminMusicContracts.js');
+  const mediaKey = read('server/src/utils/mediaObjectKey.js');
 
   assert.doesNotMatch(development, /VITE_R2_BASE_URL/);
   assert.doesNotMatch(production, /VITE_R2_BASE_URL/);
   assert.match(vite, /workerProxyTarget = process\.env\.FLARETUNE_DEV_WORKER_ORIGIN \|\| 'http:\/\/127\.0\.0\.1:8789'/);
   assert.match(vite, /'\/media':\s*\{[\s\S]*?target:\s*workerProxyTarget/);
-  assert.match(contracts, /DEFAULT_MEDIA_PREFIX = 'media'/);
-  assert.doesNotMatch(contracts, new RegExp(['dist', 'music'].join('_')));
+  assert.match(mediaKey, /DEFAULT_MEDIA_PREFIX = 'media'/);
+  assert.doesNotMatch(mediaKey, new RegExp(['dist', 'music'].join('_')));
 });
 
 test('package excludes legacy management commands and includes Web song metadata parsing', () => {

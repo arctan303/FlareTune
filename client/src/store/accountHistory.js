@@ -32,7 +32,7 @@ function projectSnapshot(data) {
     revision: data.revision,
     history: recentRows(data.tracks.map(trackToSong), MAX_HISTORY_COUNT),
     artistHistory: recentRows(data.artists.map(row => ({
-      ...canonicalArtist(row), coverUrl: resolveCoverUrl(row.photoUrl || row.coverUrl),
+      ...canonicalArtist(row), coverUrl: resolveCoverUrl(row.coverUrl),
     })), MAX_ARTIST_HISTORY_COUNT),
     collectionHistory: recentRows(data.collections.filter(row => ['album', 'playlist'].includes(row.kind))
       .map(row => ({ ...row, coverUrl: resolveCoverUrl(row.coverUrl) })), MAX_COLLECTION_HISTORY_COUNT),
