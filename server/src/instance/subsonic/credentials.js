@@ -1,10 +1,13 @@
 import { normalizeUsername, verifyPassword } from '../../auth/local/crypto.js';
-import { consumeAuthAttempt } from '../../auth/local/rateLimit.js';
+import { checkAuthFailureLimit, consumeAuthAttempt, recordAuthFailure } from '../../auth/local/rateLimit.js';
 import { md5 } from '../../subsonic/md5.js';
 import { reject } from '../../subsonic/response.js';
 import { InstanceRequestError } from '../freshAuth.js';
 import { isUsableCredentialMaterial, PASSWORD_KDF_MIN_ITERATIONS, PASSWORD_KDF_ROUNDS,
   PASSWORD_KDF_VERSION } from '../credentialFormat.js';
+
+export const subsonicActivePredicate = `EXISTS (SELECT 1 FROM accounts a JOIN subsonic_credentials s USING (account_id)
+  WHERE a.account_id = ? AND a.status = 'active' AND s.enabled = 1)`;
 
 const encoder = new TextEncoder();
 const domain = encoder.encode('FlareTune native Subsonic credentials v1');
@@ -104,14 +107,19 @@ export async function authenticateSubsonic(db, params, env, request, now = Date.
   const salt = params.get('s');
   if (!user || !token || !salt) reject(10, 'Missing u, t or s');
   const username = normalizeUsername(user);
-  if (!username || !/^[a-f0-9]{32}$/iu.test(token) || salt.length < 6 || salt.length > 256) {
-    reject(40, 'Wrong username or password');
-  }
-  const limit = await consumeAuthAttempt({ db, request, kind: 'login', username, now });
+  // Read-only failure check: valid Subsonic requests perform ZERO D1 writes.
+  const limit = await checkAuthFailureLimit({ db, request, kind: 'subsonic_fail', username: username || null, now });
   if (!limit.allowed) reject(40, 'Too many authentication attempts');
+  const fail = async () => {
+    await recordAuthFailure({ db, request, kind: 'subsonic_fail', username: username || null, now }).catch(() => {});
+    reject(40, 'Wrong username or password');
+  };
+  if (!username || !/^[a-f0-9]{32}$/iu.test(token) || salt.length < 6 || salt.length > 256) {
+    await fail();
+  }
   const row = await db.prepare(`${selectAccount} WHERE a.username = ?`).bind(username).first();
   const password = await readPassword(row, env);
   const matches = tokenMatches(md5(`${password || 'disabled'}${salt}`), token.toLowerCase());
-  if (!password || !matches) reject(40, 'Wrong username or password');
+  if (!password || !matches) await fail();
   return Object.freeze({ accountId: row.account_id, username: row.username });
 }
