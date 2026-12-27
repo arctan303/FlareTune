@@ -810,7 +810,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                     </div>
                     <CatalogReadState resource={artistResults} type="artists" overview>
                     <ArtistPreviewRow artists={matchedArtists.slice(0, 6)} onVisibleCountChange={setArtistVisibleCount}
-                      showSource={showSearchSource}
+                      showSource={showSearchSource} alwaysShowSource
                       onOpen={(artist) => {
                         handleOpenArtist(artist);
                       }} />
@@ -828,7 +828,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                       {matchedPlaylists.map((pl) => (
                         <CollectionCard
                           key={pl.id}
-                          showSource={showSearchSource}
+                          showSource={showSearchSource} alwaysShowSource
                           title={pl.kind === 'favorite' ? t('我的收藏') : pl.name}
                           subtitle={t('{p0} 首', { p0: pl.songCount || 0 })}
                           onClick={() => syncBrowserHistory(formatPath({ type: 'playlist', id: pl.id }))}
@@ -885,7 +885,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                     }) ? () => navigateResults('albums') : null} /></div>
                     <CatalogReadState resource={albumResults} type="albums" overview>
                       <AlbumPreviewGrid albums={albumResults.items.slice(0, 10)} onVisibleCountChange={setAlbumVisibleCount}
-                        showSource={showSearchSource} onOpen={(album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }))} />
+                        showSource={showSearchSource} alwaysShowSource onOpen={(album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }))} />
                     </CatalogReadState>
                   </div>
                 )}
@@ -938,7 +938,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                 ) : (
                   <>
                     <CatalogReadState resource={fullAlbumResults} type="albums" emptyLabel={t('暂无专辑')}>
-                      <AlbumPreviewGrid albums={fullAlbumResults.items} maxRows={Infinity} showSource={showSearchSource}
+                      <AlbumPreviewGrid albums={fullAlbumResults.items} maxRows={Infinity} showSource={showSearchSource} alwaysShowSource
                         onOpen={(album) => syncBrowserHistory(formatPath({ type: 'album', id: album.id }))} />
                     </CatalogReadState>
                     <InfiniteSongLoader enabled={fullAlbumResults.status === 'ready' && fullAlbumResults.items.length > 0}

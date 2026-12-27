@@ -83,3 +83,22 @@ test('track rows show sources only for mixed lists unless explicitly forced', ()
     'an empty playable queue must not fall back to showing a source label');
   row.unmount();
 });
+
+test('track rows respect the local source badge preference except when showSource is explicitly true', () => {
+  let showBadges = false;
+  const row = createBackgroundModuleHarness({ file: new URL('./TrackRow.jsx', import.meta.url), globals: {}, modules: {
+    '../i18n/index.js': { t: value => value, useLocale: () => 'zh', localizeUnknownArtist: value => value,
+      localizeUnknownTitle: value => value, formatPlayCount: value => value },
+    'lucide-react': {}, './LazyImage': 'image', './catalog/SongActionsMenu.jsx': 'menu',
+    '../store/usePlayerStore': { usePlayerStore: select => select({ isBuffering: false }) },
+    '../store/sourceBadgePreference.js': { useShowSourceBadges: () => showBadges },
+    '../hooks/usePageActivity.js': { usePageActivity: () => true },
+  } });
+  const local = { ...song, id: 'trk_loc_1234', source: 'local' };
+  assert.doesNotMatch(text(metadata(row.render({ song, songs: [song, local] }))), /\bYT\b/u);
+  assert.doesNotMatch(text(metadata(row.render({ song, songs: [song, local], showTrackSource: true }))), /\bYT\b/u);
+  assert.match(text(metadata(row.render({ song, songs: [song, local], showSource: true }))), /· YT/u);
+  showBadges = true;
+  assert.match(text(metadata(row.render({ song, songs: [song, local] }))), /· YT/u);
+  row.unmount();
+});

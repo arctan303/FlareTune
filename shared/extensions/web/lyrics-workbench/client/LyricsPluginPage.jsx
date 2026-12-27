@@ -1,6 +1,6 @@
 import React from 'react';
-import { Check, ChevronDown, ChevronUp, Download, FileUp, Languages, Loader2,
-  Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, Download, FileUp, Languages, Loader2,
+  Minus, Plus, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { t, useLocale } from '../../../../../client/src/i18n/index.js';
 import { lyricSourceLabel } from '../../../../lyricSources.js';
 import { SettingsToggle } from '../../../../../client/src/components/SettingsControls.jsx';
@@ -13,11 +13,14 @@ import { useHostPlayer } from "./useHostPlayer.js";
 import LyricsCandidatePanel from "./LyricsCandidatePanel.jsx";
 import { insertLyricRow, parseLyricTime, serializeLyricEditorRows, validateLyricRows } from "./editor.js";
 import { centeredLyricScrollTop } from "./previewScroll.js";
-import { projectInterludeShift, projectTimelineShift, stepTimelineShift, timelineShiftAtY } from "./timelineShift.js";
+import { projectInterludeShift, projectTimelineShift, stepTimelineShift, timelineShiftAtX } from "./timelineShift.js";
 import "./workspace.css";
 import { workbenchMessage } from '../shared/messages.js';
 
 const MODES = { word: '逐字', line: '逐行', none: '无时间轴' };
+const formatShiftSeconds = (value) => (
+  value === 0 ? '0.00s' : `${value > 0 ? '+' : '−'}${(Math.abs(value) / 1000).toFixed(2)}s`
+);
 const playbackTime = (seconds) => {
   const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   return String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0');
@@ -148,41 +151,49 @@ function TimelineShiftRail({ value, onChange, saving }) {
     const rail = railRef.current;
     if (!rail) return undefined;
     const onWheel = (event) => {
-      if (event.deltaY === 0) return;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (delta === 0) return;
       event.preventDefault();
-      onChange((current) => stepTimelineShift(current, event.deltaY > 0 ? 1 : -1));
+      onChange((current) => stepTimelineShift(current, delta > 0 ? 1 : -1));
     };
     rail.addEventListener('wheel', onWheel, { passive: false });
     return () => rail.removeEventListener('wheel', onWheel);
   }, [onChange]);
   const updateFromPointer = (event) => {
     const bounds = trackRef.current?.getBoundingClientRect();
-    if (bounds) onChange(timelineShiftAtY(event.clientY, bounds.top, bounds.height));
+    if (bounds) onChange(timelineShiftAtX(event.clientX, bounds.left, bounds.width));
   };
+  const percent = (value + 5000) / 100;
   const description = value < 0 ? t("提前 {p0} 秒", { p0: ((Math.abs(value) / 1000).toFixed(2)) })
     : value > 0 ? t("延后 {p0} 秒", { p0: ((value / 1000).toFixed(2)) }) : t('未位移');
-  return <div ref={railRef} className="lyric-studio__shift-rail" aria-label={t("整体调整歌词时间轴")}>
+  return <div ref={railRef} className="lyric-studio__shift-bar" aria-label={t("整体调整歌词时间轴")}>
     <span className="lyric-studio__shift-label">{t("时间轴位移")}</span>
-    <button type="button" aria-label={t("歌词整体提前50毫秒")} onClick={() => onChange((current) => stepTimelineShift(current, -1))}><ChevronUp size={18} /></button>
+    <button type="button" className="lyric-studio__shift-step" aria-label={t("歌词整体提前50毫秒")}
+      onClick={() => onChange((current) => stepTimelineShift(current, -1))}><Minus size={15} /></button>
     <div ref={trackRef} className="lyric-studio__shift-track" role="slider" tabIndex={0}
-      aria-label={t("整体位移")} aria-valuemin={-5000} aria-valuemax={5000} aria-valuenow={value} aria-valuetext={description}
+      aria-orientation="horizontal" aria-label={t("整体位移")} aria-valuemin={-5000} aria-valuemax={5000}
+      aria-valuenow={value} aria-valuetext={description}
       onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); updateFromPointer(event); }}
       onPointerMove={(event) => { if (event.buttons) updateFromPointer(event); }}
       onKeyDown={(event) => {
-        if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') onChange((current) => stepTimelineShift(current, -1));
-        else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') onChange((current) => stepTimelineShift(current, 1));
+        if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') onChange((current) => stepTimelineShift(current, -1));
+        else if (event.key === 'ArrowUp' || event.key === 'ArrowRight') onChange((current) => stepTimelineShift(current, 1));
         else if (event.key === 'Home') onChange(-5000);
         else if (event.key === 'End') onChange(5000);
         else return;
         event.preventDefault();
       }}>
       <span className="lyric-studio__shift-track-line" />
-      <span className="lyric-studio__shift-thumb" style={{ top: `${(value + 5000) / 100}%` }} />
+      <span className="lyric-studio__shift-track-zero" />
+      <span className="lyric-studio__shift-track-fill"
+        style={{ left: `${Math.min(50, percent)}%`, width: `${Math.abs(percent - 50)}%` }} />
+      <span className="lyric-studio__shift-thumb" style={{ left: `${percent}%` }} />
     </div>
-    <button type="button" aria-label={t("歌词整体延后50毫秒")} onClick={() => onChange((current) => stepTimelineShift(current, 1))}><ChevronDown size={18} /></button>
-    <output className="lyric-studio__shift-value" aria-live="polite">{value === 0 ? '0.00s' : `${value > 0 ? '+' : '−'}${(Math.abs(value) / 1000).toFixed(2)}s`}</output>
-    <small>{t("保存时生效")}</small>
-    <button type="button" className="lyric-studio__shift-clear" disabled={saving || value === 0} onClick={() => onChange(0)}>{t("清零")}</button>
+    <button type="button" className="lyric-studio__shift-step" aria-label={t("歌词整体延后50毫秒")}
+      onClick={() => onChange((current) => stepTimelineShift(current, 1))}><Plus size={15} /></button>
+    <output className={'lyric-studio__shift-value' + (value !== 0 ? ' is-shifted' : '')} aria-live="polite">{formatShiftSeconds(value)}</output>
+    {value !== 0 && <button type="button" className="lyric-studio__shift-clear" disabled={saving}
+      onClick={() => onChange(0)}>{t("清零")}</button>}
   </div>;
 }
 export default function LyricsPluginPage(props) {
@@ -214,6 +225,8 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   const [activeCell, setActiveCell] = React.useState(null);
   const [rows, setRows] = React.useState([]);
   const [shift, setShift] = React.useState(0);
+  const [showTimelineShift, setShowTimelineShift] = React.useState(false);
+  const [aiOptionsOpen, setAiOptionsOpen] = React.useState(false);
   const [draftAiBusy, setDraftAiBusy] = React.useState(false);
   const [draftLoadBusy, setDraftLoadBusy] = React.useState(false);
   const [draftCleanup, setDraftCleanup] = React.useState(false);
@@ -225,6 +238,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   const draftEditVersionRef = React.useRef(0);
   const draftTranslationLanguageRef = React.useRef(null);
   const draftRestoreAssetRef = React.useRef(null);
+  const aiMenuRef = React.useRef(null);
   const fileRef = React.useRef(null);
   const backupRef = React.useRef(null);
   const initialRowsRef = React.useRef([]);
@@ -235,6 +249,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   const baselineReady = !workspaceApi || (managed.loaded && Number.isSafeInteger(managed.revision) && typeof managed.recordingVersion === 'string');
   const hasAsset = managed.asset?.status === 'ready';
   const hasTimeline = hasAsset && ['line', 'word'].includes(managed.asset?.original?.syncMode);
+  const canShiftTimeline = canEdit && !draftReset && (editing ? rows.some((row) => row.time) : hasTimeline);
   const canClearExisting = canEdit && baselineReady && hasAsset && !draftReset
     && !managed.saving && !draftAiBusy && !draftLoadBusy;
   const draftMode = rows.some((row) => row.words?.length) ? 'word'
@@ -244,7 +259,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     && (row.time !== row.originalTime || row.text !== row.originalText)).length;
   const rowErrors = React.useMemo(() => validateLyricRows(rows), [rows]);
   const hasDraftChanges = (editing && (JSON.stringify(rows) !== JSON.stringify(initialRowsRef.current)
-    || shift !== 0 || draftCleanup || draftReplaced || draftReset || draftAiBusy)) || draftLoadBusy;
+    || shift !== 0 || draftReplaced || draftReset || draftAiBusy)) || draftLoadBusy;
   const canDiscardEdits = () => {
     return !hasDraftChanges || window.confirm(t('歌词有未保存的修改或位移草稿，确定放弃吗？'));
   };
@@ -261,6 +276,8 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     setEditing(false);
     setActiveCell(null);
     setShift(0);
+    setShowTimelineShift(false);
+    setAiOptionsOpen(false);
     setDraftCleanup(false);
     setDraftReplaced(false);
     setDraftReset(false);
@@ -273,6 +290,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
 
   React.useEffect(() => {
     setEditing(false); setActiveCell(null); setShift(0);
+    setShowTimelineShift(false); setAiOptionsOpen(false);
     draftRequestRef.current += 1;
     draftAiAbortRef.current?.abort();
     draftAiAbortRef.current = null;
@@ -282,6 +300,23 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     setDraftCleanup(false);
     setDraftReplaced(false); setDraftReset(false);
   }, [song?.id]);
+  React.useEffect(() => {
+    if (!aiOptionsOpen || typeof document === 'undefined') return undefined;
+    const onPointerDown = (event) => {
+      if (aiMenuRef.current && !aiMenuRef.current.contains(event.target)) {
+        setAiOptionsOpen(false);
+      }
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setAiOptionsOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [aiOptionsOpen]);
   React.useEffect(() => () => {
     draftAiAbortRef.current?.abort();
     draftAiAbortRef.current = null;
@@ -314,7 +349,6 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     setRows(nextRows);
     setActiveCell(null);
     setShift(0);
-    setDraftCleanup(false);
     setDraftReplaced(false);
     setDraftReset(false);
     setEditing(true);
@@ -380,7 +414,7 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
   };
   const saveRows = async ({ overrideVersion = null } = {}) => {
     if (managed.saving || draftAiBusy || draftLoadBusy) return;
-    const onlyTimelineShift = !draftReset && !draftReplaced && !draftCleanup
+    const onlyTimelineShift = !draftReset && !draftReplaced
       && shift !== 0 && hasTimeline
       && JSON.stringify(rows) === JSON.stringify(initialRowsRef.current);
     const lines = draftReset || onlyTimelineShift ? [] : collectDraftLines();
@@ -397,7 +431,9 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
       draftRequestRef.current += 1;
       draftRestoreAssetRef.current = null;
       setSaveConflict(null);
-      setEditing(false); setActiveCell(null); setShift(0); setDraftCleanup(false);
+      setEditing(false); setActiveCell(null); setShift(0);
+      setShowTimelineShift(false); setAiOptionsOpen(false);
+      setDraftCleanup(false);
       setDraftReplaced(false); setDraftReset(false);
     } else if (result === 'conflict' || result?.status === 'conflict') {
       const latest = result?.latest;
@@ -540,10 +576,44 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
       </div>}
       {(section === 'current' || editing) && <div className="lyric-studio__actions">
         {section === 'current' && <><button type="button" disabled={managed.loading || managed.refreshing || managed.saving} onClick={() => void managed.load()}><RefreshCw size={15} />{t("刷新")}</button>
-        {canEdit && managed.aiCompletionEnabled && <button type="button"
-          disabled={!baselineReady || draftAiBusy || draftLoadBusy || managed.saving || (!editing && (!hasAsset || managed.isAiCompleting)) || (editing && !rows.length)}
-          onClick={() => void completeDraft()}>
-          {draftAiBusy || managed.isAiCompleting ? t("AI 补全中…") : t("AI 补全")}</button>}
+        {canShiftTimeline && <button
+          type="button"
+          className={'lyric-studio__shift-toggle' + (showTimelineShift || shift !== 0 ? ' is-active' : '')}
+          aria-pressed={showTimelineShift}
+          onClick={() => setShowTimelineShift((open) => !open)}
+        >
+          <SlidersHorizontal size={15} />
+          {t("时间轴位移")}
+          {shift !== 0 && <span className="lyric-studio__shift-badge">{formatShiftSeconds(shift)}</span>}
+        </button>}
+        {canEdit && managed.aiCompletionEnabled && <div ref={aiMenuRef} className="lyric-studio__ai-action">
+          <button
+            type="button"
+            className="lyric-studio__ai-run"
+            disabled={!baselineReady || draftAiBusy || draftLoadBusy || managed.saving || (!editing && (!hasAsset || managed.isAiCompleting)) || (editing && !rows.length)}
+            onClick={() => { setAiOptionsOpen(false); void completeDraft(); }}
+          >
+            {draftAiBusy || managed.isAiCompleting ? t("AI 补全中…") : t("AI 补全")}
+          </button>
+          <button
+            type="button"
+            className={'lyric-studio__ai-menu-trigger' + (aiOptionsOpen ? ' is-open' : '') + (draftCleanup ? ' has-option' : '')}
+            aria-label={tr('cleanupWithDraft')}
+            aria-expanded={aiOptionsOpen}
+            disabled={draftAiBusy || managed.saving || draftReset}
+            onClick={() => setAiOptionsOpen((open) => !open)}
+          >
+            <ChevronDown size={14} />
+          </button>
+          {aiOptionsOpen && <div className="lyric-studio__ai-popover" role="group" aria-label={tr('cleanupWithDraft')}>
+            <SettingsToggle
+              label={tr('cleanupWithDraft')}
+              checked={draftCleanup}
+              disabled={draftAiBusy || managed.saving}
+              onChange={(event) => setDraftCleanup(event.target.checked)}
+            />
+          </div>}
+        </div>}
         {canEdit && hasAsset && !editing && <button type="button" disabled={!baselineReady || managed.saving || draftLoadBusy} onClick={beginDraft}>{t("编辑歌词")}</button>}</>}
         {editing && <><button type="button" disabled={managed.saving} onClick={discardEdits}>{t("取消")}</button>
           <button type="button" className="is-primary" disabled={managed.saving || draftAiBusy || draftLoadBusy} onClick={() => void saveRows()}><Check size={15} />{t("保存")}</button></>}
@@ -563,23 +633,18 @@ function LyricsWorkspaceContent({ host, workspaceApi, pageId, context = {} }) {
     {section !== 'current' && readError}
     <div className="lyric-studio__layout">
       {section === 'current' && <section className="lyric-studio__main" aria-label={t("当前歌词")}>
-        {editing && !draftReset && canEdit && managed.aiCompletionEnabled && <div className="mb-3">
-          <SettingsToggle label={tr('cleanupWithDraft')} checked={draftCleanup}
-            disabled={draftAiBusy || managed.saving}
-            onChange={event => { draftEditVersionRef.current += 1; setDraftCleanup(event.target.checked); }} />
-        </div>}
         {managed.loading && <div className="lyric-studio__empty"><Loader2 className="animate-spin" />{t("正在读取歌词…")}</div>}
         {managed.refreshing && <p role="status">{t('正在更新歌词…')}</p>}
         {!managed.loading && !managed.error && !hasAsset && !editing && <div className="lyric-studio__empty"><Languages size={28} />
           <strong>{t("这首歌还没有歌词")}</strong>
           <button type="button" onClick={() => setSection('candidates')}>{t("查找歌词")}</button></div>}
-        {!draftReset && (hasAsset || editing) && <div className={'lyric-studio__preview-frame' + (canEdit && (editing ? rows.some((row) => row.time) : hasTimeline) ? ' has-shift-rail' : '')}>
+        {!draftReset && (hasAsset || editing) && <div className="lyric-studio__preview-frame">
           <Preview key={song.id} value={managed.lyrics} previewShiftMs={shift}
           currentTime={currentTime} followsPlayback={followsPlayback} editing={editing} rows={rows}
           errors={rowErrors} activeCell={activeCell} onActivate={setActiveCell}
-          onPatch={patchRow} onInsert={insertRow} onDelete={deleteRow} changedWordRows={changedWordRows} />
-          {canEdit && (editing ? rows.some((row) => row.time) : hasTimeline) && <TimelineShiftRail
-            value={shift} onChange={changeShift} saving={!baselineReady || managed.saving} />}</div>}
+          onPatch={patchRow} onInsert={insertRow} onDelete={deleteRow} changedWordRows={changedWordRows} /></div>}
+        {canShiftTimeline && showTimelineShift && <TimelineShiftRail
+          value={shift} onChange={changeShift} saving={!baselineReady || managed.saving} />}
         {readError}
         {followsPlayback && <div className="lyric-studio__timeline" aria-label={t("当前歌曲播放进度")}>
           <time>{playbackTime(currentTime)}</time>

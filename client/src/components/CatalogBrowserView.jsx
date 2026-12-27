@@ -4,6 +4,7 @@ import { ChevronRight, Play, User } from 'lucide-react';
 import { EXPLORE_PRESETS } from '../constants/explore.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { useUIStore } from '../store/useUIStore.js';
+import { useShowSourceBadges } from '../store/sourceBadgePreference.js';
 import { useEnabledSearchSources } from './search/SearchSourceFilterBar.jsx';
 import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
@@ -42,6 +43,7 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
   const activeSourceParam = sourceFilter === 'all' ? '' : sourceFilter;
   // A picked single source makes the per-item badges redundant.
   const showSourceLabels = showSource && sourceFilter === 'all';
+  const showSourceBadges = useShowSourceBadges();
   const selected = TYPES.some((type) => type.key === view) ? view : 'overview';
   const songs = useCatalogPage('songs', { language, source: activeSourceParam, limit: selected === 'songs' ? 40 : 20, enabled: selected === 'overview' || selected === 'songs' });
   const artists = useCatalogPage('artists', { language, source: activeSourceParam, limit: selected === 'artists' ? 20 : 7, enabled: selected === 'overview' || selected === 'artists' });
@@ -67,7 +69,7 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
       : <ul className="artist-list-rows max-w-[960px]">{items.map((artist) => {
         const isGroupArtist = Boolean(artist.merged) || String(artist.id || '').startsWith('art_grp_')
           || (Array.isArray(artist.sources) && artist.sources.length > 1);
-        const metaText = !isGroupArtist && showSourceLabels
+        const metaText = !isGroupArtist && showSourceLabels && showSourceBadges
           ? shortSourceLabel(artist.source || artist.sources?.[0])
           : '';
         const cover = resolveCoverUrl(artist.coverUrl || artist.thumbnailUrl);

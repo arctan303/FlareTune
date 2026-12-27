@@ -7,7 +7,7 @@ const nodes = tree => tree && typeof tree === 'object'
 const text = tree => typeof tree === 'string' ? tree
   : [tree?.props?.children].flat(Infinity).filter(child => child != null).map(text).join('');
 
-function fixture() {
+function fixture({ showSourceBadges = true } = {}) {
   return createBackgroundModuleHarness({
     file: new URL('./ArtistCard.jsx', import.meta.url),
     globals: {},
@@ -17,6 +17,7 @@ function fixture() {
       '../LazyImage.jsx': 'image',
       '../../utils.js': { resolveCoverUrl: value => value },
       '../../utils/catalogIdentity.js': { shortSourceLabel: source => ({ local: 'R2', r2: 'R2', youtube: 'YT', kugou: 'KG' }[source] || source || '') },
+      '../../store/sourceBadgePreference.js': { useShowSourceBadges: () => showSourceBadges },
     },
   });
 }
@@ -41,5 +42,13 @@ test('ArtistCard shows only the short source label for single-source artists whe
   assert.equal(text(harness.render({ artist: { ...kgArtist, source: 'youtube' } })), '凤凰传奇YT');
   assert.equal(text(harness.render({ artist: { ...kgArtist, source: 'local' } })), '凤凰传奇R2');
   assert.equal(text(harness.render({ artist: kgArtist, showSource: false })), '凤凰传奇');
+  harness.unmount();
+});
+
+test('ArtistCard respects showSourceBadges preference unless alwaysShowSource is set', () => {
+  const harness = fixture({ showSourceBadges: false });
+  const kgArtist = { id: 'art_kugou_123', source: 'kugou', name: '凤凰传奇', songCount: 1134 };
+  assert.equal(text(harness.render({ artist: kgArtist })), '凤凰传奇');
+  assert.equal(text(harness.render({ artist: kgArtist, alwaysShowSource: true })), '凤凰传奇KG');
   harness.unmount();
 });

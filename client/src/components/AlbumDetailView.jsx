@@ -10,6 +10,7 @@ import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js
 import { enqueueWithFeedback, playShuffledWithFeedback } from '../services/playerActions.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { useUIStore } from '../store/useUIStore.js';
+import { useShowSourceBadges } from '../store/sourceBadgePreference.js';
 import CollectionDetailSkeleton from './catalog/CollectionDetailSkeleton.jsx';
 import LazyImage from './LazyImage.jsx';
 import TrackRow from './TrackRow.jsx';
@@ -23,6 +24,7 @@ import CatalogDetailMenu from './ArtistMoreMenu.jsx';
 
 export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, onPlaySong, onInsertNext, onAddToPlaylist, onToggleLiked, isSongLiked }) {
   const session = useUIStore(state => state.authSession);
+  const showSourceBadges = useShowSourceBadges();
   const playbackCollectionKey = usePlayerStore(state => state.playbackCollectionKey);
   const sourceRevision = useMusicSourcesRevision();
   // 订阅源可用性变化，确保下方 firstPlayableSong 与「播放全部」入口在源开关后立即重算。
@@ -136,7 +138,7 @@ export default function AlbumDetailView({ id, onBack, currentSong, isPlaying, on
           {album.artist}
         </button>
       ) : album.artist}
-      meta={[sourceLabel(album.source), album.year, t('{p0} 首歌曲', { p0: songs.length })].filter(Boolean).join(' · ')}
+      meta={[showSourceBadges ? sourceLabel(album.source) : '', album.year, t('{p0} 首歌曲', { p0: songs.length })].filter(Boolean).join(' · ')}
       onBack={onBack}
       topRight={
         <>

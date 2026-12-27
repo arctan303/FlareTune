@@ -1,5 +1,5 @@
 import React from 'react';
-import { getPlayerBarLyricLayout } from '../../utils/playerBarLyrics.js';
+import { getPlayerBarLyricLayout, resolvePlayerBarLineContent } from '../../utils/playerBarLyrics.js';
 import QualityBadge from '../QualityBadge.jsx';
 import ScrollingText from './ScrollingText.jsx';
 import SyncedLyricText from '../lyrics/SyncedLyricText.jsx';
@@ -19,6 +19,7 @@ export default function PlayerBarLyricPreview({
     canTranslate,
     title,
     subtitle,
+    fallbackMeta = '',
     queueSource,
     lyricSyncMode = 'line',
     surfaceVisible = true,
@@ -50,28 +51,36 @@ export default function PlayerBarLyricPreview({
         );
     }
 
-    const { isBilingual, rowHeight, translateY } = getPlayerBarLyricLayout({
+    const { isBilingual, offsets, translateY } = getPlayerBarLyricLayout({
         translationEnabled,
         canTranslate,
         lyrics: safeLyrics,
         currentLyricIndex: displayedLyricIndex,
     });
+    const allowTranslation = Boolean(canTranslate && translationEnabled);
     const windowStart = Math.max(0, displayedLyricIndex - WINDOW_BEFORE);
     const windowEnd = Math.min(safeLyrics.length - 1, displayedLyricIndex + WINDOW_AFTER);
+    const spacerHeight = offsets[windowStart] ?? 0;
+    const trailingMetaText = fallbackMeta || [title, subtitle].filter(Boolean).join(' · ');
     const windowLines = [];
+    let lastLineHasTranslation = false;
 
     for (let index = windowStart; index <= windowEnd; index += 1) {
         const line = safeLyrics[index];
         const isActive = index === displayedLyricIndex;
         const displayLine = line;
-        const opacityClass = isActive ? 'player-console__lyric--current opacity-100' : 'player-console__lyric opacity-70';
+        const { primaryText, translationText, hasTranslation } = resolvePlayerBarLineContent(displayLine, allowTranslation);
+        if (index === safeLyrics.length - 1) {
+            lastLineHasTranslation = hasTranslation;
+        }
+        const primaryStateClass = isActive
+            ? 'player-console__lyric--current scale-100 opacity-100'
+            : 'player-console__lyric scale-[0.88] opacity-70';
 
-        if (isBilingual) {
-            const primaryText = String(displayLine?.text || '').split('\n')[0] || '...';
-            const translationText = line.translation || (line.text.split('\n')[1] || '');
+        if (hasTranslation) {
             windowLines.push(
                 <div key={index} className="h-[36px] flex flex-col justify-center text-center">
-                    <div className={`player-console__lyric-row h-[18px] leading-[18px] truncate transition-all duration-300 origin-center text-center text-[15px] sm:text-[15.5px] font-bold ${opacityClass}`}>
+                    <div className={`player-console__lyric-row h-[18px] leading-[18px] truncate transition-all duration-300 origin-center text-center text-[15px] sm:text-[15.5px] font-bold ${primaryStateClass}`}>
                         <SyncedLyricText
                             line={displayLine}
                             text={primaryText}
@@ -87,18 +96,14 @@ export default function PlayerBarLyricPreview({
                 </div>,
             );
         } else {
-            const textLines = String(displayLine?.text || '').split('\n');
-            const displayText = textLines.length > 1 ? `${textLines[0]} ${textLines[1]}` : textLines[0];
             windowLines.push(
                 <div
                     key={index}
-                    className={`player-console__lyric-row h-[18px] leading-[18px] truncate transition-all duration-300 origin-center text-center text-[15px] sm:text-[16px] font-bold ${
-                        isActive ? 'player-console__lyric--current scale-100 opacity-100' : 'player-console__lyric scale-[0.88] opacity-70'
-                    }`}
+                    className={`player-console__lyric-row h-[18px] leading-[18px] truncate transition-all duration-300 origin-center text-center text-[15px] sm:text-[16px] font-bold ${primaryStateClass}`}
                 >
                     <SyncedLyricText
                         line={displayLine}
-                        text={displayText || '...'}
+                        text={primaryText}
                         active={isActive}
                         visible={surfaceVisible && !isHidden}
                         syncMode={lyricSyncMode}
@@ -109,13 +114,28 @@ export default function PlayerBarLyricPreview({
         }
     }
 
+    if (windowEnd === safeLyrics.length - 1 && !lastLineHasTranslation && trailingMetaText) {
+        windowLines.push(
+            <div
+                key="trailing-meta"
+                className="player-console__lyric-row player-console__lyric-row--meta h-[18px] leading-[18px] truncate transition-all duration-300 origin-center text-center text-[12px] sm:text-[12.5px] font-medium player-console__lyric opacity-70"
+            >
+                {trailingMetaText}
+            </div>,
+        );
+    }
+
     return (
-        <div key={`${currentSong?.id}-lyrics`} className="player-console__lyric-content absolute top-0 left-0 w-full animate-player-content-drift-in pointer-events-none">
+        <div
+            key={`${currentSong?.id}-lyrics`}
+            data-bilingual={isBilingual ? 'true' : 'false'}
+            className="player-console__lyric-content absolute top-0 left-0 w-full animate-player-content-drift-in pointer-events-none"
+        >
             <div
                 className="player-console__lyric-roller w-full transition-transform duration-300 ease-in-out flex flex-col pointer-events-auto text-center"
                 style={{ transform: `translateY(-${translateY}px)` }}
             >
-                {windowStart > 0 && <div aria-hidden="true" style={{ height: windowStart * rowHeight }} />}
+                {windowStart > 0 && spacerHeight > 0 && <div aria-hidden="true" style={{ height: spacerHeight }} />}
                 {windowLines}
             </div>
         </div>
