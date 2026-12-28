@@ -9,7 +9,7 @@ const text = tree => typeof tree === 'string' ? tree
 
 const collectionCardMock = props => ({ type: 'mocked-collection-card', props });
 
-function cardFixture() {
+function cardFixture({ showSourceBadges = true } = {}) {
   return createBackgroundModuleHarness({
     file: new URL('./CollectionCard.jsx', import.meta.url),
     modules: {
@@ -19,6 +19,7 @@ function cardFixture() {
       '../PlaylistCover.jsx': 'cover',
       '../../utils.js': { resolveCoverUrl: value => value },
       '../../utils/catalogIdentity.js': { shortSourceLabel: source => ({ local: '本地', youtube: 'YT', kugou: 'KG' }[source] ?? source ?? '') },
+      '../../store/sourceBadgePreference.js': { useShowSourceBadges: () => showSourceBadges },
     },
   });
 }
@@ -40,14 +41,24 @@ test('CollectionCard shows the album source label only when showSource allows it
   harness.unmount();
 });
 
-test('AlbumPreviewGrid forwards showSource to album cards', () => {
+test('CollectionCard respects showSourceBadges preference unless alwaysShowSource is set', () => {
+  const harness = cardFixture({ showSourceBadges: false });
+  const album = { id: 'alb_kugou_1', title: '叶惠美', artist: '周杰伦', source: 'kugou' };
+  assert.equal(text(harness.render({ kind: 'album', item: album })).includes('KG'), false);
+  assert.ok(text(harness.render({ kind: 'album', item: album, alwaysShowSource: true })).includes('KG'));
+  harness.unmount();
+});
+
+test('AlbumPreviewGrid forwards showSource and alwaysShowSource to album cards', () => {
   const harness = gridFixture();
   const albums = [{ id: 'alb_kugou_1', title: 'A', source: 'kugou' }];
-  const visible = nodes(harness.render({ albums, showSource: true, onOpen() {} }))
+  const visible = nodes(harness.render({ albums, showSource: true, alwaysShowSource: true, onOpen() {} }))
     .find(node => node.type === collectionCardMock);
   assert.equal(visible.props.showSource, true);
+  assert.equal(visible.props.alwaysShowSource, true);
   const hidden = nodes(harness.render({ albums, showSource: false, onOpen() {} }))
     .find(node => node.type === collectionCardMock);
   assert.equal(hidden.props.showSource, false);
+  assert.equal(hidden.props.alwaysShowSource, false);
   harness.unmount();
 });

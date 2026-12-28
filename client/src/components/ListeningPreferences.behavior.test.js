@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBackgroundModuleHarness, flushBackgroundAsync } from '../test/fullscreenBackgroundHarness.js';
 import { AUDIO_QUALITY_STORAGE_KEY } from '../../../shared/audioQuality.js';
+import { SOURCE_BADGE_STORAGE_KEY } from '../store/sourceBadgePreference.js';
 
 const nodes = tree => tree && typeof tree === 'object'
   ? [tree, ...[tree.props?.children].flat(Infinity).flatMap(nodes)] : [];
@@ -9,9 +10,12 @@ const text = tree => typeof tree === 'string' ? tree
   : [tree?.props?.children].flat(Infinity).filter(child => child != null).map(text).join('');
 const selectByLabel = (tree, label) => nodes(tree).find(node => node.type === 'select' && node.props['aria-label'] === label);
 
-async function fixture(sources, { stored } = {}) {
+const switchByLabel = (tree, label) => nodes(tree).find(node => node.type === 'input' && node.props['aria-label'] === label);
+
+async function fixture(sources, { stored, storedSourceBadges } = {}) {
   const map = new Map();
   if (stored !== undefined) map.set(AUDIO_QUALITY_STORAGE_KEY, stored);
+  if (storedSourceBadges !== undefined) map.set(SOURCE_BADGE_STORAGE_KEY, storedSourceBadges);
   const preferenceChanges = [];
   const harness = createBackgroundModuleHarness({
     file: new URL('./ListeningPreferences.jsx', import.meta.url),
@@ -93,4 +97,37 @@ test('stored local quality preference is restored on remount', async () => {
   assert.ok(select);
   assert.equal(select.props.value, 'standard');
   harness.unmount();
+});
+
+test('show source badges switch is hidden for single-source instances', async () => {
+  const { harness } = await fixture([{ id: 'local', isExternal: false, connected: true }]);
+  const tree = harness.render();
+  assert.equal(switchByLabel(tree, '显示音源标识'), undefined);
+  assert.equal(text(tree).includes('显示音源标识'), false);
+  harness.unmount();
+});
+
+test('show source badges defaults to on, persists only locally, and restores on remount', async () => {
+  const { harness, map, preferenceChanges } = await fixture([
+    { id: 'local', isExternal: false, connected: true },
+    { id: 'youtube', isExternal: true, connected: true },
+  ]);
+  let tree = harness.render();
+  const toggle = switchByLabel(tree, '显示音源标识');
+  assert.ok(toggle, 'multi-source instances expose the source badge switch');
+  assert.equal(toggle.props.checked, true);
+
+  toggle.props.onChange({ target: { checked: false } });
+  tree = harness.render();
+  assert.equal(switchByLabel(tree, '显示音源标识').props.checked, false);
+  assert.equal(map.get(SOURCE_BADGE_STORAGE_KEY), '0');
+  assert.deepEqual(preferenceChanges, [], 'toggling source badges must not sync to server');
+  harness.unmount();
+
+  const restored = await fixture([
+    { id: 'local', isExternal: false, connected: true },
+    { id: 'kugou', isExternal: true, connected: true },
+  ], { storedSourceBadges: '0' });
+  assert.equal(switchByLabel(restored.harness.render(), '显示音源标识').props.checked, false);
+  restored.harness.unmount();
 });

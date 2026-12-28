@@ -1,15 +1,17 @@
 import { shortSourceLabel } from '../../utils/catalogIdentity.js';
+import { useShowSourceBadges } from '../../store/sourceBadgePreference.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
 import { User } from 'lucide-react';
 import LazyImage from '../LazyImage.jsx';
 import { resolveCoverUrl } from '../../utils.js';
 
-export default function ArtistCard({ artist, onOpen, showSource = true }) {
+export default function ArtistCard({ artist, onOpen, showSource = true, alwaysShowSource = false }) {
+  const showSourceBadges = useShowSourceBadges();
   const isGroupArtist = Boolean(artist.merged)
     || String(artist.id || '').startsWith('art_grp_')
     || (Array.isArray(artist.sources) && artist.sources.length > 1);
-  const metaText = !isGroupArtist && showSource
+  const metaText = !isGroupArtist && showSource && (alwaysShowSource || showSourceBadges)
     ? shortSourceLabel(artist.source || artist.sources?.[0])
     : '';
 

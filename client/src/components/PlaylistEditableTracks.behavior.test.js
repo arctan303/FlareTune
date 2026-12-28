@@ -37,3 +37,25 @@ test('PlaylistEditableTracks shows source labels only for mixed-source drafts', 
   assert.equal(text(single).includes('本地'), false);
   harness.unmount();
 });
+
+test('PlaylistEditableTracks hides source labels when local source badge preference is off', () => {
+  const base = { title: '晴天', artist: '周杰伦', album: '', audio_url: '/a' };
+  const harness = createBackgroundModuleHarness({
+    file: new URL('./PlaylistEditableTracks.jsx', import.meta.url),
+    modules: {
+      '../utils/catalogIdentity.js': { trackSourceLabel: song => ({ local: '本地', youtube: 'YT', kugou: 'KG' }[song?.source] || '') },
+      '../utils/musicSource.js': musicSource,
+      '../store/sourceBadgePreference.js': { useShowSourceBadges: () => false },
+      '../i18n/index.js': { t: (value, args = {}) => value.replace(/\{p0\}/gu, args.p0 ?? ''), localizeUnknownArtist: value => value },
+      'lucide-react': { Trash2: 'trash' },
+      './LazyImage.jsx': 'image',
+    },
+  });
+  const mixed = harness.render({ songs: [
+    { ...base, id: 'trk_loc_1', source: 'local' },
+    { ...base, id: 'trk_kugou_1', source: 'kugou' },
+  ], onRemoveSong() {} });
+  assert.equal(text(mixed).includes('KG'), false);
+  assert.equal(text(mixed).includes('本地'), false);
+  harness.unmount();
+});

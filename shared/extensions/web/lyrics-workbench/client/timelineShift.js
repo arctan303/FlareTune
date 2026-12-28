@@ -8,9 +8,9 @@ export const clampTimelineShift = (value) => Math.min(TIMELINE_SHIFT_LIMIT_MS,
 export const stepTimelineShift = (value, direction) =>
   clampTimelineShift(value + Math.sign(direction) * TIMELINE_SHIFT_STEP_MS);
 
-export const timelineShiftAtY = (y, top, height) => {
-  if (height <= 0) return 0;
-  return clampTimelineShift(((y - top) / height * 2 - 1) * TIMELINE_SHIFT_LIMIT_MS);
+export const timelineShiftAtX = (x, left, width) => {
+  if (width <= 0) return 0;
+  return clampTimelineShift(((x - left) / width * 2 - 1) * TIMELINE_SHIFT_LIMIT_MS);
 };
 
 const shiftTime = (time, deltaMs) => Number.isFinite(time)

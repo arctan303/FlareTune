@@ -534,7 +534,7 @@ async function routeInstanceRequest(request, env, executionContext, url, cors, r
     }
     if (instance.state === 'upgrade_required') return upgradeRequiredResponse();
     if (instance.state !== 'ready') return failure('INTERNAL_ERROR', 503, 'Instance unavailable');
-    if (path.startsWith('/rest/')) return await handleFreshSubsonic(request, env, executionContext);
+    if (path.startsWith('/rest/')) return await handleFreshSubsonic(request, env, executionContext, { registry });
     if (isMutation && !isTrustedMutationRequest(request, cors ? [cors] : [])) return failure('FORBIDDEN', 403, 'Untrusted request origin');
     if (isPublicFreshGoogleRoute(path, method)) {
       return await handleFreshGoogle(request, { db, env, executionContext, session: null }, success);

@@ -111,8 +111,11 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
 
     if (!currentSong) return null;
 
-    let pillLine1 = currentSong?.title ? localizeUnknownTitle(currentSong.title) : t('听你想听');
-    let pillLine2 = localizeUnknownArtist(currentSong?.artist);
+    const songTitle = currentSong?.title ? localizeUnknownTitle(currentSong.title) : t('听你想听');
+    const songArtist = localizeUnknownArtist(currentSong?.artist);
+    let pillLine1 = songTitle;
+    let pillLine2 = songArtist;
+    const fallbackMeta = [songTitle, songArtist].filter(Boolean).join(' · ');
 
     if (showBuffering) {
         pillLine1 = t('正在缓冲...');
@@ -208,6 +211,7 @@ export default function PlayerBar({ motionProfile = 'full', activePage, activeRo
                             canTranslate={translationSupported}
                             title={pillLine1}
                             subtitle={pillLine2}
+                            fallbackMeta={fallbackMeta}
                             queueSource={sourceLabel && !showBuffering ? t('来自你的 {p0} 队列', { p0: sourceLabel }) : null}
                         />
                     </div>

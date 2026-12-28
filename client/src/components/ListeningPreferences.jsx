@@ -1,6 +1,7 @@
 import React from 'react';
 import { t } from '../i18n/index.js';
 import { useListeningPreferences } from '../store/useListeningPreferences.js';
+import { useShowSourceBadges, writeStoredShowSourceBadges } from '../store/sourceBadgePreference.js';
 import { useUIStore } from '../store/useUIStore.js';
 import { readEnabledSources } from '../services/catalogRead.js';
 import { useMusicSourcesRevision } from '../hooks/useMusicSourcesRevision.js';
@@ -29,12 +30,15 @@ export function ListeningPreferenceRows() {
   const sourceRevision = useMusicSourcesRevision();
   const [onlineQuality, setOnlineQuality] = React.useState(() => readStoredAudioQuality());
   const [hasExternalSource, setHasExternalSource] = React.useState(false);
+  const [hasMultipleSources, setHasMultipleSources] = React.useState(false);
+  const showSourceBadges = useShowSourceBadges();
   const authenticated = Boolean(authSession?.authenticated);
   const accountId = authSession?.user?.accountId || '';
 
   React.useEffect(() => {
     if (!authenticated) {
       setHasExternalSource(false);
+      setHasMultipleSources(false);
       return undefined;
     }
     const controller = new AbortController();
@@ -42,7 +46,9 @@ export function ListeningPreferenceRows() {
     readEnabledSources(controller.signal)
       .then((sources) => {
         if (!active || controller.signal.aborted) return;
-        setHasExternalSource(Array.isArray(sources) && sources.some((item) => item?.isExternal));
+        const list = Array.isArray(sources) ? sources : [];
+        setHasExternalSource(list.some((item) => item?.isExternal));
+        setHasMultipleSources(list.length >= 2);
       })
       .catch(() => {
         // Hide the local-only quality option when source availability is unknown.
@@ -118,6 +124,22 @@ export function ListeningPreferenceRows() {
                 <option key={tier} value={tier}>{t(QUALITY_OPTION_LABELS[tier])}</option>
               ))}
             </SelectControl>
+          </div>
+        </div>
+      )}
+
+      {hasMultipleSources && (
+        <div className="py-1">
+          <div className="settings-row">
+            <span className="settings-row__label">{t('显示音源标识')}</span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="settings-switch shrink-0"
+              aria-label={t('显示音源标识')}
+              checked={showSourceBadges}
+              onChange={(event) => writeStoredShowSourceBadges(event.target.checked)}
+            />
           </div>
         </div>
       )}

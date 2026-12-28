@@ -12,10 +12,20 @@ test('player-bar preview keeps lyrics visible while paused or buffering', () => 
 
 test('player-bar preview consumes the shared original renderer and leaves translation static', () => {
   assert.match(source, /import SyncedLyricText from '\.\.\/lyrics\/SyncedLyricText\.jsx'/);
+  assert.match(source, /import \{ getPlayerBarLyricLayout, resolvePlayerBarLineContent \} from '\.\.\/\.\.\/utils\/playerBarLyrics\.js'/);
+  assert.match(source, /const \{ primaryText, translationText, hasTranslation \} = resolvePlayerBarLineContent\(displayLine, allowTranslation\)/);
+  assert.match(source, /if \(hasTranslation\)/);
   assert.match(source, /<SyncedLyricText[\s\S]*?visible=\{surfaceVisible && !isHidden\}[\s\S]*?syncMode=\{lyricSyncMode\}[\s\S]*?surface="playerbar"/);
-  assert.match(source, /const translationText = line\.translation \|\|/);
   assert.match(source, /\{translationText\}/);
   assert.doesNotMatch(source, /<SyncedLyricText[^>]*translation/);
+});
+
+test('player-bar preview uses cumulative offsets and trailing metadata fallback', () => {
+  assert.match(source, /const spacerHeight = offsets\[windowStart\] \?\? 0/);
+  assert.match(source, /style=\{\{ height: spacerHeight \}\}/);
+  assert.doesNotMatch(source, /windowStart \* rowHeight/);
+  assert.match(source, /windowEnd === safeLyrics\.length - 1 && !lastLineHasTranslation && trailingMetaText/);
+  assert.match(source, /\{trailingMetaText\}/);
 });
 
 test('player-bar bilingual translation line uses muted lyric color and never current highlight', () => {
@@ -44,8 +54,8 @@ test('player-bar preview receives low-frequency lyric fields and visibility as e
 test('player-bar roller retains row position and scale transitions', () => {
   assert.match(source, /player-console__lyric-roller w-full transition-transform duration-300/);
   assert.match(source, /player-console__lyric-row h-\[18px\][\s\S]*?transition-all duration-300/);
-  assert.equal(source.match(/player-console__lyric-row/g)?.length, 3);
-  assert.match(source, /isActive \? 'player-console__lyric--current scale-100 opacity-100' : 'player-console__lyric scale-\[0\.88\] opacity-70'/);
+  assert.equal(source.match(/player-console__lyric-row/g)?.length, 5);
+  assert.match(source, /isActive\s*\?\s*'player-console__lyric--current scale-100 opacity-100'\s*:\s*'player-console__lyric scale-\[0\.88\] opacity-70'/);
   assert.match(source, /style=\{\{ transform: `translateY\(-\$\{translateY\}px\)` \}\}/);
 
   assert.doesNotMatch(readFileSync(new URL("../../styles/player-bar.css", import.meta.url), 'utf8'), /prefers-reduced-motion/);

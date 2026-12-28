@@ -8,16 +8,24 @@ const escapeAttribute = (value) => escape(value).replace(/[\t\n\r]/g,
 const attributes = (value) => Object.entries(value).filter(([, v]) => v != null)
   .map(([key, v]) => ` ${key}="${escapeAttribute(v)}"`).join('');
 
+const infoChildElements = new Set([
+  'biography', 'notes', 'musicBrainzId', 'lastFmUrl', 'smallImageUrl', 'mediumImageUrl', 'largeImageUrl',
+]);
+const infoParents = new Set(['artistInfo', 'artistInfo2', 'albumInfo']);
+
 function element(name, value) {
   if (value == null) return '';
   if (Array.isArray(value)) return value.map((item) => element(name, item)).join('');
   if (typeof value !== 'object') return `<${name}>${escape(value)}</${name}>`;
   const attrs = {};
   let children = '';
+  const isInfo = infoParents.has(name);
   for (const [key, item] of Object.entries(value)) {
     // line/cue/lyrics use text nodes. OpenSubsonic v2 cueLine.value is an attribute.
     if (key === 'value' && name !== 'cueLine') children += escape(item);
-    else if (item !== null && typeof item === 'object') children += element(key, item);
+    else if (isInfo && infoChildElements.has(key) && item != null && typeof item !== 'object') {
+      children += element(key, item);
+    } else if (item !== null && typeof item === 'object') children += element(key, item);
     else if (item != null) attrs[key] = item;
   }
   return `<${name}${attributes(attrs)}>${children}</${name}>`;

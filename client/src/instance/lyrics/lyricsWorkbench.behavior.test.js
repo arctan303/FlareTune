@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateLyricRows } from '../../../../shared/extensions/web/lyrics-workbench/client/editor.js';
+import { timelineShiftAtX } from '../../../../shared/extensions/web/lyrics-workbench/client/timelineShift.js';
 import { createBackgroundModuleHarness, flushBackgroundAsync } from '../../test/fullscreenBackgroundHarness.js';
 
 const nodes = tree => tree && typeof tree === 'object'
@@ -17,6 +18,13 @@ test('validateLyricRows flags untimed rows before timed rows in red', () => {
   assert.equal(errors['0']?.time?.source, '请填写时间');
   assert.equal(errors['1'], undefined);
   assert.equal(errors['2'], undefined, 'trailing untimed row after timed rows is allowed');
+  assert.equal(timelineShiftAtX(0, 100, 200), -5000);
+  assert.equal(timelineShiftAtX(100, 100, 200), -5000);
+  assert.equal(timelineShiftAtX(200, 100, 200), 0);
+  assert.equal(timelineShiftAtX(300, 100, 200), 5000);
+  assert.equal(timelineShiftAtX(400, 100, 200), 5000);
+  assert.equal(timelineShiftAtX(100, 100, 0), 0);
+  assert.equal(timelineShiftAtX(205, 100, 200), 250);
 });
 
 test('LyricsPluginPage resolves 409 conflict deadlock with explicit overwrite and uses saveTimeline for shift-only saves', async () => {
@@ -128,11 +136,29 @@ test('LyricsPluginPage resolves 409 conflict deadlock with explicit overwrite an
 
   const btn = label => nodes(tree).find(node => node.type === 'button' && text(node).includes(label));
 
-  // 1) Shift-only edit uses saveLyricsTimeline instead of saveLyricsDocument
+  // 1) Enabling cleanup in view mode persists across beginDraft() and shift-only edit still uses saveLyricsTimeline
+  const viewAiMenuBtn = nodes(tree).find(node => node.type === 'button' && node.props?.['aria-label'] === 'cleanupWithDraft');
+  assert.ok(viewAiMenuBtn, 'AI options popover trigger rendered in view mode');
+  viewAiMenuBtn.props.onClick();
+  tree = render();
+  const viewCleanupToggle = nodes(tree).find(node => node.type === 'toggle' && node.props?.label === 'cleanupWithDraft');
+  assert.ok(viewCleanupToggle, 'cleanupWithDraft toggle rendered inside AI popover in view mode');
+  viewCleanupToggle.props.onChange({ target: { checked: true } });
+  tree = render();
+
   btn('编辑歌词').props.onClick();
   tree = render();
+  const editAiMenuBtn = nodes(tree).find(node => node.type === 'button' && node.props?.['aria-label'] === 'cleanupWithDraft');
+  assert.ok(editAiMenuBtn.props.className.includes('has-option'), 'beginDraft preserves cleanupWithDraft option');
+  assert.equal(
+    nodes(tree).find(node => typeof node.props?.onChange === 'function' && node.props?.value === 0),
+    undefined,
+    'TimelineShiftRail is hidden by default until toggled open',
+  );
+  btn('时间轴位移').props.onClick();
+  tree = render();
   const shiftRail = nodes(tree).find(node => typeof node.props?.onChange === 'function' && node.props?.value === 0);
-  assert.ok(shiftRail, 'TimelineShiftRail rendered');
+  assert.ok(shiftRail, 'TimelineShiftRail rendered after toggling');
   shiftRail.props.onChange(50);
   tree = render();
   await btn('保存').props.onClick();
@@ -172,17 +198,33 @@ test('LyricsPluginPage resolves 409 conflict deadlock with explicit overwrite an
   assert.equal(savedDocs[1].payload.etag, 'etag-2');
   assert.equal(btn('以当前草稿覆盖最新版'), undefined);
 
-  // 3) completeDraftWithLines passes AbortSignal and shifts interludes before setShift(0)
+  // 3) completeDraftWithLines passes AbortSignal, honors cleanup popover toggle, and shifts interludes before setShift(0)
   btn('编辑歌词').props.onClick();
+  tree = render();
+  assert.equal(
+    nodes(tree).find(node => typeof node.props?.onChange === 'function' && node.props?.value === 0),
+    undefined,
+    'TimelineShiftRail resets to hidden after saving',
+  );
+  btn('时间轴位移').props.onClick();
   tree = render();
   const shiftRail2 = nodes(tree).find(node => typeof node.props?.onChange === 'function' && node.props?.value === 0);
   shiftRail2.props.onChange(50);
+  tree = render();
+  const aiMenuBtn = nodes(tree).find(node => node.type === 'button' && node.props?.['aria-label'] === 'cleanupWithDraft');
+  assert.ok(aiMenuBtn, 'AI options popover trigger rendered');
+  aiMenuBtn.props.onClick();
+  tree = render();
+  const cleanupToggle = nodes(tree).find(node => node.type === 'toggle' && node.props?.label === 'cleanupWithDraft');
+  assert.ok(cleanupToggle, 'cleanupWithDraft toggle rendered inside AI popover');
+  cleanupToggle.props.onChange({ target: { checked: true } });
   tree = render();
   await btn('AI 补全').props.onClick();
   await flushBackgroundAsync();
   await flushBackgroundAsync();
   tree = render();
   assert.equal(translateCalls.length, 1);
+  assert.equal(translateCalls[0].body.cleanDirtyLyrics, true, 'cleanup popover option is forwarded to AI completion');
   assert.ok(translateCalls[0].signal instanceof AbortSignal, 'completeDraftLyrics receives AbortSignal');
   await btn('保存').props.onClick();
   await flushBackgroundAsync();

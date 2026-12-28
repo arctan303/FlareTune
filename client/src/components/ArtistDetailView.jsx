@@ -14,6 +14,7 @@ import BatchSongBar from './catalog/BatchSongBar.jsx';
 import { enqueueWithFeedback, playShuffledWithFeedback } from '../services/playerActions.js';
 import { hydrateSong, isPlayableSong } from '../utils.js';
 import { showToast, useUIStore } from '../store/useUIStore.js';
+import { useShowSourceBadges } from '../store/sourceBadgePreference.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
 import { readArtist, resolveArtistByName } from '../services/catalogRead.js';
 import { invalidateArtistCatalog, useCatalogPage } from '../hooks/useCatalogPage.js';
@@ -55,6 +56,7 @@ export default function ArtistDetailView({
   const latestSourceFilter = useRef(selectedSource);
   latestSourceFilter.current = selectedSource;
   const session = useUIStore(state => state.authSession);
+  const showSourceBadges = useShowSourceBadges();
   const playbackCollectionKey = usePlayerStore(state => state.playbackCollectionKey);
   // 订阅源可用性变化，确保 firstPlayableSong 与播放/随机入口随源开关重算。
   useSourceAvailabilityRevision();
@@ -704,9 +706,9 @@ export default function ArtistDetailView({
             {artistName}
           </h1>
 
-          {profile && (sources.length > 0 || otherNames.length > 0) && (
+          {profile && ((showSourceBadges && sources.length > 0) || otherNames.length > 0) && (
             <div className="-mt-3 mb-5 flex max-w-full flex-col items-center gap-1 text-sm font-semibold text-white/95 [text-shadow:0_1px_10px_rgba(0,0,0,0.85),0_1px_3px_rgba(0,0,0,0.75)]">
-              {sources.length > 0 && (
+              {showSourceBadges && sources.length > 0 && (
                 <p className="max-w-full truncate" title={sources.join(' · ')}>{sources.join(' · ')}</p>
               )}
               {otherNames.length > 0 && (

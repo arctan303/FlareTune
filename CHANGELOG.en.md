@@ -1,5 +1,18 @@
 # FlareTune changelog
 
+## 1.1.1 — 2026-12-28
+
+### Third-party music clients (Subsonic / OpenSubsonic)
+
+- Expanded OpenSubsonic compatibility with form-based requests, genre and chart browsing, random songs and similar recommendations, artist and album details, cross-device play queue sync, scrobble reporting, and enhanced lyrics with word timing and translations. Imported tracks from active online sources also stream at the requested audio quality tier.
+- Fixed Subsonic authentication rate limiting so normal browsing and playback no longer trigger false lockouts, and failed client logins are tracked separately from Web and Android sign-in attempts.
+
+### Web experience and lyrics
+
+- Added a per-device "Show source badges" toggle under Settings → Playback and lyrics to show or hide source badges across playlists, library views, and search results.
+- Refined lyric fallback display in both the bottom and sidebar player bars for smoother transitions during preludes, interludes, or tracks without lyrics.
+- Polished the lyrics workbench layout and timeline adjustment controls.
+
 ## 1.1.0 — 2026-12-26
 
 ### Multi-source library and audio quality

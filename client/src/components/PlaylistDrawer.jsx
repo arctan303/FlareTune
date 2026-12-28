@@ -5,6 +5,7 @@ import React from 'react';
 import { X, Trash2, ListMusic, Loader2, GripVertical, MoreVertical, ListPlus } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { showToast, useUIStore } from '../store/useUIStore';
+import { useShowSourceBadges } from '../store/sourceBadgePreference.js';
 import { accountPlaylistsStore } from '../accountPlaylists.js';
 import {
     MAX_QUEUE_PLAYLIST_NAME_LENGTH,
@@ -86,8 +87,9 @@ export default function PlaylistDrawer() {
     const [savePlaylistError, setSavePlaylistError] = React.useState('');
     const saveInputRef = React.useRef(null);
     const saveRequestKeyRef = React.useRef('');
+    const showSourceBadges = useShowSourceBadges();
     const saveableQueue = React.useMemo(() => extractSaveableQueueTrackIds(playlist), [playlist]);
-    const showQueueSource = React.useMemo(() => listHasMixedSources(playlist), [playlist]);
+    const showQueueSource = React.useMemo(() => showSourceBadges && listHasMixedSources(playlist), [playlist, showSourceBadges]);
     useSourceAvailabilityRevision();
 
     const { mounted, visible, onPanelTransitionEnd } = useDrawerTransition(isPlaylistOpen);

@@ -1,11 +1,13 @@
 import { trackSourceLabel } from '../utils/catalogIdentity.js';
 import { listHasMixedSources } from '../utils/musicSource.js';
+import { useShowSourceBadges } from '../store/sourceBadgePreference.js';
 import { localizeUnknownArtist, t } from '../i18n/index.js';
 import React from 'react';
 import { Trash2 } from 'lucide-react';
 import LazyImage from './LazyImage.jsx';
 
 export default function PlaylistEditableTracks({ songs, onRemoveSong, disabled }) {
+    const showSourceBadges = useShowSourceBadges();
     if (songs.length === 0) {
         return (
             <div className="state-panel p-8 text-center border border-dashed border-[var(--line)] rounded-2xl">
@@ -14,7 +16,7 @@ export default function PlaylistEditableTracks({ songs, onRemoveSong, disabled }
         );
     }
 
-    const showSource = listHasMixedSources(songs);
+    const showSource = showSourceBadges && listHasMixedSources(songs);
     return songs.map((song, index) => (
         <div key={song.id} className="track-row group relative flex items-center gap-3 sm:gap-4">
             <span className="track-row__number shrink-0 font-mono text-xs text-[var(--faint)]" aria-hidden="true">

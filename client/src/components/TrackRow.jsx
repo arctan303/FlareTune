@@ -9,6 +9,7 @@ import LazyImage from './LazyImage';
 import SongActionsMenu from './catalog/SongActionsMenu.jsx';
 import { HighlightText } from './search/HighlightText.jsx';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { useShowSourceBadges } from '../store/sourceBadgePreference.js';
 import { usePageActivity } from '../hooks/usePageActivity.js';
 
 function unavailableReasonLabel(status) {
@@ -141,12 +142,13 @@ export function TrackRow({
     const playable = isSearchMode ? (availability?.status === 'available') : isPlayableSong(song);
     const isCurrent = playable && currentSong?.id === song.id;
 
+    const showSourceBadges = useShowSourceBadges();
     const album = !hideAlbum && typeof song.album === 'string' ? song.album.trim() : '';
     const sourceAllowed = showSource !== undefined
         ? Boolean(showSource)
         : showTrackSource !== undefined
-            ? Boolean(showTrackSource)
-            : !preferAlbum && (Array.isArray(songs) ? listHasMixedSources(songs) : true);
+            ? Boolean(showTrackSource) && showSourceBadges
+            : !preferAlbum && showSourceBadges && (Array.isArray(songs) ? listHasMixedSources(songs) : true);
     const source = sourceAllowed ? trackSourceLabel(song) : '';
     const featuredContext = [source, preferAlbum && album].filter(Boolean).join(' · ');
 

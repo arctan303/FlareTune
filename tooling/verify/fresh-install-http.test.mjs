@@ -563,7 +563,7 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
       state: 'setup_required',
       schemaVersion: 0,
       targetVersion: 2,
-      serverVersion: '1.1.0',
+      serverVersion: '1.1.1',
       requiredDbVersion: '1.1.0',
       minClientVersion: '1.1.0',
     });

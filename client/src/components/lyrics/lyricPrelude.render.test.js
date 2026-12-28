@@ -10,7 +10,7 @@ import { useLyricSurfacePresentation } from './lyricSurfacePresentation.js';
 import * as interlude from '../../utils/interludeState.js';
 import * as keyboard from '../lyricKeyboardNavigation.js';
 import * as motion from '../classicLyricMotion.js';
-import { getPlayerBarLyricLayout } from '../../utils/playerBarLyrics.js';
+import { getPlayerBarLyricLayout, resolvePlayerBarLineContent } from '../../utils/playerBarLyrics.js';
 
 // Execute the real row renderers, presentation hook and interlude host. Static
 // markup verifies content and visibility gates; it does not verify CSS motion.
@@ -46,7 +46,7 @@ const LyricsScroller = component('../LyricsScroller.jsx', {
   './classicLyricMotion.js': motion,
 });
 const PlayerBarLyricPreview = component('../playerbar/PlayerBarLyricPreview.jsx', {
-  '../../utils/playerBarLyrics.js': { getPlayerBarLyricLayout },
+  '../../utils/playerBarLyrics.js': { getPlayerBarLyricLayout, resolvePlayerBarLineContent },
   '../QualityBadge.jsx': empty,
   './ScrollingText.jsx': plainText,
   '../lyrics/SyncedLyricText.jsx': plainText,
@@ -161,7 +161,18 @@ test('a single synchronized lyric stays visible and no-lyrics placeholders keep 
       assert.doesNotMatch(markup, /暂无歌词/);
     } else {
       assert.ok(markup.includes('『はい喜んで』'));
-      assert.doesNotMatch(markup, /Song title/);
+      assert.match(markup, /player-console__lyric-roller/);
+      assert.doesNotMatch(markup, /player-console__title/);
+      assert.match(markup, /player-console__lyric-row--meta[^>]*>Song title · Artist/);
+
+      const translatedMarkup = renderToStaticMarkup(React.createElement(PlayerBarLyricPreview, {
+        lyrics: lyricsAt(12, syncMode).slice(0, 1),
+        currentLyricIndex: 0, lyricSyncMode: syncMode, title: 'Song title', subtitle: 'Artist',
+        translationEnabled: true, canTranslate: true,
+      }));
+      assert.ok(translatedMarkup.includes('『はい喜んで』'));
+      assert.ok(translatedMarkup.includes('乐意效劳'));
+      assert.doesNotMatch(translatedMarkup, /player-console__lyric-row--meta/);
     }
   }
 });

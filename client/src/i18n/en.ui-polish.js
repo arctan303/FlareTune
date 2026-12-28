@@ -28,4 +28,5 @@ export default Object.freeze({
   "已取消收藏《{p0}》": "Unfavorited \"{p0}\"",
   "已从歌单移出《{p0}》": "Removed \"{p0}\" from playlist",
   "展开": "Expand",
+  "显示音源标识": "Show source badges",
 });

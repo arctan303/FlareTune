@@ -32,7 +32,7 @@ test('buildWorkerReleaseBundle builds flat tar.gz with worker.js, wasm, dist, mi
 
   const { manifest, archivePath, checksumPath, archive } = result;
   assert.equal(manifest.manifestVersion, 1);
-  assert.equal(manifest.version, '1.1.0');
+  assert.equal(manifest.version, '1.1.1');
   assert.equal(manifest.requiredDbVersion, '1.1.0');
   assert.equal(manifest.schemaVersion, 2);
   assert.equal(manifest.minClientVersion, '1.1.0');
@@ -70,7 +70,7 @@ test('buildWorkerReleaseBundle builds flat tar.gz with worker.js, wasm, dist, mi
   const archiveBytes = readFileSync(archivePath);
   const actualSha = createHash('sha256').update(archiveBytes).digest('hex');
   assert.equal(actualSha, archive.sha256);
-  assert.equal(readFileSync(checksumPath, 'utf8'), `${actualSha}  flaretune-server-v1.1.0.tar.gz\n`);
+  assert.equal(readFileSync(checksumPath, 'utf8'), `${actualSha}  flaretune-server-v1.1.1.tar.gz\n`);
 
   const listing = execFileSync('tar', ['-tzf', archivePath], { encoding: 'utf8' })
     .split(/\r?\n/)

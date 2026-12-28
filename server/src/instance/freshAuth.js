@@ -10,7 +10,7 @@ import {
   PASSWORD_KDF_ROUNDS, PASSWORD_KDF_VERSION,
 } from './credentialFormat.js';
 
-export const SERVER_VERSION = '1.1.0';
+export const SERVER_VERSION = '1.1.1';
 export const REQUIRED_DB_VERSION = '1.1.0';
 export const TARGET_SCHEMA_VERSION = 2;
 export const MIN_CLIENT_VERSION = '1.1.0';

@@ -3,6 +3,7 @@ import { ArrowUpDown, CheckSquare, ChevronRight, ListFilter, Play, RotateCw, Sea
 import { t } from '../i18n/index.js';
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { useUIStore } from '../store/useUIStore.js';
+import { useShowSourceBadges } from '../store/sourceBadgePreference.js';
 import { useEnabledSearchSources, buildSourceWarningMap } from './search/SearchSourceFilterBar.jsx';
 import { SourceFilterMenuButton } from './ArtistSourceFilterButton.jsx';
 import CollectionDetailPage from './catalog/CollectionDetailPage.jsx';
@@ -57,6 +58,7 @@ export default function DiscoverView({
   // the per-item badges that would only repeat the same label.
   const activeSourceParam = sourceFilter === 'all' ? '' : sourceFilter;
   const showSourceLabels = showSource && sourceFilter === 'all';
+  const showSourceBadges = useShowSourceBadges();
 
   const [songSort, setSongSort] = React.useState('desc');
   const [artistFilter, setArtistFilter] = React.useState('');
@@ -363,7 +365,7 @@ export default function DiscoverView({
               {filteredArtists.map((artist) => {
                 const isGroupArtist = Boolean(artist.merged) || String(artist.id || '').startsWith('art_grp_')
                   || (Array.isArray(artist.sources) && artist.sources.length > 1);
-                const metaText = !isGroupArtist && showSourceLabels
+                const metaText = !isGroupArtist && showSourceLabels && showSourceBadges
                   ? shortSourceLabel(artist.source || artist.sources?.[0])
                   : '';
                 const cover = resolveCoverUrl(artist.coverUrl || artist.thumbnailUrl);

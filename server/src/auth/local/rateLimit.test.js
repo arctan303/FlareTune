@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { consumeAuthAttempt, RateLimitError } from './rateLimit.js';
+import { checkAuthFailureLimit, consumeAuthAttempt, RateLimitError, recordAuthFailure } from './rateLimit.js';
 
 const baseline = readFileSync(new URL('../../../db/migrations-flaretune/0001_baseline.sql', import.meta.url), 'utf8');
 const now = Date.now();
@@ -142,5 +142,38 @@ test('concurrent setup attempts cannot overfill a rate bucket', async () => {
     assert.equal(results.filter((entry) => entry.allowed).length, 5);
     assert.equal(results.filter((entry) => entry.status === 429).length, 15);
     assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action = 'auth.attempt.setup'").get().total, 5);
+  } finally { f.close(); }
+});
+
+test('subsonic failure check is read-only and isolated from login bucket', async () => {
+  const f = fixture();
+  try {
+    const roDb = {
+      prepare(sql) {
+        assert.match(sql, /^\s*SELECT\b/iu, 'checkAuthFailureLimit must stay read-only');
+        const values = [];
+        return {
+          bind(...args) { values.push(...args); return this; },
+          async first() { return f.sqlite.prepare(sql).get(...values) ?? null; },
+        };
+      },
+    };
+    const initial = await checkAuthFailureLimit({
+      db: roDb, request: request('203.0.113.55'), kind: 'subsonic_fail', username: 'listener', now,
+    });
+    assert.deepEqual(initial, { allowed: true, status: 200, retryAfterSeconds: 0 });
+    assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS total FROM audit_events').get().total, 0);
+
+    for (let i = 0; i < 15; i += 1) {
+      await recordAuthFailure({ db: f.db, request: request('203.0.113.55'), kind: 'subsonic_fail', username: 'listener', now });
+    }
+    const blocked = await checkAuthFailureLimit({
+      db: roDb, request: request('203.0.113.55'), kind: 'subsonic_fail', username: 'listener', now: now + 1,
+    });
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.status, 429);
+    // Web/Android login bucket must stay unaffected.
+    const login = await consumeAuthAttempt({ db: f.db, request: request('203.0.113.55'), kind: 'login', username: 'listener', now });
+    assert.equal(login.allowed, true);
   } finally { f.close(); }
 });
