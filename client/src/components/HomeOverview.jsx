@@ -491,15 +491,17 @@ export default function HomeOverview({
           <CatalogSkeleton type="songs" overview />
         ) : randomPickSongs.length > 0 ? (
           <SongColumnShelf label={t('随机推荐')}>
-            {randomPickSongs.map((song) => (
+            {randomPickSongs.map((song, index) => (
               <TrackRow
                 key={`random-${song.id}`}
                 song={song}
                 songs={randomPickSongs}
+                index={index}
                 showPlayCount={false}
                 currentSong={currentSong}
                 isPlaying={isPlaying}
-                playContext="feed"
+                playSong={playSong}
+                playContext="collection"
                 isLiked={likedSongIdSet.has(String(song.id))}
                 onToggleLiked={toggleLikedWithFeedback}
                 onInsertNext={insertNextWithFeedback}
@@ -521,17 +523,6 @@ export default function HomeOverview({
             className="text-[clamp(22px,2vw,27px)] font-bold text-[var(--ink)]"
             onViewAll={librarySongs.hasMore || libraryOverflow ? onOpenAllSongs : null}
           />
-          {librarySongs.items.length > 0 && (
-            <button
-              type="button"
-              className="app-section-icon-btn"
-              onClick={() => playSong(librarySongs.items[0], librarySongs.items)}
-              aria-label={t('播放全部')}
-              title={t('播放全部')}
-            >
-              <Play size={15} fill="currentColor" className="ml-0.5" aria-hidden="true" />
-            </button>
-          )}
         </div>
         {librarySongs.status === 'ready' && <CatalogRefreshStatus resource={librarySongs} type="songs" />}
         {librarySongs.status === 'loading' ? (

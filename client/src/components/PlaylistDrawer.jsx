@@ -38,6 +38,7 @@ export default function PlaylistDrawer() {
         isPlaying,
         clearPlaylist,
         playSong,
+        togglePlay,
         removePlaylistSong,
         reorderPlaylist,
     } = usePlayerStore(useShallow((state) => ({
@@ -47,6 +48,7 @@ export default function PlaylistDrawer() {
         isPlaying: state.isPlaying,
         clearPlaylist: state.clearPlaylist,
         playSong: state.playSong,
+        togglePlay: state.togglePlay,
         removePlaylistSong: state.removePlaylistSong,
         reorderPlaylist: state.reorderPlaylist,
     })));
@@ -344,7 +346,7 @@ export default function PlaylistDrawer() {
                                                 {/* 封面与播放态指示 */}
                                                 <button type="button" tabIndex={-1} aria-hidden="true"
                                                     disabled={!songPlayable}
-                                                    onClick={() => { if (songPlayable) playSong(song, undefined, { queueIndex: index }); }}
+                                                    onClick={() => { if (songPlayable) { if (isActive) togglePlay(); else playSong(song, undefined, { queueIndex: index }); } }}
                                                     className={`relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-current/10 ${songPlayable ? 'cursor-pointer' : 'cursor-default'}`}
                                                 >
                                                     <LazyImage
@@ -366,7 +368,7 @@ export default function PlaylistDrawer() {
                                                 {/* 歌曲信息 */}
                                                 <button type="button"
                                                     disabled={!songPlayable}
-                                                    onClick={() => { if (songPlayable) playSong(song, undefined, { queueIndex: index }); }}
+                                                    onClick={() => { if (songPlayable) { if (isActive) togglePlay(); else playSong(song, undefined, { queueIndex: index }); } }}
                                                     aria-label={t("播放 {p0} - {p1}", { p0: song.title, p1: song.artist })}
                                                     aria-current={isActive ? 'true' : undefined}
                                                     className={`min-w-0 flex-1 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${songPlayable ? 'cursor-pointer' : 'cursor-default'}`}
@@ -419,7 +421,7 @@ export default function PlaylistDrawer() {
                                                         onClose={() => setOpenMenuSongId(null)}
                                                         isLiked={favoriteSongIds.has(String(song.id))}
                                                         onToggleLiked={toggleFavorite}
-                                                        onPlay={songPlayable ? () => playSong(song, undefined, { queueIndex: index }) : undefined}
+                                                        onPlay={songPlayable ? () => (isActive ? togglePlay() : playSong(song, undefined, { queueIndex: index })) : undefined}
                                                         onInsertNext={songPlayable ? insertNextWithFeedback : undefined}
                                                         onAddToPlaylist={(target, event) => {
                                                             event?.stopPropagation();

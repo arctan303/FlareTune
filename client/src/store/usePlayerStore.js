@@ -532,6 +532,8 @@ export const usePlayerStore = create(
                   audio.pause();
                   set({ isPlaying: false });
               }
+          } else if (currentSong) {
+              set({ isPlaying: !get().isPlaying });
           }
       },
 
@@ -571,18 +573,8 @@ export const usePlayerStore = create(
       playSong: (song, list, options = {}) => {
           if (!isPlayableSong(song)) return false;
           const playableList = Array.isArray(list) ? sanitizePlayableQueue(list) : null;
-          if (playableList && playableList.length > 0) {
-              const { playlist: previousQueue, currentSong: previousSong } = get();
-              const prevIds = previousQueue.map((item) => String(item.id)).join(',');
-              const nextIds = playableList.map((item) => String(item.id)).join(',');
-              if (previousQueue.length > 0 && prevIds !== nextIds && !options.skipHistorySnapshot) {
-                  usePlayHistoryStore.getState().recordPastQueue({
-                      songs: previousQueue,
-                      currentSong: previousSong,
-                      label: options.previousQueueLabel || '',
-                  });
-              }
-          }
+          const { playlist: previousQueue, currentSong: previousSong, playbackCollectionKey } = get();
+          const activeIndex = resolveCurrentIndex();
           let targetIndex;
           if (playableList?.length) {
               targetIndex = resolvePlayableTargetIndex(list, playableList, song, options.queueIndex);
@@ -593,6 +585,38 @@ export const usePlayerStore = create(
           } else if (Number.isInteger(options.queueIndex) && options.queueIndex >= 0) {
               targetIndex = options.queueIndex;
           }
+          // Kugou-style toggle play/pause: clicking the active song in the SAME collection context
+          // (same collectionKey or identical playable track sequence at the same index) toggles playback
+          // instead of replacing the queue or restarting from 0:00. Cross-collection replaces.
+          if (
+              playableList?.length > 0 &&
+              !options.forceRestart &&
+              previousSong &&
+              String(previousSong.id) === String(song.id) &&
+              targetIndex === activeIndex
+          ) {
+              const conflictingCollectionKey = Boolean(
+                  options.collectionKey && playbackCollectionKey && options.collectionKey !== playbackCollectionKey
+              );
+              const sameCollectionKey = Boolean(options.collectionKey && playbackCollectionKey === options.collectionKey);
+              const sameQueueSequence = previousQueue.length === playableList.length
+                  && previousQueue.every((item, i) => String(item.id) === String(playableList[i].id));
+              if (!conflictingCollectionKey && (sameCollectionKey || sameQueueSequence)) {
+                  get().togglePlay();
+                  return true;
+              }
+          }
+          if (playableList && playableList.length > 0) {
+              const prevIds = previousQueue.map((item) => String(item.id)).join(',');
+              const nextIds = playableList.map((item) => String(item.id)).join(',');
+              if (previousQueue.length > 0 && prevIds !== nextIds && !options.skipHistorySnapshot) {
+                  usePlayHistoryStore.getState().recordPastQueue({
+                      songs: previousQueue,
+                      currentSong: previousSong,
+                      label: options.previousQueueLabel || '',
+                  });
+              }
+          }
           return selectSongForPlayback(song, {
               ...(playableList ? { playlist: playableList } : {}),
               ...(targetIndex >= 0 ? { currentIndex: targetIndex } : {}),
@@ -601,16 +625,18 @@ export const usePlayerStore = create(
       },
 
       // A2：把目标歌插入权威当前位置 + 1 并立即播放新插入的这一份；不去重、不移动原队列项。
+      // 若点击的正是当前正在播放的曲目，采用酷狗式切换播放/暂停（不插副本、不重头）。
       playSingleAsNext: (song) => {
           if (!isPlayableSong(song)) return false;
           const { playlist, currentSong } = get();
           if (!currentSong || !playlist.length) {
               return get().playSong(song, [song]);
           }
-          listeningSession.detach(song);
           if (String(currentSong.id) === String(song.id)) {
-              return selectSongForPlayback(song, { playbackCollectionKey: null, currentIndex: resolveCurrentIndex() }, { direct: true });
+              get().togglePlay();
+              return true;
           }
+          listeningSession.detach(song);
           const currentIndex = resolveCurrentIndex();
           const insertIndex = currentIndex >= 0 ? currentIndex + 1 : 0;
           const nextQueue = [

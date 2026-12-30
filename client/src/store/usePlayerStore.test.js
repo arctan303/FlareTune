@@ -119,7 +119,7 @@ test('one-track replays remain distinct receipts without extra visits or persist
     assert.notStrictEqual(next, first);
     assert.deepEqual([next.mode, next.origin], ['repeat', origin]);
   }
-  player.playSong(song, [song], { origin });
+  player.playSong(song, [song], { origin, forceRestart: true });
   assert.equal(player.listeningSession.current(song).mode, 'manual');
   const stored = usePlayerStore.persist.getOptions().partialize(usePlayerStore.getState());
   assert.equal(stored.listeningSession, undefined);
@@ -689,7 +689,7 @@ test('A2 playSingleAsNext inserts a new copy after current and plays exactly tha
   assert.equal(state.currentSong.id, 'x');
 });
 
-test('A2 playSingleAsNext keeps current-song direct replay branch on the active occurrence index', () => {
+test('A2 playSingleAsNext toggles play/pause on the active occurrence without inserting a duplicate copy', () => {
   resetStore();
   const a1 = makeSong('a');
   const b = makeSong('b');
@@ -697,11 +697,53 @@ test('A2 playSingleAsNext keeps current-song direct replay branch on the active 
   const player = usePlayerStore.getState();
   player.playSong(a2, [a1, b, a2], { queueIndex: 2 });
   assert.equal(usePlayerStore.getState().currentIndex, 2);
+  assert.equal(usePlayerStore.getState().isPlaying, true);
 
   player.playSingleAsNext(makeSong('a'));
-  const state = usePlayerStore.getState();
+  let state = usePlayerStore.getState();
   assert.deepEqual(state.playlist.map((item) => item.id), ['a', 'b', 'a']);
   assert.equal(state.currentIndex, 2);
+  assert.equal(state.isPlaying, false);
+
+  player.playSingleAsNext(makeSong('a'));
+  state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['a', 'b', 'a']);
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.isPlaying, true);
+});
+
+test('A1 playSong toggles play/pause on same collection context and replaces queue on cross-collection context', () => {
+  resetStore();
+  const a = makeSong('a');
+  const b = makeSong('b');
+  const c = makeSong('c');
+  const player = usePlayerStore.getState();
+
+  player.playSong(a, [a, b], { collectionKey: 'album:1' });
+  assert.equal(usePlayerStore.getState().isPlaying, true);
+  assert.equal(usePlayerStore.getState().currentIndex, 0);
+
+  // Same collection & same active index: toggle pause instead of restarting
+  player.playSong(a, [a, b], { collectionKey: 'album:1' });
+  assert.equal(usePlayerStore.getState().isPlaying, false);
+  assert.equal(usePlayerStore.getState().playbackCollectionKey, 'album:1');
+
+  // Different collectionKey with identical track sequence MUST replace & update collectionKey, not toggle
+  player.playSong(a, [a, b], { collectionKey: 'playlist:9' });
+  assert.equal(usePlayerStore.getState().playbackCollectionKey, 'playlist:9');
+  assert.equal(usePlayerStore.getState().isPlaying, true);
+  assert.equal(usePlayerStore.getState().currentIndex, 0);
+
+  // Same collection & same active index again: resume playing
+  player.playSong(a, [a, b], { collectionKey: 'album:1' });
+  assert.equal(usePlayerStore.getState().isPlaying, true);
+
+  // Cross-collection containing the same track id: replace queue
+  player.playSong(a, [c, a], { collectionKey: 'playlist:2' });
+  const state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['c', 'a']);
+  assert.equal(state.currentIndex, 1);
+  assert.equal(state.playbackCollectionKey, 'playlist:2');
   assert.equal(state.isPlaying, true);
 });
 

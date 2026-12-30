@@ -157,6 +157,7 @@ export default function ListeningStatsView({
                 currentSong={currentSong}
                 isPlaying={isPlaying}
                 playSong={playSong}
+                playContext="feed"
                 isLiked={likedSongIdSet.has(String(song.id))}
                 onToggleLiked={onToggleLiked}
                 onInsertNext={onInsertNext}

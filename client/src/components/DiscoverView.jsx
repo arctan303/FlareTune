@@ -521,17 +521,6 @@ export default function DiscoverView({
                 scrollOverflow: songScrollOverflow,
               }) ? () => navigateDiscover('songs') : null}
             />
-            {songs.items.length > 0 && (
-              <button
-                type="button"
-                className="app-section-icon-btn"
-                onClick={() => onPlaySong(songs.items[0], songs.items)}
-                aria-label={t('播放全部')}
-                title={t('播放全部')}
-              >
-                <Play size={18} fill="currentColor" className="ml-0.5" aria-hidden="true" />
-              </button>
-            )}
           </div>
           {songs.status === 'ready' && <CatalogRefreshStatus resource={songs} type="songs" />}
           {songs.status === 'loading' ? (

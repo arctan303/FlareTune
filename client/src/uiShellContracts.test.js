@@ -213,8 +213,11 @@ test('authenticated featured tracks play from the main row action while the seco
   assert.match(trackRow, /playSingleAsNext\?\.\(song\)/);
   assert.doesNotMatch(trackRow, /const isSearchMode =[^\n]*playContext/);
   assert.match(home, /<TrackRow/);
-  assert.equal((home.match(/playContext="feed"/g) || []).length, (home.match(/<TrackRow/g) || []).length);
+  assert.equal((home.match(/playContext="feed"/g) || []).length, 1, 'only From Your Library shelf on Home uses feed context');
+  assert.equal((home.match(/playContext="collection"/g) || []).length, 1, 'Random Recommendations on Home uses collection context');
+  assert.doesNotMatch(home, /aria-label=\{t\('播放全部'\)\}/, 'Home From Your Library removes Play All button');
   assert.equal((discover.match(/playContext="feed"/g) || []).length, (discover.match(/<TrackRow/g) || []).length);
+  assert.equal((discover.match(/aria-label=\{t\('播放全部'\)\}/g) || []).length, 1, 'Discover keeps Play All only on All Songs detail header');
   assert.doesNotMatch(albumDetail, /playContext="feed"/);
   assert.doesNotMatch(home, /featured-track-list|精选单曲|SELECTED TRACKS/);
   assert.match(trackRow, /<SongActionsMenu[\s\S]*onToggleLiked=\{onToggleLiked \? \(isSearchMode \? onToggleLiked : toggleLiked\) : undefined\}/);
