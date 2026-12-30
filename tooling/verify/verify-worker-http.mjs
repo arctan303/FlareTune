@@ -31,7 +31,7 @@ export async function verifyWorkerHttp(base = 'http://127.0.0.1:8790', { fetchIm
       state: 'setup_required',
       schemaVersion: 0,
       targetVersion: 2,
-      serverVersion: '1.1.1',
+      serverVersion: '1.1.2',
       requiredDbVersion: '1.1.0',
       minClientVersion: '1.1.0',
     });

@@ -357,6 +357,6 @@ test('disabled source boundaries, member ID folding, mixed group cover fallback,
   assert.equal((await f.call('getAvatar', { user: 'bob', query: { username: 'alice' } })).status, 403);
   assert.equal((await parseJson(await f.call('getPlaylist', { user: 'bob', query: { id: 'pl_alice_private' } }))).error.code, 70);
   assert.deepEqual(await parseJson(await f.call('getPlayQueue', { user: 'bob' })), {
-    status: 'ok', version: '1.16.1', type: 'FlareTune', serverVersion: '1.1.1', openSubsonic: true,
+    status: 'ok', version: '1.16.1', type: 'FlareTune', serverVersion: '1.1.2', openSubsonic: true,
   });
 });
