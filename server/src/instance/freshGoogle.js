@@ -185,7 +185,7 @@ async function issueSession(ctx, row, config) {
   return { token, expiresAt, authenticated: true, mustChangePassword: false, user: account(row) };
 }
 
-async function issueHandoff(request, ctx, config, row, tx, signedIn) {
+async function issueHandoff(request, ctx, config, row, tx, signedIn, port) {
   const code = randomSessionToken(), hash = await tokenDigest(code);
   const now = Date.now();
   const transfer = JSON.stringify({ version: 1, revision: config.revision, challenge: tx.challenge, sub: signedIn.google_sub,
@@ -195,7 +195,8 @@ async function issueHandoff(request, ctx, config, row, tx, signedIn) {
     WHERE ${googleAccountGuard} AND ${configurationCurrent} RETURNING state_hash`,
     hash, transfer, row.redirect_uri, iso(now), iso(now + handoffMs), ...masterArgs(signedIn), GOOGLE_SETTING, config.revision).first();
   if (!inserted) throw failed();
-  return finish(request, row.mode, { code, port: tx.port });
+  // Use the validated local port from callback(), never the raw transaction value.
+  return finish(request, row.mode, { code, port });
 }
 
 async function callback(request, ctx, config) {
@@ -233,7 +234,7 @@ async function callback(request, ctx, config) {
     if (mode === 'bind') return await completeBinding(request, ctx, config, row, tx, subject);
     const signedIn = await activeGoogleAccount(ctx.db, subject.sub);
     if (!signedIn) return finish(request, mode, nativeModes.has(mode) ? { error: 'unbound', port } : { tag: 'unbound', returnPath });
-    if (nativeModes.has(mode)) return await issueHandoff(request, ctx, config, row, tx, signedIn);
+    if (nativeModes.has(mode)) return await issueHandoff(request, ctx, config, row, tx, signedIn, port);
     const credentials = await issueSession(ctx, signedIn, config);
     return finish(request, mode, { returnPath }, sessionCookie(credentials.token, { ...credentials, secure: secure(request) }));
   } catch {

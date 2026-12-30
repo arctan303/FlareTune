@@ -291,7 +291,10 @@ test('Android debug handoff is one-use, independently PKCE-bound and rejects con
   const session = (await signedIn.json()).data;
   assert.equal(session.user.accountId, 'member');
   const cookie = signedIn.headers.getSetCookie()[0];
-  assert.equal((await readFreshSession(db, tokenFromCookie(cookie))).csrfToken, session.csrfToken);
+  const restored = await readFreshSession(db, tokenFromCookie(cookie));
+  assert.equal(restored?.account.accountId, 'member');
+  assert.equal(restored?.mode, 'normal');
+  assert.ok(restored?.tokenHash);
   await assert.rejects(() => exchange(), { code: 'GOOGLE_FAILED' });
 
   const next = await form(await start(), 'cancelled-android-code');
@@ -336,7 +339,10 @@ test('desktop loopback handoff advertises support, validates port, redirects to 
   const session = (await signedIn.json()).data;
   assert.equal(session.user.accountId, 'member');
   const cookie = signedIn.headers.getSetCookie()[0];
-  assert.equal((await readFreshSession(db, tokenFromCookie(cookie))).csrfToken, session.csrfToken);
+  const restored = await readFreshSession(db, tokenFromCookie(cookie));
+  assert.equal(restored?.account.accountId, 'member');
+  assert.equal(restored?.mode, 'normal');
+  assert.ok(restored?.tokenHash);
   await assert.rejects(() => exchange(), { code: 'GOOGLE_FAILED' });
   assert.ok(tokenCalls() >= 2);
 
