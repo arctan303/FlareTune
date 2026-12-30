@@ -605,13 +605,16 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
 
   const handleInsertAllNext = () => {
     if (!hasPlayableSearchSongs) return;
-    const currentList = usePlayerStore.getState().playlist || [];
-    const current = usePlayerStore.getState().currentSong;
+    const playerState = usePlayerStore.getState();
+    const currentList = playerState.playlist || [];
+    const current = playerState.currentSong;
     if (!current) {
       handlePlayAll();
       return;
     }
-    const plan = planQueueEdit(currentList, current, filteredSongs, 'insert_next');
+    const plan = planQueueEdit(currentList, current, filteredSongs, 'insert_next', {
+      currentIndex: playerState.currentIndex,
+    });
     if (plan.action !== 'update') {
       showToast(t('歌曲已在播放队列中'));
       return;

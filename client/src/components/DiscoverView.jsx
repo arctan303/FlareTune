@@ -14,7 +14,6 @@ import { shortSourceLabel, sourceLabel } from '../utils/catalogIdentity.js';
 import { resolveCoverUrl } from '../utils.js';
 import { formatSearchSourceWarning, isGroupArtistId } from '../utils/musicSource.js';
 import { formatPath, returnToParentRoute, syncBrowserHistory } from '../utils/navigation.js';
-import { playSingleAsNextWithFeedback } from '../services/playerActions.js';
 import TrackRow from './TrackRow.jsx';
 import ArtistPreviewRow from './catalog/ArtistPreviewRow.jsx';
 import AlbumPreviewGrid from './catalog/AlbumPreviewGrid.jsx';
@@ -298,7 +297,6 @@ export default function DiscoverView({
                   showPlayCount={false}
                   currentSong={currentSong}
                   isPlaying={isPlaying}
-                  playSong={(selected) => playSingleAsNextWithFeedback(selected)}
                   playContext="feed"
                   isLiked={isSongLiked(song)}
                   onToggleLiked={onToggleLiked}
@@ -553,7 +551,6 @@ export default function DiscoverView({
                   showPlayCount={false}
                   currentSong={currentSong}
                   isPlaying={isPlaying}
-                  playSong={(selected) => playSingleAsNextWithFeedback(selected)}
                   playContext="feed"
                   isLiked={isSongLiked(song)}
                   onToggleLiked={onToggleLiked}

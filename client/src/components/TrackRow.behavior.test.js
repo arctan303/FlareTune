@@ -187,6 +187,26 @@ test('default collection playContext keeps row click and menu play on A1 playSon
   row.unmount();
 });
 
+test('collection TrackRow forwards verified raw index as queueIndex and skips mismatched index props', () => {
+  const calls = [];
+  const row = trackRowWithStore({ playSingleAsNext() {} });
+  const a1 = { ...song, title: 'a1' };
+  const a2 = { ...song, title: 'a2' };
+  const songs = [a1, a2];
+
+  mainAction(row.render({ song: a2, songs, index: 1, playSong: (...args) => calls.push(args) }))
+    .props.onClick({ stopPropagation() {} });
+  assert.equal(calls.at(-1)[0], a2);
+  assert.equal(calls.at(-1)[1], songs);
+  assert.equal(calls.at(-1)[2]?.queueIndex, 1);
+
+  // index from another list (songs[index] !== song) must not pass a wrong queueIndex.
+  mainAction(row.render({ song: a2, songs, index: 0, playSong: (...args) => calls.push(args) }))
+    .props.onClick({ stopPropagation() {} });
+  assert.deepEqual(calls.at(-1), [a2, songs]);
+  row.unmount();
+});
+
 test('feed playContext respects non-playable songs on row click', () => {
   const a2Played = [];
   const row = trackRowWithStore({ playSingleAsNext: target => a2Played.push(target) });

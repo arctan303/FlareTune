@@ -72,12 +72,12 @@ export default function PlaylistDrawer() {
             action: {
                 label: '撤销',
                 onAction: () => {
-                    usePlayerStore.getState().restorePlaylistSong(targetSong, index, {
+                    const restored = usePlayerStore.getState().restorePlaylistSong(targetSong, index, {
                         wasCurrent,
                         previousProgress,
                         wasPlaying,
                     });
-                    showToast(t('已撤销'));
+                    if (restored) showToast(t('已撤销'));
                 },
             },
         });

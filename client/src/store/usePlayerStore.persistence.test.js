@@ -95,6 +95,21 @@ test('external currentSong with a quality URL keeps persistence dedupe across fr
   }
 });
 
+test('persist merge keeps duplicate queue copies and exact currentIndex across local refresh', async () => {
+  const a1 = song('dup-a'), b = song('dup-b'), a2 = song('dup-a');
+  values.set('musicPlayer_player', JSON.stringify({ version: 1, state: {
+    currentSong: a2, playlist: [a1, b, a2], currentIndex: 2, volume: 0.5, playMode: 'sequence',
+    translationEnabled: false,
+  } }));
+  await usePlayerStore.persist.rehydrate();
+  const state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['dup-a', 'dup-b', 'dup-a']);
+  assert.equal(state.playlist.length, 3);
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.currentSong.id, 'dup-a');
+  assert.equal(state.playlist[state.currentIndex]?.id, state.currentSong.id);
+});
+
 test('existing version-one JSON hydrates queue and preferences without restoring autoplay authorization', async () => {
   const songs = [song('restore-a'), song('restore-b')];
   values.set('musicPlayer_player', JSON.stringify({ version: 1, state: {

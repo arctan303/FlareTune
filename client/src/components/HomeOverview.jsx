@@ -17,7 +17,6 @@ import { usePlayHistoryStore, formatRelativeTime } from '../store/usePlayHistory
 import { useCatalogPage } from '../hooks/useCatalogPage.js';
 import { CatalogRefreshStatus } from './catalog/CatalogReadState.jsx';
 import { useUIStore } from '../store/useUIStore.js';
-import { playFromDiscovery } from '../services/playerActions.js';
 import { useSourceAvailabilityRevision } from '../services/sourceAvailability.js';
 
 function CoverArtGroup({ covers }) {
@@ -500,7 +499,6 @@ export default function HomeOverview({
                 showPlayCount={false}
                 currentSong={currentSong}
                 isPlaying={isPlaying}
-                playSong={playSong}
                 playContext="feed"
                 isLiked={likedSongIdSet.has(String(song.id))}
                 onToggleLiked={toggleLikedWithFeedback}
@@ -553,7 +551,6 @@ export default function HomeOverview({
                 showPlayCount={false}
                 currentSong={currentSong}
                 isPlaying={isPlaying}
-                playSong={(selected) => playFromDiscovery(selected)}
                 playContext="feed"
                 isLiked={likedSongIdSet.has(String(song.id))}
                 onToggleLiked={toggleLikedWithFeedback}

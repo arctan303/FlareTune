@@ -4,6 +4,7 @@ import {
   planInsertNext,
   planQueueEdit,
   reorderQueue,
+  resolvePlayableTargetIndex,
   sanitizePlayableQueue,
 } from './playerQueue.js';
 
@@ -37,15 +38,59 @@ test('planInsertNext queues the current song again after itself without noop', (
   assert.equal(result.insertIndex, 1);
 });
 
-test('planInsertNext starts a playable target and preserves the remaining queue when idle', () => {
+test('planInsertNext starts playback only on an empty queue and inserts at front when currentSong is missing', () => {
   const target = song('target');
   const later = song('later');
 
-  const result = planInsertNext([later], null, target);
+  const idle = planInsertNext([], null, target);
+  assert.equal(idle.action, 'play');
+  assert.deepEqual(idle.playlist.map(item => item.id), ['target']);
+  assert.equal(idle.currentIndex, 0);
 
-  assert.equal(result.action, 'play');
+  const result = planInsertNext([later], null, target);
+  assert.equal(result.action, 'queue');
   assert.deepEqual(result.playlist.map(item => item.id), ['target', 'later']);
-  assert.deepEqual(planInsertNext([later, target], null, target).playlist.map(item => item.id), ['target', 'later', 'target']);
+  assert.equal(result.currentIndex, -1);
+});
+
+test('planInsertNext never interrupts grey currentSong or inserts out-of-queue currentSong', () => {
+  const grey = { ...song('grey'), source: 'youtube', availability: { status: 'source_disabled', reason: 'SOURCE_DISABLED' } };
+  const b = song('b');
+  const x = song('x');
+  const c = song('c');
+
+  const greyCurrent = planInsertNext([grey, b], grey, x, { currentIndex: 0 });
+  assert.equal(greyCurrent.action, 'queue');
+  assert.deepEqual(greyCurrent.playlist.map(item => item.id), ['grey', 'x', 'b']);
+  assert.equal(greyCurrent.currentIndex, 0);
+
+  const missingCurrent = planInsertNext([b, b], c, x, { currentIndex: -1 });
+  assert.equal(missingCurrent.action, 'queue');
+  assert.deepEqual(missingCurrent.playlist.map(item => item.id), ['x', 'b', 'b']);
+  assert.equal(missingCurrent.playlist.filter(item => item.id === 'x').length, 1);
+  assert.equal(missingCurrent.playlist.includes(c), false);
+  assert.equal(missingCurrent.currentIndex, -1);
+});
+
+test('resolvePlayableTargetIndex maps raw queueIndex past filtered items to exact duplicate occurrence', () => {
+  const ghost = { id: 'ghost', title: 'no stream' };
+  const a1 = song('a');
+  const a2 = { ...song('a'), title: 'second-a' };
+  const list = [ghost, a1, a2];
+  const playableList = sanitizePlayableQueue(list);
+
+  assert.deepEqual(playableList, [a1, a2]);
+  assert.equal(resolvePlayableTargetIndex(list, playableList, a1, 1), 0);
+  assert.equal(resolvePlayableTargetIndex(list, playableList, a2, 2), 1);
+
+  // Same reference repeated: exact raw position still resolves the right slot.
+  const shared = song('s');
+  const sharedList = [ghost, shared, shared];
+  const sharedPlayable = sanitizePlayableQueue(sharedList);
+  assert.equal(resolvePlayableTargetIndex(sharedList, sharedPlayable, shared, 2), 1);
+
+  // Caller passing a filtered index still works when raw slot does not match id.
+  assert.equal(resolvePlayableTargetIndex(list, playableList, a1, 0), 0);
 });
 
 test('planInsertNext rejects incomplete song objects and removes existing ghosts', () => {

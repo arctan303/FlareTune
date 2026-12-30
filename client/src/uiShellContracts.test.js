@@ -207,7 +207,8 @@ test('authenticated featured tracks play from the main row action while the seco
   const albumDetail = readSource('./components/AlbumDetailView.jsx');
   const css = readSource('./index.css');
   assert.match(trackRow, /track-row__main-action"[\s\S]{0,120}onClick=\{handleMainClick\}/);
-  assert.match(trackRow, /playSong\?\.\(song, songs\)/);
+  assert.match(trackRow, /else playCollectionSong\(song\)/);
+  assert.match(trackRow, /playCollectionSong = \(target\) => \{[\s\S]*?playSong\?\.\(target, songs/);
   assert.match(trackRow, /playContext = 'collection'/);
   assert.match(trackRow, /playSingleAsNext\?\.\(song\)/);
   assert.doesNotMatch(trackRow, /const isSearchMode =[^\n]*playContext/);

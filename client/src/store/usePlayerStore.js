@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useUIStore, showToast } from './useUIStore.js';
 import { hasStreamReference, isPlayableSong } from '../utils.js';
-import { planInsertNext, planQueueEdit, reorderQueue, resolveQueueIndex, sanitizePlayableQueue } from './playerQueue.js';
+import { planInsertNext, planQueueEdit, reorderQueue, resolvePlayableTargetIndex, resolveQueueIndex, sanitizePlayableQueue } from './playerQueue.js';
 import { usePlayHistoryStore } from './usePlayHistoryStore.js';
 import { isPlaybackMode, PLAYBACK_MODE_NAMES, PLAYBACK_MODES } from '../constants/playbackModes.js';
 import { throttledLocalStorage } from './throttledStorage.js';
@@ -308,7 +308,8 @@ export const usePlayerStore = create(
       restorePlaylistSong: (song, index, { wasCurrent = false, previousProgress = 0, wasPlaying = false } = {}) => {
           if (!song || song.id == null) return false;
           const { playlist, currentSong } = get();
-          if (playlist.some((item) => String(item?.id) === String(song.id))) return false;
+          // Duplicates are allowed in the queue: restoring a removed non-current
+          // copy must succeed even when another copy of the same id is present.
           const safeIndex = Number.isInteger(index)
               ? Math.max(0, Math.min(index, playlist.length))
               : playlist.length;
@@ -584,12 +585,8 @@ export const usePlayerStore = create(
           }
           let targetIndex;
           if (playableList?.length) {
-              if (Number.isInteger(options.queueIndex)
-                  && options.queueIndex >= 0
-                  && options.queueIndex < playableList.length
-                  && playableList[options.queueIndex]?.id === song.id) {
-                  targetIndex = options.queueIndex;
-              } else {
+              targetIndex = resolvePlayableTargetIndex(list, playableList, song, options.queueIndex);
+              if (targetIndex < 0) {
                   const byReference = playableList.indexOf(song);
                   targetIndex = byReference >= 0 ? byReference : playableList.findIndex((item) => item.id === song.id);
               }
@@ -654,7 +651,7 @@ export const usePlayerStore = create(
           return get().playSong(shuffled[0], shuffled, options);
       },
 
-      // A3：仅在当前播放位置之后插入一份副本，不打断播放、不去重、不排除当前曲；空队列时开始播放。
+      // A3：仅在当前播放位置之后插入一份副本，不打断播放、不去重、不排除当前曲；只有队列为空时才开始播放。
       insertAndPlay: (song, e = null) => {
           e?.stopPropagation && e.stopPropagation();
           const { playlist, currentSong } = get();

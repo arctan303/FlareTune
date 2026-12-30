@@ -177,9 +177,21 @@ export function TrackRow({
         finally { setInternalPendingLiked(false); }
     };
 
+    const playCollectionSong = (target) => {
+        // Pass the exact raw songs index only when verified for this row; parents
+        // that pass index from a different list fall back to reference lookup.
+        const songIndex = Array.isArray(songs) && Number.isInteger(index) && songs[index] === target
+            ? index
+            : -1;
+        if (songIndex >= 0) playSong?.(target, songs, { queueIndex: songIndex });
+        else playSong?.(target, songs);
+    };
+
     const playTrackInContext = (song) => {
+        // Feed rows intentionally always use the store's A2 playSingleAsNext so
+        // clicking never replaces the queue or toggles search mode.
         if (playContext === 'feed') usePlayerStore.getState?.().playSingleAsNext?.(song);
-        else playSong?.(song, songs);
+        else playCollectionSong(song);
     };
 
     const handleMainClick = (event) => {
@@ -191,7 +203,7 @@ export function TrackRow({
         if (!playable) return;
         if (isSearchMode) onPlay?.(song, songs);
         else if (playContext === 'feed') playTrackInContext(song);
-        else playSong?.(song, songs);
+        else playCollectionSong(song);
     };
 
     const displayTitle = isSearchMode && isExternalEntity(song) && typeof song.displayTitle === 'string' && song.displayTitle.trim()

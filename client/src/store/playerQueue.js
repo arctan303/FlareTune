@@ -29,38 +29,70 @@ export function planInsertNext(playlist, currentSong, targetSong, options = {}) 
         return { action: 'reject', playlist: playableQueue };
     }
 
-    if (!isPlayableSong(currentSong)) {
+    const sourceQueue = Array.isArray(playlist) ? playlist : [];
+    // A3 only starts playback on a genuinely empty queue. Grey/unplayable
+    // currentSong or currentSong outside a non-empty queue never interrupts
+    // or replaces the current playback state.
+    if (sourceQueue.length === 0) {
         return {
             action: 'play',
-            playlist: [targetSong, ...playableQueue],
+            playlist: [targetSong],
             currentIndex: 0,
             insertIndex: 0,
         };
     }
 
-    // A3 only inserts a copy after the active position: never dedupe, never move
-    // existing entries, and never touch the currently playing item.
-    const currentIndex = resolveQueueIndex(playableQueue, currentSong, options.currentIndex);
-    if (currentIndex < 0) {
+    // Queue is non-empty: insert exactly one copy of targetSong and leave the
+    // current song, isPlaying, and progress untouched.
+    const currentIndex = resolveQueueIndex(sourceQueue, currentSong, options.currentIndex);
+    if (currentIndex >= 0) {
+        const insertIndex = currentIndex + 1;
+        const nextPlaylist = [
+            ...sourceQueue.slice(0, insertIndex),
+            targetSong,
+            ...sourceQueue.slice(insertIndex),
+        ];
         return {
             action: 'queue',
-            playlist: [currentSong, targetSong, ...playableQueue],
-            currentIndex: 0,
-            insertIndex: 1,
+            playlist: nextPlaylist,
+            currentIndex,
+            insertIndex,
         };
     }
 
-    const nextPlaylist = [
-        ...playableQueue.slice(0, currentIndex + 1),
-        targetSong,
-        ...playableQueue.slice(currentIndex + 1),
-    ];
+    // Current item cannot be located in the non-empty queue: insert one copy at
+    // the front without inserting currentSong, keeping currentIndex (-1 or
+    // original out-of-band value) unchanged so no active item is invented.
     return {
         action: 'queue',
-        playlist: nextPlaylist,
-        currentIndex,
-        insertIndex: currentIndex + 1,
+        playlist: [targetSong, ...sourceQueue],
+        currentIndex: Number.isInteger(options.currentIndex) ? options.currentIndex : -1,
+        insertIndex: 0,
     };
+}
+
+// Map an index from the caller's original list into the filtered queue while
+// keeping track of the exact occurrence (including duplicate ids/references).
+export function resolvePlayableTargetIndex(list, playableList, song, queueIndex) {
+    if (!Array.isArray(playableList) || playableList.length === 0) return -1;
+    if (Number.isInteger(queueIndex) && queueIndex >= 0 && Array.isArray(list)) {
+        if (queueIndex < list.length) {
+            const rawTarget = list[queueIndex];
+            if (rawTarget === song || rawTarget?.id === song.id) {
+                // sanitizePlayableQueue preserves order and object references,
+                // so counting surviving items before queueIndex maps the exact copy.
+                const playableOffset = list.slice(0, queueIndex).filter((item) => hasStreamReference(item)).length;
+                if (playableList[playableOffset] === rawTarget) return playableOffset;
+                const byReference = playableList.indexOf(rawTarget);
+                if (byReference >= 0) return byReference;
+            }
+        }
+        // Compatibility fallback for callers passing an already-filtered index.
+        if (queueIndex < playableList.length && playableList[queueIndex]?.id === song.id) {
+            return queueIndex;
+        }
+    }
+    return -1;
 }
 
 export function planQueueEdit(playlist, currentSong, targetSongs, operation = 'insert_next', options = {}) {
