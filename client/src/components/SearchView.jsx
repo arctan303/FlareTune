@@ -489,7 +489,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
 
   const playSearchResult = (song) => {
     if (!isPlayableSong(song)) return false;
-    if (!playFromDiscovery(song, filteredSongs)) return false;
+    if (!playFromDiscovery(song)) return false;
     recordRecentEntity({ type: 'song', id: song.id, title: song.title, artist: song.artist, coverUrl: song.cover_url, song });
     return true;
   };
@@ -759,7 +759,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                 onSelectQuery={handleSelectRecentQuery}
                 onRemoveQuery={handleRemoveRecentQuery}
                 onPlaySong={(s) => {
-                  playFromDiscovery(s, recentEntities.filter((entry) => entry.type === 'song').map((entry) => entry.song || entry));
+                  playFromDiscovery(s);
                   showToast(t("已开始播放 {p0}", { p0: (s.title) }));
                 }}
                 onOpenArtist={(artist) => handleOpenArtist(artist, { applySourceFilter: false })}

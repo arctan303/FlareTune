@@ -13,7 +13,7 @@ test('YouTube menus allow account actions, and only admitted songs expose catalo
   const fixture=createBackgroundModuleHarness({file:new URL('./catalog/SongActionsMenu.jsx',import.meta.url),
     modules:{
       '../../i18n/index.js':{t:value=>value},
-      'lucide-react':{Copy:'icon',Disc3:'icon',FolderPlus:'icon',ListEnd:'icon',ListPlus:'icon',Pencil:'icon',Puzzle:'icon',Star:'icon',Trash2:'icon',UserRound:'icon'},
+      'lucide-react':{Copy:'icon',Disc3:'icon',FolderPlus:'icon',ListPlus:'icon',Pencil:'icon',Play:'icon',Puzzle:'icon',Star:'icon',Trash2:'icon',UserRound:'icon'},
       '../../store/useUIStore.js':{useUIStore:Object.assign(selector=>selector({authSession:{user:{role:'admin'}},openQuickSongEdit:song=>calls.push(song)}),{getState:()=>({openArtistDrawer(){}})}),showToast(){}},
       '../../services/playerActions.js':{enqueueWithFeedback:()=>calls.push('enqueue')},
       '../../utils/navigation.js':{formatPath:()=>'/album/a',syncBrowserHistory(){}},
@@ -26,7 +26,7 @@ test('YouTube menus allow account actions, and only admitted songs expose catalo
     onInsertNext:()=>calls.push('next'),onAddToPlaylist:()=>calls.push('playlist')};
   let menu=fixture.render(props);
   const buttons=nodes(menu).filter(node=>node.type==='button');
-  assert.deepEqual(buttons.map(text),['加入收藏','插播到下一首','加入播放队列','加入歌单']);
+  assert.deepEqual(buttons.map(text),['加入收藏','下一首播放','加入歌单']);
   const info = nodes(menu).find(node => node.type === 'submenu');
   assert.equal(info.props.label, '歌曲信息');
   const songInfoNode = nodes(info).find(node => node.type === 'song-info');

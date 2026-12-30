@@ -414,6 +414,7 @@ export default function PlaylistDrawer() {
                                                         onClose={() => setOpenMenuSongId(null)}
                                                         isLiked={favoriteSongIds.has(String(song.id))}
                                                         onToggleLiked={toggleFavorite}
+                                                        onPlay={songPlayable ? () => playSong(song) : undefined}
                                                         onInsertNext={songPlayable ? insertNextWithFeedback : undefined}
                                                         onAddToPlaylist={(target, event) => {
                                                             event?.stopPropagation();

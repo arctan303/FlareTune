@@ -1,6 +1,5 @@
 import { t } from '../i18n/index.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
-import { useListeningPreferences } from '../store/useListeningPreferences.js';
 import { showToast } from '../store/useUIStore.js';
 import { createInsertNextWithFeedback } from './playerActionsCore.js';
 
@@ -46,12 +45,8 @@ export function playSingleAsNextWithFeedback(song) {
   return usePlayerStore.getState().playSingleAsNext(song);
 }
 
-export function playFromDiscovery(song, songs) {
+export function playFromDiscovery(song) {
   if (!song) return false;
-  const action = useListeningPreferences.getState().preferences.songClickAction;
-  if (action === 'replace' && songs?.some((item) => item.id === song.id)) {
-    return usePlayerStore.getState().playSong(song, songs);
-  }
   return playSingleAsNextWithFeedback(song);
 }
 

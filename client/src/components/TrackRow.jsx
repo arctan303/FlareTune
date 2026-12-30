@@ -82,7 +82,6 @@ export function TrackRow({
     isLiked,
     onToggleLiked,
     onInsertNext,
-    onEnqueue,
     onRemove,
     removeLabel,
     onAddToPlaylist,
@@ -354,8 +353,8 @@ export function TrackRow({
                                 isLiked={likedState}
                                 isLikePending={pendingLiked}
                                 onToggleLiked={onToggleLiked ? (isSearchMode ? onToggleLiked : toggleLiked) : undefined}
+                                onPlay={playable && (isSearchMode ? onPlay : playSong) ? (target) => (isSearchMode ? onPlay?.(target) : playSong?.(target, songs)) : undefined}
                                 onInsertNext={isSearchMode || playable ? onInsertNext : undefined}
-                                onEnqueue={!isSearchMode && playable ? onEnqueue : undefined}
                                 onAddToPlaylist={onAddToPlaylist}
                                 onRemove={!isSearchMode && onRemove ? handleRemove : undefined}
                                 removeLabel={removeLabel || t('从歌单删除')}

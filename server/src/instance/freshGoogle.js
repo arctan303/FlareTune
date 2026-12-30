@@ -15,7 +15,7 @@ import { googleWebReturnPath } from '../../../shared/googleWebReturn.js';
 
 const transactionMs = 10 * 60_000;
 const handoffMs = 2 * 60_000;
-const nativeModes = new Set(['android', 'android-debug']);
+const nativeModes = new Set(['android', 'android-debug', 'desktop']);
 const transactionModes = new Set(['web', 'bind', ...nativeModes]);
 const randomPattern = /^[A-Za-z0-9_-]{43}$/u;
 const verifierPattern = /^[A-Za-z0-9._~-]{43,128}$/u;
@@ -65,8 +65,20 @@ function redirect(location, ...cookies) {
   return new Response(null, { status: 303, headers });
 }
 
-function nativeNavigationRelay(mode, challenge) {
-  const query = new URLSearchParams({ client: mode, challenge, continue: '1' }).toString().replaceAll('&', '&amp;');
+const nativeTarget = (mode, parameters, port) => mode === 'desktop'
+  ? `http://127.0.0.1:${port}/auth/google/callback?${new URLSearchParams(parameters)}`
+  : `${mode === 'android-debug' ? 'flaretune-debug' : 'flaretune'}://auth/google/callback?${new URLSearchParams(parameters)}`;
+
+function parseDesktopPort(values) {
+  if (values.length !== 1 || !/^\d{4,5}$/u.test(values[0])) return null;
+  const port = Number(values[0]);
+  return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : null;
+}
+
+function nativeNavigationRelay(mode, challenge, port) {
+  const query = new URLSearchParams({ client: mode, challenge, continue: '1', ...(port && { port: String(port) }) })
+    .toString()
+    .replaceAll('&', '&amp;');
   return new Response(`<!doctype html><meta charset="utf-8"><title>FlareTune</title>`
     + `<meta http-equiv="refresh" content="0;url=/auth/google/native/start?${query}">`, {
     headers: {
@@ -79,11 +91,13 @@ function nativeNavigationRelay(mode, challenge) {
   });
 }
 
-const nativeTarget = (mode, parameters) => `${mode === 'android-debug' ? 'flaretune-debug' : 'flaretune'}://auth/google/callback?${new URLSearchParams(parameters)}`;
-
 function finish(request, mode, result, cookie = '') {
   const clear = transactionModes.has(mode) ? transactionCookie(request, mode) : '';
-  if (nativeModes.has(mode)) return redirect(nativeTarget(mode, result), clear);
+  if (nativeModes.has(mode)) {
+    const { port, ...params } = result;
+    if (mode === 'desktop' && !port) return redirect('/?google=failed', clear);
+    return redirect(nativeTarget(mode, params, port), clear);
+  }
   const path = mode === 'bind' ? '/settings/personal' : (googleWebReturnPath(result.returnPath) ?? '/');
   return redirect(path + (result.tag ? `?google=${result.tag}` : ''), clear, cookie);
 }
@@ -101,7 +115,7 @@ async function loadCurrentCredential(ctx, body) {
   return row;
 }
 
-async function createAuthorization(request, ctx, config, mode, { body, challenge, returnPath } = {}) {
+async function createAuthorization(request, ctx, config, mode, { body, challenge, port, returnPath } = {}) {
   const requestOrigin = new URL(request.url).origin;
   if ((!config.enabled && mode !== 'bind') || !await googleConfigReady(config, ctx.env, requestOrigin)) throw unavailable();
   if (request.method === 'GET' && !trustedNavigation(request)) throw forbidden();
@@ -111,7 +125,7 @@ async function createAuthorization(request, ctx, config, mode, { body, challenge
   const state = randomSessionToken(), browser = randomSessionToken(), verifier = randomSessionToken(), nonce = randomSessionToken();
   const [stateHash, browserHash, url] = await Promise.all([tokenDigest(state), tokenDigest(browser), authorizationUrl(config, state, nonce, verifier)]);
   const tx = JSON.stringify({ version: 1, browserHash, verifier, nonce, revision: config.revision,
-    returnPath, ...(challenge && { challenge }), ...(owner && { sessionHash: ctx.session.tokenHash, credentialAt: owner.updated_at }) });
+    returnPath, ...(challenge && { challenge }), ...(port && { port }), ...(owner && { sessionHash: ctx.session.tokenHash, credentialAt: owner.updated_at }) });
   const [, inserted] = await ctx.db.batch([
     stmt(ctx.db, 'DELETE FROM google_oauth_states WHERE expires_at <= ?', iso(now)),
     stmt(ctx.db, `INSERT INTO google_oauth_states(state_hash, code_verifier, redirect_uri, mode, account_id, created_at, expires_at)
@@ -181,11 +195,12 @@ async function issueHandoff(request, ctx, config, row, tx, signedIn) {
     WHERE ${googleAccountGuard} AND ${configurationCurrent} RETURNING state_hash`,
     hash, transfer, row.redirect_uri, iso(now), iso(now + handoffMs), ...masterArgs(signedIn), GOOGLE_SETTING, config.revision).first();
   if (!inserted) throw failed();
-  return finish(request, row.mode, { code });
+  return finish(request, row.mode, { code, port: tx.port });
 }
 
 async function callback(request, ctx, config) {
   let mode;
+  let port;
   let returnPath;
   try {
     const url = new URL(request.url);
@@ -198,6 +213,10 @@ async function callback(request, ctx, config) {
     const tx = readTransaction(row);
     if (!browser || await tokenDigest(browser) !== tx.browserHash) throw failed();
     mode = row.mode;
+    if (mode === 'desktop') {
+      port = Number.isInteger(tx.port) && tx.port >= 1024 && tx.port <= 65535 ? tx.port : undefined;
+      if (!port) throw failed();
+    }
     verifyConfiguration(row, tx, config);
     if (url.origin !== config.callbackOrigin) throw failed();
     if ((mode !== 'bind' && !config.enabled) || (nativeModes.has(mode) && !randomPattern.test(tx.challenge))) throw failed();
@@ -208,17 +227,17 @@ async function callback(request, ctx, config) {
     const codes = url.searchParams.getAll('code'), errors = url.searchParams.getAll('error'), issuers = url.searchParams.getAll('iss');
     if (issuers.length > 1 || (issuers.length === 1 && !googleIssuers.has(issuers[0]))) throw failed();
     if (!codes.length && errors.length === 1) return finish(request, mode,
-      nativeModes.has(mode) ? { error: 'cancelled' } : { tag: 'cancelled', returnPath });
+      nativeModes.has(mode) ? { error: 'cancelled', port } : { tag: 'cancelled', returnPath });
     if (errors.length || codes.length !== 1 || !/^[\x21-\x7e]{1,4096}$/u.test(codes[0])) throw failed();
     const subject = await exchangeGoogleCode(config, await googleSecret(config, ctx.env), codes[0], tx, ctx.services?.fetchGoogle);
     if (mode === 'bind') return await completeBinding(request, ctx, config, row, tx, subject);
     const signedIn = await activeGoogleAccount(ctx.db, subject.sub);
-    if (!signedIn) return finish(request, mode, nativeModes.has(mode) ? { error: 'unbound' } : { tag: 'unbound', returnPath });
+    if (!signedIn) return finish(request, mode, nativeModes.has(mode) ? { error: 'unbound', port } : { tag: 'unbound', returnPath });
     if (nativeModes.has(mode)) return await issueHandoff(request, ctx, config, row, tx, signedIn);
     const credentials = await issueSession(ctx, signedIn, config);
     return finish(request, mode, { returnPath }, sessionCookie(credentials.token, { ...credentials, secure: secure(request) }));
   } catch {
-    return finish(request, mode, nativeModes.has(mode) ? { error: 'failed' } : { tag: mode === 'bind' ? 'binding_failed' : 'failed', returnPath });
+    return finish(request, mode, nativeModes.has(mode) ? { error: 'failed', port } : { tag: mode === 'bind' ? 'binding_failed' : 'failed', returnPath });
   }
 }
 
@@ -293,7 +312,9 @@ export async function handleFreshGoogle(request, ctx, success) {
       throw error;
     });
     const enabled = config.enabled && await googleConfigReady(config, ctx.env, origin);
-    return success({ enabled, nativeEnabled: enabled });
+    const client = searchParams.get('client');
+    const nativeEnabled = enabled && (client === null || nativeModes.has(client));
+    return success({ enabled, nativeEnabled, desktopLoopback: enabled });
   }
   const config = await readGoogleConfig(ctx.db);
   if (path === CALLBACK_PATH) return callback(request, ctx, config);
@@ -303,17 +324,19 @@ export async function handleFreshGoogle(request, ctx, success) {
     const modes = searchParams.getAll('client');
     const mode = modes[0] ?? 'android';
     if (!nativeModes.has(mode) || modes.length > 1) throw badRequest();
+    const port = mode === 'desktop' ? parseDesktopPort(searchParams.getAll('port')) : undefined;
+    if (mode === 'desktop' && !port) throw badRequest();
     const challenges = searchParams.getAll('challenge');
-    if (challenges.length !== 1 || !randomPattern.test(challenges[0])) return finish(request, mode, { error: 'failed' });
+    if (challenges.length !== 1 || !randomPattern.test(challenges[0])) return finish(request, mode, { error: 'failed', port });
     // Some Custom Tabs navigate from another site. Commit an instance-owned document before starting OAuth.
     if (['cross-site', 'same-site'].includes(request.headers.get('Sec-Fetch-Site'))
       && request.headers.get('Sec-Fetch-Mode') === 'navigate' && request.headers.get('Sec-Fetch-Dest') === 'document'
-      && !searchParams.has('continue')) return nativeNavigationRelay(mode, challenges[0]);
+      && !searchParams.has('continue')) return nativeNavigationRelay(mode, challenges[0], port);
     try {
-      const { url, cookie } = await createAuthorization(request, ctx, config, mode, { challenge: challenges[0] });
+      const { url, cookie } = await createAuthorization(request, ctx, config, mode, { challenge: challenges[0], port });
       return redirect(url, cookie);
     } catch (error) {
-      return finish(request, mode, { error: error?.code === 'RATE_LIMITED' ? 'rate_limited' : 'google_unavailable' });
+      return finish(request, mode, { error: error?.code === 'RATE_LIMITED' ? 'rate_limited' : 'google_unavailable', port });
     }
   }
   const mode = path === '/api/account/google/bind' ? 'bind' : 'web';

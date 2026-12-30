@@ -1,9 +1,8 @@
 import { canEditCatalogSong, canReferenceAccountSong } from '../../utils/musicSource.js';
 import { t } from '../../i18n/index.js';
 import React from 'react';
-import { FolderPlus, Info, ListEnd, ListPlus, Star, Trash2 } from 'lucide-react';
+import { FolderPlus, Info, ListPlus, Play, Star, Trash2 } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore.js';
-import { enqueueWithFeedback } from '../../services/playerActions.js';
 import { isPlayableSong } from '../../utils.js';
 import { useSourceAvailabilityRevision } from '../../services/sourceAvailability.js';
 import FloatingTrackMenu, { TrackMenuGroup } from './FloatingTrackMenu.jsx';
@@ -16,8 +15,8 @@ export default function SongActionsMenu({
   isLiked,
   isLikePending = false,
   onToggleLiked,
+  onPlay,
   onInsertNext,
-  onEnqueue,
   onAddToPlaylist,
   onRemove,
   removeLabel = '移除',
@@ -45,13 +44,6 @@ export default function SongActionsMenu({
     onToggleLiked?.(song, event);
   };
 
-  const handleEnqueue = (event) => {
-    event.stopPropagation();
-    dismiss();
-    if (onEnqueue) onEnqueue(song, event);
-    else enqueueWithFeedback(song, event);
-  };
-
   return (
     <FloatingTrackMenu
       anchorRef={anchorRef}
@@ -60,6 +52,12 @@ export default function SongActionsMenu({
       autoFocusFirstItem={autoFocusFirstItem}
       onClick={(event) => event.stopPropagation()}
     >
+      {playable && onPlay && (
+        <button type="button" role="menuitem" className="track-row__menu-item" onClick={run(onPlay)}>
+          <Play size={16} aria-hidden="true" />
+          <span>{t('播放')}</span>
+        </button>
+      )}
       {canReferenceAccountSong(song) && onToggleLiked && (
         <button
           type="button"
@@ -75,13 +73,7 @@ export default function SongActionsMenu({
       {playable && onInsertNext && (
         <button type="button" role="menuitem" className="track-row__menu-item" onClick={run(onInsertNext)}>
           <ListPlus size={16} aria-hidden="true" />
-          <span>{t('插播到下一首')}</span>
-        </button>
-      )}
-      {playable && (
-        <button type="button" role="menuitem" className="track-row__menu-item" onClick={handleEnqueue}>
-          <ListEnd size={16} aria-hidden="true" />
-          <span>{t('加入播放队列')}</span>
+          <span>{t('下一首播放')}</span>
         </button>
       )}
       {canReferenceAccountSong(song) && onAddToPlaylist && (

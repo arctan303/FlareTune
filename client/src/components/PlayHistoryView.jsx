@@ -304,7 +304,7 @@ export default function PlayHistoryView({
                   currentSong={currentSong}
                   isPlaying={isPlaying}
                   playSong={(selected) => {
-                    if (!isPlayableSong(selected) || !playFromDiscovery(selected, playableSongs)) return;
+                    if (!isPlayableSong(selected) || !playFromDiscovery(selected)) return;
                     showToast(t('正在播放《{p0}》', { p0: localizeUnknownTitle(selected.title) }));
                   }}
                   isLiked={likedSongIdSet.has(String(song.id))}

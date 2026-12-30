@@ -594,7 +594,9 @@ test('real Worker claims an empty D1 once and gates private R2 catalog, stream, 
   await inspect(await call('/api/tracks', { session: limited }), 401);
   const member = await signIn(call, 'listener', memberPassword);
   assert.equal(member.data.user.accountId, memberSpec.account.accountId);
-  assert.deepEqual(await inspect(await call('/api/auth/google/status'), 200), { enabled: false, nativeEnabled: false });
+  assert.deepEqual(await inspect(await call('/api/auth/google/status'), 200), {
+    enabled: false, nativeEnabled: false, desktopLoopback: false,
+  });
   await inspect(await call('/api/admin/google', { session: member }), 403);
   await inspect(await call('/api/admin/google', { session: admin }), 200);
   const googleSelf = await inspect(await call('/api/account/google', { session: member }), 200);

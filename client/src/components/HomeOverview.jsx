@@ -552,7 +552,7 @@ export default function HomeOverview({
                 showPlayCount={false}
                 currentSong={currentSong}
                 isPlaying={isPlaying}
-                playSong={(selected) => playFromDiscovery(selected, librarySongs.items)}
+                playSong={(selected) => playFromDiscovery(selected)}
                 isLiked={likedSongIdSet.has(String(song.id))}
                 onToggleLiked={toggleLikedWithFeedback}
                 onInsertNext={insertNextWithFeedback}
