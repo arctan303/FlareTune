@@ -299,6 +299,7 @@ export default function DiscoverView({
                   currentSong={currentSong}
                   isPlaying={isPlaying}
                   playSong={(selected) => playSingleAsNextWithFeedback(selected)}
+                  playContext="feed"
                   isLiked={isSongLiked(song)}
                   onToggleLiked={onToggleLiked}
                   onInsertNext={onInsertNext}
@@ -553,6 +554,7 @@ export default function DiscoverView({
                   currentSong={currentSong}
                   isPlaying={isPlaying}
                   playSong={(selected) => playSingleAsNextWithFeedback(selected)}
+                  playContext="feed"
                   isLiked={isSongLiked(song)}
                   onToggleLiked={onToggleLiked}
                   onInsertNext={onInsertNext}

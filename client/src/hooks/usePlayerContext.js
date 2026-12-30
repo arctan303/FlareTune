@@ -137,6 +137,7 @@ export function usePlayerContext(audioRef) {
                 usePlayerStore.setState({
                     playlist: queue,
                     currentSong,
+                    currentIndex: queue.indexOf(currentSong),
                     progress: context.position,
                     duration: context.duration,
                     isPlaying: false,

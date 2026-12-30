@@ -3,17 +3,27 @@ import { hasStreamReference, isPlayableSong } from '../utils.js';
 // Queue membership is structural: a temporarily disabled source keeps its entries
 // in the queue so re-enabling restores them. Playback entry points filter targets
 // by isPlayableSong() (current runtime availability).
+// The queue is a playback sequence: repeated songs with the same id are allowed.
 export function sanitizePlayableQueue(playlist) {
     if (!Array.isArray(playlist)) return [];
-    const seen = new Set();
-    return playlist.filter(song => {
-        if (!hasStreamReference(song) || seen.has(song.id)) return false;
-        seen.add(song.id);
-        return true;
-    });
+    return playlist.filter(song => hasStreamReference(song));
 }
 
-export function planInsertNext(playlist, currentSong, targetSong) {
+// Resolve the authoritative current queue position. Prefer the stored index when
+// it still points at the current song id; only fall back to the first id match
+// for callers that mutated state without maintaining currentIndex.
+export function resolveQueueIndex(playlist, currentSong, currentIndex) {
+    if (!Array.isArray(playlist) || !currentSong) return -1;
+    if (Number.isInteger(currentIndex)
+        && currentIndex >= 0
+        && currentIndex < playlist.length
+        && playlist[currentIndex]?.id === currentSong.id) {
+        return currentIndex;
+    }
+    return playlist.findIndex(song => song?.id === currentSong.id);
+}
+
+export function planInsertNext(playlist, currentSong, targetSong, options = {}) {
     const playableQueue = sanitizePlayableQueue(playlist);
     if (!isPlayableSong(targetSong)) {
         return { action: 'reject', playlist: playableQueue };
@@ -22,30 +32,38 @@ export function planInsertNext(playlist, currentSong, targetSong) {
     if (!isPlayableSong(currentSong)) {
         return {
             action: 'play',
-            playlist: [targetSong, ...playableQueue.filter(song => song.id !== targetSong.id)],
+            playlist: [targetSong, ...playableQueue],
+            currentIndex: 0,
+            insertIndex: 0,
         };
     }
 
-    if (currentSong.id === targetSong.id) {
-        return { action: 'noop', playlist: playableQueue };
+    // A3 only inserts a copy after the active position: never dedupe, never move
+    // existing entries, and never touch the currently playing item.
+    const currentIndex = resolveQueueIndex(playableQueue, currentSong, options.currentIndex);
+    if (currentIndex < 0) {
+        return {
+            action: 'queue',
+            playlist: [currentSong, targetSong, ...playableQueue],
+            currentIndex: 0,
+            insertIndex: 1,
+        };
     }
 
-    const nextPlaylist = playableQueue.filter(song => song.id !== targetSong.id);
-    const currentIndex = nextPlaylist.findIndex(song => song.id === currentSong.id);
-    if (currentIndex >= 0) {
-        nextPlaylist.splice(currentIndex + 1, 0, targetSong);
-    } else {
-        nextPlaylist.unshift(currentSong, targetSong);
-    }
-
-    return { action: 'queue', playlist: nextPlaylist };
+    const nextPlaylist = [
+        ...playableQueue.slice(0, currentIndex + 1),
+        targetSong,
+        ...playableQueue.slice(currentIndex + 1),
+    ];
+    return {
+        action: 'queue',
+        playlist: nextPlaylist,
+        currentIndex,
+        insertIndex: currentIndex + 1,
+    };
 }
 
-const sameQueue = (left, right) => (
-    left.length === right.length && left.every((song, index) => song.id === right[index]?.id)
-);
-
-export function planQueueEdit(playlist, currentSong, targetSongs, operation = 'insert_next') {
+export function planQueueEdit(playlist, currentSong, targetSongs, operation = 'insert_next', options = {}) {
     const playableQueue = sanitizePlayableQueue(playlist);
     const playableTargets = sanitizePlayableQueue(targetSongs).filter(isPlayableSong);
     if (playableTargets.length === 0 || !['insert_next', 'append'].includes(operation)) {
@@ -53,44 +71,42 @@ export function planQueueEdit(playlist, currentSong, targetSongs, operation = 'i
     }
 
     const currentIsPlayable = isPlayableSong(currentSong);
-    const movableTargets = currentIsPlayable
-        ? playableTargets.filter((song) => song.id !== currentSong.id)
-        : playableTargets;
-    if (movableTargets.length === 0) {
-        return { action: 'noop', playlist: playableQueue, affectedSongIds: [] };
-    }
+    const resolvedCurrentIndex = resolveQueueIndex(playableQueue, currentSong, options.currentIndex);
+    let insertIndex = playableQueue.length;
+    let nextCurrentIndex = resolvedCurrentIndex;
+    const baseQueue = [...playableQueue];
 
-    const targetIds = new Set(movableTargets.map((song) => song.id));
-    const baseQueue = playableQueue.filter((song) => !targetIds.has(song.id));
-    let insertIndex = baseQueue.length;
     if (operation === 'insert_next') {
         if (currentIsPlayable) {
-            let currentIndex = baseQueue.findIndex((song) => song.id === currentSong.id);
-            if (currentIndex < 0) {
+            if (resolvedCurrentIndex < 0) {
                 baseQueue.unshift(currentSong);
-                currentIndex = 0;
+                nextCurrentIndex = 0;
+                insertIndex = 1;
+            } else {
+                insertIndex = resolvedCurrentIndex + 1;
             }
-            insertIndex = currentIndex + 1;
         } else {
             insertIndex = 0;
+            nextCurrentIndex = -1;
         }
     }
+
     const nextPlaylist = [
         ...baseQueue.slice(0, insertIndex),
-        ...movableTargets,
+        ...playableTargets,
         ...baseQueue.slice(insertIndex),
     ];
-    const action = sameQueue(playableQueue, nextPlaylist) ? 'noop' : 'update';
-    const affectedSongIds = action === 'noop'
-        ? []
-        : movableTargets
-            .filter((song) => (
-                playableQueue.findIndex((item) => item.id === song.id)
-                !== nextPlaylist.findIndex((item) => item.id === song.id)
-            ))
-            .map((song) => song.id);
-    return { action, playlist: nextPlaylist, affectedSongIds };
+    return {
+        action: 'update',
+        playlist: nextPlaylist,
+        currentIndex: nextCurrentIndex,
+        affectedSongIds: playableTargets.map((song) => song.id),
+    };
 }
+
+const sameQueue = (left, right) => (
+    left.length === right.length && left.every((song, index) => song.id === right[index]?.id)
+);
 
 export function reorderQueue(playlist, fromIndex, toIndex) {
     if (!Array.isArray(playlist) || playlist.length < 2) return playlist;

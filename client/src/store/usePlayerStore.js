@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useUIStore, showToast } from './useUIStore.js';
 import { hasStreamReference, isPlayableSong } from '../utils.js';
-import { planInsertNext, planQueueEdit, reorderQueue, sanitizePlayableQueue } from './playerQueue.js';
+import { planInsertNext, planQueueEdit, reorderQueue, resolveQueueIndex, sanitizePlayableQueue } from './playerQueue.js';
 import { usePlayHistoryStore } from './usePlayHistoryStore.js';
 import { isPlaybackMode, PLAYBACK_MODE_NAMES, PLAYBACK_MODES } from '../constants/playbackModes.js';
 import { throttledLocalStorage } from './throttledStorage.js';
@@ -62,12 +62,31 @@ export const usePlayerStore = create(
 
       const listeningSession = createListeningSession();
 
+      const resolveCurrentIndex = () => resolveQueueIndex(get().playlist, get().currentSong, get().currentIndex);
+
       // 歌曲切换只更新状态，由 React 的 <audio src={...}> 负责加载。
       // Store 再写一次 audio.src 会与 React 提交产生竞态并中断首次 play()。
       const selectSongForPlayback = (song, extraState = {}, options = {}) => {
           if (!isPlayableSong(song)) return false;
           const playbackSong = withPlaybackQuality(song);
-          const { currentSong, audioRef, playlist: curPlaylist } = get();
+          const { currentSong, audioRef, playlist: curPlaylist, currentIndex: curIndex } = get();
+          const effectivePlaylist = extraState.playlist || curPlaylist;
+          const requestedIndex = Number.isInteger(extraState.currentIndex)
+              ? extraState.currentIndex
+              : (effectivePlaylist === curPlaylist ? curIndex : -1);
+          let nextIndex = -1;
+          if (Number.isInteger(requestedIndex)
+              && requestedIndex >= 0
+              && requestedIndex < effectivePlaylist.length
+              && effectivePlaylist[requestedIndex]?.id === playbackSong.id) {
+              nextIndex = requestedIndex;
+          } else {
+              const byReference = effectivePlaylist.indexOf(song);
+              nextIndex = byReference >= 0
+                  ? byReference
+                  : effectivePlaylist.findIndex(s => s.id === playbackSong.id);
+          }
+
           if (!options.forceReload || currentSong?.id !== playbackSong.id) listeningSession.begin(playbackSong, options);
           const isSameResource = currentSong?.id === playbackSong.id
               && currentSong?.audio_url === playbackSong.audio_url;
@@ -96,9 +115,8 @@ export const usePlayerStore = create(
 
           let computedDirection = extraState.switchDirection;
           if (!computedDirection) {
-              const effectivePlaylist = extraState.playlist || curPlaylist;
-              const oldIdx = effectivePlaylist.findIndex(s => s.id === currentSong?.id);
-              const newIdx = effectivePlaylist.findIndex(s => s.id === playbackSong?.id);
+              const oldIdx = resolveQueueIndex(curPlaylist, currentSong, curIndex);
+              const newIdx = nextIndex;
               computedDirection = (oldIdx >= 0 && newIdx >= 0 && newIdx < oldIdx) ? 'prev' : 'next';
           }
 
@@ -106,6 +124,7 @@ export const usePlayerStore = create(
               switchDirection: computedDirection || 'next',
               ...extraState,
               ...lyricsResetState,
+              currentIndex: nextIndex,
               currentSong: playbackSong,
               playbackOwnershipGeneration: get().playbackOwnershipGeneration + 1,
               isPlaying: true,
@@ -149,13 +168,16 @@ export const usePlayerStore = create(
                   ? { playbackOwnershipGeneration: get().playbackOwnershipGeneration + 1 } : {}) });
       },
       currentSong: null,
+      currentIndex: -1,
       switchDirection: 'next',
       setCurrentSong: (song) => {
           if (song && !isPlayableSong(song)) return false;
           const prev = get().currentSong;
+          const nextIndex = song ? resolveQueueIndex(get().playlist, song, -1) : -1;
           if (song && (!prev || prev.id !== song.id)) {
               set({
                   currentSong: song,
+                  currentIndex: nextIndex,
                   isLyricsLoading: true,
                   translationAvailable: false,
                   translationSupported: false,
@@ -171,7 +193,7 @@ export const usePlayerStore = create(
                   lyricInterludes: [],
               });
           } else {
-              set({ currentSong: song });
+              set({ currentSong: song, currentIndex: nextIndex });
           }
           return true;
       },
@@ -188,16 +210,25 @@ export const usePlayerStore = create(
       playlist: [],
       setPlaylist: (value, { affectedSongIds } = {}) => {
           const nextPlaylist = sanitizePlayableQueue(typeof value === 'function' ? value(get().playlist) : value);
+          const nextCurrentIndex = resolveQueueIndex(nextPlaylist, get().currentSong, resolveCurrentIndex());
           if (affectedSongIds) {
               for (const id of affectedSongIds) listeningSession.detach({ id });
           } else listeningSession.clearQueue();
-          set({ playlist: nextPlaylist, playbackCollectionKey: null });
+          set({ playlist: nextPlaylist, currentIndex: nextCurrentIndex, playbackCollectionKey: null });
       },
       reorderPlaylist: (fromIndex, toIndex) => {
           const { playlist } = get();
           const nextPlaylist = reorderQueue(playlist, fromIndex, toIndex);
           if (nextPlaylist === playlist) return false;
-          set({ playlist: nextPlaylist });
+          const boundedTo = Math.max(0, Math.min(nextPlaylist.length - 1, toIndex));
+          const currentIdx = resolveCurrentIndex();
+          let nextCurrentIndex = currentIdx;
+          if (currentIdx >= 0) {
+              if (fromIndex === currentIdx) nextCurrentIndex = boundedTo;
+              else if (fromIndex < currentIdx && boundedTo >= currentIdx) nextCurrentIndex = currentIdx - 1;
+              else if (fromIndex > currentIdx && boundedTo <= currentIdx) nextCurrentIndex = currentIdx + 1;
+          }
+          set({ playlist: nextPlaylist, currentIndex: nextCurrentIndex });
           return true;
       },
       clearPlaylist: () => {
@@ -211,6 +242,7 @@ export const usePlayerStore = create(
               playlist: [],
               playbackCollectionKey: null,
               currentSong: null,
+              currentIndex: -1,
               isPlaying: false,
               progress: 0,
               shouldAutoPlay: false,
@@ -244,26 +276,31 @@ export const usePlayerStore = create(
           }
           if (index < 0 || index >= playlist.length) return false;
           const removedSong = playlist[index];
+          const currentIdx = resolveCurrentIndex();
           listeningSession.detach(removedSong);
           const nextPlaylist = playlist.filter((_, itemIndex) => itemIndex !== index);
           if (nextPlaylist.length === 0) {
-              set({ playlist: [], playbackCollectionKey: null, currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
+              set({ playlist: [], playbackCollectionKey: null, currentSong: null, currentIndex: -1, isPlaying: false, shouldAutoPlay: false, progress: 0 });
               return true;
           }
-          if (String(removedSong?.id) !== String(currentSong?.id)) {
-              set({ playlist: nextPlaylist });
+          // 以队列下标判断是否删的是当前播放项，避免同 id 其它副本被误删切歌。
+          if (index !== currentIdx) {
+              const nextCurrentIndex = currentIdx < 0 ? -1 : (index < currentIdx ? currentIdx - 1 : currentIdx);
+              set({ playlist: nextPlaylist, currentIndex: nextCurrentIndex });
               return true;
           }
 
           // 优先选择原队列中的下一首可播歌；删除队尾时不能倒退重播本轮已听歌曲。
-          const nextSong = nextPlaylist.slice(index).find(isPlayableSong) || null;
-          if (nextSong) return selectSongForPlayback(nextSong, { playlist: nextPlaylist });
+          const nextIndexInQueue = nextPlaylist.findIndex((song, i) => i >= index && isPlayableSong(song));
+          if (nextIndexInQueue >= 0) {
+              return selectSongForPlayback(nextPlaylist[nextIndexInQueue], { playlist: nextPlaylist, currentIndex: nextIndexInQueue });
+          }
 
           const hadPlayableNext = nextPlaylist.some(isPlayableSong);
-          set({ playlist: nextPlaylist, currentSong: null, isPlaying: false, shouldAutoPlay: false, progress: 0 });
+          set({ playlist: nextPlaylist, currentSong: null, currentIndex: -1, isPlaying: false, shouldAutoPlay: false, progress: 0 });
           if (hadPlayableNext) {
-              const fallback = [...nextPlaylist].reverse().find(isPlayableSong);
-              return selectSongForPlayback(fallback, { playlist: nextPlaylist });
+              const fallbackIndex = nextPlaylist.findLastIndex(isPlayableSong);
+              return selectSongForPlayback(nextPlaylist[fallbackIndex], { playlist: nextPlaylist, currentIndex: fallbackIndex });
           }
           return true;
       },
@@ -280,10 +317,12 @@ export const usePlayerStore = create(
               song,
               ...playlist.slice(safeIndex),
           ];
+          const prevCurrentIndex = resolveCurrentIndex();
           if (wasCurrent && !currentSong) {
               set({
                   playlist: nextPlaylist,
                   currentSong: song,
+                  currentIndex: safeIndex,
                   progress: Number.isFinite(previousProgress) ? previousProgress : 0,
                   currentTime: Number.isFinite(previousProgress) ? previousProgress : 0,
                   isPlaying: false,
@@ -291,7 +330,10 @@ export const usePlayerStore = create(
               });
               return true;
           }
-          set({ playlist: nextPlaylist });
+          const nextCurrentIndex = prevCurrentIndex >= 0 && safeIndex <= prevCurrentIndex
+              ? prevCurrentIndex + 1
+              : prevCurrentIndex;
+          set({ playlist: nextPlaylist, currentIndex: nextCurrentIndex });
           return true;
       },
 
@@ -466,13 +508,13 @@ export const usePlayerStore = create(
               if (currentSong) {
                   get().switchToNextPlayable();
                   if (!isPlayableSong(get().currentSong)) {
-                      selectSongForPlayback(firstPlayable, { playlist, switchDirection: 'next' });
+                      selectSongForPlayback(firstPlayable, { playlist, switchDirection: 'next', currentIndex: playlist.indexOf(firstPlayable) });
                   }
                   return;
               }
               const playbackSong = withPlaybackQuality(firstPlayable);
               listeningSession.begin(playbackSong, { list: playlist });
-              set({ currentSong: playbackSong, isPlaying: true, shouldAutoPlay: true });
+              set({ currentSong: playbackSong, currentIndex: playlist.indexOf(firstPlayable), isPlaying: true, shouldAutoPlay: true });
           } else if (currentSong && audio) {
               if (isCleanExternalSong(currentSong)) {
                   const playbackSong = withPlaybackQuality(currentSong);
@@ -540,12 +582,28 @@ export const usePlayerStore = create(
                   });
               }
           }
+          let targetIndex;
+          if (playableList?.length) {
+              if (Number.isInteger(options.queueIndex)
+                  && options.queueIndex >= 0
+                  && options.queueIndex < playableList.length
+                  && playableList[options.queueIndex]?.id === song.id) {
+                  targetIndex = options.queueIndex;
+              } else {
+                  const byReference = playableList.indexOf(song);
+                  targetIndex = byReference >= 0 ? byReference : playableList.findIndex((item) => item.id === song.id);
+              }
+          } else if (Number.isInteger(options.queueIndex) && options.queueIndex >= 0) {
+              targetIndex = options.queueIndex;
+          }
           return selectSongForPlayback(song, {
               ...(playableList ? { playlist: playableList } : {}),
+              ...(targetIndex >= 0 ? { currentIndex: targetIndex } : {}),
               playbackCollectionKey: playableList?.length ? options.collectionKey || null : null,
           }, playableList?.length ? { list: playableList, origin: options.origin } : { direct: true });
       },
 
+      // A2：把目标歌插入权威当前位置 + 1 并立即播放新插入的这一份；不去重、不移动原队列项。
       playSingleAsNext: (song) => {
           if (!isPlayableSong(song)) return false;
           const { playlist, currentSong } = get();
@@ -554,13 +612,16 @@ export const usePlayerStore = create(
           }
           listeningSession.detach(song);
           if (String(currentSong.id) === String(song.id)) {
-              return selectSongForPlayback(song, { playbackCollectionKey: null }, { direct: true });
+              return selectSongForPlayback(song, { playbackCollectionKey: null, currentIndex: resolveCurrentIndex() }, { direct: true });
           }
-          const insertion = planInsertNext(playlist, currentSong, song);
-          const nextQueue = insertion.action === 'queue' || insertion.action === 'play'
-              ? insertion.playlist
-              : [song, ...playlist.filter((item) => String(item.id) !== String(song.id))];
-          return selectSongForPlayback(song, { playlist: nextQueue, playbackCollectionKey: null }, { direct: true });
+          const currentIndex = resolveCurrentIndex();
+          const insertIndex = currentIndex >= 0 ? currentIndex + 1 : 0;
+          const nextQueue = [
+              ...playlist.slice(0, insertIndex),
+              song,
+              ...playlist.slice(insertIndex),
+          ];
+          return selectSongForPlayback(song, { playlist: nextQueue, currentIndex: insertIndex, playbackCollectionKey: null }, { direct: true });
       },
 
       enqueueSongs: (songsOrSong, options = {}) => {
@@ -569,15 +630,15 @@ export const usePlayerStore = create(
           if (!playable.length) return { action: 'reject', count: 0 };
           const { playlist, currentSong } = get();
           if (!currentSong && playlist.length === 0) {
-              selectSongForPlayback(playable[0], { playlist: playable, playbackCollectionKey: options.collectionKey || null },
+              selectSongForPlayback(playable[0], { playlist: playable, currentIndex: 0, playbackCollectionKey: options.collectionKey || null },
                   { list: playable, origin: options.origin });
               return { action: 'play', count: playable.length };
           }
-          const result = planQueueEdit(playlist, currentSong, playable, 'append');
+          const result = planQueueEdit(playlist, currentSong, playable, 'append', { currentIndex: resolveCurrentIndex() });
           if (result.action === 'update') {
               for (const id of result.affectedSongIds) listeningSession.detach({ id });
-              set({ playlist: result.playlist });
-              return { action: 'append', count: result.affectedSongIds.length || playable.length };
+              set({ playlist: result.playlist, currentIndex: result.currentIndex });
+              return { action: 'append', count: playable.length };
           }
           return { action: result.action, count: 0 };
       },
@@ -593,21 +654,23 @@ export const usePlayerStore = create(
           return get().playSong(shuffled[0], shuffled, options);
       },
 
+      // A3：仅在当前播放位置之后插入一份副本，不打断播放、不去重、不排除当前曲；空队列时开始播放。
       insertAndPlay: (song, e = null) => {
           e?.stopPropagation && e.stopPropagation();
           const { playlist, currentSong } = get();
-          const insertion = planInsertNext(playlist, currentSong, song);
+          const currentIndex = resolveCurrentIndex();
+          const insertion = planInsertNext(playlist, currentSong, song, { currentIndex });
 
           if (insertion.action === 'play') {
-              return selectSongForPlayback(song, { playlist: insertion.playlist }, { list: insertion.playlist });
+              return selectSongForPlayback(song, { playlist: insertion.playlist, currentIndex: 0 }, { list: insertion.playlist });
           }
           if (insertion.action !== 'queue') {
               return false;
           }
 
           listeningSession.detach(song);
-          // 仅更新播放队列，绝对不改变 currentSong 和当前的播放状态
-          set({ playlist: insertion.playlist });
+          // 仅更新播放队列，绝对不改变 currentSong、当前下标和当前的播放状态
+          set({ playlist: insertion.playlist, currentIndex: insertion.currentIndex });
           return true;
       },
 
@@ -626,11 +689,11 @@ export const usePlayerStore = create(
       },
 
       switchToNextPlayable: () => {
-          const { playlist, currentSong } = get();
-          const currentIndex = playlist.findIndex(song => String(song.id) === String(currentSong?.id));
-          const nextSong = playlist.slice(currentIndex + 1).find(isPlayableSong);
-          if (nextSong) {
-              return selectSongForPlayback(nextSong, { playlist, switchDirection: 'next' });
+          const { playlist } = get();
+          const currentIndex = resolveCurrentIndex();
+          const nextIndex = playlist.findIndex((song, index) => index > currentIndex && isPlayableSong(song));
+          if (nextIndex >= 0) {
+              return selectSongForPlayback(playlist[nextIndex], { playlist, switchDirection: 'next', currentIndex: nextIndex });
           }
           // 后面没有可播歌：暂停并保留队列与当前曲目，不回绕重播本轮已听歌曲。
           get().pause();
@@ -647,9 +710,9 @@ export const usePlayerStore = create(
               return;
           }
 
-          const applyNext = (song) => selectSongForPlayback(
+          const applyNext = (song, index) => selectSongForPlayback(
               song,
-              { switchDirection: 'next' },
+              { switchDirection: 'next', currentIndex: index },
               { forceReload: e?.type === 'error', repeat: e?.type === 'ended' }
           );
           const isAutoAdvance = e?.type === 'ended';
@@ -663,30 +726,30 @@ export const usePlayerStore = create(
               return;
           }
 
-          const currentIndex = playlist.findIndex(s => s.id === currentSong?.id);
+          const currentIndex = resolveCurrentIndex();
 
           if (playMode === 'random' && playableIndices.length > 1) {
               let nextIdx = currentIndex;
               while (!isPlayableSong(playlist[nextIdx]) || nextIdx === currentIndex) {
                   nextIdx = playableIndices[Math.floor(Math.random() * playableIndices.length)];
               }
-              applyNext(playlist[nextIdx]);
+              applyNext(playlist[nextIdx], nextIdx);
               return;
           }
 
           const afterCurrent = playableIndices.find(index => index > currentIndex);
           if (afterCurrent !== undefined) {
-              applyNext(playlist[afterCurrent]);
+              applyNext(playlist[afterCurrent], afterCurrent);
           } else {
               if (playMode === 'loop' || playMode === 'random') {
-                  applyNext(playlist[playableIndices[0]]);
+                  applyNext(playlist[playableIndices[0]], playableIndices[0]);
               } else {
                   if (isAutoAdvance) {
                       get().pause();
                       set({ progress: 0 });
                       if (audioRef?.current) audioRef.current.currentTime = 0;
                   } else {
-                      applyNext(playlist[playableIndices[0]]);
+                      applyNext(playlist[playableIndices[0]], playableIndices[0]);
                   }
               }
           }
@@ -702,20 +765,20 @@ export const usePlayerStore = create(
               return;
           }
 
-          const applyNext = (song) => selectSongForPlayback(song, { switchDirection: 'prev' });
-          const currentIndex = playlist.findIndex(s => s.id === currentSong?.id);
+          const applyNext = (song, index) => selectSongForPlayback(song, { switchDirection: 'prev', currentIndex: index });
+          const currentIndex = resolveCurrentIndex();
           if (playMode === 'random' && playableIndices.length > 1) {
               let nextIdx = currentIndex;
               while (!isPlayableSong(playlist[nextIdx]) || nextIdx === currentIndex) {
                   nextIdx = playableIndices[Math.floor(Math.random() * playableIndices.length)];
               }
-              applyNext(playlist[nextIdx]);
+              applyNext(playlist[nextIdx], nextIdx);
               return;
           }
 
           const beforeCurrent = [...playableIndices].reverse().find(index => index < currentIndex);
           if (beforeCurrent !== undefined) {
-              applyNext(playlist[beforeCurrent]);
+              applyNext(playlist[beforeCurrent], beforeCurrent);
           } else if (isPlayableSong(currentSong) && currentIndex >= 0) {
               if (audioRef?.current) {
                   audioRef.current.currentTime = 0;
@@ -740,28 +803,34 @@ export const usePlayerStore = create(
       partialize: (state) => ({
         currentSong: cleanSongAudioUrl(state.currentSong),
         playlist: cleanPlaylistAudioUrls(state.playlist),
+        currentIndex: state.currentIndex,
         volume: state.volume,
         playMode: state.playMode,
         translationEnabled: state.translationEnabled,
       }),
       // IndexedDB 保存跨站播放上下文；Local Storage 保存当前播放器偏好与会话恢复数据。
-      merge: (persisted, current) => ({
-        ...current,
+      merge: (persisted, current) => {
         // 与队列成员判定一致：恢复当前曲只看结构流引用；是否可播交给运行时资格与 reconcile。
-        currentSong: hasStreamReference(persisted?.currentSong)
+        const currentSong = hasStreamReference(persisted?.currentSong)
           ? cleanSongAudioUrl(persisted.currentSong)
-          : current.currentSong,
-        playlist: Array.isArray(persisted?.playlist)
+          : current.currentSong;
+        const playlist = Array.isArray(persisted?.playlist)
           ? sanitizePlayableQueue(cleanPlaylistAudioUrls(persisted.playlist))
-          : current.playlist,
-        volume: Number.isFinite(persisted?.volume) ? persisted.volume : current.volume,
-        playMode: isPlaybackMode(persisted?.playMode)
-          ? persisted.playMode
-          : current.playMode,
-        translationEnabled: typeof persisted?.translationEnabled === 'boolean'
-          ? persisted.translationEnabled
-          : current.translationEnabled,
-      }),
+          : current.playlist;
+        return {
+          ...current,
+          currentSong,
+          playlist,
+          currentIndex: resolveQueueIndex(playlist, currentSong, persisted?.currentIndex),
+          volume: Number.isFinite(persisted?.volume) ? persisted.volume : current.volume,
+          playMode: isPlaybackMode(persisted?.playMode)
+            ? persisted.playMode
+            : current.playMode,
+          translationEnabled: typeof persisted?.translationEnabled === 'boolean'
+            ? persisted.translationEnabled
+            : current.translationEnabled,
+        };
+      },
     }
   )
 );

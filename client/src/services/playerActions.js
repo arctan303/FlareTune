@@ -22,11 +22,7 @@ export function enqueueWithFeedback(songsOrSong, event, options) {
   const list = Array.isArray(songsOrSong) ? songsOrSong : (songsOrSong ? [songsOrSong] : []);
   if (!list.length) return false;
   const result = usePlayerStore.getState().enqueueSongs(list, options);
-  if (result.action === 'reject') return false;
-  if (result.action === 'noop') {
-    showToast(t('歌曲已在播放队列中'));
-    return false;
-  }
+  if (result.action === 'reject' || result.action === 'noop') return false;
   if (result.action === 'play') {
     showToast(list.length === 1
       ? t('已开始播放《{p0}》', { p0: list[0].title })

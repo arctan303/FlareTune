@@ -35,6 +35,7 @@ const resetStore = () => {
     playlist: [],
     playbackCollectionKey: null,
     currentSong: null,
+    currentIndex: -1,
     progress: 0,
     isPlaying: false,
     shouldAutoPlay: false,
@@ -415,4 +416,249 @@ test('restoration establishes new playback ownership generation across sessions'
   usePlayerStore.getState().setQueueContextReady(true);
   assert.ok(usePlayerStore.getState().playbackOwnershipGeneration > generation);
   assert.equal(usePlayerStore.persist.getOptions().partialize(usePlayerStore.getState()).playbackOwnershipGeneration, undefined);
+});
+
+test('A1 playSong replaces queue and tracks exact clicked index when list has duplicate ids', () => {
+  resetStore();
+  const a1 = makeSong('a');
+  const b = makeSong('b');
+  const a2 = makeSong('a');
+  const c = makeSong('c');
+  const list = [a1, b, a2, c];
+  const player = usePlayerStore.getState();
+
+  assert.equal(player.playSong(a2, list, { collectionKey: 'playlist:p1' }), true);
+  let state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist, list);
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.currentSong.id, 'a');
+  assert.equal(state.playbackCollectionKey, 'playlist:p1');
+
+  player.playNext();
+  state = usePlayerStore.getState();
+  assert.equal(state.currentIndex, 3);
+  assert.equal(state.currentSong.id, 'c');
+
+  player.playPrev();
+  state = usePlayerStore.getState();
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.currentSong.id, 'a');
+});
+
+test('A3 insertAndPlay inserts duplicate and current-song copies after current without interrupting playback', () => {
+  resetStore();
+  const a1 = makeSong('a');
+  const b = makeSong('b');
+  const a2 = makeSong('a');
+  const c = makeSong('c');
+  const targetCopy = makeSong('b');
+  const player = usePlayerStore.getState();
+  player.playSong(a1, [a1, b, a2, c], { collectionKey: 'playlist:p1' });
+  usePlayerStore.setState({ progress: 33, currentTime: 33 });
+
+  // Target already in queue: insert a copy after current position, keep everything else untouched.
+  assert.equal(player.insertAndPlay(targetCopy), true);
+  let state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['a', 'b', 'b', 'a', 'c']);
+  assert.equal(state.playlist[1], targetCopy);
+  assert.equal(state.playlist[0], a1);
+  assert.equal(state.playlist[2], b);
+  assert.equal(state.playlist[3], a2);
+  assert.equal(state.playlist[4], c);
+  assert.equal(state.currentSong.id, 'a');
+  assert.equal(state.currentIndex, 0);
+  assert.equal(state.isPlaying, true);
+  assert.equal(state.progress, 33);
+  assert.equal(state.playbackCollectionKey, 'playlist:p1');
+
+  // A3 on the current song itself queues another listen right after current (no noop).
+  const secondCurrent = makeSong('a');
+  assert.equal(player.insertAndPlay(secondCurrent), true);
+  state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['a', 'a', 'b', 'b', 'a', 'c']);
+  assert.equal(state.playlist[1], secondCurrent);
+  assert.equal(state.currentSong, a1);
+  assert.equal(state.currentIndex, 0);
+  assert.equal(state.isPlaying, true);
+
+  // With duplicate current-song ids, insertion anchors after the ACTIVE occurrence (index 2).
+  assert.equal(player.playSong(a2, [a1, b, a2, c], { queueIndex: 2, skipHistorySnapshot: true }), true);
+  state = usePlayerStore.getState();
+  assert.equal(state.currentIndex, 2);
+  const extra = makeSong('extra');
+  assert.equal(player.insertAndPlay(extra), true);
+  state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['a', 'b', 'a', 'extra', 'c']);
+  assert.equal(state.playlist[3], extra);
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.currentSong, a2);
+  assert.equal(state.isPlaying, true);
+});
+
+test('A3 insertAndPlay on an empty queue starts playing the target immediately', () => {
+  resetStore();
+  const target = makeSong('idle-a3');
+  const player = usePlayerStore.getState();
+  assert.equal(player.insertAndPlay(target), true);
+  const state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['idle-a3']);
+  assert.equal(state.currentSong.id, 'idle-a3');
+  assert.equal(state.currentIndex, 0);
+  assert.equal(state.isPlaying, true);
+});
+
+test('A2 playSingleAsNext inserts a new copy after current and plays exactly that copy without losing queue items', () => {
+  resetStore();
+  const a = makeSong('a');
+  const oldX = makeSong('x');
+  const c = makeSong('c');
+  const newX = makeSong('x');
+  const player = usePlayerStore.getState();
+  player.playSong(a, [a, oldX, c], { collectionKey: 'album:1' });
+
+  assert.equal(player.playSingleAsNext(newX), true);
+  let state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['a', 'x', 'x', 'c']);
+  assert.equal(state.playlist[1], newX);
+  assert.equal(state.playlist[2], oldX);
+  assert.equal(state.currentIndex, 1);
+  assert.equal(state.currentSong.id, 'x');
+  assert.equal(state.isPlaying, true);
+  assert.equal(state.playbackCollectionKey, null);
+
+  // Transport navigation uses currentIndex rather than the first matching id:
+  // next goes to the OLD 'x' copy at index 2 (not confused with index 1), prev returns to 1.
+  player.playNext();
+  state = usePlayerStore.getState();
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.currentSong.id, 'x');
+  player.playNext();
+  state = usePlayerStore.getState();
+  assert.equal(state.currentIndex, 3);
+  assert.equal(state.currentSong.id, 'c');
+  player.playPrev();
+  state = usePlayerStore.getState();
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.currentSong.id, 'x');
+  player.playPrev();
+  state = usePlayerStore.getState();
+  assert.equal(state.currentIndex, 1);
+  assert.equal(state.playlist[state.currentIndex], newX);
+
+  // A2 with target already before current also preserves order and original occurrences.
+  player.playSingleAsNext(a);
+  state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['a', 'x', 'a', 'x', 'c']);
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.playlist[2], a);
+  player.playPrev();
+  state = usePlayerStore.getState();
+  assert.equal(state.currentIndex, 1);
+  assert.equal(state.currentSong.id, 'x');
+});
+
+test('A2 playSingleAsNext keeps current-song direct replay branch on the active occurrence index', () => {
+  resetStore();
+  const a1 = makeSong('a');
+  const b = makeSong('b');
+  const a2 = makeSong('a');
+  const player = usePlayerStore.getState();
+  player.playSong(a2, [a1, b, a2], { queueIndex: 2 });
+  assert.equal(usePlayerStore.getState().currentIndex, 2);
+
+  player.playSingleAsNext(makeSong('a'));
+  const state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['a', 'b', 'a']);
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.isPlaying, true);
+});
+
+test('A2 playSingleAsNext on an empty queue starts playing the target', () => {
+  resetStore();
+  const song = makeSong('first-a2');
+  assert.equal(usePlayerStore.getState().playSingleAsNext(song), true);
+  const state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['first-a2']);
+  assert.equal(state.currentIndex, 0);
+  assert.equal(state.isPlaying, true);
+});
+
+test('enqueueSongs appends duplicate ids and even the current song without noop', () => {
+  resetStore();
+  const a = makeSong('a');
+  const b = makeSong('b');
+  const player = usePlayerStore.getState();
+  player.playSong(a, [a, b]);
+
+  const result = player.enqueueSongs([b, a, makeSong('b')]);
+  assert.deepEqual(result, { action: 'append', count: 3 });
+  const state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['a', 'b', 'b', 'a', 'b']);
+  assert.equal(state.currentSong.id, 'a');
+  assert.equal(state.currentIndex, 0);
+  assert.equal(state.isPlaying, true);
+
+  player.playNext();
+  assert.equal(usePlayerStore.getState().currentIndex, 1);
+  assert.equal(usePlayerStore.getState().currentSong.id, 'b');
+});
+
+test('removePlaylistSong distinguishes duplicate-id occurrences by index and maintains currentIndex', () => {
+  resetStore();
+  const a1 = makeSong('a');
+  const b = makeSong('b');
+  const a2 = makeSong('a');
+  const player = usePlayerStore.getState();
+  player.playSong(a2, [a1, b, a2], { queueIndex: 2 });
+
+  // Removing the other 'a' occurrence before current must not switch the current song.
+  assert.equal(player.removePlaylistSong(0), true);
+  let state = usePlayerStore.getState();
+  assert.equal(state.playlist.length, 2);
+  assert.equal(state.playlist[1], a2);
+  assert.equal(state.currentIndex, 1);
+  assert.equal(state.currentSong.id, 'a');
+  assert.equal(state.isPlaying, true);
+
+  // Removing current index advances to the next item and records its index.
+  assert.equal(player.removePlaylistSong(1), true);
+  state = usePlayerStore.getState();
+  assert.equal(state.playlist.length, 1);
+  assert.equal(state.currentIndex, 0);
+  assert.equal(state.currentSong.id, 'b');
+});
+
+test('reorderPlaylist keeps currentIndex attached to the moved current occurrence among duplicates', () => {
+  resetStore();
+  const a1 = makeSong('a');
+  const b = makeSong('b');
+  const c = makeSong('c');
+  const a2 = makeSong('a');
+  const player = usePlayerStore.getState();
+  player.playSong(a2, [a1, b, c, a2], { queueIndex: 3 });
+
+  assert.equal(player.reorderPlaylist(0, 2), true); // [b, c, a1, a2]
+  let state = usePlayerStore.getState();
+  assert.deepEqual(state.playlist.map((item) => item.id), ['b', 'c', 'a', 'a']);
+  assert.equal(state.currentIndex, 3);
+
+  assert.equal(player.reorderPlaylist(3, 0), true); // current a2 moves to 0
+  state = usePlayerStore.getState();
+  assert.equal(state.currentIndex, 0);
+  assert.equal(state.playlist[0], a2);
+});
+
+test('persisted currentIndex is restored when valid and ignored when mismatched', () => {
+  resetStore();
+  const merge = usePlayerStore.persist.getOptions().merge;
+  const a1 = makeSong('a');
+  const b = makeSong('b');
+  const a2 = makeSong('a');
+  const persisted = { currentSong: a2, playlist: [a1, b, a2], currentIndex: 2, volume: 0.5, playMode: 'loop' };
+  const merged = merge(persisted, usePlayerStore.getState());
+  assert.equal(merged.currentIndex, 2);
+  assert.equal(merged.playlist.length, 3);
+
+  const legacy = merge({ currentSong: b, playlist: [a1, b, a2] }, usePlayerStore.getState());
+  assert.equal(legacy.currentIndex, 1);
 });

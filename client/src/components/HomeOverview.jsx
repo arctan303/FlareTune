@@ -501,6 +501,7 @@ export default function HomeOverview({
                 currentSong={currentSong}
                 isPlaying={isPlaying}
                 playSong={playSong}
+                playContext="feed"
                 isLiked={likedSongIdSet.has(String(song.id))}
                 onToggleLiked={toggleLikedWithFeedback}
                 onInsertNext={insertNextWithFeedback}
@@ -553,6 +554,7 @@ export default function HomeOverview({
                 currentSong={currentSong}
                 isPlaying={isPlaying}
                 playSong={(selected) => playFromDiscovery(selected)}
+                playContext="feed"
                 isLiked={likedSongIdSet.has(String(song.id))}
                 onToggleLiked={toggleLikedWithFeedback}
                 onInsertNext={insertNextWithFeedback}

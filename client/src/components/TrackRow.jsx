@@ -79,6 +79,9 @@ export function TrackRow({
     currentSong,
     isPlaying,
     playSong,
+    // 'collection' (default): playSong(song, songs) replaces the queue (A1).
+    // 'feed': insert right after the current item and play it (A2), without touching isSearchMode.
+    playContext = 'collection',
     isLiked,
     onToggleLiked,
     onInsertNext,
@@ -174,6 +177,11 @@ export function TrackRow({
         finally { setInternalPendingLiked(false); }
     };
 
+    const playTrackInContext = (song) => {
+        if (playContext === 'feed') usePlayerStore.getState?.().playSingleAsNext?.(song);
+        else playSong?.(song, songs);
+    };
+
     const handleMainClick = (event) => {
         if (isSelecting) {
             if (isSearchMode) onToggleBulkSelection?.(song, event);
@@ -182,6 +190,7 @@ export function TrackRow({
         }
         if (!playable) return;
         if (isSearchMode) onPlay?.(song, songs);
+        else if (playContext === 'feed') playTrackInContext(song);
         else playSong?.(song, songs);
     };
 
@@ -353,7 +362,9 @@ export function TrackRow({
                                 isLiked={likedState}
                                 isLikePending={pendingLiked}
                                 onToggleLiked={onToggleLiked ? (isSearchMode ? onToggleLiked : toggleLiked) : undefined}
-                                onPlay={playable && (isSearchMode ? onPlay : playSong) ? (target) => (isSearchMode ? onPlay?.(target) : playSong?.(target, songs)) : undefined}
+                                onPlay={playable && (isSearchMode ? onPlay : (playContext === 'feed' || playSong))
+                                    ? (target) => (isSearchMode ? onPlay?.(target) : playTrackInContext(target))
+                                    : undefined}
                                 onInsertNext={isSearchMode || playable ? onInsertNext : undefined}
                                 onAddToPlaylist={onAddToPlaylist}
                                 onRemove={!isSearchMode && onRemove ? handleRemove : undefined}
