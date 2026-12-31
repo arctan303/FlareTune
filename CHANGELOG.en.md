@@ -1,5 +1,25 @@
 # FlareTune changelog
 
+## 1.1.2 — 2026-12-31
+
+### Windows desktop sign-in
+
+- Added Google Sign-In support for the official Windows desktop app (**FlareTune Desktop v1.1.2+**), using a local loopback handoff so sign-in returns straight to the app with no custom protocol registration or extra instance configuration.
+
+### Web playback and queue behavior
+
+- Unified playback actions across the Web player: clicking a song in playlists, albums, artists, or Continue Listening replaces the queue and starts from that position; clicking a song in All Songs, Discover, Search, or Listening History inserts it next and starts playback right away; clicking the currently playing song toggles play/pause.
+- **Play Next** now works on the currently playing song too without interrupting playback.
+- The playback queue now supports duplicate entries, keeping your exact current position when removing or undoing a removal, and **Add to queue** keeps every selected track.
+
+### Sources and stability
+
+- Refined the KuGou source toggle behavior and fixed several edge cases around queue restoration, undo feedback, and playback state sync.
+
+### Upgrade notes
+
+- No database schema changes are required; existing `v1.1.0` / `v1.1.1` instances can upgrade smoothly in place.
+
 ## 1.1.1 — 2026-12-28
 
 ### Third-party music clients (Subsonic / OpenSubsonic)

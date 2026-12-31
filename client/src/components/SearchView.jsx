@@ -489,7 +489,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
 
   const playSearchResult = (song) => {
     if (!isPlayableSong(song)) return false;
-    if (!playFromDiscovery(song, filteredSongs)) return false;
+    if (!playFromDiscovery(song)) return false;
     recordRecentEntity({ type: 'song', id: song.id, title: song.title, artist: song.artist, coverUrl: song.cover_url, song });
     return true;
   };
@@ -605,13 +605,16 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
 
   const handleInsertAllNext = () => {
     if (!hasPlayableSearchSongs) return;
-    const currentList = usePlayerStore.getState().playlist || [];
-    const current = usePlayerStore.getState().currentSong;
+    const playerState = usePlayerStore.getState();
+    const currentList = playerState.playlist || [];
+    const current = playerState.currentSong;
     if (!current) {
       handlePlayAll();
       return;
     }
-    const plan = planQueueEdit(currentList, current, filteredSongs, 'insert_next');
+    const plan = planQueueEdit(currentList, current, filteredSongs, 'insert_next', {
+      currentIndex: playerState.currentIndex,
+    });
     if (plan.action !== 'update') {
       showToast(t('歌曲已在播放队列中'));
       return;
@@ -759,7 +762,7 @@ export default function SearchView({ route, onBack, songsMap, cache }) {
                 onSelectQuery={handleSelectRecentQuery}
                 onRemoveQuery={handleRemoveRecentQuery}
                 onPlaySong={(s) => {
-                  playFromDiscovery(s, recentEntities.filter((entry) => entry.type === 'song').map((entry) => entry.song || entry));
+                  playFromDiscovery(s);
                   showToast(t("已开始播放 {p0}", { p0: (s.title) }));
                 }}
                 onOpenArtist={(artist) => handleOpenArtist(artist, { applySourceFilter: false })}

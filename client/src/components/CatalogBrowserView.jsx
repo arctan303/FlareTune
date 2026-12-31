@@ -59,10 +59,10 @@ export default function CatalogBrowserView({ route, onBack, currentSong, isPlayi
   const label = t(EXPLORE_PRESETS[language]?.subtitle || EXPLORE_PRESETS[language]?.label || '曲库');
   const renderItems = (type, items) => {
     if (type === 'songs') return selected === 'overview' ? <SongColumnShelf key={language} label={t("歌曲")} onOverflowChange={setSongScrollOverflow}>{items.map((song) => <TrackRow key={song.id} song={song} songs={items}
-      currentSong={currentSong} isPlaying={isPlaying} playSong={onPlaySong} isLiked={isSongLiked(song)}
+      currentSong={currentSong} isPlaying={isPlaying} playSong={onPlaySong} playContext="feed" isLiked={isSongLiked(song)}
       onToggleLiked={onToggleLiked} onInsertNext={onInsertNext} onAddToPlaylist={onAddToPlaylist} />)}</SongColumnShelf>
       : <div className="track-list track-list--detail full-song-list">{items.map((song, index) => <TrackRow key={song.id} song={song} songs={items}
-      index={index} variant="detail" showPlayCount={false} currentSong={currentSong} isPlaying={isPlaying} playSong={onPlaySong} isLiked={isSongLiked(song)}
+      index={index} variant="detail" showPlayCount={false} currentSong={currentSong} isPlaying={isPlaying} playSong={onPlaySong} playContext="feed" isLiked={isSongLiked(song)}
       onToggleLiked={onToggleLiked} onInsertNext={onInsertNext} onAddToPlaylist={onAddToPlaylist} />)}</div>;
     if (type === 'artists') return selected === 'overview'
       ? <ArtistPreviewRow artists={items} onOpen={openArtist} showSource={showSourceLabels} onVisibleCountChange={setArtistVisibleCount} />

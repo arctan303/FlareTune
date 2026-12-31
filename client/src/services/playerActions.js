@@ -1,6 +1,5 @@
 import { t } from '../i18n/index.js';
 import { usePlayerStore } from '../store/usePlayerStore.js';
-import { useListeningPreferences } from '../store/useListeningPreferences.js';
 import { showToast } from '../store/useUIStore.js';
 import { createInsertNextWithFeedback } from './playerActionsCore.js';
 
@@ -23,11 +22,7 @@ export function enqueueWithFeedback(songsOrSong, event, options) {
   const list = Array.isArray(songsOrSong) ? songsOrSong : (songsOrSong ? [songsOrSong] : []);
   if (!list.length) return false;
   const result = usePlayerStore.getState().enqueueSongs(list, options);
-  if (result.action === 'reject') return false;
-  if (result.action === 'noop') {
-    showToast(t('歌曲已在播放队列中'));
-    return false;
-  }
+  if (result.action === 'reject' || result.action === 'noop') return false;
   if (result.action === 'play') {
     showToast(list.length === 1
       ? t('已开始播放《{p0}》', { p0: list[0].title })
@@ -46,12 +41,8 @@ export function playSingleAsNextWithFeedback(song) {
   return usePlayerStore.getState().playSingleAsNext(song);
 }
 
-export function playFromDiscovery(song, songs) {
+export function playFromDiscovery(song) {
   if (!song) return false;
-  const action = useListeningPreferences.getState().preferences.songClickAction;
-  if (action === 'replace' && songs?.some((item) => item.id === song.id)) {
-    return usePlayerStore.getState().playSong(song, songs);
-  }
   return playSingleAsNextWithFeedback(song);
 }
 

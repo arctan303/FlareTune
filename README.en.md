@@ -76,9 +76,9 @@ Clicking the button automatically provisions and binds the Worker, an empty D1 d
 ## Ecosystem & Docs
 
 - **Website & Docs**: [flaretune.arcinks.com/en](https://flaretune.arcinks.com/en/) · [All Docs](https://flaretune.arcinks.com/en/docs/) · [User Guide](https://flaretune.arcinks.com/en/docs/using-flaretune/) · [Administration](https://flaretune.arcinks.com/en/docs/administration/) · [Lyric Sources](https://flaretune.arcinks.com/en/docs/lyric-sources/) · [Local Development](https://flaretune.arcinks.com/en/docs/local-development/)
-- **Official Clients**: [FlareTune-Client (Android available)](https://github.com/arctan303/FlareTune-Client) · Windows planned · iOS open to community
+- **Official Clients**: [FlareTune-Client (Android & Windows available)](https://github.com/arctan303/FlareTune-Client) · iOS open to community
 - **Local Management Tool**: [FlareTune-Manager (Windows / macOS / Linux)](https://github.com/arctan303/FlareTune-Manager) — batch ingest, local loudness & AI jobs, D1 backups, and storage audits ([Guide](https://flaretune.arcinks.com/en/docs/manager/))
-- **Contributing**: Read the [contribution guide](CONTRIBUTING.en.md) or open an issue on [GitHub](https://github.com/arctan303/FlareTune/issues).
+- **Contributing**: Read the [contribution guide](CONTRIBUTING.en.md) or open an issue on [GitHub](https://github.com/arctan303/FlareTune/issues). FlareTune ships in 5 languages (Simplified Chinese, English, Traditional Chinese, Japanese, and Korean)—native speakers are very welcome to submit translation polish PRs.
 
 ## License
 

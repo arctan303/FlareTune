@@ -4,6 +4,7 @@ import {
     mergePlayerContextSongMetadata,
     normalizePlayerContext,
     PLAYER_CONTEXT_SCHEMA,
+    toCanonicalQueue,
     toCanonicalSong,
 } from './playerContext.js';
 
@@ -31,6 +32,53 @@ test('canonical player context rejects retired song and context field aliases', 
     session_id: 'old-session',
     playlist: [{ id: 'old', audio_url: 'audio/old.mp3', language: 'en' }],
   }), null);
+});
+
+test('player context keeps duplicate queue items and round-trips exact currentIndex', () => {
+  const queue = [
+    { id: 'a', audio_url: '/a1.mp3' },
+    { id: 'b', audio_url: '/b.mp3' },
+    { id: 'a', audio_url: '/a2.mp3' },
+  ];
+  assert.deepEqual(toCanonicalQueue(queue).map((song) => song.audio_url), ['/a1.mp3', '/b.mp3', '/a2.mp3']);
+
+  const context = normalizePlayerContext({
+    schema: PLAYER_CONTEXT_SCHEMA,
+    currentSongId: 'a',
+    currentIndex: 2,
+    sessionId: 'session-dup',
+    position: 31,
+    duration: 120,
+    queue,
+  });
+  assert.equal(context.queue.length, 3);
+  assert.equal(context.currentIndex, 2);
+  assert.equal(context.queue[context.currentIndex].id, context.currentSongId);
+
+  const roundTripped = normalizePlayerContext(JSON.parse(JSON.stringify(context)));
+  assert.equal(roundTripped.currentIndex, 2);
+  assert.equal(roundTripped.queue[roundTripped.currentIndex].audio_url, '/a2.mp3');
+  assert.equal(roundTripped.position, 31);
+
+  // Legacy context without currentIndex falls back to first matching id.
+  const legacy = normalizePlayerContext({
+    schema: PLAYER_CONTEXT_SCHEMA,
+    currentSongId: 'a',
+    sessionId: 'session-legacy',
+    queue,
+  });
+  assert.equal(legacy.currentIndex, 0);
+
+  // Out-of-range or mismatched currentIndex falls back to a valid occurrence of currentSongId.
+  const wrongSlot = normalizePlayerContext({
+    schema: PLAYER_CONTEXT_SCHEMA,
+    currentSongId: 'a',
+    currentIndex: 1, // points at 'b'
+    sessionId: 'session-mismatch',
+    queue,
+  });
+  assert.equal(wrongSlot.currentIndex, 0);
+  assert.equal(wrongSlot.queue[wrongSlot.currentIndex].id, 'a');
 });
 
 test('player context falls back from an incomplete current song to the first playable queue item', () => {

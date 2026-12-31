@@ -144,9 +144,11 @@ test('native Google configuration is administrator-only, masked and bound to the
   assert.equal('clientSecret' in masked, false);
   assert.equal(JSON.stringify(masked).includes(clientSecret), false);
   assert.equal(sqlite.prepare("SELECT value_json FROM instance_settings WHERE key='google.login'").get().value_json.includes(clientSecret), false);
-  assert.deepEqual((await (await call('/api/auth/google/status')).json()).data, { enabled: true, nativeEnabled: true });
+  assert.deepEqual((await (await call('/api/auth/google/status')).json()).data, { enabled: true, nativeEnabled: true, desktopLoopback: true });
+  assert.deepEqual((await (await call('/api/auth/google/status?client=desktop')).json()).data, { enabled: true, nativeEnabled: true, desktopLoopback: true });
+  assert.deepEqual((await (await call('/api/auth/google/status?client=web')).json()).data, { enabled: true, nativeEnabled: false, desktopLoopback: true });
   assert.deepEqual((await (await call('/api/auth/google/status', { requestOrigin: 'https://another.example.com' })).json()).data,
-    { enabled: false, nativeEnabled: false });
+    { enabled: false, nativeEnabled: false, desktopLoopback: false });
   assert.equal((await (await call('/api/auth/google/status', { secret: { SETUP_SECRET: 'another-fake-instance-secret-long-enough' } })).json()).data.enabled, false);
   await assert.rejects(configure, { code: 'CONFLICT' });
   await assert.rejects(() => call('/api/auth/google/start', { method: 'POST', body: {}, securityHeaders: false }), { code: 'FORBIDDEN' });
@@ -289,7 +291,10 @@ test('Android debug handoff is one-use, independently PKCE-bound and rejects con
   const session = (await signedIn.json()).data;
   assert.equal(session.user.accountId, 'member');
   const cookie = signedIn.headers.getSetCookie()[0];
-  assert.equal((await readFreshSession(db, tokenFromCookie(cookie))).csrfToken, session.csrfToken);
+  const restored = await readFreshSession(db, tokenFromCookie(cookie));
+  assert.equal(restored?.account.accountId, 'member');
+  assert.equal(restored?.mode, 'normal');
+  assert.ok(restored?.tokenHash);
   await assert.rejects(() => exchange(), { code: 'GOOGLE_FAILED' });
 
   const next = await form(await start(), 'cancelled-android-code');
@@ -306,6 +311,44 @@ test('Android debug handoff is one-use, independently PKCE-bound and rejects con
   const staleCallback = await call(stale.path, { cookie: stale.browser });
   assert.equal(staleCallback.headers.get('Location'), 'flaretune-debug://auth/google/callback?error=failed');
   assert.equal(tokenCalls(), previousCalls);
+});
+
+test('desktop loopback handoff advertises support, validates port, redirects to 127.0.0.1 and exchanges once', async t => {
+  const { call, form, bind, configure, db, tokenCalls } = await fixture(t);
+  await configure();
+  const status = (await (await call('/api/auth/google/status?client=desktop')).json()).data;
+  assert.deepEqual(status, { enabled: true, nativeEnabled: true, desktopLoopback: true });
+  assert.equal((await bind()).headers.get('Location'), '/settings/personal?google=bound');
+  const verifier = 'd'.repeat(43);
+  const challenge = await pkceChallenge(verifier);
+  for (const invalid of ['', '&port=80', '&port=70000', '&port=abc', '&port=45123&port=45124']) {
+    await assert.rejects(() => call(`/auth/google/native/start?client=desktop&challenge=${challenge}${invalid}`), { code: 'INVALID_REQUEST' });
+  }
+  const native = await form(await call(`/auth/google/native/start?client=desktop&challenge=${challenge}&port=45123`), 'desktop-code');
+  const callback = await call(native.path, { cookie: native.browser });
+  const location = new URL(callback.headers.get('Location'));
+  assert.equal(location.protocol, 'http:');
+  assert.equal(location.hostname, '127.0.0.1');
+  assert.equal(location.port, '45123');
+  assert.equal(location.pathname, '/auth/google/callback');
+  const code = location.searchParams.get('code');
+  assert.match(code, /^[A-Za-z0-9_-]{43}$/u);
+  const exchange = (handoff = code, codeVerifier = verifier) => call('/api/auth/google/exchange', { method: 'POST', body: { code: handoff, codeVerifier } });
+  await assert.rejects(() => exchange(code, 'e'.repeat(43)), { code: 'GOOGLE_FAILED' });
+  const signedIn = await exchange();
+  const session = (await signedIn.json()).data;
+  assert.equal(session.user.accountId, 'member');
+  const cookie = signedIn.headers.getSetCookie()[0];
+  const restored = await readFreshSession(db, tokenFromCookie(cookie));
+  assert.equal(restored?.account.accountId, 'member');
+  assert.equal(restored?.mode, 'normal');
+  assert.ok(restored?.tokenHash);
+  await assert.rejects(() => exchange(), { code: 'GOOGLE_FAILED' });
+  assert.ok(tokenCalls() >= 2);
+
+  const cancelStart = await form(await call(`/auth/google/native/start?client=desktop&challenge=${challenge}&port=45124`), 'desktop-cancel');
+  const cancelCallback = await call(cancelStart.path.replace('&code=desktop-cancel', '&error=access_denied'), { cookie: cancelStart.browser });
+  assert.equal(cancelCallback.headers.get('Location'), 'http://127.0.0.1:45124/auth/google/callback?error=cancelled');
 });
 
 test('Google cannot sign in a bound account with a pending local password change', async t => {

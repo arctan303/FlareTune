@@ -121,7 +121,7 @@ export default function SettingsView({ route, section, themePreference = 'system
                 <h1 className="text-[22px] font-semibold tracking-tight text-[var(--ink)]">{t("播放与外观")}</h1>
               </header>
 
-              {/* 常规与播放（界面语言 + 外观模式 + 点按歌曲时 + 歌词间奏器） */}
+              {/* 常规与播放（界面语言 + 外观模式 + 歌词间奏器） */}
               <SettingsGroup>
                 <div className="py-1">
                   <div className="settings-row">

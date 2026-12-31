@@ -11,6 +11,7 @@ test('insert-next action inserts once, reports the current playback state and em
   const action = createInsertNextWithFeedback({
     getPlayerState: () => ({
       currentSong: { id: 'current' },
+      playlist: [{ id: 'current' }],
       insertAndPlay: (...args) => {
         calls.push(args);
         return true;
@@ -33,6 +34,7 @@ test('insert-next action starts idle playback and emits no feedback when inserti
   const action = createInsertNextWithFeedback({
     getPlayerState: () => ({
       currentSong: null,
+      playlist: [],
       insertAndPlay: () => succeeds,
     }),
     notify: (message) => notifications.push(message),
@@ -47,4 +49,33 @@ test('insert-next action starts idle playback and emits no feedback when inserti
   assert.equal(action({ id: 'failed', title: '失败歌曲' }), false);
   assert.equal(notifications.length, 1);
   assert.equal(bounceCount, 1);
+});
+
+test('insert-next toast matches queue-empty condition even with grey or missing currentSong', () => {
+  const notifications = [];
+  let playlist = [{ id: 'grey' }];
+  let currentSong = { id: 'grey' };
+  const action = createInsertNextWithFeedback({
+    getPlayerState: () => ({
+      currentSong,
+      playlist,
+      insertAndPlay: () => true,
+    }),
+    notify: (message) => notifications.push(message),
+    emitBounce: () => {},
+  });
+
+  assert.equal(action({ id: 'next', title: '灰歌后一首' }), true);
+  assert.deepEqual(notifications, ['已将《灰歌后一首》插播为下一首']);
+
+  // Non-empty queue with null currentSong also only inserts.
+  currentSong = null;
+  assert.equal(action({ id: 'next2', title: '第二首' }), true);
+  assert.deepEqual(notifications.at(-1), '已将《第二首》插播为下一首');
+
+  // Empty queue starts playback even if a stale currentSong object exists.
+  playlist = [];
+  currentSong = { id: 'stale' };
+  assert.equal(action({ id: 'first', title: '开播曲' }), true);
+  assert.deepEqual(notifications.at(-1), '已开始播放《开播曲》');
 });

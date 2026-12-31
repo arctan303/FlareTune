@@ -13,11 +13,6 @@ import {
 } from '../../../shared/audioQuality.js';
 import SelectControl from './SelectControl.jsx';
 
-const SONG_CLICK_OPTIONS = [
-  { id: 'insert', label: '插播并立即播放' },
-  { id: 'replace', label: '从此曲播放当前列表' },
-];
-
 const QUALITY_OPTION_LABELS = Object.freeze({
   standard: '标准',
   high: '高品质',
@@ -70,21 +65,6 @@ export function ListeningPreferenceRows() {
 
   return (
     <>
-      <div className="settings-row" aria-busy={busy}>
-        <span className="settings-row__label">{t('点按歌曲时')}</span>
-        <SelectControl
-          className="max-w-full"
-          aria-label={t('点按歌曲时')}
-          disabled={busy}
-          value={preferences.songClickAction}
-          onChange={(event) => void change('songClickAction', event.target.value)}
-        >
-          {SONG_CLICK_OPTIONS.map(({ id, label }) => (
-            <option key={id} value={id}>{t(label)}</option>
-          ))}
-        </SelectControl>
-      </div>
-
       <div className="py-1" aria-busy={busy}>
         <div className="settings-row">
           <span className="settings-row__label">{t('显示歌词间奏指示器')}</span>

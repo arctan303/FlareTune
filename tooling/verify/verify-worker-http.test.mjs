@@ -24,7 +24,7 @@ function fixture({ leakMedia = false } = {}) {
         state: claimed ? 'ready' : 'setup_required',
         schemaVersion: claimed ? 2 : 0,
         targetVersion: 2,
-        serverVersion: '1.1.1',
+        serverVersion: '1.1.2',
         requiredDbVersion: '1.1.0',
         minClientVersion: '1.1.0',
       });

@@ -95,11 +95,11 @@ export function usePlayerContext(audioRef) {
                 }
                 let context = await readPlayerContext();
                 if (!ownsRestore() || !context) return;
-                let queue = context.queue.map((song) => {
-                    const hydrated = hydratePlayableSong(song);
-                    if (!hydrated) return null;
-                    return hydrated;
-                }).filter(Boolean);
+                const hydrateEntries = (sourceQueue) => sourceQueue
+                    .map((song, sourceIndex) => ({ song: hydratePlayableSong(song), sourceIndex }))
+                    .filter((entry) => Boolean(entry.song));
+                let hydratedEntries = hydrateEntries(context.queue);
+                let queue = hydratedEntries.map((entry) => entry.song);
                 try {
                     const repaired = await repairSongLanguages(queue, {
                         apiBase: getApiBaseUrl(),
@@ -113,7 +113,8 @@ export function usePlayerContext(audioRef) {
                         const latestContext = await patchPlayerContextSongMetadata(authoritativeSongs);
                         if (!ownsRestore() || !latestContext) return;
                         context = latestContext;
-                        queue = context.queue.map(hydratePlayableSong).filter(Boolean);
+                        hydratedEntries = hydrateEntries(context.queue);
+                        queue = hydratedEntries.map((entry) => entry.song);
                     }
                     if (repaired.unresolvedSongIds.length > 0) {
                         console.warn('部分歌曲语言未能从服务端补全:', repaired.unresolvedSongIds);
@@ -124,11 +125,22 @@ export function usePlayerContext(audioRef) {
                     }
                 }
                 if (!ownsRestore()) return;
-                const currentSong = queue.find((song) => song.id === context.currentSongId) || queue[0];
+                // IndexedDB context loads after zustand localStorage persist and
+                // overwrites the queue here: use the exact saved occurrence index
+                // when valid so duplicate-id copies and position stay intact.
+                const requestedIndex = Number.isInteger(context.currentIndex) ? context.currentIndex : -1;
+                let currentIndex = hydratedEntries.findIndex(
+                    (entry) => entry.sourceIndex === requestedIndex && entry.song?.id === context.currentSongId
+                );
+                if (currentIndex < 0) {
+                    currentIndex = queue.findIndex((song) => song.id === context.currentSongId);
+                }
+                const currentSong = currentIndex >= 0 ? queue[currentIndex] : queue[0];
                 if (!currentSong) {
                     await clearPlayerContext();
                     return;
                 }
+                currentIndex = queue.indexOf(currentSong);
 
                 pendingRestoreRef.current = {
                     currentSongId: currentSong.id,
@@ -137,6 +149,7 @@ export function usePlayerContext(audioRef) {
                 usePlayerStore.setState({
                     playlist: queue,
                     currentSong,
+                    currentIndex,
                     progress: context.position,
                     duration: context.duration,
                     isPlaying: false,
@@ -166,8 +179,9 @@ export function usePlayerContext(audioRef) {
         if (!isReadyRef.current) return;
         if (contextOwner(useUIStore.getState().authSession) !== ownerRef.current || !ownerRef.current) return;
         const songChanged = state.currentSong?.id !== previous.currentSong?.id;
+        const indexChanged = state.currentIndex !== previous.currentIndex;
         const queueChanged = getQueueIdSignature(state.playlist) !== getQueueIdSignature(previous.playlist);
-        if (!songChanged && !queueChanged) return;
+        if (!songChanged && !indexChanged && !queueChanged) return;
 
         if (!state.currentSong || state.playlist.length === 0) {
             if (previous.currentSong || previous.playlist.length > 0) {
@@ -177,8 +191,15 @@ export function usePlayerContext(audioRef) {
         }
 
         const audio = audioRef.current;
+        const resolvedCurrentIndex = Number.isInteger(state.currentIndex)
+            && state.currentIndex >= 0
+            && state.currentIndex < state.playlist.length
+            && state.playlist[state.currentIndex]?.id === state.currentSong.id
+            ? state.currentIndex
+            : state.playlist.findIndex((item) => item?.id === state.currentSong.id);
         ownerWriteRef.current = writePlayerContext({
             currentSongId: state.currentSong.id,
+            currentIndex: resolvedCurrentIndex,
             position: songChanged ? 0 : (audio?.currentTime || state.progress || 0),
             duration: songChanged ? 0 : (audio?.duration || state.duration || 0),
             queue: state.playlist,
@@ -205,6 +226,7 @@ export function usePlayerContext(audioRef) {
                 if (error?.message === 'No player context') {
                     return writePlayerContext({
                         currentSongId: state.currentSong.id,
+                        currentIndex: Number.isInteger(state.currentIndex) ? state.currentIndex : -1,
                         position: audio.currentTime || 0,
                         duration: audio.duration || state.duration || 0,
                         queue: state.playlist,

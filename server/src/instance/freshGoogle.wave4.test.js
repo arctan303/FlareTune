@@ -81,12 +81,15 @@ async function makeFixture(t, { usablePassword = true } = {}) {
   };
   const session = await readFreshSession(db, token);
   const env = { SETUP_SECRET: secret, DB: db };
+  const ctx = { db, env, session };
+  const success = (data, status = 200, headers = {}) => Response.json({ ok: true, data }, { status, headers });
   const call = (path, body) => handleFreshGoogle(new Request(origin + path, {
     method: 'POST',
     headers: { Origin: origin, 'X-Requested-With': 'FlareTune', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  }), { db, env, session }, (data, status = 200, headers = {}) => Response.json({ ok: true, data }, { status, headers }));
-  return { sqlite, db, env, session, token, otherToken, accountId, call };
+  }), ctx, success);
+  const get = (path, headers = {}) => handleFreshGoogle(new Request(origin + path, { method: 'GET', headers }), ctx, success);
+  return { sqlite, db, env, session, token, otherToken, accountId, call, get };
 }
 
 test('Google bind and unbind succeed without currentPassword and keep all sessions active', async t => {
@@ -135,4 +138,90 @@ test('v1.1.0 flattened baseline omits csrf_token and offline_device_proofs clean
   sqlite.prepare(`INSERT INTO account_sessions (token_hash, account_id, mode, created_at, expires_at)
     VALUES ('hash1', 'u1', 'normal', ?, ?)`).run(stamp, expires);
   assert.equal(sqlite.prepare("SELECT token_hash FROM account_sessions WHERE account_id = 'u1'").get().token_hash, 'hash1');
+});
+
+test('desktop native start rejects an invalid challenge by looping back to the callback with error=failed', async t => {
+  const f = await makeFixture(t);
+  for (const challenge of ['short', `${'a'.repeat(42)}!`]) {
+    const res = await f.get(`/auth/google/native/start?client=desktop&port=43123&challenge=${encodeURIComponent(challenge)}`);
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), 'http://127.0.0.1:43123/auth/google/callback?error=failed');
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+  }
+  // A missing challenge takes the same loopback failure path.
+  const missing = await f.get('/auth/google/native/start?client=desktop&port=43123');
+  assert.equal(missing.status, 303);
+  assert.equal(missing.headers.get('location'), 'http://127.0.0.1:43123/auth/google/callback?error=failed');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS c FROM google_oauth_states').get().c, 0,
+    'rejected challenges must not create an OAuth transaction');
+});
+
+test('desktop native start keeps the local port on the cross-site navigation relay', async t => {
+  const f = await makeFixture(t);
+  const challenge = randomSessionToken();
+  const res = await f.get(`/auth/google/native/start?client=desktop&port=43123&challenge=${challenge}`, {
+    'Sec-Fetch-Site': 'cross-site',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Dest': 'document',
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(res.headers.get('cache-control'), 'private, no-store');
+  const html = await res.text();
+  assert.ok(html.includes(`/auth/google/native/start?client=desktop&amp;challenge=${challenge}&amp;continue=1&amp;port=43123`),
+    'relay document must forward continue=1 together with the desktop port');
+});
+
+test('desktop native start still rejects an invalid desktop port with a JSON 400', async t => {
+  const f = await makeFixture(t);
+  await assert.rejects(f.get(`/auth/google/native/start?client=desktop&port=80&challenge=${randomSessionToken()}`),
+    { code: 'INVALID_REQUEST', status: 400 });
+  await assert.rejects(f.get(`/auth/google/native/start?client=desktop&port=70000`),
+    { code: 'INVALID_REQUEST', status: 400 });
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS c FROM google_oauth_states').get().c, 0);
+});
+
+test('desktop callback falls back to /?google=failed when the transaction port is missing or invalid', async t => {
+  const f = await makeFixture(t);
+  for (const port of [undefined, 80, 70000, '43123']) {
+    const state = randomSessionToken();
+    const browser = randomSessionToken();
+    const tx = {
+      version: 1,
+      browserHash: await tokenDigest(browser),
+      challenge: randomSessionToken(),
+      ...(port === undefined ? {} : { port }),
+    };
+    f.sqlite.prepare(`INSERT INTO google_oauth_states
+      (state_hash, code_verifier, redirect_uri, mode, account_id, created_at, expires_at)
+      VALUES (?, ?, ?, 'desktop', NULL, ?, ?)`).run(
+      await tokenDigest(state), JSON.stringify(tx), `${origin}/auth/google/callback`, stamp, expires);
+    const res = await f.get(`/auth/google/callback?state=${state}&code=auth-code`,
+      { Cookie: `__Host-ft_google_desktop=${browser}` });
+    assert.equal(res.status, 303, `port=${String(port)}`);
+    assert.equal(res.headers.get('location'), '/?google=failed', `port=${String(port)}`);
+    assert.equal(res.headers.get('set-cookie'),
+      '__Host-ft_google_desktop=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure', `port=${String(port)}`);
+  }
+});
+
+test('google status reports nativeEnabled for android clients only while Google login is enabled', async t => {
+  const f = await makeFixture(t);
+  const status = async query => (await f.get(`/api/auth/google/status${query}`)).json();
+  assert.deepEqual(await status('?client=android'),
+    { ok: true, data: { enabled: true, nativeEnabled: true, desktopLoopback: true } });
+  assert.deepEqual(await status('?client=android-debug'),
+    { ok: true, data: { enabled: true, nativeEnabled: true, desktopLoopback: true } });
+  assert.deepEqual(await status('?client=desktop'),
+    { ok: true, data: { enabled: true, nativeEnabled: true, desktopLoopback: true } });
+  assert.deepEqual(await status('?client=web'),
+    { ok: true, data: { enabled: true, nativeEnabled: false, desktopLoopback: true } });
+  assert.deepEqual(await status(''),
+    { ok: true, data: { enabled: true, nativeEnabled: true, desktopLoopback: true } });
+
+  const saved = f.sqlite.prepare("SELECT value_json FROM instance_settings WHERE key = 'google.login'").get().value_json;
+  f.sqlite.prepare("UPDATE instance_settings SET value_json = ? WHERE key = 'google.login'")
+    .run(saved.replace('"enabled":true', '"enabled":false'));
+  assert.deepEqual(await status('?client=android'),
+    { ok: true, data: { enabled: false, nativeEnabled: false, desktopLoopback: false } });
 });

@@ -51,14 +51,14 @@ export const toCanonicalSong = (song) => {
     };
 };
 
+// Queue is a sequence that may repeat song ids; canonicalization cleans item
+// fields and drops invalid entries without deduplicating by id.
 export const toCanonicalQueue = (queue) => {
     if (!Array.isArray(queue)) return [];
-    const seen = new Set();
     const result = [];
     for (const item of queue.slice(0, MAX_QUEUE_LENGTH)) {
         const song = toCanonicalSong(item);
-        if (!song || seen.has(song.id)) continue;
-        seen.add(song.id);
+        if (!song) continue;
         result.push(song);
     }
     return result;
@@ -78,11 +78,22 @@ export const normalizePlayerContext = (value) => {
     if (queue.length === 0 || !sessionId) return null;
     const hasValidCurrentSong = queue.some((song) => song.id === currentSongId);
     if (!hasValidCurrentSong) currentSongId = queue[0].id;
+    // Prefer the exact stored occurrence index when it still points at the
+    // current song id; legacy contexts without currentIndex fall back to the
+    // first matching id.
+    const currentIndex = hasValidCurrentSong
+        && Number.isInteger(value.currentIndex)
+        && value.currentIndex >= 0
+        && value.currentIndex < queue.length
+        && queue[value.currentIndex].id === currentSongId
+        ? value.currentIndex
+        : queue.findIndex((song) => song.id === currentSongId);
 
     return {
         schema: PLAYER_CONTEXT_SCHEMA,
         revision: Math.max(1, Math.floor(toFiniteNumber(value.revision, 1))),
         currentSongId,
+        currentIndex,
         position: hasValidCurrentSong ? toFiniteNumber(value.position) : 0,
         duration: hasValidCurrentSong
             ? toFiniteNumber(value.duration)

@@ -4,6 +4,7 @@ import { listHasMixedSources } from '../utils/musicSource.js';
 import React from 'react';
 import { X, Trash2, ListMusic, Loader2, GripVertical, MoreVertical, ListPlus } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { resolveQueueIndex } from '../store/playerQueue.js';
 import { showToast, useUIStore } from '../store/useUIStore';
 import { useShowSourceBadges } from '../store/sourceBadgePreference.js';
 import { accountPlaylistsStore } from '../accountPlaylists.js';
@@ -33,17 +34,21 @@ export default function PlaylistDrawer() {
     const {
         playlist,
         currentSong,
+        currentIndex,
         isPlaying,
         clearPlaylist,
         playSong,
+        togglePlay,
         removePlaylistSong,
         reorderPlaylist,
     } = usePlayerStore(useShallow((state) => ({
         playlist: state.playlist,
         currentSong: state.currentSong,
+        currentIndex: state.currentIndex,
         isPlaying: state.isPlaying,
         clearPlaylist: state.clearPlaylist,
         playSong: state.playSong,
+        togglePlay: state.togglePlay,
         removePlaylistSong: state.removePlaylistSong,
         reorderPlaylist: state.reorderPlaylist,
     })));
@@ -54,11 +59,13 @@ export default function PlaylistDrawer() {
         authenticated: Boolean(state.authSession.authenticated),
         openAddToPlaylist: state.openAddToPlaylist,
     })));
+    const activeQueueIndex = resolveQueueIndex(playlist, currentSong, currentIndex);
+
     const handleRemoveQueueSong = React.useCallback((index) => {
         const targetSong = playlist[index];
         if (!targetSong) return;
         const playerState = usePlayerStore.getState();
-        const wasCurrent = String(currentSong?.id) === String(targetSong.id);
+        const wasCurrent = index === activeQueueIndex;
         const previousProgress = playerState.progress;
         const wasPlaying = playerState.isPlaying;
         const removed = removePlaylistSong(index);
@@ -67,16 +74,16 @@ export default function PlaylistDrawer() {
             action: {
                 label: '撤销',
                 onAction: () => {
-                    usePlayerStore.getState().restorePlaylistSong(targetSong, index, {
+                    const restored = usePlayerStore.getState().restorePlaylistSong(targetSong, index, {
                         wasCurrent,
                         previousProgress,
                         wasPlaying,
                     });
-                    showToast(t('已撤销'));
+                    if (restored) showToast(t('已撤销'));
                 },
             },
         });
-    }, [currentSong?.id, playlist, removePlaylistSong]);
+    }, [activeQueueIndex, playlist, removePlaylistSong]);
 
     const { favoriteSongIds, toggleFavorite } = useFavoriteSongAction();
     const [openMenuSongId, setOpenMenuSongId] = React.useState(null);
@@ -313,14 +320,15 @@ export default function PlaylistDrawer() {
                             ) : (
                                 <div className="flex flex-col gap-1.5">
                                     {playlist.map((song, index) => {
-                                        const isActive = currentSong?.id === song.id;
+                                        const isActive = index === activeQueueIndex;
+                                        const rowKey = `${song.id}:${index}`;
                                         const songPlayable = isPlayableSong(song);
                                         const isDraggingCard = Boolean(dragState && !dragState.settling && index === dragState.startIndex);
                                         const isNewlyAdded = newlyAddedCutoff !== null && index >= newlyAddedCutoff && !isDraggingCard;
 
                                         return (
                                             <div
-                                                key={song.id}
+                                                key={rowKey}
                                                 ref={isActive ? activeRowRef : null}
                                                 data-song-id={song.id}
                                                 style={{
@@ -338,7 +346,7 @@ export default function PlaylistDrawer() {
                                                 {/* 封面与播放态指示 */}
                                                 <button type="button" tabIndex={-1} aria-hidden="true"
                                                     disabled={!songPlayable}
-                                                    onClick={() => { if (songPlayable) playSong(song); }}
+                                                    onClick={() => { if (songPlayable) { if (isActive) togglePlay(); else playSong(song, undefined, { queueIndex: index }); } }}
                                                     className={`relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-current/10 ${songPlayable ? 'cursor-pointer' : 'cursor-default'}`}
                                                 >
                                                     <LazyImage
@@ -360,7 +368,7 @@ export default function PlaylistDrawer() {
                                                 {/* 歌曲信息 */}
                                                 <button type="button"
                                                     disabled={!songPlayable}
-                                                    onClick={() => { if (songPlayable) playSong(song); }}
+                                                    onClick={() => { if (songPlayable) { if (isActive) togglePlay(); else playSong(song, undefined, { queueIndex: index }); } }}
                                                     aria-label={t("播放 {p0} - {p1}", { p0: song.title, p1: song.artist })}
                                                     aria-current={isActive ? 'true' : undefined}
                                                     className={`min-w-0 flex-1 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${songPlayable ? 'cursor-pointer' : 'cursor-default'}`}
@@ -391,29 +399,29 @@ export default function PlaylistDrawer() {
                                                     type="button"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        const targetId = String(song.id);
-                                                        if (openMenuSongId === targetId) {
+                                                        if (openMenuSongId === rowKey) {
                                                             setOpenMenuSongId(null);
                                                         } else {
                                                             activeMenuAnchorRef.current = e.currentTarget;
-                                                            setOpenMenuSongId(targetId);
+                                                            setOpenMenuSongId(rowKey);
                                                         }
                                                     }}
                                                     aria-haspopup="menu"
-                                                    aria-expanded={openMenuSongId === String(song.id)}
-                                                    className={`queue-row__action relative z-[2] opacity-50 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-lg text-current/60 hover:text-[var(--ink)] hover:bg-current/10 transition-all flex-shrink-0 ${openMenuSongId === String(song.id) ? '!opacity-100 text-[var(--accent)]' : ''}`}
+                                                    aria-expanded={openMenuSongId === rowKey}
+                                                    className={`queue-row__action relative z-[2] opacity-50 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-lg text-current/60 hover:text-[var(--ink)] hover:bg-current/10 transition-all flex-shrink-0 ${openMenuSongId === rowKey ? '!opacity-100 text-[var(--accent)]' : ''}`}
                                                     title={t("歌曲选项")}
                                                     aria-label={t("歌曲选项：{p0}", { p0: song.title })}
                                                 >
                                                     <MoreVertical size={15} />
                                                 </button>
-                                                {openMenuSongId === String(song.id) && (
+                                                {openMenuSongId === rowKey && (
                                                     <SongActionsMenu
                                                         song={song}
                                                         anchorRef={activeMenuAnchorRef}
                                                         onClose={() => setOpenMenuSongId(null)}
                                                         isLiked={favoriteSongIds.has(String(song.id))}
                                                         onToggleLiked={toggleFavorite}
+                                                        onPlay={songPlayable ? () => (isActive ? togglePlay() : playSong(song, undefined, { queueIndex: index })) : undefined}
                                                         onInsertNext={songPlayable ? insertNextWithFeedback : undefined}
                                                         onAddToPlaylist={(target, event) => {
                                                             event?.stopPropagation();

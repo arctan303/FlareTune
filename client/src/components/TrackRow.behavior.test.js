@@ -102,3 +102,118 @@ test('track rows respect the local source badge preference except when showSourc
   assert.match(text(metadata(row.render({ song, songs: [song, local] }))), /· YT/u);
   row.unmount();
 });
+
+function trackRowWithStore(playerState) {
+  const usePlayerStore = select => select({ isBuffering: false });
+  usePlayerStore.getState = () => playerState;
+  return createBackgroundModuleHarness({ file: new URL('./TrackRow.jsx', import.meta.url), globals: {}, modules: {
+    '../i18n/index.js': { t: value => value, useLocale: () => 'zh', localizeUnknownArtist: value => value,
+      localizeUnknownTitle: value => value, formatPlayCount: value => value },
+    'lucide-react': {}, './LazyImage': 'image', './catalog/SongActionsMenu.jsx': 'menu',
+    '../store/usePlayerStore': { usePlayerStore },
+    '../hooks/usePageActivity.js': { usePageActivity: () => true },
+  } });
+}
+
+const findNode = (element, predicate) => (element != null && predicate(element))
+  ? element
+  : children(element).map(child => findNode(child, predicate)).find(Boolean);
+const menuTrigger = element => findNode(element, node => node?.props?.['aria-haspopup'] === 'menu');
+const openMenu = (row, props) => {
+  const tree = row.render(props);
+  menuTrigger(tree).props.onClick({ stopPropagation() {} });
+  return findNode(row.render(props), node => node?.type === 'menu');
+};
+
+test('feed playContext routes both row click and menu play to A2 playSingleAsNext and forwards onInsertNext without search mode', () => {
+  const a2Played = [];
+  const collectionPlayed = [];
+  const insertNext = [];
+  const playerState = { playSingleAsNext: target => { a2Played.push(target); return true; } };
+  const row = trackRowWithStore(playerState);
+  const songs = [song, { ...song, id: 'trk_loc_next' }];
+  const props = {
+    song,
+    songs,
+    playContext: 'feed',
+    playSong: (...args) => collectionPlayed.push(args),
+    onInsertNext: target => insertNext.push(target),
+  };
+
+  mainAction(row.render(props)).props.onClick({ stopPropagation() {} });
+  assert.deepEqual(a2Played, [song]);
+  assert.deepEqual(collectionPlayed, []);
+
+  const menu = openMenu(row, props);
+  assert.ok(menu, 'row menu renders');
+  assert.equal(typeof menu.props.onInsertNext, 'function');
+  menu.props.onPlay(song);
+  assert.deepEqual(a2Played, [song, song]);
+  assert.deepEqual(collectionPlayed, [], 'feed menu play must not replace the queue via playSong');
+  menu.props.onInsertNext(song);
+  assert.deepEqual(insertNext, [song]);
+
+  const moreButton = menuTrigger(row.render(props));
+  assert.equal(moreButton.props.title, '歌曲选项', 'feed playContext must not enable isSearchMode');
+  assert.equal(moreButton.props['aria-label'], '歌曲选项：{p0}');
+  row.unmount();
+});
+
+test('default collection playContext keeps row click and menu play on A1 playSong(song, songs)', () => {
+  const a2Played = [];
+  const collectionPlayed = [];
+  const insertNext = [];
+  const playerState = { playSingleAsNext: target => { a2Played.push(target); return true; } };
+  const row = trackRowWithStore(playerState);
+  const songs = [song];
+  const props = {
+    song,
+    songs,
+    playSong: (...args) => collectionPlayed.push(args),
+    onInsertNext: target => insertNext.push(target),
+  };
+
+  mainAction(row.render(props)).props.onClick({ stopPropagation() {} });
+  assert.deepEqual(collectionPlayed, [[song, songs]]);
+  assert.deepEqual(a2Played, []);
+
+  const menu = openMenu(row, props);
+  menu.props.onPlay(song);
+  assert.deepEqual(collectionPlayed, [[song, songs], [song, songs]]);
+  assert.deepEqual(a2Played, [], 'collection menu play must stay A1');
+  assert.equal(typeof menu.props.onInsertNext, 'function');
+  menu.props.onInsertNext(song);
+  assert.deepEqual(insertNext, [song]);
+  row.unmount();
+});
+
+test('collection TrackRow forwards verified raw index as queueIndex and skips mismatched index props', () => {
+  const calls = [];
+  const row = trackRowWithStore({ playSingleAsNext() {} });
+  const a1 = { ...song, title: 'a1' };
+  const a2 = { ...song, title: 'a2' };
+  const songs = [a1, a2];
+
+  mainAction(row.render({ song: a2, songs, index: 1, playSong: (...args) => calls.push(args) }))
+    .props.onClick({ stopPropagation() {} });
+  assert.equal(calls.at(-1)[0], a2);
+  assert.equal(calls.at(-1)[1], songs);
+  assert.equal(calls.at(-1)[2]?.queueIndex, 1);
+
+  // index from another list (songs[index] !== song) must not pass a wrong queueIndex.
+  mainAction(row.render({ song: a2, songs, index: 0, playSong: (...args) => calls.push(args) }))
+    .props.onClick({ stopPropagation() {} });
+  assert.deepEqual(calls.at(-1), [a2, songs]);
+  row.unmount();
+});
+
+test('feed playContext respects non-playable songs on row click', () => {
+  const a2Played = [];
+  const row = trackRowWithStore({ playSingleAsNext: target => a2Played.push(target) });
+  const unavailable = { ...song, availability: { status: 'source_disabled' } };
+  const button = mainAction(row.render({ song: unavailable, songs: [unavailable], playContext: 'feed' }));
+  assert.equal(button.props.disabled, true);
+  button.props.onClick({ stopPropagation() {} });
+  assert.deepEqual(a2Played, []);
+  row.unmount();
+});

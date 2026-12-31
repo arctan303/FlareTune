@@ -79,10 +79,12 @@ export function TrackRow({
     currentSong,
     isPlaying,
     playSong,
+    // 'collection' (default): playSong(song, songs) replaces the queue (A1).
+    // 'feed': insert right after the current item and play it (A2), without touching isSearchMode.
+    playContext = 'collection',
     isLiked,
     onToggleLiked,
     onInsertNext,
-    onEnqueue,
     onRemove,
     removeLabel,
     onAddToPlaylist,
@@ -175,6 +177,23 @@ export function TrackRow({
         finally { setInternalPendingLiked(false); }
     };
 
+    const playCollectionSong = (target) => {
+        // Pass the exact raw songs index only when verified for this row; parents
+        // that pass index from a different list fall back to reference lookup.
+        const songIndex = Array.isArray(songs) && Number.isInteger(index) && songs[index] === target
+            ? index
+            : -1;
+        if (songIndex >= 0) playSong?.(target, songs, { queueIndex: songIndex });
+        else playSong?.(target, songs);
+    };
+
+    const playTrackInContext = (song) => {
+        // Feed rows intentionally always use the store's A2 playSingleAsNext so
+        // clicking never replaces the queue or toggles search mode.
+        if (playContext === 'feed') usePlayerStore.getState?.().playSingleAsNext?.(song);
+        else playCollectionSong(song);
+    };
+
     const handleMainClick = (event) => {
         if (isSelecting) {
             if (isSearchMode) onToggleBulkSelection?.(song, event);
@@ -183,7 +202,8 @@ export function TrackRow({
         }
         if (!playable) return;
         if (isSearchMode) onPlay?.(song, songs);
-        else playSong?.(song, songs);
+        else if (playContext === 'feed') playTrackInContext(song);
+        else playCollectionSong(song);
     };
 
     const displayTitle = isSearchMode && isExternalEntity(song) && typeof song.displayTitle === 'string' && song.displayTitle.trim()
@@ -354,8 +374,10 @@ export function TrackRow({
                                 isLiked={likedState}
                                 isLikePending={pendingLiked}
                                 onToggleLiked={onToggleLiked ? (isSearchMode ? onToggleLiked : toggleLiked) : undefined}
+                                onPlay={playable && (isSearchMode ? onPlay : (playContext === 'feed' || playSong))
+                                    ? (target) => (isSearchMode ? onPlay?.(target) : playTrackInContext(target))
+                                    : undefined}
                                 onInsertNext={isSearchMode || playable ? onInsertNext : undefined}
-                                onEnqueue={!isSearchMode && playable ? onEnqueue : undefined}
                                 onAddToPlaylist={onAddToPlaylist}
                                 onRemove={!isSearchMode && onRemove ? handleRemove : undefined}
                                 removeLabel={removeLabel || t('从歌单删除')}
