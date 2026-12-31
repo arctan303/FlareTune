@@ -2,7 +2,7 @@
 
 [日本語](quickstart.ja.md) · [English](../README.en.md) · [简体中文](../README.md)
 
-FlareTune は Cloudflare 上で動作する**パーソナル・ストリーミングメディアハブ**です。Workers がサーバーと Web プレーヤーを提供し、D1 にメタデータ、プライベート R2 に音声とジャケットを保存するため、VPS の運用は不要です。アップロードした楽曲と管理者が有効化した外部音源（YouTube Music など）をひとつのライブラリに統合し、Web や [Android クライアント](https://github.com/arctan303/FlareTune-Client/releases)から同じインスタンス URL にログインして再生できます。
+FlareTune は Cloudflare 上で動作する**パーソナル・ストリーミングメディアハブ**です。Workers がサーバーと Web プレーヤーを提供し、D1 にメタデータ、プライベート R2 に音声とジャケットを保存するため、VPS の運用は不要です。アップロードした楽曲と管理者が有効化した外部音源（YouTube Music など）をひとつのライブラリに統合し、Web や [Windows / Android クライアント](https://github.com/arctan303/FlareTune-Client/releases)から同じインスタンス URL にログインして再生できます。
 
 1. Cloudflare アカウントを用意して R2 を有効化し、[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune) から独立したリソースを作成・バインドします。
 2. 32 文字以上のランダムな `SETUP_SECRET` を設定し、安全に保管します。
