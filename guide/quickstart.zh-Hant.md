@@ -2,7 +2,7 @@
 
 [繁體中文](quickstart.zh-Hant.md) · [English](../README.en.md) · [简体中文](../README.md)
 
-FlareTune 是運行在 Cloudflare 上的**個人串流媒體服務中心**。Workers 提供服務端與網頁播放器、D1 保存中繼資料、私人 R2 儲存音訊與封面，不需維護 VPS。你可以把自行上傳的音樂與管理員啟用的外部音源（例如 YouTube Music）整合到同一套曲庫，透過網頁或 [Android 用戶端](https://github.com/arctan303/FlareTune-Client/releases)登入同一個實例網址即可收聽。
+FlareTune 是運行在 Cloudflare 上的**個人串流媒體服務中心**。Workers 提供服務端與網頁播放器、D1 保存中繼資料、私人 R2 儲存音訊與封面，不需維護 VPS。你可以把自行上傳的音樂與管理員啟用的外部音源（例如 YouTube Music）整合到同一套曲庫，透過網頁或 [Windows / Android 用戶端](https://github.com/arctan303/FlareTune-Client/releases)登入同一個實例網址即可收聽。
 
 1. 準備 Cloudflare 帳號並開通 R2，點擊 [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/arctan303/FlareTune) 建立或綁定獨立資源。
 2. 設定並妥善保存至少 32 字元的隨機 `SETUP_SECRET`。

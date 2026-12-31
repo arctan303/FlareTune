@@ -6,21 +6,22 @@
 
 <p align="center">
   <strong>Music, back in your hands.</strong><br>
-  Turn your own library and external sources into a personal streaming hub — native across Web and Android, serverless on Cloudflare.
+  Turn your own library and external sources into a personal streaming hub — native across Web, Windows, and Android, serverless on Cloudflare.
 </p>
 
 <p align="center">
   <a href="https://flaretune.arcinks.com/en/"><strong>Website</strong></a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="https://flaretune.arcinks.com/en/docs/">Documentation</a> ·
-  <a href="https://github.com/arctan303/FlareTune-Client">Android Client</a>
+  <a href="https://github.com/arctan303/FlareTune-Client">Official Clients</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/arctan303/FlareTune/releases"><img src="https://img.shields.io/github/v/release/arctan303/FlareTune?style=flat-square&color=111113" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111113?style=flat-square" alt="MIT License"></a>
   <a href="https://flaretune.arcinks.com/en/"><img src="https://img.shields.io/badge/runtime-Cloudflare%20Workers-f38020?style=flat-square" alt="Cloudflare Workers"></a>
-  <a href="https://github.com/arctan303/FlareTune-Client/releases"><img src="https://img.shields.io/badge/client-Android-3ddc84?style=flat-square" alt="Android Client"></a>
+  <a href="https://github.com/arctan303/FlareTune-Client/releases"><img src="https://img.shields.io/badge/Windows-10%2F11-0078d4?style=flat-square" alt="Windows Desktop Client"></a>
+  <a href="https://github.com/arctan303/FlareTune-Client/releases"><img src="https://img.shields.io/badge/Android-6.0%2B-3ddc84?style=flat-square" alt="Android Client"></a>
 </p>
 
 <p align="center">
@@ -42,7 +43,7 @@
 </p>
 
 <p align="center">
-  <sub>Explore interactive Web, Tablet, and Phone previews at <a href="https://flaretune.arcinks.com/en/">flaretune.arcinks.com/en</a></sub>
+  <sub>Explore interactive Web, Desktop, Tablet, and Phone previews at <a href="https://flaretune.arcinks.com/en/">flaretune.arcinks.com/en</a></sub>
 </p>
 
 ---
@@ -50,7 +51,7 @@
 ## Why FlareTune
 
 - **One catalog, every source.** Search your private R2 library alongside optional third-party sources (YouTube Music built in), mix them into the same playlists, and unify artists across sources.
-- **Native listening & queue handoff.** Web handles library management and lightweight playback; the official [Android client](https://github.com/arctan303/FlareTune-Client) delivers native Jetpack Compose listening, background controls, and seamless queue handoff from desktop to mobile.
+- **Native listening & queue handoff.** Web handles library management and lightweight playback; the official [Windows & Android clients](https://github.com/arctan303/FlareTune-Client) deliver native desktop audio, floating lyrics, Jetpack Compose mobile listening, background controls, and seamless queue handoff from desk to pocket.
 - **Word-by-word lyrics & workbench.** Fluid artwork atmosphere with line- and word-timed lyrics. Compare candidates, calibrate timing, and optionally connect your own AI model for on-demand translations.
 - **Serverless edge architecture.** Cloudflare Workers serves the API and Web player, D1 indexes your library, and private R2 stores audio and artwork—tuned carefully for Cloudflare Free allowances with zero VPS upkeep.
 - **Data ownership & open ecosystem.** Everything lives in your own Cloudflare account. Supports multi-user isolation, optional self-hosted [Google Sign-In](https://flaretune.arcinks.com/en/docs/google-login/), [Subsonic clients](https://flaretune.arcinks.com/en/docs/subsonic/), five interface languages, and light/dark themes.
@@ -69,7 +70,7 @@ Clicking the button automatically provisions and binds the Worker, an empty D1 d
 
 1. **Enable R2 & deploy**: Enable R2 in Cloudflare, click Deploy, and set a random `SETUP_SECRET` of at least 32 characters.
 2. **Claim admin**: Open your deployed URL (`*.workers.dev` or your custom domain) to initialize the database and create the first administrator.
-3. **Start listening**: Upload your audio in **Settings → Administration → Music library**, or enable external sources under **Services & sources → Library sources**, then connect via the [Android app](https://github.com/arctan303/FlareTune-Client/releases).
+3. **Start listening**: Upload your audio in **Settings → Administration → Music library**, or enable external sources under **Services & sources → Library sources**, then connect via the [Windows or Android app](https://github.com/arctan303/FlareTune-Client/releases).
 
 > See the full [Deployment Guide](https://flaretune.arcinks.com/en/docs/deployment/) and [Free Allowances & Costs](https://flaretune.arcinks.com/en/docs/deployment/#free-allowances-and-costs).
 
