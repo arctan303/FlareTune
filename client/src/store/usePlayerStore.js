@@ -212,7 +212,11 @@ export const usePlayerStore = create(
           const nextPlaylist = sanitizePlayableQueue(typeof value === 'function' ? value(get().playlist) : value);
           const nextCurrentIndex = resolveQueueIndex(nextPlaylist, get().currentSong, resolveCurrentIndex());
           if (affectedSongIds) {
-              for (const id of affectedSongIds) listeningSession.detach({ id });
+              for (const id of affectedSongIds) {
+                  if (!nextPlaylist.some((item) => String(item?.id) === String(id))) {
+                      listeningSession.detach({ id });
+                  }
+              }
           } else listeningSession.clearQueue();
           set({ playlist: nextPlaylist, currentIndex: nextCurrentIndex, playbackCollectionKey: null });
       },
@@ -277,8 +281,10 @@ export const usePlayerStore = create(
           if (index < 0 || index >= playlist.length) return false;
           const removedSong = playlist[index];
           const currentIdx = resolveCurrentIndex();
-          listeningSession.detach(removedSong);
           const nextPlaylist = playlist.filter((_, itemIndex) => itemIndex !== index);
+          if (!nextPlaylist.some((item) => String(item?.id) === String(removedSong?.id))) {
+              listeningSession.detach(removedSong);
+          }
           if (nextPlaylist.length === 0) {
               set({ playlist: [], playbackCollectionKey: null, currentSong: null, currentIndex: -1, isPlaying: false, shouldAutoPlay: false, progress: 0 });
               return true;
@@ -636,7 +642,9 @@ export const usePlayerStore = create(
               get().togglePlay();
               return true;
           }
-          listeningSession.detach(song);
+          if (!playlist.some((item) => String(item?.id) === String(song?.id))) {
+              listeningSession.detach(song);
+          }
           const currentIndex = resolveCurrentIndex();
           const insertIndex = currentIndex >= 0 ? currentIndex + 1 : 0;
           const nextQueue = [
@@ -659,7 +667,11 @@ export const usePlayerStore = create(
           }
           const result = planQueueEdit(playlist, currentSong, playable, 'append', { currentIndex: resolveCurrentIndex() });
           if (result.action === 'update') {
-              for (const id of result.affectedSongIds) listeningSession.detach({ id });
+              for (const id of result.affectedSongIds) {
+                  if (!playlist.some((item) => String(item?.id) === String(id))) {
+                      listeningSession.detach({ id });
+                  }
+              }
               set({ playlist: result.playlist, currentIndex: result.currentIndex });
               return { action: 'append', count: playable.length };
           }
@@ -691,7 +703,9 @@ export const usePlayerStore = create(
               return false;
           }
 
-          listeningSession.detach(song);
+          if (!playlist.some((item) => String(item?.id) === String(song?.id))) {
+              listeningSession.detach(song);
+          }
           // 仅更新播放队列，绝对不改变 currentSong、当前下标和当前的播放状态
           set({ playlist: insertion.playlist, currentIndex: insertion.currentIndex });
           return true;
